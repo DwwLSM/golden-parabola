@@ -30,7 +30,7 @@ jobs:
             build_type: Release
             cache_id: linux-x64-gcc
           - name: macOS ARM64 (AppleClang)
-            os: macos-14
+            os: macos-latest
             generator: Ninja
             build_type: Release
             cache_id: macos-arm64

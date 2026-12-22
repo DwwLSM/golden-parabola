@@ -65,6 +65,8 @@
    - **理由**：本项目仅需 26 个 OpenGL 3.3 Core 函数；在 `src/rhi/rhi_gl.hpp` 中经 `SDL_GL_GetProcAddress` 轻量加载（macOS/Emscripten 走原生 `<OpenGL/gl3.h>` / `<GLES3/gl3.h>`），零外部生成器依赖，四端零摩擦。
 3. **熔断 3 — Web 端混合 UI 与 CPU 作品卡瘦身**：
    - **理由**：网页端 CJK 文本通过轻量 DOM HUD 覆层直接消费 C++ 导出的 `gp_web_get_hud_json()`，免去在首包内嵌数 MB 中文字体；发版流程仍保留 `tools/subset_fonts.py` 随时支持后续接入 SIL OFL 字体做 3D 场景内告示牌字体子集化。
+4. **熔断 4 — 四端 CI 实测闭环修正**：
+   - 解决了 `doctest` / `miniaudio` 与上游 CMake 同名目标冲突（改为 `gp_doctest` / `gp_miniaudio` / `gp_stb` 纯头文件接口）、Windows PowerShell 行续接语法、Linux SDL3 `libxtst-dev` 依赖、以及 GitHub Actions `macos-14` 退役切换至 `macos-latest`（ARM64）。
 
 ---
 

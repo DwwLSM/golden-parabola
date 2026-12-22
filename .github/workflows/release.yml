@@ -26,7 +26,7 @@ jobs:
             artifact_name: golden-parabola-linux-x64.tar.gz
             cache_id: linux-x64-gcc
           - name: macOS ARM64
-            os: macos-14
+            os: macos-latest
             artifact_name: golden-parabola-macos-arm64.tar.gz
             cache_id: macos-arm64
 

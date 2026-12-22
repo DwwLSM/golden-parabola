@@ -20,11 +20,13 @@ FetchContent_Declare(
     GIT_TAG 21866938dc8288aec83f31bb02e655a0d3847cd7
 )
 FetchContent_MakeAvailable(stb)
-add_library(stb INTERFACE)
-target_include_directories(stb INTERFACE "${stb_SOURCE_DIR}")
+add_library(gp_stb INTERFACE)
+target_include_directories(gp_stb INTERFACE "${stb_SOURCE_DIR}")
 
 # 3. doctest — Pinned to Release Tag v2.5.3 (MIT), Tests only
 if(GP_BUILD_TESTS AND NOT EMSCRIPTEN)
+    set(DOCTEST_WITH_TESTS OFF CACHE BOOL "" FORCE)
+    set(DOCTEST_WITH_MAIN_IN_STATIC_LIB OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(
         doctest
         GIT_REPOSITORY https://github.com/doctest/doctest.git
@@ -32,13 +34,16 @@ if(GP_BUILD_TESTS AND NOT EMSCRIPTEN)
         GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(doctest)
-    add_library(doctest INTERFACE)
-    target_include_directories(doctest INTERFACE "${doctest_SOURCE_DIR}/doctest")
+    add_library(gp_doctest INTERFACE)
+    target_include_directories(gp_doctest INTERFACE "${doctest_SOURCE_DIR}/doctest")
 endif()
 
 # 4. Graphical App Dependencies (SDL3 + miniaudio + optional Dev-only Dear ImGui)
 if(GP_BUILD_APP)
     # miniaudio — Pinned to Release Tag 0.11.26 (MIT-0 / Public Domain)
+    # Expose header-only interface gp_miniaudio so main.cpp controls MINIAUDIO_IMPLEMENTATION & MA_NO_* trims
+    set(MINIAUDIO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(MINIAUDIO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(
         miniaudio
         GIT_REPOSITORY https://github.com/mackron/miniaudio.git
@@ -46,8 +51,8 @@ if(GP_BUILD_APP)
         GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(miniaudio)
-    add_library(miniaudio INTERFACE)
-    target_include_directories(miniaudio INTERFACE "${miniaudio_SOURCE_DIR}")
+    add_library(gp_miniaudio INTERFACE)
+    target_include_directories(gp_miniaudio INTERFACE "${miniaudio_SOURCE_DIR}")
 
     # SDL3 — Pinned to Release Tag release-3.4.22 (zlib)
     set(SDL_SHARED OFF CACHE BOOL "" FORCE)

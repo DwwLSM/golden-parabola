@@ -71,7 +71,7 @@ if(GP_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/test_main.cpp
         tests/test_core.cpp
     )
-    target_link_libraries(gp_tests PRIVATE gp_core doctest stb)
+    target_link_libraries(gp_tests PRIVATE gp_core gp_doctest gp_stb)
     target_compile_definitions(gp_tests PRIVATE
         DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS
         GP_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
@@ -92,8 +92,8 @@ if(GP_BUILD_APP)
     target_link_libraries(golden_parabola PRIVATE
         gp_core
         SDL3::SDL3
-        miniaudio
-        stb
+        gp_miniaudio
+        gp_stb
     )
 
     if(GP_ENABLE_IMGUI AND TARGET gp_imgui)

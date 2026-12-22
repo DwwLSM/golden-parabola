@@ -66,12 +66,7 @@ jobs:
             deps-${{ matrix.cache_id }}-
 
       - name: Configure CMake
-        run: |
-          cmake -B build -G "${{ matrix.generator }}" \
-            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
-            -DGP_BUILD_APP=ON \
-            -DGP_BUILD_TESTS=ON \
-            -DGP_ENABLE_IMGUI=OFF
+        run: cmake -B build -G "${{ matrix.generator }}" -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DGP_BUILD_APP=ON -DGP_BUILD_TESTS=ON -DGP_ENABLE_IMGUI=OFF
 
       - name: Build
         run: cmake --build build --parallel

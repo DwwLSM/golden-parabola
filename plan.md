@@ -40,7 +40,7 @@
 - [x] **v0.1.1 Stage 4 — 桌面端全功能内视口 HUD、交互菜单、480×640 同屏展画与暂停菜单**。
 - [x] **v0.1.1 Stage 5 — Web 端 `#modal-mirror` / `#modal-board` / `#modal-vending` 全对等与 C ABI 扩展**。
 - [x] **v0.1.1 Stage 6 — 无头单测（9 套件 / 9,379 断言）+ 端到端无头 Chromium 冒烟测试扩展**。
-- [ ] **v0.1.1 Stage 7 — 四端 CI、E2E 浏览器冒烟、GitHub Pages 与 `v0.1.1` 桌面 Release 全绿验证**。
+- [x] **v0.1.1 Stage 7 — 四端 CI、E2E 浏览器冒烟、GitHub Pages 与 `v0.1.1` 桌面 Release 全绿验证**。
 
 ---
 

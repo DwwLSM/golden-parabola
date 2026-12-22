@@ -744,7 +744,7 @@ private:
         // 1. Primary aim + Desktop stance lean + Breath Hold
         if (first_substep) {
             snap_.aim_yaw = clamp_val(snap_.aim_yaw + in.aim_delta_yaw, -0.78f, 0.78f);
-            snap_.aim_pitch = clamp_val(snap_.aim_pitch + in.aim_delta_pitch, -0.85f, 0.42f);
+            snap_.aim_pitch = clamp_val(snap_.aim_pitch + in.aim_delta_pitch, -1.12f, 0.42f);
         }
         // Strictly separated secondary stream axis (Q/E on Desktop, 2nd finger on Touch)
         snap_.split_yaw_offset = clamp_val(snap_.split_yaw_offset + in.split_steer_axis * dt * 1.15f, -0.45f, 0.45f);

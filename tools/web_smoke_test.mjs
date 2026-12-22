@@ -107,11 +107,11 @@ if (!isRemoteUrl) {
 const testUrl = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'v=1&seed=88421&drink=tap_water';
 
 // Continuous cursor tracker so relative movement works cleanly WITH or WITHOUT active Pointer Lock
-const cursor = { x: 640, y: 300 };
+const cursor = { x: 640, y: 260 };
 
 async function resetCursorCenter(page) {
   cursor.x = 640;
-  cursor.y = 300;
+  cursor.y = 260;
   await page.mouse.move(cursor.x, cursor.y);
 }
 
@@ -145,12 +145,12 @@ async function steerAimTo(page, targetYaw, targetPitch, maxIters = 8) {
     const dpitch = targetPitch - cur.pitch;
     if (Math.abs(dyaw) < 0.025 && Math.abs(dpitch) < 0.025) break;
 
-    const stepDx = Math.max(-200, Math.min(200, dyaw / sens));
-    const stepDy = Math.max(-200, Math.min(200, -dpitch / sens));
-    const nextX = Math.max(40, Math.min(1240, cursor.x + stepDx));
-    const nextY = Math.max(30, Math.min(690, cursor.y + stepDy));
+    const stepDx = Math.max(-220, Math.min(220, dyaw / sens));
+    const stepDy = Math.max(-220, Math.min(220, -dpitch / sens));
 
     if (cur.locked) {
+      const nextX = cursor.x + stepDx;
+      const nextY = cursor.y + stepDy;
       await page.mouse.move(nextX, nextY, { steps: 4 });
       cursor.x = nextX;
       cursor.y = nextY;
@@ -321,40 +321,37 @@ try {
   // Acquire real Pointer Lock on #canvas inside Aiming
   await acquireCanvasPointerLock(page, 'Round1-Aiming');
 
-  // Speed up round duration gently via real scroll wheel throttle (1.25x)
-  for (let i = 0; i < 6; ++i) await page.mouse.wheel(0, -120);
-
-  // 4a. Aim at curved porcelain flank -> SilentSide (zone 1)
-  const silentRes = await steerAimTo(page, 0.24, 0.04);
-  await page.waitForTimeout(280);
-  const silentCheck = await page.evaluate(() => ({
-    hit_zone: window.__gpLastHud?.hit_zone,
-    raw_db: window.__gpLastHud?.raw_db,
-    pen_db: window.__gpLastHud?.pen_db,
-  }));
-  console.log('[smoke] 6a. SilentSide aim:', JSON.stringify({ ...silentRes, ...silentCheck }));
-  if (silentCheck.hit_zone !== 1) throw new Error(`Expected SilentSide (hit_zone=1), got ${silentCheck.hit_zone}`);
-  await maybeCapture(page, '01_silent_side.png');
-
-  // 4b. Aim down into center pool -> WaterPit (zone 2)
-  const pitRes = await steerAimTo(page, 0.0, -0.45);
-  await page.waitForTimeout(280);
+  // 4a. Capture WaterPit (zone 2) FIRST at default pressure before first Acoustic Masking window (~3.2s)
+  const pitRes = await steerAimTo(page, 0.0, -1.04, 10);
+  await page.waitForTimeout(320);
   const pitCheck = await page.evaluate(() => ({
     hit_zone: window.__gpLastHud?.hit_zone,
     mask_phase: window.__gpLastHud?.mask_phase,
     raw_db: window.__gpLastHud?.raw_db,
   }));
-  console.log('[smoke] 6b. WaterPit aim:', JSON.stringify({ ...pitRes, ...pitCheck }));
-  if (pitCheck.hit_zone !== 2 && pitCheck.hit_zone !== 4) {
-    throw new Error(`Expected WaterPit (2) or BonusRing (4), got ${pitCheck.hit_zone}`);
+  console.log('[smoke] 6a. WaterPit aim:', JSON.stringify({ ...pitRes, ...pitCheck }));
+  if (pitCheck.hit_zone !== 2) {
+    throw new Error(`Expected WaterPit (hit_zone=2), got ${pitCheck.hit_zone}`);
   }
   await maybeCapture(page, '02_water_pit.png');
 
-  // Return to SilentSide while waiting for Acoustic Masking Active window (mask_phase === 2)
-  await steerAimTo(page, 0.24, 0.05);
-  let capturedBonus = (pitCheck.hit_zone === 4);
+  // 4b. Aim at curved porcelain flank -> SilentSide (zone 1) at authentic grazing angle
+  const silentRes = await steerAimTo(page, 0.25, 0.04, 10);
+  await page.waitForTimeout(320);
+  const silentCheck = await page.evaluate(() => ({
+    hit_zone: window.__gpLastHud?.hit_zone,
+    raw_db: window.__gpLastHud?.raw_db,
+    pen_db: window.__gpLastHud?.pen_db,
+  }));
+  console.log('[smoke] 6b. SilentSide aim:', JSON.stringify({ ...silentRes, ...silentCheck }));
+  if (silentCheck.hit_zone !== 1) throw new Error(`Expected SilentSide (hit_zone=1), got ${silentCheck.hit_zone}`);
+  await maybeCapture(page, '01_silent_side.png');
+
+  // 4c. Hold SilentSide until Acoustic Masking Active window (mask_phase === 2), then dip into BonusRing (zone 4)
+  let capturedBonus = false;
+  let throttleBoosted = false;
   const roundStartMs = Date.now();
-  while (Date.now() - roundStartMs < 42000) {
+  while (Date.now() - roundStartMs < 48000) {
     const hud = await page.evaluate(() => ({
       beat: window.__gpLastHud?.beat ?? -1,
       tau: window.__gpLastHud?.tau ?? 1,
@@ -369,9 +366,9 @@ try {
     if (hud.beat === 5) {
       if (hud.dark || hud.boss_qte) await page.keyboard.press('Space');
       if (!capturedBonus && hud.mask_phase === 2) {
-        const bonusPitch = -0.44 + (1.0 - hud.tau) * 0.12;
-        await steerAimTo(page, 0.0, bonusPitch, 6);
-        await page.waitForTimeout(300);
+        const bonusPitch = -1.04 + (1.0 - hud.tau) * 0.26;
+        await steerAimTo(page, 0.0, bonusPitch, 10);
+        await page.waitForTimeout(320);
         const bc = await page.evaluate(() => ({
           hit_zone: window.__gpLastHud?.hit_zone,
           mask_phase: window.__gpLastHud?.mask_phase,
@@ -381,11 +378,16 @@ try {
         if (bc.hit_zone === 4) {
           await maybeCapture(page, '03_bonus_ring.png');
           capturedBonus = true;
+          // Speed up remainder of round cleanly using mouse wheel throttle (1.25x)
+          if (!throttleBoosted) {
+            for (let i = 0; i < 6; ++i) await page.mouse.wheel(0, -120);
+            throttleBoosted = true;
+          }
         }
-        await steerAimTo(page, 0.24, 0.04 + (1.0 - hud.tau) * 0.24, 5);
+        await steerAimTo(page, 0.25, 0.04 + (1.0 - hud.tau) * 0.24, 6);
       } else {
         const safePitch = 0.03 + (1.0 - hud.tau) * 0.26;
-        await steerAimTo(page, 0.24, safePitch, 2);
+        await steerAimTo(page, 0.25, safePitch, 2);
       }
       await page.waitForTimeout(160);
     } else if (hud.beat === 6) {

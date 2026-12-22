@@ -542,6 +542,7 @@ void poll_events(AppState& app) {
     }
 }
 
+#if !defined(__EMSCRIPTEN__)
 void process_desktop_ui_actions(AppState& app, const gp::app::DesktopUiActions& act) {
     if (act.resume_clicked) {
         app.session.resume_from_pause();
@@ -599,6 +600,7 @@ void process_desktop_ui_actions(AppState& app, const gp::app::DesktopUiActions& 
         gp::app::save_progress_platform(app.session.save_data());
     }
 }
+#endif
 
 void render_scene(AppState& app, int w, int h, float dt) {
     const auto& sn = app.session.snapshot();

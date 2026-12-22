@@ -636,4 +636,19 @@ TEST_CASE("Stylized FluidRibbonBuilder UV seams, outward CCW winding, taper & So
         if (v.normal.x > 1.5f) ++spark_verts;
     }
     CHECK(spark_verts == 20); // 5 golden sparks * 4 verts
+
+    // 4. Full-pressure default-stance downward pitch cleanly reaches WaterPit & BonusRing
+    gp::FluidSimulator sim_pit;
+    sim_pit.reset(cfg.urinal_sdf, water, cfg.desktop_feel, 0u, 0.0f, 88421ULL);
+    gp::FluidStepInput pit_in{};
+    pit_in.aim_yaw = 0.0f;
+    pit_in.aim_pitch = -1.04f;
+    for (int i = 0; i < 40; ++i) (void)sim_pit.step(pit_in, ap, no_mask);
+    CHECK(sim_pit.primary_chain().impact.hit);
+    CHECK(sim_pit.primary_chain().impact.zone == gp::HitZone::WaterPit);
+
+    gp::AcousticMaskingScheduler::MaskingQuery active_mask{1.0f, gp::MaskingPhase::Active, gp::MaskingSource::HandDryer};
+    (void)sim_pit.step(pit_in, ap, active_mask);
+    CHECK(sim_pit.primary_chain().impact.hit);
+    CHECK(sim_pit.primary_chain().impact.zone == gp::HitZone::BonusRing);
 }

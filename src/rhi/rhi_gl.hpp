@@ -247,7 +247,7 @@ public:
         gl_buf_sub(GL_ELEMENT_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(ic * sizeof(uint32_t)), indices.data());
     }
 
-    void draw_scene_mesh(MeshHandle handle, const SceneUniforms& u, bool transparent) noexcept override {
+    void draw_scene_mesh(MeshHandle handle, const SceneUniforms& u, bool transparent = false) noexcept override {
         if (!handle.valid() || handle.id > meshes_.size()) return;
         const auto& gm = meshes_[handle.id - 1u];
         if (gm.index_count <= 0) return;

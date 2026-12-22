@@ -58,6 +58,7 @@ target_compile_definitions(gp_core INTERFACE
 
 if(MSVC)
     target_compile_options(gp_core INTERFACE /utf-8 /W4 /permissive-)
+    target_compile_definitions(gp_core INTERFACE _CRT_SECURE_NO_WARNINGS=1)
 else()
     target_compile_options(gp_core INTERFACE -fno-exceptions -Wall -Wextra -Wpedantic)
 endif()

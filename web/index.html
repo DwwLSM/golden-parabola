@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>黄金抛物线 | Golden Parabola</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2316231d'/%3E%3Cpath d='M10 46 Q32 8 54 46' stroke='%23f5c838' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='54' cy='46' r='5' fill='%2338e078'/%3E%3C/svg%3E" />
   <style>
     :root {
       --bg: #111916;
@@ -45,9 +46,18 @@
       border-radius: 12px; border: 2px solid var(--gold); cursor: pointer;
       background: linear-gradient(180deg, #f8d44c 0%, #d99c18 100%); color: #16201a;
       box-shadow: 0 10px 30px rgba(245, 200, 56, 0.35);
-      transition: transform 0.12s ease;
+      transition: transform 0.12s ease, opacity 0.2s ease;
     }
-    .door-btn:active { transform: scale(0.96); }
+    .door-btn:disabled {
+      opacity: 0.55; cursor: wait; filter: grayscale(0.4);
+    }
+    .door-btn:active:not(:disabled) { transform: scale(0.96); }
+    #runtime-error {
+      display: none; max-width: 520px; padding: 12px 16px; border-radius: 10px;
+      background: rgba(160, 28, 28, 0.9); border: 1px solid #ff7a70;
+      color: #fff2f0; font-size: 13px; line-height: 1.5; text-align: left;
+      word-break: break-word; z-index: 60;
+    }
     #hud-top {
       position: fixed; top: max(12px, env(safe-area-inset-top)); left: 16px; right: 16px;
       display: flex; justify-content: space-between; align-items: flex-start;
@@ -93,7 +103,7 @@
 <body>
   <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
 
-  <!-- Diegetic Door Handle Gate: unlocks WebAudio + Pointer Lock in one gesture -->
+  <!-- Diegetic Door Handle Gate: unlocks WebAudio + Pointer Lock ONLY after Wasm/RHI init succeeds -->
   <div id="door-gate" class="overlay">
     <div class="door-badge">MEN'S RESTROOM · B1F · DwwLSM</div>
     <h1 class="door-title">《黄金抛物线》</h1>
@@ -101,7 +111,8 @@
       一本正经胡说八道的当代男厕流体力学与社交礼仪模拟器。<br />
       侧壁静音切线 · 借声掩护爆分 · 15 项《8 号出口》式男厕异常
     </p>
-    <button id="btn-push-door" class="door-btn">推开男厕门 / PUSH DOOR</button>
+    <button id="btn-push-door" class="door-btn" disabled>正在加载男厕… / LOADING…</button>
+    <div id="runtime-error"></div>
     <div style="font-size:12px;color:#8fa699;">点击门把手解锁程序化音频与视角控制 · 支持桌面键鼠与手机双指触控</div>
   </div>
 
@@ -176,6 +187,31 @@
       document.addEventListener(evt, e => e.preventDefault(), { passive: false });
     });
 
+    function showFatalError(msg) {
+      const text = String(msg || 'Unknown WebAssembly / WebGL 2 startup error');
+      console.error('[GoldenParabola]', text);
+      window.__gpLastError = text;
+      const box = document.getElementById('runtime-error');
+      const gate = document.getElementById('door-gate');
+      const btn = document.getElementById('btn-push-door');
+      if (gate) gate.style.display = 'flex';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '启动失败 / STARTUP FAILED';
+      }
+      if (box) {
+        box.style.display = 'block';
+        box.textContent = 'WebAssembly / WebGL 2 运行错误：' + text;
+      }
+    }
+
+    window.addEventListener('error', e => {
+      showFatalError(e.message || (e.error && e.error.stack) || 'Uncaught script error');
+    });
+    window.addEventListener('unhandledrejection', e => {
+      showFatalError(e.reason && (e.reason.stack || e.reason.message) || String(e.reason));
+    });
+
     // Resume suspended WebAudio context on iOS Safari after background return
     function resumeWebAudioOnGesture() {
       try {
@@ -184,33 +220,64 @@
             if (d && d.webaudio && d.webaudio.state === 'suspended') d.webaudio.resume();
           });
         }
-      } catch (e) {}
+      } catch (e) {
+        console.warn('[GoldenParabola] WebAudio resume warning:', e);
+      }
     }
     window.addEventListener('touchend', resumeWebAudioOnGesture, { passive: true });
     window.addEventListener('pointerup', resumeWebAudioOnGesture, { passive: true });
 
-    let wasmReady = false;
+    let engineReady = false;
+    let hudLoopStarted = false;
     let cardRenderedRound = -1;
+    let hudErrorCount = 0;
+
+    function markEngineReady() {
+      if (engineReady) return;
+      if (!window.Module || !Module._gp_web_is_ready || Module._gp_web_is_ready() !== 1) return;
+      engineReady = true;
+      window.__gpReady = true;
+
+      const btn = document.getElementById('btn-push-door');
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '推开男厕门 / PUSH DOOR';
+      }
+      if (window.location.search && window.location.search.length > 1) {
+        Module.ccall('gp_web_set_url_params', null, ['string'], [window.location.search]);
+      }
+      if (!hudLoopStarted) {
+        hudLoopStarted = true;
+        requestAnimationFrame(pollHudOverlay);
+      }
+    }
+
+    window.__gpOnEngineReady = markEngineReady;
 
     function gpCall(fnName) {
-      if (!wasmReady || !Module['_' + fnName]) return;
+      if (!engineReady || !window.Module || !Module['_' + fnName]) return;
       resumeWebAudioOnGesture();
       Module['_' + fnName]();
     }
 
     document.getElementById('btn-push-door').addEventListener('click', () => {
+      if (!engineReady) return;
+      if (!Module._gp_web_is_ready || Module._gp_web_is_ready() !== 1) {
+        showFatalError('Engine reported not ready when opening door.');
+        return;
+      }
+      if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
+        if (Module._gp_web_set_touch_mode) Module._gp_web_set_touch_mode(1);
+      }
+      gpCall('gp_web_trigger_door_open');
       document.getElementById('door-gate').style.display = 'none';
       document.getElementById('hud-top').style.display = 'flex';
       document.getElementById('hud-actions').style.display = 'flex';
-      if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
-        if (wasmReady && Module._gp_web_set_touch_mode) Module._gp_web_set_touch_mode(1);
-      }
-      gpCall('gp_web_trigger_door_open');
     });
 
     document.addEventListener('pointerlockchange', () => {
       const canvas = document.getElementById('canvas');
-      if (document.pointerLockElement !== canvas && wasmReady && Module._gp_web_on_pointer_lock_lost) {
+      if (document.pointerLockElement !== canvas && engineReady && Module._gp_web_on_pointer_lock_lost) {
         Module._gp_web_on_pointer_lock_lost();
       }
     });
@@ -227,7 +294,7 @@
     }
 
     function pickDrink(id) {
-      if (wasmReady) Module.ccall('gp_web_select_drink', null, ['string'], [id]);
+      if (engineReady) Module.ccall('gp_web_select_drink', null, ['string'], [id]);
       document.getElementById('modal-vending').style.display = 'none';
     }
 
@@ -239,7 +306,7 @@
     }
 
     function drawCpuCardToCanvas() {
-      if (!wasmReady || !Module._gp_web_get_card_rgba) return;
+      if (!engineReady || !Module._gp_web_get_card_rgba) return;
       const ptr = Module._gp_web_get_card_rgba();
       const w = Module._gp_web_get_card_width();
       const h = Module._gp_web_get_card_height();
@@ -260,7 +327,7 @@
     }
 
     function copyChallengeLink() {
-      if (!wasmReady) return;
+      if (!engineReady) return;
       const q = Module.UTF8ToString(Module._gp_web_get_share_query());
       const url = window.location.origin + window.location.pathname + q;
       if (navigator.clipboard) navigator.clipboard.writeText(url);
@@ -275,9 +342,10 @@
     };
 
     function pollHudOverlay() {
-      if (wasmReady && Module._gp_web_get_hud_json) {
+      if (engineReady && Module._gp_web_get_hud_json) {
         try {
           const data = JSON.parse(Module.UTF8ToString(Module._gp_web_get_hud_json()));
+          window.__gpLastHud = data;
           document.getElementById('hud-left').textContent =
             `R${data.round} · 分数 ${data.score} · 体面币 ${data.dignity_coins} · 图鉴 ${data.codex_count}/15`;
           document.getElementById('hud-right').textContent =
@@ -322,19 +390,42 @@
           } else {
             cringeModal.style.display = 'none';
           }
-        } catch (e) {}
+        } catch (e) {
+          hudErrorCount++;
+          console.error('[GoldenParabola] HUD poll error:', e);
+          if (hudErrorCount === 1) {
+            showFatalError('HUD sync failed: ' + (e && e.message ? e.message : String(e)));
+          }
+          return;
+        }
       }
       requestAnimationFrame(pollHudOverlay);
     }
 
     var Module = {
       canvas: document.getElementById('canvas'),
+      printErr: function(text) {
+        console.error('[Wasm stderr]', text);
+      },
+      onAbort: function(what) {
+        showFatalError('Wasm aborted: ' + what);
+      },
       onRuntimeInitialized: function() {
-        wasmReady = true;
-        if (window.location.search && window.location.search.length > 1) {
-          Module.ccall('gp_web_set_url_params', null, ['string'], [window.location.search]);
+        // Check immediately and retry briefly in case main() runs right after onRuntimeInitialized
+        markEngineReady();
+        if (!engineReady) {
+          let attempts = 0;
+          const timer = setInterval(() => {
+            attempts++;
+            markEngineReady();
+            if (engineReady || attempts > 100) {
+              clearInterval(timer);
+              if (!engineReady && !window.__gpLastError) {
+                showFatalError('Engine initialization timed out (SDL3/WebGL2 did not signal ready).');
+              }
+            }
+          }, 50);
         }
-        requestAnimationFrame(pollHudOverlay);
       }
     };
   </script>

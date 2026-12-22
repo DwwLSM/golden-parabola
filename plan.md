@@ -67,6 +67,9 @@
    - **理由**：网页端 CJK 文本通过轻量 DOM HUD 覆层直接消费 C++ 导出的 `gp_web_get_hud_json()`，免去在首包内嵌数 MB 中文字体；发版流程仍保留 `tools/subset_fonts.py` 随时支持后续接入 SIL OFL 字体做 3D 场景内告示牌字体子集化。
 4. **熔断 4 — 四端 CI 实测闭环修正**：
    - 解决了 `doctest` / `miniaudio` 与上游 CMake 同名目标冲突（改为 `gp_doctest` / `gp_miniaudio` / `gp_stb` 纯头文件接口）、Windows PowerShell 行续接语法、Linux SDL3 `libxtst-dev` 依赖、以及 GitHub Actions `macos-14` 退役切换至 `macos-latest`（ARM64）。
+5. **熔断 5 — WebAssembly 启动栈溢出根治与无头浏览器冒烟门禁**：
+   - **根因**：`main()` 在栈上直接分配了含预分配固定缓冲的 `AppState`（~194 KiB），击穿了 Emscripten 默认 64 KiB 栈并在 `-sASSERTIONS=0` 下静默破坏静态内存；同时前端未按就绪态门禁门把手按钮并在 `pollHudOverlay()` 中静默吞掉异常。
+   - **升维治本**：将 `AppState` 改为全局堆所有权（`std::unique_ptr<AppState> g_app_owner`）并采用 `simulate_infinite_loop = false`；在 `CMakeLists.txt` 显式配置 `-sSTACK_SIZE=1048576` + `-sSTACK_OVERFLOW_CHECK=2` + 导出 `_malloc`/`_free`/`_gp_web_is_ready`；在 `web/index.html` 加入内联 SVG favicon、就绪门禁与显式错误透出；并在 `ci.yml` 与 `pages.yml` 部署前加入真实无头 Chromium + WebGL2 冒烟测试（`tools/web_smoke_test.mjs`）。
 
 ---
 

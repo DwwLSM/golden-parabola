@@ -60,6 +60,11 @@ jobs:
           python3 tools/subset_fonts.py --i18n-dir assets/i18n --data-dir assets/data --out-chars site/glyph_charset.txt
           ls -lh site/
 
+      - name: Run Headless Browser Smoke Test Before Deploying Pages
+        run: |
+          npm install --no-save --prefix /tmp/gp-smoke playwright-core
+          PW_CORE_PATH=/tmp/gp-smoke/node_modules/playwright-core node tools/web_smoke_test.mjs site
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 

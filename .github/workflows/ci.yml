@@ -115,3 +115,8 @@ jobs:
           python3 tools/subset_fonts.py --i18n-dir assets/i18n --data-dir assets/data --out-chars build-web/glyph_charset.txt
           ls -lh build-web/golden_parabola.wasm build-web/golden_parabola.js build-web/golden_parabola.data build-web/index.html build-web/robots.txt
           grep -q "ClaudeBot" build-web/robots.txt
+
+      - name: Run Headless Browser WebAssembly / WebGL2 Smoke Test
+        run: |
+          npm install --no-save --prefix /tmp/gp-smoke playwright-core
+          PW_CORE_PATH=/tmp/gp-smoke/node_modules/playwright-core node tools/web_smoke_test.mjs build-web

@@ -114,9 +114,10 @@ if(GP_BUILD_APP)
             -sMAX_WEBGL_VERSION=2
             -sALLOW_MEMORY_GROWTH=1
             -sINITIAL_MEMORY=33554432
-            -sASSERTIONS=0
+            -sSTACK_SIZE=1048576
+            -sSTACK_OVERFLOW_CHECK=2
             -sENVIRONMENT=web
-            "-sEXPORTED_FUNCTIONS=['_main','_gp_web_trigger_door_open','_gp_web_set_url_params','_gp_web_on_pointer_lock_lost','_gp_web_resume_from_pause','_gp_web_set_touch_mode','_gp_web_get_card_rgba','_gp_web_get_card_width','_gp_web_get_card_height','_gp_web_get_share_query','_gp_web_get_hud_json','_gp_web_set_locale','_gp_web_select_drink','_gp_web_trigger_ad_result','_gp_web_toggle_portrait','_gp_web_request_rush','_gp_web_interact_vending','_gp_web_interact_mirror','_gp_web_interact_board','_gp_web_request_rescue','_gp_web_restart_next_round']"
+            "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_gp_web_is_ready','_gp_web_trigger_door_open','_gp_web_set_url_params','_gp_web_on_pointer_lock_lost','_gp_web_resume_from_pause','_gp_web_set_touch_mode','_gp_web_get_card_rgba','_gp_web_get_card_width','_gp_web_get_card_height','_gp_web_get_share_query','_gp_web_get_hud_json','_gp_web_set_locale','_gp_web_select_drink','_gp_web_trigger_ad_result','_gp_web_toggle_portrait','_gp_web_request_rush','_gp_web_interact_vending','_gp_web_interact_mirror','_gp_web_interact_board','_gp_web_request_rescue','_gp_web_restart_next_round']"
             "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','UTF8ToString','stringToUTF8','HEAPU8']"
             --preload-file "${CMAKE_CURRENT_SOURCE_DIR}/assets@/assets"
         )

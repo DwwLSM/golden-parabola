@@ -38,6 +38,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 
 namespace {
@@ -76,6 +77,7 @@ struct AppState {
     gp::rhi::MeshHandle mesh_stream_secondary{};
 
     bool running{true};
+    bool ready{false};
     bool door_opened{true}; // On Web, starts false until user clicks "PUSH RESTROOM DOOR"
     bool portrait_preview{false};
     bool pointer_locked{false};
@@ -95,6 +97,7 @@ struct AppState {
     gp::SemanticInputFrame frame_input{};
 };
 
+std::unique_ptr<AppState> g_app_owner;
 AppState* g_app = nullptr;
 
 std::string resolve_assets_dir() {
@@ -609,6 +612,10 @@ void tick_one_frame(void* arg) {
 #if defined(__EMSCRIPTEN__)
 extern "C" {
 
+EMSCRIPTEN_KEEPALIVE int gp_web_is_ready() {
+    return (g_app && g_app->ready) ? 1 : 0;
+}
+
 EMSCRIPTEN_KEEPALIVE void gp_web_trigger_door_open() {
     if (!g_app) return;
     g_app->door_opened = true;
@@ -751,7 +758,10 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
 #endif
 
 int main(int argc, char* argv[]) {
-    AppState app{};
+    // Heap-allocate AppState (~194 KiB of zero-alloc fixed simulation/render buffers)
+    // to keep main()'s stack frame tiny on WebAssembly & desktop targets.
+    g_app_owner = std::make_unique<AppState>();
+    AppState& app = *g_app_owner;
     g_app = &app;
 
     // Parse CLI flags (--portrait, --seed=..., --daily)
@@ -865,9 +875,17 @@ int main(int argc, char* argv[]) {
 #if !defined(__EMSCRIPTEN__)
     (void)app.audio.init();
 #endif
+    app.ready = true;
 
 #if defined(__EMSCRIPTEN__)
-    emscripten_set_main_loop_arg(&tick_one_frame, &app, 0, true);
+    EM_ASM({
+        if (typeof window.__gpOnEngineReady === 'function') {
+            window.__gpOnEngineReady();
+        }
+    });
+    // g_app_owner keeps AppState alive on the heap; simulate_infinite_loop=false avoids synthetic unwind throws.
+    emscripten_set_main_loop_arg(&tick_one_frame, &app, 0, false);
+    return 0;
 #else
     while (app.running) {
         tick_one_frame(&app);
@@ -875,6 +893,7 @@ int main(int argc, char* argv[]) {
 #endif
 
     // Clean shutdown
+    app.ready = false;
     gp::app::save_progress_platform(app.session.save_data());
     app.audio.shutdown();
 #if GP_HAS_IMGUI
@@ -887,5 +906,7 @@ int main(int argc, char* argv[]) {
     SDL_GL_DestroyContext(app.gl_ctx);
     SDL_DestroyWindow(app.window);
     SDL_Quit();
+    g_app = nullptr;
+    g_app_owner.reset();
     return 0;
 }

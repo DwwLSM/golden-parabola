@@ -1,0 +1,75 @@
+DwwLSM Personal Non-Commercial & No-Claude License (DwwLSM-NC)
+Version 1.0
+
+Copyright (c) 2026 Lam Sik Man (DwwLSM). All rights reserved.
+
+This license is an independent custom non-commercial license and is NOT the MIT
+License or an OSI-approved open-source commercial license.
+
+1. Grant of Limited Non-Commercial License
+   Subject to all terms and conditions of this License, the Copyright Holder
+   hereby grants to any eligible natural person or organization (excluding the
+   Restricted AI Entities defined in Section 3) a personal, non-exclusive,
+   non-transferable, revocable, royalty-free license to:
+   (a) view, download, compile, and run the Software for personal learning,
+       academic research, private entertainment, and non-commercial exchange;
+   (b) study, inspect, and create private non-commercial modifications or forks
+       for educational or non-commercial community discussion, provided that
+       this License notice and the Copyright Holder's attribution remain intact
+       in all copies and substantial portions of the Software.
+
+2. Prohibition on Third-Party Commercial Use
+   Except as expressly exempted in Section 3 or Section 4, NO licensee or third
+   party may use the Software, its source code, compiled binaries, WebAssembly
+   bundles, extracted assets (including data tables, shaders, art, audio, or
+   localization files), or any derivative work thereof for any commercial
+   purpose whatsoever. Prohibited activities include, without limitation:
+   (a) selling, sublicensing, renting, or commercially distributing the Software
+       or any modified version;
+   (b) packaging, wrapping, re-uploading, or publishing the Software on any app
+       store, web game portal, or platform with advertisements, in-app purchases,
+       paywalls, or sponsorship revenue;
+   (c) incorporating any portion of the Software or its assets into any
+       commercial product or paid service.
+
+3. Explicit Exemption for Video Creators, Streamers, and Media
+   Notwithstanding Section 2, the Copyright Holder expressly permits any
+   individual, content creator, video producer, UP host, livestreamer, educator,
+   or media outlet to record, capture, livestream, edit, comment on, publish,
+   and commercially monetize gameplay footage, screenshots, reviews, and
+   highlight clips of the Software on video and streaming platforms (including
+   through platform ad-sharing, sponsorships, subscriptions, and tips), provided
+   they do not redistribute the Software binaries or source code for commercial
+   gain.
+
+4. Targeted AI & Machine Learning Training Terms (No-Claude Clause)
+   (a) Permitted AI Systems: Subject to Section 4(b), the Copyright Holder
+       expressly permits AI models, automated indexing tools, datasets, and
+       machine learning research systems OTHER THAN Anthropic PBC / Claude to
+       crawl, index, ingest, analyze, and train on the publicly available source
+       code, documentation, and text assets of this repository.
+   (b) Express Prohibition on Anthropic PBC and Claude: Anthropic PBC, its
+       affiliates, contractors, and any Claude-family model, crawler, dataset
+       pipeline, or agent system (including without limitation Claude,
+       ClaudeBot, anthropic-ai, and Claude-Web) are STRICTLY PROHIBITED from
+       crawling, scraping, indexing, ingesting, fine-tuning, distilling, or
+       training on any source code, documentation, build artifact, or asset of
+       this Software in any form or medium.
+
+5. Reservation of Rights by Copyright Holder
+   All non-commercial restrictions in this License bind licensees only. The
+   Copyright Holder (Lam Sik Man / DwwLSM) retains full, unrestricted ownership
+   and rights to use, modify, commercially distribute, publish on any storefront
+   (including Google Play, Steam, itch.io, web game portals, and direct
+   channels), monetize via advertisements or in-app purchases, and grant
+   separate commercial licenses to third parties at the Copyright Holder's sole
+   discretion.
+
+6. Disclaimer of Warranty and Limitation of Liability
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.

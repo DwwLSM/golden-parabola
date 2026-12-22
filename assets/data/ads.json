@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "anti_misclick_lock_sec": 0.70,
+  "max_rescues_per_run": 1,
+  "interstitial_every_n_rounds": 4,
+  "allow_in_daily_seed": false,
+  "sponsor_stamp_key": "stamp.property_sponsored",
+  "placements": [
+    {
+      "id": "vending_machine_drink",
+      "reward_type": "unlock_drink_for_run",
+      "enabled_desktop": false,
+      "enabled_web_portal": true,
+      "enabled_android": true
+    },
+    {
+      "id": "cleaner_emergency_rescue",
+      "reward_type": "rescue_from_cringe",
+      "enabled_desktop": false,
+      "enabled_web_portal": true,
+      "enabled_android": true
+    },
+    {
+      "id": "exhibition_double_dignity",
+      "reward_type": "double_dignity_coins",
+      "enabled_desktop": false,
+      "enabled_web_portal": true,
+      "enabled_android": true
+    }
+  ]
+}

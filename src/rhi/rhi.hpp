@@ -1,0 +1,88 @@
+#pragma once
+// =============================================================================
+// src/rhi/rhi.hpp — Ultra-Thin Cross-Platform Rendering Hardware Interface
+// =============================================================================
+// 1. State Invariants:
+//    - All shaders strictly reside in the common subset of OpenGL 3.3/4.1 Core,
+//      WebGL 2, and GLES 3.0 (NO Compute Shaders, NO SSBO, NO Geometry Shaders).
+//    - Every MeshHandle / ShaderHandle is valid only between create() and
+//      shutdown(); handle ID 0 represents an empty/invalid resource.
+// 2. Ownership & Boundaries:
+//    - Clean backend abstraction isolating GL/WebGL2 specifics from gameplay and
+//      scene rendering, leaving a clean replacement seam for future Metal/Vulkan.
+// 3. Concurrency & Performance Contract:
+//    - Single-threaded render submission on the main graphics thread.
+//    - Dynamic stream/HUD vertex uploads reuse pre-allocated GPU buffers with
+//      zero per-frame heap allocation.
+// 4. Anti-Patterns / Do-Not List:
+//    - NEVER call raw `gl*` functions outside `src/rhi/rhi_gl.hpp`.
+//    - NEVER use `glReadPixels` or GPU FBO readbacks for exhibition art cards
+//      (cards are rendered 100% on CPU in `src/core/exhibition_card.hpp`).
+// =============================================================================
+
+#include "core/compat.hpp"
+#include "core/math.hpp"
+
+#include <cstdint>
+#include <span>
+
+namespace gp::rhi {
+
+struct Vertex3D {
+    Vec3 pos{};
+    Vec3 normal{0.0f, 1.0f, 0.0f};
+    Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    Vec2 uv{};
+};
+
+struct Vertex2D {
+    Vec2 pos{}; // NDC [-1, 1] or pixel coordinates mapped by ortho
+    Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+};
+
+struct MeshHandle {
+    uint32_t id{0};
+    [[nodiscard]] constexpr bool valid() const noexcept { return id != 0u; }
+};
+
+struct SceneUniforms {
+    Mat4 view_proj{};
+    Mat4 model{};
+    Vec3 light_dir{0.35f, 0.85f, 0.40f};
+    Vec3 light_color{0.93f, 0.97f, 1.0f};
+    Vec3 ambient_color{0.26f, 0.30f, 0.28f};
+    Vec3 emergency_green{0.12f, 0.92f, 0.36f};
+    float light_level{1.0f};
+    float glossiness{0.2f};
+    float time_sec{0.0f};
+};
+
+class IRenderBackend {
+public:
+    virtual ~IRenderBackend() = default;
+
+    [[nodiscard]] virtual Result<void> init() = 0;
+    virtual void shutdown() noexcept = 0;
+
+    virtual void begin_frame(int viewport_w, int viewport_h, Vec4 clear_color) noexcept = 0;
+    virtual void end_frame() noexcept = 0;
+
+    [[nodiscard]] virtual MeshHandle create_static_mesh(
+        std::span<const Vertex3D> vertices, std::span<const uint32_t> indices) = 0;
+
+    // Pre-allocated dynamic 3D mesh (used for golden fluid ribbons & splats)
+    [[nodiscard]] virtual MeshHandle create_dynamic_mesh(std::size_t max_vertices, std::size_t max_indices) = 0;
+    virtual void update_dynamic_mesh(
+        MeshHandle handle, std::span<const Vertex3D> vertices, std::span<const uint32_t> indices) noexcept = 0;
+
+    virtual void draw_scene_mesh(MeshHandle handle, const SceneUniforms& u, bool transparent = false) noexcept = 0;
+    virtual void draw_fluid_mesh(MeshHandle handle, const SceneUniforms& u, Vec4 tint, bool bullet_time) noexcept = 0;
+
+    // 2D HUD / Safe-Frame pass (alpha blended, depth test disabled)
+    virtual void draw_hud_triangles(std::span<const Vertex2D> vertices, int viewport_w, int viewport_h) noexcept = 0;
+};
+
+static_assert(sizeof(Vertex3D) == 48, "Vertex3D must remain tightly packed");
+static_assert(sizeof(Vertex2D) == 24, "Vertex2D must remain tightly packed");
+
+} // namespace gp::rhi

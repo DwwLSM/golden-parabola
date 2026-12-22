@@ -1,0 +1,1057 @@
+#pragma once
+// =============================================================================
+// src/core/game_session.hpp — Complete 4-Beat Diegetic Restroom Loop & 15 Anomalies
+// =============================================================================
+// 1. State Invariants:
+//    - Seamless 4-beat cycle: Lobby -> Approach -> Aiming -> FinalDrop ->
+//      ExitFaucet -> ExitStealthWash -> ExitDoor -> ExhibitionSummary -> Lobby.
+//    - Hold-It Tension climbs in Lobby (including passing by the mirror!) and
+//      pauses ONLY while actively inside MirrorSettings or HygieneBoard states.
+//    - Sneeze Telegraph (1.2s) is strictly scheduled so it NEVER overlaps with
+//      Final Drop Metaphysics (tau < 0.14 suppresses new sneezes).
+//    - All 15 anomalies, 5 drinks, 4 deadpan Cringe Endings, Daily Seed, and
+//      Emergency Cleaner Rescue (0.7s anti-misclick lock) have real physical,
+//      acoustic, or gameplay effects — zero TODO placeholders.
+// 2. Ownership & Boundaries:
+//    - Pure headless state machine owning FluidSimulator, StyleMeter,
+//      AcousticMaskingScheduler, and SaveData. Zero SDL/GL/audio dependencies.
+// 3. Concurrency & Performance Contract:
+//    - Accumulates frame dt and advances physics strictly at 1/120s fixed steps.
+//    - Capable of running 50+ full headless automated rounds in milliseconds
+//      with zero memory leaks or dangling state.
+// 4. Anti-Patterns / Do-Not List:
+//    - NEVER pause Hold-It Tension merely because the camera looks at the mirror
+//      while walking past; only explicit MirrorSettings/HygieneBoard pause it.
+//    - NEVER trigger ads during Beat 3 (Aiming / FinalDrop).
+// =============================================================================
+
+#include "acoustics.hpp"
+#include "ad_service.hpp"
+#include "compat.hpp"
+#include "config_loader.hpp"
+#include "data_models.hpp"
+#include "exhibition_card.hpp"
+#include "fluid_sim.hpp"
+#include "input_semantics.hpp"
+#include "math.hpp"
+#include "prng.hpp"
+#include "run_generator.hpp"
+#include "save_system.hpp"
+#include "style_meter.hpp"
+
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace gp {
+
+enum class GameBeat : uint8_t {
+    Lobby = 0,
+    MirrorSettings,     // Tension paused
+    HygieneBoard,       // Tension paused (Daily Seed, Codex, High Scores)
+    VendingMachine,     // Pick Drink Build (Tension still ticks slightly or paused while picking)
+    Approach,           // Walking / Rushing toward chosen urinal
+    Aiming,             // Core physics gameplay (Beat 3)
+    FinalDrop,          // Last-drop timing metaphysics (0.3s..1.2s hidden drop)
+    ExitFaucet,         // Beat 4a: Tsundere sensor faucet
+    ExitStealthWash,    // Beat 4b: Phantom handwash stealth
+    ExitDoor,           // Beat 4c: Push/Pull sign door check
+    ExhibitionSummary,  // CPU art card + share query + next seamless loop
+    CringeEnding,       // 4 deadpan non-death social embarrassment freeze-frames
+    PausedPointerLost   // Auto-pause on Esc / Pointer Lock loss
+};
+
+enum class CringeEndingType : uint8_t {
+    VanishSmoke = 0,
+    FuriousMop,
+    EternalWash,
+    WetFloorAvalanche
+};
+
+[[nodiscard]] constexpr const char* cringe_ending_loc_key(CringeEndingType t) noexcept {
+    switch (t) {
+        case CringeEndingType::VanishSmoke:       return "cringe.vanish_smoke";
+        case CringeEndingType::FuriousMop:        return "cringe.furious_mop";
+        case CringeEndingType::EternalWash:       return "cringe.eternal_wash";
+        case CringeEndingType::WetFloorAvalanche: return "cringe.wet_floor_avalanche";
+        default:                                  return "cringe.vanish_smoke";
+    }
+}
+
+struct AudioCueEvents {
+    bool cough_triggered{false};
+    bool sneeze_telegraph_started{false};
+    bool sneeze_fired{false};
+    bool final_drop_shake{false};
+    bool final_drop_perfect_ding{false};
+    bool final_drop_shoe_slap{false};
+    bool door_bonk{false};
+    bool door_clean_open{false};
+    bool faucet_burst{false};
+    bool fizz_pop{false};
+    bool fly_bullet_time_ping{false};
+    bool cringe_triggered{false};
+    bool qte_success{false};
+    bool qte_fail{false};
+};
+
+struct SessionSnapshot {
+    GameBeat beat{GameBeat::Lobby};
+    uint32_t round_index{1};
+    uint64_t seed{0};
+    int64_t score{0};
+    float hold_it_tension{0.0f};      // [0, 1]
+    float embarrassment{0.0f};        // [0, 100]
+    float tau_remaining{1.0f};        // [0, 1]
+    float breath_remaining{1.0f};     // [0, 1]
+    float screen_shake{0.0f};         // Visual feedback
+    float light_level{1.0f};          // Drops to 0.12 when Faulty Sound Light blacks out
+    bool sound_light_dark{false};
+    bool sneeze_telegraphing{false};
+    float sneeze_countdown{0.0f};
+    bool boss_qte_active{false};
+    float boss_qte_timer{0.0f};
+    bool side_eye_active{false};
+    float side_eye_timer{0.0f};
+    bool ceiling_urinal_spotted{false};
+    bool bullet_time_active{false};
+    bool rescue_button_ready{false};  // True only after 0.7s anti-misclick lock
+    bool rescue_used_this_run{false};
+    bool daily_challenge{false};
+    bool door_is_push{true};
+    CringeEndingType cringe_type{CringeEndingType::VanishSmoke};
+    AcousticSample acoustics{};
+    StyleRank style_rank{StyleRank::D};
+    float style_gauge{0.0f};
+    const char* latest_combo_key{""};
+    std::string ad_status_loc_key;
+    uint8_t selected_urinal{0};
+    AnomalyMask active_anomalies{0};
+    Vec3 player_pos{0.0f, 1.62f, 2.5f};
+    float player_yaw{0.0f};
+    float player_pitch{0.0f};
+    float lateral_slip_x{0.0f};
+    float stance_z_offset{0.0f};
+    float aim_yaw{0.0f};
+    float aim_pitch{-0.22f};
+    float split_yaw_offset{0.0f};
+    float final_drop_ring_phase{0.0f};
+    float exit_progress{0.0f};
+    bool stealth_passerby_looking{false};
+};
+
+class GameSession {
+public:
+    void init(GameConfig cfg, SaveData save, IAdService* ad_service = nullptr) {
+        cfg_ = std::move(cfg);
+        save_ = std::move(save);
+        ad_service_ = ad_service ? ad_service : &default_desktop_ads_;
+        current_drink_id_ = "tap_water";
+        start_new_run(88421ULL, 1u, false, kCurrentRuleVersion);
+    }
+
+    void apply_share_link(const ShareLinkParams& params) {
+        if (!params.drink_id.empty() && cfg_.find_drink(params.drink_id) != nullptr) {
+            current_drink_id_ = params.drink_id;
+        }
+        const uint64_t s = params.has_seed ? params.seed : 88421ULL;
+        start_new_run(s, 1u, params.is_daily, params.rule_version);
+    }
+
+    void start_daily_toilet(int32_t year, int32_t month, int32_t day) {
+        current_drink_id_ = "tap_water"; // Pure skill standard for Daily Toilet
+        start_new_run(compute_daily_seed(year, month, day), 1u, true, kCurrentRuleVersion);
+    }
+
+    void start_new_run(uint64_t seed, uint32_t round_index = 1u, bool daily = false, uint32_t rule_ver = kCurrentRuleVersion) {
+        base_seed_ = seed;
+        rule_version_ = rule_ver;
+        daily_challenge_ = daily;
+        round_ = generate_round(cfg_, base_seed_, round_index, daily_challenge_, rule_version_);
+        rng_.reseed(seed ^ (static_cast<uint64_t>(round_index) * 0x517CC1B727220A95ULL), 0x100B1E55ULL);
+
+        snap_ = SessionSnapshot{};
+        snap_.beat = GameBeat::Lobby;
+        snap_.round_index = round_.round_index;
+        snap_.seed = round_.seed;
+        snap_.daily_challenge = daily_challenge_;
+        snap_.door_is_push = round_.door_is_push;
+        snap_.active_anomalies = round_.global_anomalies;
+        snap_.selected_urinal = round_.safe_urinal_index;
+        snap_.player_pos = {0.0f, 1.62f, 2.35f};
+        snap_.player_yaw = 0.0f;
+        snap_.player_pitch = 0.0f;
+
+        physics_accum_ = 0.0f;
+        aim_elapsed_sec_ = 0.0f;
+        score_float_ = 0.0;
+        breath_sec_ = active_feel().breath_hold_max_sec;
+        slip_velocity_x_ = 0.0f;
+        sneeze_scheduled_sec_ = -1.0f;
+        sneeze_triggered_ = false;
+        sneeze_kick_rad_ = 0.0f;
+        sound_light_timer_ = 5.0f;
+        boss_qte_done_count_ = 0;
+        side_eye_cooldown_ = 4.0f;
+        bullet_time_timer_ = 0.0f;
+        final_drop_hidden_sec_ = 0.65f;
+        final_drop_elapsed_ = 0.0f;
+        final_drop_shakes_ = 0;
+        cringe_lock_timer_ = 0.0f;
+        exit_timer_ = 0.0f;
+        exit_faucet_waves_ = 0;
+        exit_stealth_water_ = 0.0f;
+        last_input_mode_ = InputMode::Desktop;
+        pre_pause_beat_ = GameBeat::Lobby;
+
+        card_dots_.clear();
+        card_db_wave_.clear();
+        card_dots_.reserve(256);
+        card_db_wave_.reserve(256);
+        card_ready_ = false;
+
+        style_.reset();
+        discover_round_anomalies_in_codex(round_.global_anomaly_ids);
+    }
+
+    void advance_to_next_round() {
+        const uint32_t next_idx = round_.round_index + 1u;
+        if (ad_service_) {
+            ad_service_->maybe_show_interstitial(save_.total_rounds_completed);
+        }
+        start_new_run(base_seed_, next_idx, daily_challenge_, rule_version_);
+    }
+
+    void select_drink(std::string_view drink_id) {
+        const DrinkDef* d = cfg_.find_drink(drink_id);
+        if (!d) return;
+        if (daily_challenge_ && !d->free_forever) return; // Pure standard in Daily
+        if (d->free_forever || save_.has_drink(d->id)) {
+            current_drink_id_ = d->id;
+        } else if (save_.dignity_coins >= d->cost_dignity) {
+            save_.dignity_coins -= d->cost_dignity;
+            save_.unlock_drink(d->id);
+            current_drink_id_ = d->id;
+        }
+    }
+
+    void request_vending_sponsored_drink(std::string_view drink_id) {
+        if (!ad_service_) return;
+        const DrinkDef* d = cfg_.find_drink(drink_id);
+        if (!d) return;
+        ad_service_->show_rewarded(AdPlacement::VendingMachineDrink, daily_challenge_,
+            [this, id = d->id](AdResult res) {
+                if (res.outcome == AdOutcome::Rewarded) {
+                    current_drink_id_ = id;
+                    snap_.ad_status_loc_key.clear();
+                } else {
+                    snap_.ad_status_loc_key = res.fallback_loc_key;
+                }
+            });
+    }
+
+    void request_emergency_cleaner_rescue() {
+        if (snap_.beat != GameBeat::CringeEnding) return;
+        if (!snap_.rescue_button_ready || snap_.rescue_used_this_run) return;
+        if (daily_challenge_) {
+            snap_.ad_status_loc_key = "hud.ad_offline_fallback";
+            return;
+        }
+        if (!ad_service_) return;
+        ad_service_->show_rewarded(AdPlacement::CleanerEmergencyRescue, daily_challenge_,
+            [this](AdResult res) {
+                if (res.outcome == AdOutcome::Rewarded) {
+                    snap_.rescue_used_this_run = true;
+                    snap_.embarrassment = 35.0f;
+                    snap_.hold_it_tension = std::fmin(snap_.hold_it_tension, 0.72f);
+                    snap_.beat = (pre_cringe_beat_ == GameBeat::Aiming) ? GameBeat::Aiming : GameBeat::Lobby;
+                    snap_.ad_status_loc_key.clear();
+                } else {
+                    snap_.ad_status_loc_key = res.fallback_loc_key;
+                }
+            });
+    }
+
+    void toggle_mirror_settings() {
+        if (snap_.beat == GameBeat::Lobby) snap_.beat = GameBeat::MirrorSettings;
+        else if (snap_.beat == GameBeat::MirrorSettings) snap_.beat = GameBeat::Lobby;
+    }
+
+    void toggle_hygiene_board() {
+        if (snap_.beat == GameBeat::Lobby) snap_.beat = GameBeat::HygieneBoard;
+        else if (snap_.beat == GameBeat::HygieneBoard) snap_.beat = GameBeat::Lobby;
+    }
+
+    void toggle_vending_machine() {
+        if (snap_.beat == GameBeat::Lobby) snap_.beat = GameBeat::VendingMachine;
+        else if (snap_.beat == GameBeat::VendingMachine) snap_.beat = GameBeat::Lobby;
+    }
+
+    void resume_from_pause() {
+        if (snap_.beat == GameBeat::PausedPointerLost) {
+            snap_.beat = pre_pause_beat_;
+        }
+    }
+
+    void trigger_approach_urinal(uint8_t slot_index, bool rush = false) {
+        if (slot_index >= round_.urinal_count) slot_index = round_.safe_urinal_index;
+        snap_.selected_urinal = slot_index;
+        snap_.beat = GameBeat::Approach;
+        approach_rushing_ = rush;
+    }
+
+    // Main per-frame entry point (accumulates fixed 1/120s simulation ticks)
+    AudioCueEvents update(float frame_dt, const SemanticInputFrame& in) {
+        AudioCueEvents cues{};
+        last_input_mode_ = in.mode;
+        const float clamped_dt = clamp_val(frame_dt, 0.0f, 0.10f);
+
+        // Pointer Lock loss auto-pause (PROPOSAL Section 5)
+        if ((in.pointer_lock_lost || in.pause_pressed) &&
+            (snap_.beat == GameBeat::Aiming || snap_.beat == GameBeat::FinalDrop)) {
+            pre_pause_beat_ = snap_.beat;
+            snap_.beat = GameBeat::PausedPointerLost;
+            return cues;
+        }
+        if (snap_.beat == GameBeat::PausedPointerLost) {
+            if (in.pulse_pressed || in.interact_pressed) {
+                resume_from_pause();
+            }
+            return cues;
+        }
+
+        // Decay screen shake smoothly
+        snap_.screen_shake = std::fmax(0.0f, snap_.screen_shake - clamped_dt * 3.5f);
+
+        // Micro bullet-time scale (Energy Drink hitting fly)
+        float time_scale = 1.0f;
+        if (bullet_time_timer_ > 0.0f) {
+            bullet_time_timer_ = std::fmax(0.0f, bullet_time_timer_ - clamped_dt);
+            time_scale = 0.38f;
+            snap_.bullet_time_active = true;
+        } else {
+            snap_.bullet_time_active = false;
+        }
+
+        physics_accum_ += clamped_dt * time_scale;
+        int substeps = 0;
+        while (physics_accum_ >= FluidSimulator::kFixedDt && substeps < 12) {
+            step_fixed(FluidSimulator::kFixedDt, in, cues, substeps == 0);
+            physics_accum_ -= FluidSimulator::kFixedDt;
+            ++substeps;
+        }
+        return cues;
+    }
+
+    [[nodiscard]] const SessionSnapshot& snapshot() const noexcept { return snap_; }
+    [[nodiscard]] const GeneratedRound& current_round() const noexcept { return round_; }
+    [[nodiscard]] const FluidSimulator& fluid() const noexcept { return fluid_; }
+    [[nodiscard]] FluidSimulator& fluid_mut() noexcept { return fluid_; }
+    [[nodiscard]] const GameConfig& config() const noexcept { return cfg_; }
+    [[nodiscard]] GameConfig& config_mut() noexcept { return cfg_; }
+    [[nodiscard]] const SaveData& save_data() const noexcept { return save_; }
+    [[nodiscard]] SaveData& save_data_mut() noexcept { return save_; }
+    [[nodiscard]] const DrinkDef& current_drink() const noexcept {
+        const DrinkDef* d = cfg_.find_drink(current_drink_id_);
+        return d ? *d : cfg_.drinks.front();
+    }
+    [[nodiscard]] const FeelProfile& active_feel() const noexcept {
+        return (last_input_mode_ == InputMode::Touch) ? cfg_.touch_feel : cfg_.desktop_feel;
+    }
+    [[nodiscard]] bool has_exhibition_card() const noexcept { return card_ready_; }
+    [[nodiscard]] const RgbaImage& exhibition_card() const noexcept { return last_card_; }
+    [[nodiscard]] const ExhibitionArtMeta& exhibition_art_meta() const noexcept { return last_art_meta_; }
+    [[nodiscard]] std::string share_query() const {
+        return format_share_query(rule_version_, round_.seed, current_drink_id_);
+    }
+
+    // World X position of urinal slot index (matches mesh_builder.hpp)
+    [[nodiscard]] float urinal_world_x(uint8_t slot_index) const noexcept {
+        const float spacing = 1.05f;
+        const float half_span = 0.5f * static_cast<float>(round_.urinal_count - 1u) * spacing;
+        return static_cast<float>(slot_index) * spacing - half_span;
+    }
+
+private:
+    void step_fixed(float dt, const SemanticInputFrame& in, AudioCueEvents& cues, bool first_substep) {
+        // Apply per-frame discrete inputs only on the first substep
+        const bool pulse = first_substep && in.pulse_pressed;
+        const bool secondary = first_substep && in.secondary_pressed;
+        const bool interact = first_substep && in.interact_pressed;
+
+        switch (snap_.beat) {
+            case GameBeat::Lobby:
+                step_lobby(dt, in, pulse, interact, cues);
+                break;
+            case GameBeat::MirrorSettings:
+                // Tension PAUSED strictly inside explicit Mirror Settings state
+                if (in.pause_pressed || interact || (first_substep && in.clicked_mirror_settings)) {
+                    snap_.beat = GameBeat::Lobby;
+                }
+                break;
+            case GameBeat::HygieneBoard:
+                // Tension PAUSED strictly inside explicit Hygiene Board / Codex state
+                if (in.pause_pressed || interact || (first_substep && in.clicked_hygiene_board)) {
+                    snap_.beat = GameBeat::Lobby;
+                }
+                break;
+            case GameBeat::VendingMachine:
+                if (in.pause_pressed || interact || (first_substep && in.clicked_vending)) {
+                    snap_.beat = GameBeat::Lobby;
+                }
+                break;
+            case GameBeat::Approach:
+                step_approach(dt, in, pulse, cues);
+                break;
+            case GameBeat::Aiming:
+                step_aiming(dt, in, pulse, first_substep, cues);
+                break;
+            case GameBeat::FinalDrop:
+                step_final_drop(dt, pulse, cues);
+                break;
+            case GameBeat::ExitFaucet:
+                step_exit_faucet(dt, pulse, cues);
+                break;
+            case GameBeat::ExitStealthWash:
+                step_exit_stealth_wash(dt, pulse, cues);
+                break;
+            case GameBeat::ExitDoor:
+                step_exit_door(dt, pulse, secondary, cues);
+                break;
+            case GameBeat::ExhibitionSummary:
+                if (pulse) advance_to_next_round();
+                break;
+            case GameBeat::CringeEnding:
+                cringe_lock_timer_ += dt;
+                snap_.rescue_button_ready = (cringe_lock_timer_ >= cfg_.ads.anti_misclick_lock_sec) &&
+                                            !snap_.rescue_used_this_run &&
+                                            !daily_challenge_ &&
+                                            ad_service_ &&
+                                            ad_service_->is_placement_available(AdPlacement::CleanerEmergencyRescue, daily_challenge_);
+                if (pulse && cringe_lock_timer_ >= 1.0f) {
+                    advance_to_next_round();
+                }
+                break;
+            case GameBeat::PausedPointerLost:
+                break;
+        }
+    }
+
+    void step_lobby(float dt, const SemanticInputFrame& in, bool pulse, bool interact, AudioCueEvents& cues) {
+        // Hold-It Tension climbs continuously in Lobby (INCLUDING while casually looking at mirror!)
+        snap_.hold_it_tension = clamp_val(snap_.hold_it_tension + dt * 0.036f, 0.0f, 1.0f);
+        if (snap_.hold_it_tension >= 1.0f) {
+            trigger_cringe(cues);
+            return;
+        }
+
+        // Camera look & free walk
+        snap_.player_yaw += in.look_delta_x * 0.0025f;
+        snap_.player_pitch = clamp_val(snap_.player_pitch + in.look_delta_y * 0.0025f, -1.15f, 1.25f);
+
+        // Spot Inverted Ceiling Urinal anomaly by looking upward (> 0.65 rad)
+        if (has_anomaly(round_.global_anomalies, AnomalyBit::InvertedCeilingUrinal) &&
+            snap_.player_pitch > 0.65f && !snap_.ceiling_urinal_spotted) {
+            snap_.ceiling_urinal_spotted = true;
+            save_.discover_anomaly("inverted_ceiling_urinal");
+            score_float_ += 250.0;
+        }
+
+        const float walk_speed = 2.6f;
+        const float sy = std::sin(snap_.player_yaw);
+        const float cy = std::cos(snap_.player_yaw);
+        const Vec3 fwd{sy, 0.0f, -cy};
+        const Vec3 right{cy, 0.0f, sy};
+        snap_.player_pos += (fwd * in.move_forward + right * in.move_strafe) * (walk_speed * dt);
+        snap_.player_pos.x = clamp_val(snap_.player_pos.x, -2.8f, 2.8f);
+        snap_.player_pos.z = clamp_val(snap_.player_pos.z, -0.6f, 3.0f);
+
+        // Diegetic lobby shortcuts
+        if (in.clicked_mirror_settings) {
+            snap_.beat = GameBeat::MirrorSettings;
+            return;
+        }
+        if (in.clicked_hygiene_board) {
+            snap_.beat = GameBeat::HygieneBoard;
+            return;
+        }
+        if (in.clicked_vending) {
+            snap_.beat = GameBeat::VendingMachine;
+            return;
+        }
+
+        if (in.clicked_urinal_index >= 0 && in.clicked_urinal_index < static_cast<int8_t>(round_.urinal_count)) {
+            trigger_approach_urinal(static_cast<uint8_t>(in.clicked_urinal_index), in.rush_pressed);
+            return;
+        }
+
+        if (in.rush_pressed || pulse) {
+            // Rush straight to nearest urinal
+            uint8_t best = round_.safe_urinal_index;
+            float best_d = 999.0f;
+            for (uint8_t i = 0; i < round_.urinal_count; ++i) {
+                const float d = std::fabs(snap_.player_pos.x - urinal_world_x(i));
+                if (d < best_d) { best_d = d; best = i; }
+            }
+            trigger_approach_urinal(best, true);
+            return;
+        }
+
+        // Entering trigger zone in front of a urinal smoothly locks into Approach
+        if (snap_.player_pos.z < 0.35f || interact) {
+            uint8_t nearest = 0;
+            float best_d = 999.0f;
+            for (uint8_t i = 0; i < round_.urinal_count; ++i) {
+                const float d = std::fabs(snap_.player_pos.x - urinal_world_x(i));
+                if (d < best_d) { best_d = d; nearest = i; }
+            }
+            if (snap_.player_pos.z < 0.35f) {
+                trigger_approach_urinal(nearest, false);
+            }
+        }
+    }
+
+    void step_approach(float dt, const SemanticInputFrame& in, bool pulse, AudioCueEvents& cues) {
+        if (pulse || in.rush_pressed) approach_rushing_ = true;
+        snap_.hold_it_tension = clamp_val(snap_.hold_it_tension + dt * 0.024f, 0.0f, 1.0f);
+        if (snap_.hold_it_tension >= 1.0f) {
+            trigger_cringe(cues);
+            return;
+        }
+
+        const Vec3 target{urinal_world_x(snap_.selected_urinal), 1.62f, 0.28f};
+        const Vec3 delta = target - snap_.player_pos;
+        const float dist = length(delta);
+        const float speed = approach_rushing_ ? 4.4f : 2.1f;
+
+        if (dist <= speed * dt + 0.05f) {
+            snap_.player_pos = target;
+            snap_.player_yaw = 0.0f;
+            snap_.player_pitch = -0.35f;
+            begin_aiming();
+        } else {
+            snap_.player_pos += normalize_safe(delta) * (speed * dt);
+            // Smoothly orient camera toward urinal
+            snap_.player_yaw = lerp_f(snap_.player_yaw, 0.0f, clamp_val(dt * 7.0f, 0.0f, 1.0f));
+            snap_.player_pitch = lerp_f(snap_.player_pitch, -0.32f, clamp_val(dt * 7.0f, 0.0f, 1.0f));
+        }
+    }
+
+    void begin_aiming() {
+        const auto& slot = round_.urinals[snap_.selected_urinal];
+        snap_.active_anomalies = round_.global_anomalies | slot.local_anomalies;
+        discover_round_anomalies_in_codex(slot.local_anomaly_ids);
+
+        const DrinkDef& drink = current_drink();
+        const FeelProfile& feel = active_feel();
+
+        fluid_.reset(cfg_.urinal_sdf, drink, feel, snap_.active_anomalies, snap_.hold_it_tension,
+                     round_.seed ^ (static_cast<uint64_t>(snap_.selected_urinal) << 8U));
+
+        const float est_dur = fluid_.tuning().base_duration_sec * drink.duration_scale;
+        masking_.schedule_for_run(
+            rng_, est_dur,
+            has_anomaly(snap_.active_anomalies, AnomalyBit::SquareDanceDryer),
+            has_anomaly(snap_.active_anomalies, AnomalyBit::RunawayFlushSensor),
+            has_anomaly(snap_.active_anomalies, AnomalyBit::FirehoseNeighbor));
+
+        // Schedule 1 comedic Sneeze Telegraph well before Final Drop window
+        sneeze_scheduled_sec_ = rng_.next_range_f(6.5f, std::fmax(8.0f, est_dur * 0.58f));
+        sneeze_triggered_ = false;
+        sneeze_kick_rad_ = 0.0f;
+
+        snap_.beat = GameBeat::Aiming;
+        snap_.aim_yaw = 0.0f;
+        snap_.aim_pitch = -0.20f;
+        snap_.split_yaw_offset = 0.0f;
+        snap_.lateral_slip_x = 0.0f;
+        snap_.stance_z_offset = 0.0f;
+        snap_.light_level = 1.0f;
+        snap_.sound_light_dark = false;
+        sound_light_timer_ = 4.2f;
+        aim_elapsed_sec_ = 0.0f;
+        breath_sec_ = feel.breath_hold_max_sec;
+        boss_qte_done_count_ = 0;
+        side_eye_cooldown_ = 4.5f;
+    }
+
+    void step_aiming(float dt, const SemanticInputFrame& in, bool pulse, bool first_substep, AudioCueEvents& cues) {
+        aim_elapsed_sec_ += dt;
+        const FeelProfile& feel = active_feel();
+        const DrinkDef& drink = current_drink();
+        const auto& slot = round_.urinals[snap_.selected_urinal];
+
+        // 1. Primary aim + Desktop stance lean + Breath Hold
+        if (first_substep) {
+            snap_.aim_yaw = clamp_val(snap_.aim_yaw + in.aim_delta_yaw, -0.78f, 0.78f);
+            snap_.aim_pitch = clamp_val(snap_.aim_pitch + in.aim_delta_pitch, -0.85f, 0.42f);
+        }
+        // Strictly separated secondary stream axis (Q/E on Desktop, 2nd finger on Touch)
+        snap_.split_yaw_offset = clamp_val(snap_.split_yaw_offset + in.split_steer_axis * dt * 1.15f, -0.45f, 0.45f);
+
+        if (feel.allow_stance_lean) {
+            snap_.stance_z_offset = clamp_val(snap_.stance_z_offset + in.stance_lean_axis * dt * 0.45f, -0.12f, 0.28f);
+        } else {
+            snap_.stance_z_offset = 0.0f;
+        }
+
+        const bool holding_breath = in.hold_breath && breath_sec_ > 0.05f;
+        if (holding_breath) {
+            breath_sec_ = std::fmax(0.0f, breath_sec_ - dt);
+        } else {
+            breath_sec_ = std::fmin(feel.breath_hold_max_sec, breath_sec_ + dt * 0.45f);
+        }
+        snap_.breath_remaining = breath_sec_ / std::fmax(0.1f, feel.breath_hold_max_sec);
+
+        // 2. Wet Fresh Tiles anomaly (low friction lateral drift; counter via A/D or touch damping/gyro)
+        if (has_anomaly(snap_.active_anomalies, AnomalyBit::WetFreshTiles)) {
+            const float drift_force = 0.42f * std::sin(aim_elapsed_sec_ * 1.1f + 0.7f);
+            const float counter_force = in.slip_counter_axis * 1.05f;
+            slip_velocity_x_ += (drift_force + counter_force) * dt;
+            slip_velocity_x_ *= (1.0f - (0.35f + feel.slip_auto_damping * 1.4f) * dt);
+            snap_.lateral_slip_x = clamp_val(snap_.lateral_slip_x + slip_velocity_x_ * dt, -0.28f, 0.28f);
+        } else {
+            snap_.lateral_slip_x = lerp_f(snap_.lateral_slip_x, 0.0f, clamp_val(dt * 4.0f, 0.0f, 1.0f));
+        }
+
+        // 3. Faulty Sound-Sensor Light anomaly (blacks out; Space/tap coughs for 3s light, or blind-fire for extra mult)
+        if (has_anomaly(snap_.active_anomalies, AnomalyBit::FaultySoundLight)) {
+            sound_light_timer_ -= dt;
+            if (pulse && !snap_.boss_qte_active) {
+                sound_light_timer_ = 3.0f;
+                cues.cough_triggered = true;
+            }
+            snap_.sound_light_dark = (sound_light_timer_ <= 0.0f);
+            snap_.light_level = snap_.sound_light_dark ? 0.10f : 1.0f;
+        } else {
+            snap_.sound_light_dark = false;
+            snap_.light_level = 1.0f;
+        }
+
+        // 4. Sneeze Telegraph (1.2s countdown, NEVER overlaps Final Drop when tau < 0.14)
+        sneeze_kick_rad_ *= std::exp(-dt * 7.5f);
+        if (!sneeze_triggered_ && sneeze_scheduled_sec_ > 0.0f && fluid_.tau_remaining() > 0.14f) {
+            const float until = sneeze_scheduled_sec_ - aim_elapsed_sec_;
+            if (until <= 1.2f && until > 0.0f) {
+                if (!snap_.sneeze_telegraphing) cues.sneeze_telegraph_started = true;
+                snap_.sneeze_telegraphing = true;
+                snap_.sneeze_countdown = until;
+            } else if (until <= 0.0f) {
+                snap_.sneeze_telegraphing = false;
+                snap_.sneeze_countdown = 0.0f;
+                sneeze_triggered_ = true;
+                sneeze_kick_rad_ = 0.44f; // Huge upward recoil — pros pre-flick downward!
+                snap_.screen_shake = std::fmax(snap_.screen_shake, 0.65f);
+                cues.sneeze_fired = true;
+            }
+        } else {
+            snap_.sneeze_telegraphing = false;
+        }
+
+        // 5. Chatty Boss Neighbor anomaly (2 harmless small-talk QTEs)
+        if (has_anomaly(snap_.active_anomalies, AnomalyBit::ChattyBossNeighbor)) {
+            if (!snap_.boss_qte_active && boss_qte_done_count_ < 2) {
+                const float trigger_t = (boss_qte_done_count_ == 0) ? 5.2f : 12.6f;
+                if (aim_elapsed_sec_ >= trigger_t) {
+                    snap_.boss_qte_active = true;
+                    snap_.boss_qte_timer = 2.0f;
+                }
+            }
+            if (snap_.boss_qte_active) {
+                snap_.boss_qte_timer -= dt;
+                if (pulse) {
+                    snap_.boss_qte_active = false;
+                    ++boss_qte_done_count_;
+                    score_float_ += 180.0;
+                    cues.qte_success = true;
+                } else if (snap_.boss_qte_timer <= 0.0f) {
+                    snap_.boss_qte_active = false;
+                    ++boss_qte_done_count_;
+                    snap_.embarrassment += 18.0f;
+                    cues.qte_fail = true;
+                }
+            }
+        }
+
+        // 6. Side-Eye Peeker anomaly (must keep yaw centered near grout line while warned!)
+        if (has_anomaly(snap_.active_anomalies, AnomalyBit::SideEyePeeker)) {
+            side_eye_cooldown_ -= dt;
+            if (!snap_.side_eye_active && side_eye_cooldown_ <= 0.0f) {
+                snap_.side_eye_active = true;
+                snap_.side_eye_timer = 2.1f;
+            }
+            if (snap_.side_eye_active) {
+                snap_.side_eye_timer -= dt;
+                if (std::fabs(snap_.aim_yaw) > 0.30f) {
+                    snap_.embarrassment += dt * 32.0f; // Critical awkward eye-contact cringe!
+                }
+                if (snap_.side_eye_timer <= 0.0f) {
+                    snap_.side_eye_active = false;
+                    side_eye_cooldown_ = 6.2f;
+                }
+            }
+        }
+
+        // 7. Firehose Neighbor lateral splash pressure zone (forces angled aim away from neighbor)
+        if (has_anomaly(snap_.active_anomalies, AnomalyBit::FirehoseNeighbor)) {
+            const float danger_side = slot.has_neighbor_left ? -0.14f : 0.14f;
+            if ((danger_side < 0.0f && snap_.aim_yaw < -0.22f) ||
+                (danger_side > 0.0f && snap_.aim_yaw > 0.22f)) {
+                snap_.embarrassment += dt * 11.0f;
+            }
+        }
+
+        // 8. Step Fixed-Timestep Fluid Physics & Acoustics
+        const auto mq = masking_.evaluate(aim_elapsed_sec_);
+        FluidStepInput fin{};
+        fin.aim_yaw = snap_.aim_yaw;
+        fin.aim_pitch = snap_.aim_pitch;
+        fin.split_yaw_offset = snap_.split_yaw_offset;
+        fin.pressure_mod = in.pressure_throttle;
+        fin.stance_z_offset = snap_.stance_z_offset;
+        fin.lateral_x_offset = snap_.lateral_slip_x;
+        fin.sneeze_pitch_kick = sneeze_kick_rad_;
+        fin.holding_breath = holding_breath;
+        fin.firing = true;
+
+        const FluidStepOutput fout = fluid_.step(fin, acoustic_params_, mq);
+        snap_.tau_remaining = fout.tau_remaining;
+        snap_.acoustics = fout.combined_acoustics;
+
+        // 9. Evaluate Scoring, Style Meter, Drink Passives & Embarrassment
+        const auto& p_hit = fluid_.primary_chain().impact;
+        const auto& s_hit = fluid_.secondary_chain().impact;
+        const float silent_max_deg = feel.silent_incidence_max_deg + drink.silent_angle_bonus_deg;
+
+        const bool primary_silent = (p_hit.hit && p_hit.zone == HitZone::SilentSide && p_hit.incidence_deg <= silent_max_deg);
+        const bool primary_fly = (p_hit.hit && p_hit.zone == HitZone::TargetFly);
+        const bool primary_bonus = (p_hit.hit && p_hit.zone == HitZone::BonusRing && mq.phase == MaskingPhase::Active);
+        const bool primary_floor = (p_hit.hit && p_hit.zone == HitZone::FloorOut);
+
+        const bool split_on = has_anomaly(snap_.active_anomalies, AnomalyBit::MorningSplitStream);
+        const bool secondary_clean = split_on && s_hit.hit &&
+            ((s_hit.zone == HitZone::SilentSide && s_hit.incidence_deg <= silent_max_deg + 4.0f) ||
+             s_hit.zone == HitZone::TargetFly || s_hit.zone == HitZone::BonusRing);
+        const bool secondary_floor = split_on && s_hit.hit && s_hit.zone == HitZone::FloorOut;
+
+        // Energy Drink: hitting fly triggers 0.4s micro bullet-time
+        if (primary_fly && drink.fly_bullet_time_sec > 0.0f && bullet_time_timer_ <= 0.0f) {
+            bullet_time_timer_ = drink.fly_bullet_time_sec;
+            cues.fly_bullet_time_ping = true;
+        }
+
+        // Sparkling Soda: Fizz Chain burst on bonus ring
+        const bool fizz_chain = primary_bonus && (drink.fizz_chain_bonus > 0.0f);
+        if (fizz_chain && (static_cast<uint32_t>(aim_elapsed_sec_ * 120.0f) % 24u == 0u)) {
+            cues.fizz_pop = true;
+        }
+
+        style_.tick(
+            dt,
+            primary_silent,
+            primary_bonus,
+            split_on && (primary_silent || primary_fly || primary_bonus) && secondary_clean,
+            snap_.sound_light_dark && primary_silent,
+            primary_fly,
+            primary_floor || secondary_floor,
+            fizz_chain);
+
+        snap_.style_rank = style_.rank();
+        snap_.style_gauge = style_.gauge();
+        snap_.latest_combo_key = style_.latest_combo_key();
+
+        // Multipliers: Hold-It Tension bonus + Distance sniper bonus + Slot/Anomalies + Drink + Style + Blind-Fire
+        const float tension_mult = 1.0f + snap_.hold_it_tension * 0.50f;
+        const float sniper_mult = 1.0f + std::fmax(0.0f, snap_.stance_z_offset) * 1.45f;
+        const float blind_mult = (snap_.sound_light_dark && primary_silent) ? 1.35f : 1.0f;
+        const float ceiling_mult = snap_.ceiling_urinal_spotted ? 1.25f : 1.0f;
+        const float total_mult = slot.combined_multiplier * drink.score_multiplier *
+                                 tension_mult * sniper_mult * blind_mult * ceiling_mult * style_.rank_multiplier();
+
+        if (primary_bonus) {
+            const float fizz = fizz_chain ? drink.fizz_chain_bonus : 1.0f;
+            score_float_ += 420.0 * static_cast<double>(total_mult * fizz) * dt;
+            snap_.screen_shake = std::fmax(snap_.screen_shake, 0.14f);
+        } else if (primary_fly) {
+            const float fly_mult = has_anomaly(snap_.active_anomalies, AnomalyBit::AwakenedFlySticker) ? 2.1f : 1.4f;
+            score_float_ += 340.0 * static_cast<double>(total_mult * fly_mult) * dt;
+        } else if (primary_silent) {
+            score_float_ += 210.0 * static_cast<double>(total_mult) * dt;
+        } else if (p_hit.hit && p_hit.zone == HitZone::SilentSide) {
+            score_float_ += 110.0 * static_cast<double>(total_mult) * dt;
+        }
+
+        // Embarrassment rises from exposed dB (>58 dB) or floor splatter
+        if (fout.combined_acoustics.penalized_db > 58.0f) {
+            const float excess = (fout.combined_acoustics.penalized_db - 58.0f) / 30.0f;
+            snap_.embarrassment += dt * (5.0f + excess * 18.0f);
+        } else {
+            snap_.embarrassment = std::fmax(0.0f, snap_.embarrassment - dt * 1.8f);
+        }
+        if (primary_floor || secondary_floor) {
+            snap_.embarrassment += dt * 24.0f;
+        }
+        if (p_hit.hit && p_hit.zone == HitZone::RimLip) {
+            snap_.embarrassment += dt * 9.0f;
+        }
+        snap_.score = static_cast<int64_t>(score_float_);
+
+        // Record exhibition card samples (~10 Hz, capped cleanly at 256 samples)
+        if ((static_cast<uint32_t>(aim_elapsed_sec_ * 120.0f) % 12u == 0u) && card_dots_.size() < 256u) {
+            if (p_hit.hit) {
+                const float nx = clamp_val((p_hit.point.x + 0.25f) / 0.50f, 0.0f, 1.0f);
+                const float ny = clamp_val(1.0f - (p_hit.point.y - 0.35f) / 0.80f, 0.0f, 1.0f);
+                card_dots_.push_back(CardTrajectoryDot{nx, ny, p_hit.zone, mq.phase == MaskingPhase::Active});
+            }
+            card_db_wave_.push_back(CardDecibelSample{
+                fout.combined_acoustics.raw_db, fout.combined_acoustics.penalized_db, mq.phase == MaskingPhase::Active});
+        }
+
+        // Check social cringe wipeout
+        if (snap_.embarrassment >= 100.0f) {
+            trigger_cringe(cues);
+            return;
+        }
+
+        // Smooth handoff to Final Drop Metaphysics once tau < 0.03
+        if (fout.entered_final_drop) {
+            snap_.beat = GameBeat::FinalDrop;
+            snap_.sneeze_telegraphing = false;
+            final_drop_hidden_sec_ = rng_.next_range_f(0.30f, 1.20f);
+            final_drop_elapsed_ = 0.0f;
+            final_drop_shakes_ = 0;
+        }
+    }
+
+    void step_final_drop(float dt, bool pulse, AudioCueEvents& cues) {
+        final_drop_elapsed_ += dt;
+        snap_.final_drop_ring_phase = clamp_val(final_drop_elapsed_ / 1.45f, 0.0f, 1.0f);
+
+        if (pulse) {
+            ++final_drop_shakes_;
+            cues.final_drop_shake = true;
+            // Did player catch the hidden delayed drop window cleanly?
+            const float diff = std::fabs(final_drop_elapsed_ - final_drop_hidden_sec_);
+            if (diff <= 0.26f || final_drop_shakes_ >= 3) {
+                const bool perfect = (final_drop_elapsed_ >= final_drop_hidden_sec_ - 0.18f);
+                if (perfect) {
+                    score_float_ += 450.0;
+                    style_.on_final_drop(true);
+                    cues.final_drop_perfect_ding = true;
+                } else {
+                    // Rushed it -> comical shoe-slap sound (minor deduction, never ruins the run!)
+                    score_float_ = std::fmax(0.0, score_float_ - 80.0);
+                    style_.on_final_drop(false);
+                    cues.final_drop_shoe_slap = true;
+                }
+                snap_.score = static_cast<int64_t>(score_float_);
+                enter_exit_faucet();
+                return;
+            }
+        }
+
+        // Auto-finish gracefully after 1.65s
+        if (final_drop_elapsed_ >= 1.65f) {
+            const bool perfect = (final_drop_shakes_ >= 1 && final_drop_shakes_ <= 3);
+            style_.on_final_drop(perfect);
+            if (perfect) cues.final_drop_perfect_ding = true;
+            else cues.final_drop_shoe_slap = true;
+            enter_exit_faucet();
+        }
+    }
+
+    void enter_exit_faucet() {
+        snap_.beat = GameBeat::ExitFaucet;
+        exit_timer_ = 0.0f;
+        exit_faucet_waves_ = 0;
+        snap_.exit_progress = 0.0f;
+    }
+
+    // Beat 4a: Tsundere Sensor Faucet (wave rhythmically to coax 0.5s of water)
+    void step_exit_faucet(float dt, bool pulse, AudioCueEvents& cues) {
+        // Watermelon Washer anomaly slightly compresses sink time window!
+        const float max_time = has_anomaly(snap_.active_anomalies, AnomalyBit::WatermelonWasher) ? 2.2f : 3.0f;
+        exit_timer_ += dt;
+        if (pulse) {
+            ++exit_faucet_waves_;
+            cues.faucet_burst = true;
+        }
+        snap_.exit_progress = clamp_val(static_cast<float>(exit_faucet_waves_) / 2.0f, 0.0f, 1.0f);
+        if (exit_faucet_waves_ >= 2) {
+            score_float_ += 150.0;
+            style_.on_exit_bonus(4.0f);
+            enter_exit_stealth_wash();
+        } else if (exit_timer_ >= max_time) {
+            enter_exit_stealth_wash();
+        }
+    }
+
+    void enter_exit_stealth_wash() {
+        snap_.beat = GameBeat::ExitStealthWash;
+        exit_timer_ = 0.0f;
+        exit_stealth_water_ = 0.0f;
+        snap_.exit_progress = 0.0f;
+    }
+
+    // Beat 4b: Phantom Handwash Stealth (wet fingertips while passerby looks away)
+    void step_exit_stealth_wash(float dt, bool pulse, AudioCueEvents& cues) {
+        exit_timer_ += dt;
+        snap_.stealth_passerby_looking = (std::fmod(exit_timer_, 1.4f) > 0.85f);
+        if (pulse) {
+            if (!snap_.stealth_passerby_looking) {
+                exit_stealth_water_ += 0.55f;
+                cues.faucet_burst = true;
+            } else {
+                snap_.embarrassment = clamp_val(snap_.embarrassment + 10.0f, 0.0f, 99.0f);
+                cues.qte_fail = true;
+            }
+        }
+        snap_.exit_progress = clamp_val(exit_stealth_water_, 0.0f, 1.0f);
+        if (exit_stealth_water_ >= 1.0f) {
+            score_float_ += 150.0;
+            style_.on_exit_bonus(4.0f);
+            enter_exit_door();
+        } else if (exit_timer_ >= 2.8f) {
+            enter_exit_door();
+        }
+    }
+
+    void enter_exit_door() {
+        snap_.beat = GameBeat::ExitDoor;
+        exit_timer_ = 0.0f;
+        snap_.exit_progress = 0.0f;
+    }
+
+    // Beat 4c: Push/Pull Door Sign Check (bonk deducts small elegance score)
+    void step_exit_door(float dt, bool pulse, bool secondary, AudioCueEvents& cues) {
+        exit_timer_ += dt;
+        snap_.exit_progress = clamp_val(exit_timer_ / 2.6f, 0.0f, 1.0f);
+        if (pulse || secondary) {
+            const bool chose_push = pulse;
+            if (chose_push == round_.door_is_push) {
+                score_float_ += 200.0;
+                style_.on_exit_bonus(5.0f);
+                cues.door_clean_open = true;
+            } else {
+                score_float_ = std::fmax(0.0, score_float_ - 75.0);
+                style_.on_exit_bonus(-5.0f);
+                snap_.screen_shake = 0.45f;
+                cues.door_bonk = true;
+            }
+            finish_round_to_exhibition();
+            return;
+        }
+        if (exit_timer_ >= 2.6f) {
+            cues.door_clean_open = true;
+            finish_round_to_exhibition();
+        }
+    }
+
+    void finish_round_to_exhibition() {
+        snap_.score = static_cast<int64_t>(score_float_);
+        snap_.style_rank = style_.rank();
+        snap_.style_gauge = style_.gauge();
+        snap_.beat = GameBeat::ExhibitionSummary;
+
+        // Update save data & earn Dignity Coins
+        ++save_.total_rounds_completed;
+        if (round_.round_index > save_.best_streak) save_.best_streak = round_.round_index;
+        const int32_t coins_earned = std::max<int32_t>(10, static_cast<int32_t>(snap_.score / 250));
+        save_.dignity_coins += coins_earned;
+
+        if (last_input_mode_ == InputMode::Touch) {
+            if (snap_.score > save_.best_score_touch) save_.best_score_touch = snap_.score;
+        } else {
+            if (snap_.score > save_.best_score_desktop) save_.best_score_desktop = snap_.score;
+        }
+
+        // Render Contemporary Fluid Art Exhibition Card on CPU
+        last_art_meta_ = style_.generate_art_meta(round_.seed, round_.round_index);
+        ExhibitionCardInput cin{};
+        cin.seed = round_.seed;
+        cin.round_index = round_.round_index;
+        cin.score = snap_.score;
+        cin.rank = snap_.style_rank;
+        cin.fair_tag = active_feel().fair_tag;
+        cin.drink_id = current_drink_id_;
+        cin.sponsored_stamp = snap_.rescue_used_this_run;
+        cin.daily_toilet = daily_challenge_;
+        cin.stream_color = current_drink().stream_color_rgba;
+        cin.art_meta = last_art_meta_;
+        cin.dots = card_dots_;
+        cin.db_wave = card_db_wave_;
+        last_card_ = render_exhibition_card_cpu(cin);
+        card_ready_ = true;
+    }
+
+    void trigger_cringe(AudioCueEvents& cues) {
+        pre_cringe_beat_ = snap_.beat;
+        snap_.beat = GameBeat::CringeEnding;
+        snap_.cringe_type = static_cast<CringeEndingType>(rng_.next_bounded(4u));
+        cringe_lock_timer_ = 0.0f;
+        snap_.rescue_button_ready = false;
+        cues.cringe_triggered = true;
+
+        // Record predecessor ghost chalk mark for next round!
+        save_.last_wipeout_ghost = GhostMark{true, snap_.player_pos.x, snap_.player_pos.z, round_.round_index};
+    }
+
+    void discover_round_anomalies_in_codex(const std::vector<std::string>& ids) {
+        for (const auto& id : ids) {
+            if (id != "inverted_ceiling_urinal") { // Ceiling urinal discovered by looking up!
+                save_.discover_anomaly(id);
+            }
+        }
+    }
+
+    GameConfig cfg_{};
+    SaveData save_{};
+    DesktopZeroAdService default_desktop_ads_{};
+    IAdService* ad_service_{&default_desktop_ads_};
+    std::string current_drink_id_{"tap_water"};
+
+    uint64_t base_seed_{88421ULL};
+    uint32_t rule_version_{kCurrentRuleVersion};
+    bool daily_challenge_{false};
+    GeneratedRound round_{};
+    Pcg32 rng_{};
+
+    FluidSimulator fluid_{};
+    AcousticParams acoustic_params_{};
+    AcousticMaskingScheduler masking_{};
+    StyleMeter style_{};
+    SessionSnapshot snap_{};
+
+    float physics_accum_{0.0f};
+    float aim_elapsed_sec_{0.0f};
+    double score_float_{0.0};
+    float breath_sec_{3.5f};
+    float slip_velocity_x_{0.0f};
+    float sneeze_scheduled_sec_{-1.0f};
+    bool sneeze_triggered_{false};
+    float sneeze_kick_rad_{0.0f};
+    float sound_light_timer_{5.0f};
+    int boss_qte_done_count_{0};
+    float side_eye_cooldown_{4.5f};
+    float bullet_time_timer_{0.0f};
+    bool approach_rushing_{false};
+    float final_drop_hidden_sec_{0.65f};
+    float final_drop_elapsed_{0.0f};
+    int final_drop_shakes_{0};
+    float cringe_lock_timer_{0.0f};
+    float exit_timer_{0.0f};
+    int exit_faucet_waves_{0};
+    float exit_stealth_water_{0.0f};
+    InputMode last_input_mode_{InputMode::Desktop};
+    GameBeat pre_pause_beat_{GameBeat::Lobby};
+    GameBeat pre_cringe_beat_{GameBeat::Aiming};
+
+    std::vector<CardTrajectoryDot> card_dots_;
+    std::vector<CardDecibelSample> card_db_wave_;
+    RgbaImage last_card_{};
+    ExhibitionArtMeta last_art_meta_{};
+    bool card_ready_{false};
+};
+
+} // namespace gp

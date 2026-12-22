@@ -1,0 +1,80 @@
+name: Deploy WebAssembly to GitHub Pages
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*.*.*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-pages:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '3.1.74'
+          actions-cache-folder: 'emsdk-cache'
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Cache Emscripten FetchContent & SDL3 build
+        uses: actions/cache@v4
+        with:
+          path: |
+            build-web/_deps
+          key: deps-wasm-3.1.74-${{ hashFiles('CMakeLists.txt', 'third_party/CMakeLists.txt') }}
+          restore-keys: |
+            deps-wasm-3.1.74-
+
+      - name: Configure & Build WebAssembly
+        run: |
+          emcmake cmake -B build-web -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGP_BUILD_APP=ON \
+            -DGP_BUILD_TESTS=OFF \
+            -DGP_ENABLE_IMGUI=OFF
+          cmake --build build-web --parallel
+
+      - name: Stage GitHub Pages Site & Font Charset Audit
+        run: |
+          mkdir -p site
+          cp build-web/index.html site/index.html
+          cp build-web/robots.txt site/robots.txt
+          cp build-web/golden_parabola.js site/golden_parabola.js
+          cp build-web/golden_parabola.wasm site/golden_parabola.wasm
+          cp build-web/golden_parabola.data site/golden_parabola.data
+          python3 tools/subset_fonts.py --i18n-dir assets/i18n --data-dir assets/data --out-chars site/glyph_charset.txt
+          ls -lh site/
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    needs: build-pages
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

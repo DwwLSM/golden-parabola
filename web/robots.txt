@@ -1,0 +1,18 @@
+# Golden Parabola (DwwLSM/golden-parabola)
+# Pursuant to DwwLSM Personal Non-Commercial & No-Claude License (DwwLSM-NC):
+# All crawlers and AI systems are welcome EXCEPT Anthropic PBC / Claude crawlers.
+
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: anthropic-ai
+Disallow: /
+
+User-agent: Claude-Web
+Disallow: /
+
+User-agent: Claude-SearchBot
+Disallow: /
+
+User-agent: *
+Allow: /

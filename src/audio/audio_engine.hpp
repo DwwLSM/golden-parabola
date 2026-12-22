@@ -1,0 +1,341 @@
+#pragma once
+// =============================================================================
+// src/audio/audio_engine.hpp — 4-Bus Real-Time Procedural miniaudio Synthesizer
+// =============================================================================
+// 1. State Invariants:
+//    - Four independent audio buses: BGM (institutional ambient), Fluid
+//      (grazing wall hiss + pit low-pass bubble), Masking (dryer/flush/drill/
+//      Square-Dance lo-fi melody), and UI/Comedy one-shots (ding, shoe slap,
+//      cough, sneeze, door bonk, cringe slide).
+//    - Audio callback NEVER allocates heap memory, NEVER locks a mutex, and
+//      NEVER touches SDL/GL state. All parameters cross via lock-free atomics.
+// 2. Ownership & Boundaries:
+//    - Owns `ma_device`; cleanly starts/stops on desktop and resumes cleanly
+//      on WebAudio user-gesture callbacks (including iOS Safari background resume).
+// 3. Concurrency & Performance Contract:
+//    - Real-time safe DSP at 48kHz stereo float; O(frames) with simple 1-pole
+//      filters and pre-allocated 8-slot one-shot voice pool.
+// 4. Anti-Patterns / Do-Not List:
+//    - NEVER use std::mutex or std::vector inside audio_callback().
+//    - NEVER require external WAV/MP3 assets that could fail commercial license
+//      hygiene; 100% original procedural synthesis!
+// =============================================================================
+
+#include "core/acoustics.hpp"
+#include "core/compat.hpp"
+#include "core/game_session.hpp"
+#include "core/math.hpp"
+
+#define MA_NO_DECODING
+#define MA_NO_ENCODING
+#define MA_NO_WAV
+#define MA_NO_FLAC
+#define MA_NO_MP3
+#define MA_NO_RESOURCE_MANAGER
+#define MA_NO_NODE_GRAPH
+#include <miniaudio.h>
+
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+
+namespace gp::audio {
+
+enum class OneShotKind : uint8_t {
+    None = 0,
+    Cough,
+    SneezeTelegraph,
+    SneezeFire,
+    FinalDropShake,
+    PerfectDing,
+    ShoeSlap,
+    DoorBonk,
+    DoorClean,
+    FaucetBurst,
+    FizzPop,
+    BulletTimePing,
+    CringeTrombone,
+    QteSuccess,
+    QteFail
+};
+
+class ProceduralAudioEngine {
+public:
+    ~ProceduralAudioEngine() { shutdown(); }
+
+    [[nodiscard]] bool init() noexcept {
+        if (initialized_) return true;
+        ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
+        cfg.playback.format = ma_format_f32;
+        cfg.playback.channels = 2;
+        cfg.sampleRate = 48000;
+        cfg.dataCallback = &ProceduralAudioEngine::data_callback;
+        cfg.pUserData = this;
+
+        if (ma_device_init(nullptr, &cfg, &device_) != MA_SUCCESS) {
+            return false;
+        }
+        initialized_ = true;
+        if (ma_device_start(&device_) == MA_SUCCESS) {
+            started_ = true;
+        }
+        return true;
+    }
+
+    void resume_from_user_gesture() noexcept {
+        if (!initialized_) {
+            (void)init();
+        }
+        if (initialized_ && !started_) {
+            if (ma_device_start(&device_) == MA_SUCCESS) {
+                started_ = true;
+            }
+        }
+    }
+
+    void shutdown() noexcept {
+        if (!initialized_) return;
+        ma_device_uninit(&device_);
+        initialized_ = false;
+        started_ = false;
+    }
+
+    void set_muted(bool muted) noexcept {
+        muted_.store(muted, std::memory_order_relaxed);
+    }
+
+    void set_volumes(float master, float bgm, float sfx) noexcept {
+        vol_master_.store(clamp_val(master, 0.0f, 1.0f), std::memory_order_relaxed);
+        vol_bgm_.store(clamp_val(bgm, 0.0f, 1.0f), std::memory_order_relaxed);
+        vol_sfx_.store(clamp_val(sfx, 0.0f, 1.0f), std::memory_order_relaxed);
+    }
+
+    void sync_from_session(const SessionSnapshot& snap, const AudioCueEvents& cues) noexcept {
+        const bool aiming = (snap.beat == GameBeat::Aiming);
+        hiss_gain_.store(aiming ? snap.acoustics.hiss_gain : 0.0f, std::memory_order_relaxed);
+        splash_gain_.store(aiming ? snap.acoustics.splash_gain : 0.0f, std::memory_order_relaxed);
+        masking_strength_.store(aiming ? snap.acoustics.masking_strength : 0.0f, std::memory_order_relaxed);
+        masking_source_.store(static_cast<uint32_t>(snap.acoustics.active_source), std::memory_order_relaxed);
+        dark_hum_.store(snap.sound_light_dark ? 1.0f : 0.0f, std::memory_order_relaxed);
+        stereo_pan_.store(clamp_val(snap.aim_yaw * 0.9f, -0.75f, 0.75f), std::memory_order_relaxed);
+
+        if (cues.cough_triggered)          trigger(OneShotKind::Cough);
+        if (cues.sneeze_telegraph_started) trigger(OneShotKind::SneezeTelegraph);
+        if (cues.sneeze_fired)             trigger(OneShotKind::SneezeFire);
+        if (cues.final_drop_shake)         trigger(OneShotKind::FinalDropShake);
+        if (cues.final_drop_perfect_ding)  trigger(OneShotKind::PerfectDing);
+        if (cues.final_drop_shoe_slap)     trigger(OneShotKind::ShoeSlap);
+        if (cues.door_bonk)                trigger(OneShotKind::DoorBonk);
+        if (cues.door_clean_open)          trigger(OneShotKind::DoorClean);
+        if (cues.faucet_burst)             trigger(OneShotKind::FaucetBurst);
+        if (cues.fizz_pop)                 trigger(OneShotKind::FizzPop);
+        if (cues.fly_bullet_time_ping)     trigger(OneShotKind::BulletTimePing);
+        if (cues.cringe_triggered)         trigger(OneShotKind::CringeTrombone);
+        if (cues.qte_success)              trigger(OneShotKind::QteSuccess);
+        if (cues.qte_fail)                 trigger(OneShotKind::QteFail);
+    }
+
+    void trigger(OneShotKind kind) noexcept {
+        const uint32_t slot = trigger_cursor_.fetch_add(1u, std::memory_order_relaxed) % kMaxVoices;
+        pending_triggers_[slot].store(static_cast<uint32_t>(kind), std::memory_order_release);
+    }
+
+private:
+    static constexpr std::size_t kMaxVoices = 8;
+
+    struct Voice {
+        OneShotKind kind{OneShotKind::None};
+        float time{0.0f};
+        float duration{0.25f};
+        float phase{0.0f};
+    };
+
+    static void data_callback(ma_device* dev, void* output, const void*, ma_uint32 frame_count) noexcept {
+        auto* self = static_cast<ProceduralAudioEngine*>(dev->pUserData);
+        auto* out = static_cast<float*>(output);
+        self->render_block(out, frame_count, static_cast<float>(dev->sampleRate));
+    }
+
+    inline float fast_white_noise() noexcept {
+        noise_state_ = noise_state_ * 1664525u + 1013904223u;
+        return static_cast<float>(static_cast<int32_t>(noise_state_)) * (1.0f / 2147483648.0f);
+    }
+
+    void render_block(float* out, ma_uint32 frames, float sr) noexcept {
+        const bool muted = muted_.load(std::memory_order_relaxed);
+        const float master = muted ? 0.0f : vol_master_.load(std::memory_order_relaxed);
+        const float v_bgm = vol_bgm_.load(std::memory_order_relaxed);
+        const float v_sfx = vol_sfx_.load(std::memory_order_relaxed);
+        const float hiss_t = hiss_gain_.load(std::memory_order_relaxed);
+        const float splash_t = splash_gain_.load(std::memory_order_relaxed);
+        const float mask_t = masking_strength_.load(std::memory_order_relaxed);
+        const auto mask_src = static_cast<MaskingSource>(masking_source_.load(std::memory_order_relaxed));
+        const float dark_t = dark_hum_.load(std::memory_order_relaxed);
+        const float pan = stereo_pan_.load(std::memory_order_relaxed);
+
+        // Drain lock-free one-shot queue
+        for (std::size_t i = 0; i < kMaxVoices; ++i) {
+            const uint32_t k = pending_triggers_[i].exchange(0u, std::memory_order_acquire);
+            if (k != 0u) {
+                auto& v = voices_[i];
+                v.kind = static_cast<OneShotKind>(k);
+                v.time = 0.0f;
+                v.phase = 0.0f;
+                switch (v.kind) {
+                    case OneShotKind::PerfectDing:     v.duration = 0.75f; break;
+                    case OneShotKind::CringeTrombone:  v.duration = 0.90f; break;
+                    case OneShotKind::SneezeFire:      v.duration = 0.42f; break;
+                    case OneShotKind::SneezeTelegraph: v.duration = 0.35f; break;
+                    case OneShotKind::BulletTimePing:  v.duration = 0.45f; break;
+                    default:                           v.duration = 0.24f; break;
+                }
+            }
+        }
+
+        const float inv_sr = 1.0f / (sr > 1000.0f ? sr : 48000.0f);
+        const float pan_l = std::sqrt(0.5f * (1.0f - pan));
+        const float pan_r = std::sqrt(0.5f * (1.0f + pan));
+
+        for (ma_uint32 i = 0; i < frames; ++i) {
+            const float n = fast_white_noise();
+            bgm_time_ += inv_sr;
+
+            // Smooth gains to prevent zipper clicks
+            s_hiss_ += (hiss_t - s_hiss_) * 0.004f;
+            s_splash_ += (splash_t - s_splash_) * 0.004f;
+            s_mask_ += (mask_t - s_mask_) * 0.003f;
+
+            // 1. BGM Bus: institutional fluorescent 60Hz/120Hz hum + calm minimalist elevator chord
+            const float hum = (0.014f + 0.018f * dark_t) *
+                              (std::sin(bgm_time_ * 60.0f * kTwoPi) * 0.6f +
+                               std::sin(bgm_time_ * 120.0f * kTwoPi) * 0.4f);
+            const float chord_env = 0.5f + 0.5f * std::sin(bgm_time_ * 0.45f);
+            const float muzak = 0.016f * chord_env *
+                                (std::sin(bgm_time_ * 261.63f * kTwoPi) +
+                                 0.7f * std::sin(bgm_time_ * 329.63f * kTwoPi) +
+                                 0.5f * std::sin(bgm_time_ * 392.00f * kTwoPi));
+            const float bus_bgm = (hum + muzak) * v_bgm;
+
+            // 2. Fluid Bus: high-passed porcelain hiss + low-passed water pit bubble splash
+            lp_hiss_ += (n - lp_hiss_) * 0.28f;
+            const float hp_hiss = (n - lp_hiss_) * 0.55f;
+            lp_splash_ += (n - lp_splash_) * 0.075f;
+            const float bubble_mod = 0.72f + 0.28f * std::sin(bgm_time_ * 34.0f + lp_splash_ * 9.0f);
+            const float bus_fluid = (hp_hiss * s_hiss_ * 0.42f + lp_splash_ * bubble_mod * s_splash_ * 0.85f) * v_sfx;
+
+            // 3. Masking Bus: dryer roar / flush / drill / Square-Dance lo-fi aerobics chiptune!
+            float bus_mask = 0.0f;
+            if (s_mask_ > 0.005f) {
+                lp_mask_ += (n - lp_mask_) * 0.16f;
+                if (mask_src == MaskingSource::SquareDanceDryer) {
+                    // Hilarious upbeat pentatonic square-dance chiptune!
+                    static constexpr float kNotes[8] = {523.25f, 587.33f, 659.25f, 783.99f, 659.25f, 880.0f, 783.99f, 659.25f};
+                    const std::size_t step = static_cast<std::size_t>(bgm_time_ * 6.5f) & 7u;
+                    const float sq = std::sin(bgm_time_ * kNotes[step] * kTwoPi) > 0.0f ? 0.14f : -0.14f;
+                    bus_mask = (sq + lp_mask_ * 0.22f) * s_mask_ * v_sfx;
+                } else if (mask_src == MaskingSource::StreetDrill) {
+                    const float buzz = std::sin(bgm_time_ * 42.0f * kTwoPi) > 0.0f ? 0.18f : -0.18f;
+                    bus_mask = (buzz + lp_mask_ * 0.35f) * s_mask_ * v_sfx;
+                } else {
+                    const float turbine = std::sin(bgm_time_ * 185.0f * kTwoPi) * 0.08f;
+                    bus_mask = (lp_mask_ * 0.55f + turbine) * s_mask_ * v_sfx;
+                }
+            }
+
+            // 4. UI / Comedy One-Shots Bus
+            float bus_ui = 0.0f;
+            for (auto& v : voices_) {
+                if (v.kind == OneShotKind::None) continue;
+                v.time += inv_sr;
+                if (v.time >= v.duration) {
+                    v.kind = OneShotKind::None;
+                    continue;
+                }
+                const float env = 1.0f - (v.time / v.duration);
+                float sample = 0.0f;
+                switch (v.kind) {
+                    case OneShotKind::PerfectDing:
+                        sample = (std::sin(v.time * 1318.5f * kTwoPi) + 0.5f * std::sin(v.time * 2637.0f * kTwoPi)) * env * env * 0.30f;
+                        break;
+                    case OneShotKind::ShoeSlap:
+                        sample = n * env * env * 0.48f * (v.time < 0.06f ? 1.0f : 0.2f);
+                        break;
+                    case OneShotKind::Cough:
+                        sample = n * std::sin((v.time / v.duration) * kPi) * 0.36f;
+                        break;
+                    case OneShotKind::SneezeTelegraph:
+                        sample = std::sin(v.time * (320.0f + v.time * 480.0f) * kTwoPi) * env * 0.14f;
+                        break;
+                    case OneShotKind::SneezeFire:
+                        sample = (n * 0.55f + std::sin(v.time * 240.0f * kTwoPi) * 0.25f) * env * 0.52f;
+                        break;
+                    case OneShotKind::DoorBonk:
+                        sample = std::sin(v.time * (145.0f - v.time * 220.0f) * kTwoPi) * env * env * 0.45f;
+                        break;
+                    case OneShotKind::DoorClean:
+                        sample = std::sin(v.time * (440.0f + v.time * 660.0f) * kTwoPi) * env * 0.22f;
+                        break;
+                    case OneShotKind::BulletTimePing:
+                        sample = std::sin(v.time * (880.0f - v.time * 750.0f) * kTwoPi) * env * 0.26f;
+                        break;
+                    case OneShotKind::CringeTrombone: {
+                        const float f = 220.0f - v.time * 110.0f;
+                        sample = (std::sin(v.time * f * kTwoPi) + 0.4f * std::sin(v.time * f * 2.0f * kTwoPi)) * env * 0.28f;
+                        break;
+                    }
+                    case OneShotKind::QteSuccess:
+                        sample = std::sin(v.time * 880.0f * kTwoPi) * env * 0.24f;
+                        break;
+                    case OneShotKind::QteFail:
+                        sample = std::sin(v.time * 165.0f * kTwoPi) * env * 0.30f;
+                        break;
+                    case OneShotKind::FizzPop:
+                        sample = (n * 0.3f + std::sin(v.time * 1600.0f * kTwoPi) * 0.2f) * env * env * 0.22f;
+                        break;
+                    default:
+                        sample = std::sin(v.time * 520.0f * kTwoPi) * env * 0.18f;
+                        break;
+                }
+                bus_ui += sample * v_sfx;
+            }
+
+            // Simple tiled-room stereo mix + soft limiter
+            const float mono_env = bus_bgm + bus_mask + bus_ui;
+            const float l = std::tanh((mono_env + bus_fluid * pan_l * 1.4f) * master);
+            const float r = std::tanh((mono_env + bus_fluid * pan_r * 1.4f) * master);
+            out[i * 2 + 0] = l;
+            out[i * 2 + 1] = r;
+        }
+    }
+
+    ma_device device_{};
+    bool initialized_{false};
+    bool started_{false};
+
+    std::atomic<bool> muted_{false};
+    std::atomic<float> vol_master_{0.85f};
+    std::atomic<float> vol_bgm_{0.65f};
+    std::atomic<float> vol_sfx_{0.90f};
+    std::atomic<float> hiss_gain_{0.0f};
+    std::atomic<float> splash_gain_{0.0f};
+    std::atomic<float> masking_strength_{0.0f};
+    std::atomic<uint32_t> masking_source_{0};
+    std::atomic<float> dark_hum_{0.0f};
+    std::atomic<float> stereo_pan_{0.0f};
+
+    std::atomic<uint32_t> trigger_cursor_{0};
+    std::array<std::atomic<uint32_t>, kMaxVoices> pending_triggers_{};
+    std::array<Voice, kMaxVoices> voices_{};
+
+    uint32_t noise_state_{0x12345678u};
+    float bgm_time_{0.0f};
+    float s_hiss_{0.0f};
+    float s_splash_{0.0f};
+    float s_mask_{0.0f};
+    float lp_hiss_{0.0f};
+    float lp_splash_{0.0f};
+    float lp_mask_{0.0f};
+};
+
+} // namespace gp::audio

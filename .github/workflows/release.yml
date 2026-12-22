@@ -1,0 +1,156 @@
+name: Release — Portable Desktop Packages
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: Package ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            artifact_name: golden-parabola-windows-x64.zip
+            cache_id: win-x64-msvc
+          - name: Linux x64
+            os: ubuntu-24.04
+            artifact_name: golden-parabola-linux-x64.tar.gz
+            cache_id: linux-x64-gcc
+          - name: macOS ARM64
+            os: macos-14
+            artifact_name: golden-parabola-macos-arm64.tar.gz
+            cache_id: macos-arm64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config \
+            libgl1-mesa-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
+            libxi-dev libxfixes-dev libxss-dev libwayland-dev libxkbcommon-dev \
+            libdrm-dev libgbm-dev libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
+
+      - name: Install macOS Ninja
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      - name: Setup MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Cache FetchContent & SDL3
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-${{ matrix.cache_id }}-${{ hashFiles('CMakeLists.txt', 'third_party/CMakeLists.txt') }}
+          restore-keys: |
+            deps-${{ matrix.cache_id }}-
+
+      - name: Configure, Build & Test
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGP_BUILD_APP=ON -DGP_BUILD_TESTS=ON -DGP_ENABLE_IMGUI=OFF
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+      - name: Package Windows Portable Zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/GoldenParabola | Out-Null
+          Copy-Item build/golden_parabola.exe dist/GoldenParabola/
+          Copy-Item -Recurse build/assets dist/GoldenParabola/assets
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, README.md dist/GoldenParabola/
+          Compress-Archive -Path dist/GoldenParabola -DestinationPath dist/${{ matrix.artifact_name }}
+
+      - name: Package Linux Portable Tarball
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist/GoldenParabola
+          cp build/golden_parabola dist/GoldenParabola/
+          cp -r build/assets dist/GoldenParabola/assets
+          cp LICENSE THIRD_PARTY_NOTICES.md README.md dist/GoldenParabola/
+          cat << 'EOF' > dist/GoldenParabola/run.sh
+          #!/usr/bin/env bash
+          set -euo pipefail
+          DIR="$(cd "$(dirname "$0")" && pwd)"
+          cd "$DIR"
+          exec ./golden_parabola "$@"
+          EOF
+          chmod +x dist/GoldenParabola/run.sh dist/GoldenParabola/golden_parabola
+          tar -czf dist/${{ matrix.artifact_name }} -C dist GoldenParabola
+
+      - name: Package macOS .app Bundle (ad-hoc signed)
+        if: runner.os == 'macOS'
+        run: |
+          APP="dist/GoldenParabola.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp build/golden_parabola "$APP/Contents/MacOS/golden_parabola"
+          cp -r build/assets "$APP/Contents/MacOS/assets"
+          cp LICENSE THIRD_PARTY_NOTICES.md README.md "$APP/Contents/Resources/"
+          cat << 'EOF' > "$APP/Contents/Info.plist"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key><string>golden_parabola</string>
+            <key>CFBundleIdentifier</key><string>com.dwwlsm.goldenparabola</string>
+            <key>CFBundleName</key><string>Golden Parabola</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+          codesign --force --deep --sign - "$APP"
+          tar -czf dist/${{ matrix.artifact_name }} -C dist GoldenParabola.app
+
+      - name: Upload Packaged Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.cache_id }}
+          path: dist/${{ matrix.artifact_name }}
+
+  publish-release:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all packages
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-files
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-files/*
+          body: |
+            ## Golden Parabola (${{ github.ref_name }})
+
+            Portable desktop builds (Zero ads, offline ready) + WebAssembly edition on GitHub Pages.
+
+            ### First-Launch Notes
+            - **Windows x64**: Extract `.zip` and run `golden_parabola.exe`.
+            - **Linux x64**: Extract `.tar.gz` and run `./run.sh` (requires OpenGL 3.3+ & X11/Wayland).
+            - **macOS ARM64**: Ad-hoc signed `.app` bundle (no Apple Developer notarization). On first launch, right-click `GoldenParabola.app` -> **Open**, or run `xattr -dr com.apple.quarantine GoldenParabola.app`.
+            - Press `F9` or launch with `--portrait` to preview the mobile portrait safe-frame.

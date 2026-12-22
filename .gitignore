@@ -1,0 +1,47 @@
+# Build directories
+build/
+build-*/
+out/
+cmake-build-*/
+dist/
+_deps/
+
+# Compiled binaries & artifacts
+*.exe
+*.dll
+*.so
+*.dylib
+*.a
+*.lib
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.wasm
+*.js.mem
+*.data
+
+# Local save / test output / generated cards
+*.png
+!assets/**/*.png
+gp_save.json
+test_card_*.png
+
+# IDE / OS
+.vs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Secrets & signing keys (NEVER commit)
+*.keystore
+*.jks
+*.p12
+*.pem
+.env
+.env.*
+secrets/

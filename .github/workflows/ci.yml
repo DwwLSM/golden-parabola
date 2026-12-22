@@ -1,0 +1,122 @@
+name: CI — 4-Platform Build & Headless Tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64 (MSVC)
+            os: windows-latest
+            generator: Ninja
+            build_type: Release
+            cache_id: win-x64-msvc
+          - name: Linux x64 (GCC)
+            os: ubuntu-24.04
+            generator: Ninja
+            build_type: Release
+            cache_id: linux-x64-gcc
+          - name: macOS ARM64 (AppleClang)
+            os: macos-14
+            generator: Ninja
+            build_type: Release
+            cache_id: macos-arm64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config \
+            libgl1-mesa-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
+            libxi-dev libxfixes-dev libxss-dev libwayland-dev libxkbcommon-dev \
+            libdrm-dev libgbm-dev libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
+
+      - name: Install macOS Ninja
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      - name: Setup MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Cache FetchContent & SDL3 build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/_deps
+          key: deps-${{ matrix.cache_id }}-${{ hashFiles('CMakeLists.txt', 'third_party/CMakeLists.txt') }}
+          restore-keys: |
+            deps-${{ matrix.cache_id }}-
+
+      - name: Configure CMake
+        run: |
+          cmake -B build -G "${{ matrix.generator }}" \
+            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+            -DGP_BUILD_APP=ON \
+            -DGP_BUILD_TESTS=ON \
+            -DGP_ENABLE_IMGUI=OFF
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Run Headless Deterministic Core Tests
+        run: ctest --test-dir build --output-on-failure --verbose
+
+  web-wasm:
+    name: WebAssembly (Emscripten / WebGL2)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '3.1.74'
+          actions-cache-folder: 'emsdk-cache'
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Cache Emscripten FetchContent & SDL3 build
+        uses: actions/cache@v4
+        with:
+          path: |
+            build-web/_deps
+          key: deps-wasm-3.1.74-${{ hashFiles('CMakeLists.txt', 'third_party/CMakeLists.txt') }}
+          restore-keys: |
+            deps-wasm-3.1.74-
+
+      - name: Configure Emscripten Build
+        run: |
+          emcmake cmake -B build-web -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGP_BUILD_APP=ON \
+            -DGP_BUILD_TESTS=OFF \
+            -DGP_ENABLE_IMGUI=OFF
+
+      - name: Build WebAssembly Bundle
+        run: cmake --build build-web --parallel
+
+      - name: Run Font Subsetting Glyph Audit & Verify Web Bundle
+        run: |
+          python3 tools/subset_fonts.py --i18n-dir assets/i18n --data-dir assets/data --out-chars build-web/glyph_charset.txt
+          ls -lh build-web/golden_parabola.wasm build-web/golden_parabola.js build-web/golden_parabola.data build-web/index.html build-web/robots.txt
+          grep -q "ClaudeBot" build-web/robots.txt

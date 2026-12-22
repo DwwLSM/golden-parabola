@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "profiles": {
+    "desktop": {
+      "fair_tag": "[Desktop]",
+      "aim_sensitivity": 0.0022,
+      "silent_incidence_max_deg": 18.0,
+      "fly_radius_scale": 1.0,
+      "fly_magnet_strength": 0.0,
+      "slip_auto_damping": 0.0,
+      "allow_stance_lean": true,
+      "split_dual_touch": false,
+      "breath_hold_max_sec": 3.5,
+      "breath_steadiness_scale": 0.25
+    },
+    "touch": {
+      "fair_tag": "[Touch]",
+      "aim_sensitivity": 0.0032,
+      "silent_incidence_max_deg": 22.0,
+      "fly_radius_scale": 1.28,
+      "fly_magnet_strength": 0.16,
+      "slip_auto_damping": 0.45,
+      "allow_stance_lean": false,
+      "split_dual_touch": true,
+      "breath_hold_max_sec": 4.2,
+      "breath_steadiness_scale": 0.22
+    }
+  }
+}

@@ -1,0 +1,435 @@
+#define DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS
+#include <doctest.h>
+
+#include "core/acoustics.hpp"
+#include "core/ad_service.hpp"
+#include "core/config_loader.hpp"
+#include "core/exhibition_card.hpp"
+#include "core/fluid_sim.hpp"
+#include "core/game_session.hpp"
+#include "core/prng.hpp"
+#include "core/run_generator.hpp"
+#include "core/save_system.hpp"
+#include "core/style_meter.hpp"
+#include "core/urinal_sdf.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <set>
+#include <string>
+
+#ifndef GP_ASSETS_DIR
+#define GP_ASSETS_DIR "assets"
+#endif
+
+TEST_CASE("PRNG bit-exact determinism & Daily Seed stability") {
+    gp::Pcg32 a(88421ULL, 1ULL);
+    gp::Pcg32 b(88421ULL, 1ULL);
+    for (int i = 0; i < 1000; ++i) {
+        CHECK(a.next_u32() == b.next_u32());
+    }
+    // Check bounded integer mapping never exceeds bound and covers range
+    gp::Pcg32 c(42ULL, 7ULL);
+    int buckets[5]{};
+    for (int i = 0; i < 5000; ++i) {
+        const uint32_t v = c.next_bounded(5u);
+        REQUIRE(v < 5u);
+        buckets[v]++;
+    }
+    for (int b_cnt : buckets) {
+        CHECK(b_cnt > 800);
+        CHECK(b_cnt < 1200);
+    }
+
+    const uint64_t d1 = gp::compute_daily_seed(2026, 12, 22);
+    const uint64_t d2 = gp::compute_daily_seed(2026, 12, 22);
+    const uint64_t d3 = gp::compute_daily_seed(2026, 12, 23);
+    CHECK(d1 == d2);
+    CHECK(d1 != d3);
+}
+
+TEST_CASE("Data-driven JSON_NOEXCEPTION config & i18n loading") {
+    auto cfg_res = gp::load_game_config_from_dir(GP_ASSETS_DIR);
+    REQUIRE(cfg_res.has_value());
+    const auto& cfg = cfg_res.value();
+
+    CHECK(cfg.drinks.size() == 5u);
+    CHECK(cfg.anomalies.size() == 15u);
+    CHECK(cfg.desktop_feel.fair_tag == "[Desktop]");
+    CHECK(cfg.touch_feel.fair_tag == "[Touch]");
+    CHECK(cfg.touch_feel.silent_incidence_max_deg > cfg.desktop_feel.silent_incidence_max_deg);
+
+    // Every single anomaly must map to a valid unique AnomalyBit
+    gp::AnomalyMask all_bits = 0;
+    for (const auto& a : cfg.anomalies) {
+        CHECK(a.bit != gp::AnomalyBit::None);
+        CHECK((all_bits & static_cast<uint32_t>(a.bit)) == 0u);
+        all_bits |= static_cast<uint32_t>(a.bit);
+    }
+    CHECK(all_bits == ((1u << 15u) - 1u));
+
+    // All 3 locales load cleanly
+    for (const char* loc : {"zh-CN", "zh-TW", "en-US"}) {
+        auto loc_res = gp::load_localization(GP_ASSETS_DIR, loc);
+        REQUIRE(loc_res.has_value());
+        CHECK(loc_res.value().size() >= 40u);
+    }
+
+    // Malformed save JSON returns clean error without throwing
+    auto bad = gp::deserialize_save_json("{ broken json !!!");
+    CHECK(!bad.has_value());
+}
+
+TEST_CASE("Round generator budget B(k), conflicts_with, safe urinal & share query") {
+    CHECK(gp::compute_round_budget(1) == 2);
+    CHECK(gp::compute_round_budget(2) == 3);
+    CHECK(gp::compute_round_budget(3) == 4);
+    CHECK(gp::compute_round_budget(4) == 6);
+    CHECK(gp::compute_round_budget(5) == 7);
+    CHECK(gp::compute_round_budget(6) == 9);
+    CHECK(gp::compute_round_budget(7) == 10);
+    CHECK(gp::compute_round_budget(50) == 10);
+
+    const gp::GameConfig cfg = gp::make_default_config();
+
+    // Bit-exact reproducibility across identical seed & round
+    const auto r1 = gp::generate_round(cfg, 88421ULL, 5u, false, 1u);
+    const auto r2 = gp::generate_round(cfg, 88421ULL, 5u, false, 1u);
+    CHECK(r1.urinal_count == r2.urinal_count);
+    CHECK(r1.safe_urinal_index == r2.safe_urinal_index);
+    CHECK(r1.global_anomalies == r2.global_anomalies);
+    REQUIRE(r1.urinals.size() == r2.urinals.size());
+    for (std::size_t i = 0; i < r1.urinals.size(); ++i) {
+        CHECK(r1.urinals[i].local_anomalies == r2.urinals[i].local_anomalies);
+    }
+
+    // 200 generated rounds: verify conflicts_with & guaranteed safe urinal
+    for (uint32_t k = 1; k <= 200; ++k) {
+        const auto rnd = gp::generate_round(cfg, 1000ULL + k * 37ULL, (k % 12u) + 1u);
+        REQUIRE(rnd.urinal_count >= 3u);
+        REQUIRE(rnd.urinal_count <= 5u);
+        REQUIRE(rnd.safe_urinal_index < rnd.urinal_count);
+
+        int safe_count = 0;
+        for (const auto& u : rnd.urinals) {
+            if (u.is_safe_urinal) {
+                ++safe_count;
+                CHECK(u.local_anomalies == 0u);
+            }
+            const gp::AnomalyMask combined = rnd.global_anomalies | u.local_anomalies;
+            // Mutually exclusive pairs must NEVER co-occur
+            CHECK(!(gp::has_anomaly(combined, gp::AnomalyBit::OverpressuredHold) &&
+                    gp::has_anomaly(combined, gp::AnomalyBit::HiccupPulsingStream)));
+            CHECK(!(gp::has_anomaly(combined, gp::AnomalyBit::ChattyBossNeighbor) &&
+                    gp::has_anomaly(combined, gp::AnomalyBit::SideEyePeeker)));
+        }
+        CHECK(safe_count >= 1);
+    }
+
+    // Share link round-trip
+    const std::string q = gp::format_share_query(1u, 88421ULL, "sparkling_soda");
+    CHECK(q == "?v=1&seed=88421&drink=sparkling_soda");
+    const auto parsed = gp::parse_share_query(q);
+    CHECK(parsed.rule_version == 1u);
+    CHECK(parsed.has_seed);
+    CHECK(parsed.seed == 88421ULL);
+    CHECK(parsed.drink_id == "sparkling_soda");
+}
+
+TEST_CASE("Urinal SDF anti-tunneling & grazing vs pit zone classification") {
+    const gp::UrinalSdfParams u{};
+
+    // High-speed segment (15 m/s * 1/120s = 0.125m step) aimed straight at porcelain back wall
+    const gp::Vec3 p0{0.0f, 0.78f, -0.35f};
+    const gp::Vec3 p1{0.0f, 0.78f, -0.65f};
+    const auto hit_back = gp::sdf::intersect_segment(u, p0, p1, {0.0f, 0.0f, -1.0f}, u.fly_center, u.fly_radius, false);
+    REQUIRE(hit_back.hit);
+    CHECK(hit_back.point.z >= u.back_wall_z - 0.06f);
+    CHECK(hit_back.zone == gp::HitZone::SilentSide);
+
+    // Water pit direct vertical hit (with and without masking bonus ring)
+    const gp::Vec3 wp0{0.0f, 0.60f, -0.37f};
+    const gp::Vec3 wp1{0.0f, 0.42f, -0.37f};
+    const auto hit_pit = gp::sdf::intersect_segment(u, wp0, wp1, {0.0f, -1.0f, 0.0f}, u.fly_center, u.fly_radius, false);
+    REQUIRE(hit_pit.hit);
+    CHECK(hit_pit.zone == gp::HitZone::WaterPit);
+
+    const auto hit_bonus = gp::sdf::intersect_segment(u, wp0, wp1, {0.0f, -1.0f, 0.0f}, u.fly_center, u.fly_radius, true);
+    REQUIRE(hit_bonus.hit);
+    CHECK(hit_bonus.zone == gp::HitZone::BonusRing);
+
+    // Floor spill outside urinal
+    const auto hit_floor = gp::sdf::intersect_segment(u, {0.45f, 0.10f, 0.10f}, {0.45f, -0.05f, 0.10f}, {0.0f, -1.0f, 0.0f}, u.fly_center, u.fly_radius, false);
+    REQUIRE(hit_floor.hit);
+    CHECK(hit_floor.zone == gp::HitZone::FloorOut);
+}
+
+TEST_CASE("Fluid smooth tail S_tail, pressure non-negativity, dual-stream conservation & acoustics masking") {
+    const gp::GameConfig cfg = gp::make_default_config();
+    const auto& water = *cfg.find_drink("tap_water");
+
+    // 1. Pressure non-negativity even during Hiccup Pulsing Stream + smooth tail S_tail on [0.03, 0.12]
+    gp::FluidSimulator sim;
+    sim.reset(cfg.urinal_sdf, water, cfg.desktop_feel,
+              static_cast<uint32_t>(gp::AnomalyBit::HiccupPulsingStream), 0.25f, 1234ULL);
+    CHECK(sim.compute_smooth_tail(0.029f) == doctest::Approx(0.0f));
+    CHECK(sim.compute_smooth_tail(0.075f) > 0.4f);
+    CHECK(sim.compute_smooth_tail(0.075f) < 0.6f);
+    CHECK(sim.compute_smooth_tail(0.13f) == doctest::Approx(1.0f));
+
+    for (int i = 0; i <= 500; ++i) {
+        const float tau = 1.0f - static_cast<float>(i) / 500.0f;
+        const float t = static_cast<float>(i) * 0.05f;
+        CHECK(sim.compute_pressure(tau, t, 1.0f) >= 0.0f);
+    }
+
+    // 2. Morning Split Stream exact total volume conservation + independent Q/E steering
+    sim.reset(cfg.urinal_sdf, water, cfg.desktop_feel,
+              static_cast<uint32_t>(gp::AnomalyBit::MorningSplitStream), 0.0f, 999ULL);
+    gp::AcousticParams ap{};
+    gp::AcousticMaskingScheduler::MaskingQuery no_mask{};
+    gp::FluidStepInput in{};
+    in.aim_yaw = 0.0f;
+    in.aim_pitch = -0.18f;
+    in.split_yaw_offset = 0.12f;
+    for (int i = 0; i < 240; ++i) {
+        (void)sim.step(in, ap, no_mask);
+    }
+    CHECK(sim.primary_chain().active_count > 5u);
+    CHECK(sim.secondary_chain().active_count > 5u);
+    CHECK(sim.primary_volume_emitted() + sim.secondary_volume_emitted() ==
+          doctest::Approx(sim.total_volume_emitted()).epsilon(1e-5));
+    CHECK(sim.secondary_volume_emitted() > 0.0f);
+
+    // 3. Reversed Exhaust Fan bends arc laterally vs still air
+    gp::FluidSimulator sim_calm, sim_wind;
+    sim_calm.reset(cfg.urinal_sdf, water, cfg.desktop_feel, 0u, 0.0f, 77ULL);
+    sim_wind.reset(cfg.urinal_sdf, water, cfg.desktop_feel,
+                   static_cast<uint32_t>(gp::AnomalyBit::ReversedExhaustFan), 0.0f, 77ULL);
+    gp::FluidStepInput flat_in{};
+    flat_in.aim_pitch = -0.15f;
+    for (int i = 0; i < 60; ++i) {
+        (void)sim_calm.step(flat_in, ap, no_mask);
+        (void)sim_wind.step(flat_in, ap, no_mask);
+    }
+    const float x_calm = sim_calm.primary_chain().impact.point.x;
+    const float x_wind = sim_wind.primary_chain().impact.point.x;
+    CHECK(std::fabs(x_wind - x_calm) > 0.015f);
+
+    // 4. Acoustics: Grazing SilentSide vs Direct WaterPit vs Active Acoustic Masking
+    const auto quiet = gp::compute_acoustics(ap, 3.0f, 3.6f, 0.22f, gp::HitZone::SilentSide, no_mask, false);
+    const auto loud  = gp::compute_acoustics(ap, 3.0f, 3.6f, 0.96f, gp::HitZone::WaterPit, no_mask, false);
+    gp::AcousticMaskingScheduler::MaskingQuery full_mask{1.0f, gp::MaskingPhase::Active, gp::MaskingSource::HandDryer};
+    const auto masked = gp::compute_acoustics(ap, 3.0f, 3.6f, 0.96f, gp::HitZone::BonusRing, full_mask, false);
+
+    CHECK(loud.raw_db - quiet.raw_db >= 14.0f);
+    CHECK(masked.raw_db >= 65.0f);
+    CHECK(masked.penalized_db <= 40.0f);
+    CHECK(masked.raw_db - masked.penalized_db >= 35.0f);
+}
+
+TEST_CASE("Lobby Mirror observe vs settings pause, Pointer Lock auto-pause & Ad anti-misclick") {
+    const gp::GameConfig cfg = gp::make_default_config();
+    gp::PortalStubAdService online_ads(cfg.ads, true);
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{}, &online_ads);
+
+    // 1. Looking around in Lobby (passing mirror) MUST increase Hold-It Tension
+    gp::SemanticInputFrame look_in{};
+    look_in.look_delta_x = 12.0f;
+    const float t0 = sess.snapshot().hold_it_tension;
+    for (int i = 0; i < 60; ++i) (void)sess.update(1.0f / 60.0f, look_in);
+    const float t1 = sess.snapshot().hold_it_tension;
+    CHECK(t1 > t0 + 0.02f);
+
+    // 2. Entering explicit MirrorSettings MUST pause Hold-It Tension
+    sess.toggle_mirror_settings();
+    REQUIRE(sess.snapshot().beat == gp::GameBeat::MirrorSettings);
+    for (int i = 0; i < 60; ++i) (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    CHECK(sess.snapshot().hold_it_tension == doctest::Approx(t1));
+    sess.toggle_mirror_settings();
+
+    // 3. HygieneBoard MUST also pause Hold-It Tension
+    sess.toggle_hygiene_board();
+    REQUIRE(sess.snapshot().beat == gp::GameBeat::HygieneBoard);
+    for (int i = 0; i < 60; ++i) (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    CHECK(sess.snapshot().hold_it_tension == doctest::Approx(t1));
+    sess.toggle_hygiene_board();
+
+    // 4. Pointer Lock loss during Aiming auto-pauses cleanly
+    sess.trigger_approach_urinal(sess.current_round().safe_urinal_index, true);
+    for (int i = 0; i < 180 && sess.snapshot().beat != gp::GameBeat::Aiming; ++i) {
+        (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    REQUIRE(sess.snapshot().beat == gp::GameBeat::Aiming);
+
+    gp::SemanticInputFrame lost{};
+    lost.pointer_lock_lost = true;
+    (void)sess.update(1.0f / 60.0f, lost);
+    CHECK(sess.snapshot().beat == gp::GameBeat::PausedPointerLost);
+    sess.resume_from_pause();
+    CHECK(sess.snapshot().beat == gp::GameBeat::Aiming);
+
+    // 5. Force Cringe Ending by stepping back and aiming wildly sideways onto the floor
+    gp::SemanticInputFrame floor_aim{};
+    floor_aim.aim_delta_yaw = 0.78f;
+    floor_aim.aim_delta_pitch = -0.78f;
+    floor_aim.stance_lean_axis = 1.0f;
+    for (int i = 0; i < 600 && sess.snapshot().beat != gp::GameBeat::CringeEnding; ++i) {
+        (void)sess.update(1.0f / 60.0f, floor_aim);
+        floor_aim.aim_delta_yaw = 0.0f;
+        floor_aim.aim_delta_pitch = 0.0f;
+    }
+    REQUIRE(sess.snapshot().beat == gp::GameBeat::CringeEnding);
+    CHECK(!sess.snapshot().rescue_button_ready);
+
+    // Advance 0.5s -> still locked!
+    for (int i = 0; i < 30; ++i) (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    CHECK(!sess.snapshot().rescue_button_ready);
+
+    // Advance another 0.3s (total 0.8s > 0.7s) -> unlocked!
+    for (int i = 0; i < 20; ++i) (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    CHECK(sess.snapshot().rescue_button_ready);
+
+    // Test offline graceful fallback first
+    online_ads.set_online(false);
+    sess.request_emergency_cleaner_rescue();
+    CHECK(sess.snapshot().beat == gp::GameBeat::CringeEnding);
+    CHECK(sess.snapshot().ad_status_loc_key == "hud.ad_offline_fallback");
+
+    // Now go online and rescue!
+    online_ads.set_online(true);
+    sess.request_emergency_cleaner_rescue();
+    CHECK(sess.snapshot().beat == gp::GameBeat::Aiming);
+    CHECK(sess.snapshot().rescue_used_this_run);
+}
+
+TEST_CASE("Save migration v0->v1 and CPU Exhibition Card 480x640 RGBA rendering") {
+    const std::string legacy_v0 = R"({"save_version":0,"coins":120,"high_score":9800})";
+    auto migrated = gp::deserialize_save_json(legacy_v0);
+    REQUIRE(migrated.has_value());
+    CHECK(migrated.value().save_version == gp::kCurrentSaveVersion);
+    CHECK(migrated.value().dignity_coins == 120);
+    CHECK(migrated.value().best_score_desktop == 9800);
+    CHECK(migrated.value().has_drink("tap_water"));
+
+    // Round-trip save JSON
+    migrated.value().discover_anomaly("morning_split_stream");
+    const std::string dumped = gp::serialize_save_json(migrated.value());
+    auto reloaded = gp::deserialize_save_json(dumped);
+    REQUIRE(reloaded.has_value());
+    CHECK(reloaded.value().discovered_anomaly_ids.size() == 1u);
+    CHECK(reloaded.value().discovered_anomaly_ids[0] == "morning_split_stream");
+
+    // CPU Exhibition Card rendering (clean vs property-sponsored stamp)
+    gp::ExhibitionCardInput cin{};
+    cin.seed = 88421ULL;
+    cin.round_index = 3;
+    cin.score = 12450;
+    cin.rank = gp::StyleRank::S;
+    cin.fair_tag = "[Desktop]";
+    cin.drink_id = "strong_tea";
+    cin.art_meta.title_ascii = "SILENCE OF TILE NO. 2 NO.42";
+    cin.art_meta.critique_ascii = "SUBLIME ACOUSTIC RESTRAINT.";
+    for (int i = 0; i < 60; ++i) {
+        cin.dots.push_back({0.25f + 0.5f * (static_cast<float>(i) / 60.0f), 0.35f + 0.2f * std::sin(i * 0.2f), gp::HitZone::SilentSide, i > 30 && i < 45});
+        cin.db_wave.push_back({42.0f + (i > 30 && i < 45 ? 36.0f : 4.0f), 40.0f, i > 30 && i < 45});
+    }
+
+    cin.sponsored_stamp = false;
+    const auto card_clean = gp::render_exhibition_card_cpu(cin);
+    CHECK(card_clean.width == 480u);
+    CHECK(card_clean.height == 640u);
+    CHECK(card_clean.pixels.size() == 480u * 640u * 4u);
+
+    cin.sponsored_stamp = true;
+    const auto card_stamped = gp::render_exhibition_card_cpu(cin);
+    CHECK(card_clean.pixels != card_stamped.pixels);
+}
+
+TEST_CASE("50-Round Automated Full State-Machine Stress Loop (Desktop + Touch + All 15 Anomalies)") {
+    const gp::GameConfig cfg = gp::make_default_config();
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+
+    std::set<std::string> seen_anomalies;
+    uint32_t completed_exhibitions = 0;
+    uint32_t cringe_endings = 0;
+
+    for (uint32_t r = 0; r < 50u; ++r) {
+        const gp::InputMode mode = (r % 2u == 0u) ? gp::InputMode::Desktop : gp::InputMode::Touch;
+
+        // Pick a urinal (cycle safe and risky urinals so all 15 anomalies fire across 50 rounds)
+        const uint8_t target_slot = static_cast<uint8_t>(r % sess.current_round().urinal_count);
+        for (const auto& id : sess.current_round().global_anomaly_ids) seen_anomalies.insert(id);
+        for (const auto& id : sess.current_round().urinals[target_slot].local_anomaly_ids) seen_anomalies.insert(id);
+
+        // Look up briefly in lobby to spot any inverted ceiling urinal
+        gp::SemanticInputFrame look_up{};
+        look_up.mode = mode;
+        look_up.look_delta_y = 400.0f;
+        (void)sess.update(1.0f / 60.0f, look_up);
+
+        // Click target urinal & rush approach
+        gp::SemanticInputFrame click_in{};
+        click_in.mode = mode;
+        click_in.clicked_urinal_index = static_cast<int8_t>(target_slot);
+        click_in.rush_pressed = true;
+        (void)sess.update(1.0f / 60.0f, click_in);
+
+        // Simulate full round at 60 FPS until ExhibitionSummary or CringeEnding
+        bool reached_end = false;
+        for (int tick = 0; tick < 3600; ++tick) {
+            gp::SemanticInputFrame f{};
+            f.mode = mode;
+            const auto& sn = sess.snapshot();
+
+            if (sn.beat == gp::GameBeat::Aiming) {
+                // Realistic human aim controller: graze curved right porcelain cheek, center on MorningSplitStream,
+                // avoid firehose neighbor side, lift pitch gently as tau decays, and blast BonusRing during Masking!
+                const bool masking_on = (sn.acoustics.masking_phase == gp::MaskingPhase::Active);
+                const bool split_on = gp::has_anomaly(sn.active_anomalies, gp::AnomalyBit::MorningSplitStream);
+                float safe_flank_yaw = sn.side_eye_active ? 0.20f : 0.25f;
+                if (split_on) safe_flank_yaw = 0.0f;
+                const float desired_yaw = masking_on ? 0.0f : safe_flank_yaw;
+                const float tau_lift = (1.0f - sn.tau_remaining) * 0.26f;
+                const float desired_pitch = masking_on ? (-0.34f + tau_lift * 0.5f) : (-0.02f + tau_lift);
+                f.aim_delta_yaw = (desired_yaw - sn.aim_yaw) * 0.40f;
+                f.aim_delta_pitch = (desired_pitch - sn.aim_pitch) * 0.40f;
+                f.slip_counter_axis = -sn.lateral_slip_x * 4.5f;
+                f.split_steer_axis = -sn.split_yaw_offset * 2.5f;
+                if (sn.boss_qte_active || sn.sound_light_dark) {
+                    f.pulse_pressed = (tick % 12 == 0);
+                }
+            } else if (sn.beat == gp::GameBeat::FinalDrop) {
+                if (sn.final_drop_ring_phase > 0.45f) f.pulse_pressed = true;
+            } else if (sn.beat == gp::GameBeat::ExitFaucet) {
+                f.pulse_pressed = (tick % 10 == 0);
+            } else if (sn.beat == gp::GameBeat::ExitStealthWash) {
+                if (!sn.stealth_passerby_looking) f.pulse_pressed = (tick % 8 == 0);
+            } else if (sn.beat == gp::GameBeat::ExitDoor) {
+                if (sn.door_is_push) f.pulse_pressed = true;
+                else f.secondary_pressed = true;
+            } else if (sn.beat == gp::GameBeat::ExhibitionSummary) {
+                CHECK(sess.has_exhibition_card());
+                CHECK(sess.exhibition_card().pixels.size() == 480u * 640u * 4u);
+                ++completed_exhibitions;
+                reached_end = true;
+                break;
+            } else if (sn.beat == gp::GameBeat::CringeEnding) {
+                ++cringe_endings;
+                reached_end = true;
+                break;
+            }
+
+            (void)sess.update(1.0f / 60.0f, f);
+        }
+
+        REQUIRE(reached_end);
+        sess.advance_to_next_round();
+    }
+
+    CHECK(completed_exhibitions + cringe_endings == 50u);
+    CHECK(completed_exhibitions >= 40u);
+    CHECK(seen_anomalies.size() == 15u);
+}

@@ -1,0 +1,891 @@
+// =============================================================================
+// src/app/main.cpp — Golden Parabola Thin Desktop & Emscripten Platform Shell
+// =============================================================================
+// Responsibilities:
+//   - Owns SDL3 window, OpenGL 3.3/4.1 Core / WebGL 2 context, GlRenderBackend,
+//     ProceduralAudioEngine, GameSession, and optional Dev-only Dear ImGui.
+//   - Translates raw SDL3 mouse/keyboard/gamepad/touch events into platform-
+//     agnostic SemanticInputFrame (keeping A/D anti-slip strictly separate from
+//     Q/E Morning Split Stream secondary steer).
+//   - Supports Emscripten main-loop inversion, Pointer Lock auto-pause on Esc,
+//     F9 / --portrait mobile safe-frame preview, and CPU card export.
+// =============================================================================
+
+#include "app/hud_renderer.hpp"
+#include "app/mesh_builder.hpp"
+#include "app/platform_bridge.hpp"
+#include "audio/audio_engine.hpp"
+#include "core/config_loader.hpp"
+#include "core/game_session.hpp"
+#include "rhi/rhi_gl.hpp"
+
+#define MINIAUDIO_IMPLEMENTATION
+#include <miniaudio.h>
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
+
+#if GP_HAS_IMGUI
+#include <imgui.h>
+#include <imgui_impl_opengl3.h>
+#include <imgui_impl_sdl3.h>
+#endif
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+namespace {
+
+struct TouchFinger {
+    SDL_FingerID id{0};
+    float x{0.0f};
+    float y{0.0f};
+    bool active{false};
+};
+
+struct AppState {
+    SDL_Window* window{nullptr};
+    SDL_GLContext gl_ctx{nullptr};
+    SDL_Gamepad* gamepad{nullptr};
+    gp::rhi::GlRenderBackend rhi{};
+    gp::audio::ProceduralAudioEngine audio{};
+    gp::GameSession session{};
+    gp::LocalizationCatalog loc{};
+    gp::app::HudRenderer hud{};
+    gp::app::FluidRibbonBuilder ribbon_primary{};
+    gp::app::FluidRibbonBuilder ribbon_secondary{};
+
+    // Static & dynamic GPU meshes
+    gp::rhi::MeshHandle mesh_room{};
+    gp::rhi::MeshHandle mesh_urinal{};
+    gp::rhi::MeshHandle mesh_wet_sign{};
+    gp::rhi::MeshHandle mesh_neighbor_boss{};
+    gp::rhi::MeshHandle mesh_neighbor_fire{};
+    gp::rhi::MeshHandle mesh_neighbor_peek{};
+    gp::rhi::MeshHandle mesh_watermelon_guy{};
+    gp::rhi::MeshHandle mesh_fan{};
+    gp::rhi::MeshHandle mesh_fly{};
+    gp::rhi::MeshHandle mesh_bonus_ring{};
+    gp::rhi::MeshHandle mesh_stream_primary{};
+    gp::rhi::MeshHandle mesh_stream_secondary{};
+
+    bool running{true};
+    bool door_opened{true}; // On Web, starts false until user clicks "PUSH RESTROOM DOOR"
+    bool portrait_preview{false};
+    bool pointer_locked{false};
+    bool touch_mode{false};
+    float time_sec{0.0f};
+    uint64_t last_ticks_ns{0};
+    float throttle_val{1.0f};
+    gp::StreamSkin equipped_skin{gp::StreamSkin::AmberGold};
+    std::string cached_hud_json;
+    std::string cached_share_query;
+    gp::GameBeat prev_beat{gp::GameBeat::Lobby};
+
+    // Multi-touch tracking (left finger = primary, right/2nd finger = split stream or pressure slider)
+    TouchFinger fingers[4]{};
+
+    // Pending one-shot frame inputs accumulated from SDL events
+    gp::SemanticInputFrame frame_input{};
+};
+
+AppState* g_app = nullptr;
+
+std::string resolve_assets_dir() {
+#if defined(__EMSCRIPTEN__)
+    return "/assets";
+#else
+    if (const char* base = SDL_GetBasePath()) {
+        std::string p = std::string(base) + "assets";
+        std::string probe = p + "/data/anomalies.json";
+        if (std::FILE* fp = std::fopen(probe.c_str(), "rb")) {
+            std::fclose(fp);
+            return p;
+        }
+    }
+    return "assets";
+#endif
+}
+
+void set_pointer_lock(AppState& app, bool lock) {
+    if (app.touch_mode) lock = false;
+    if (app.pointer_locked == lock) return;
+    SDL_SetWindowRelativeMouseMode(app.window, lock);
+    app.pointer_locked = lock;
+}
+
+void update_window_title(AppState& app) {
+#if !defined(__EMSCRIPTEN__)
+    const auto& sn = app.session.snapshot();
+    char title[256];
+    std::snprintf(title, sizeof(title),
+        "Golden Parabola | R%u | Score: %lld | Style: %s | dB: %.0f (Exp: %.0f) | Drink: %s%s",
+        sn.round_index,
+        static_cast<long long>(sn.score),
+        gp::style_rank_label(sn.style_rank),
+        sn.acoustics.raw_db,
+        sn.acoustics.penalized_db,
+        app.session.current_drink().id.c_str(),
+        app.portrait_preview ? " [9:16]" : "");
+    SDL_SetWindowTitle(app.window, title);
+#else
+    (void)app;
+#endif
+}
+
+void poll_events(AppState& app) {
+    app.frame_input = gp::SemanticInputFrame{};
+    app.frame_input.mode = app.touch_mode ? gp::InputMode::Touch : gp::InputMode::Desktop;
+    app.frame_input.pressure_throttle = app.throttle_val;
+
+    const auto& feel = app.session.active_feel();
+    const float sens = feel.aim_sensitivity * app.session.save_data().settings.mouse_sensitivity;
+
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {
+#if GP_HAS_IMGUI
+        ImGui_ImplSDL3_ProcessEvent(&ev);
+#endif
+        switch (ev.type) {
+            case SDL_EVENT_QUIT:
+                app.running = false;
+                break;
+
+            case SDL_EVENT_KEY_DOWN: {
+                if (ev.key.repeat) break;
+                const SDL_Scancode sc = ev.key.scancode;
+                if (sc == SDL_SCANCODE_F9) {
+                    app.portrait_preview = !app.portrait_preview;
+                } else if (sc == SDL_SCANCODE_ESCAPE) {
+                    if (app.pointer_locked) {
+                        set_pointer_lock(app, false);
+                        app.frame_input.pointer_lock_lost = true;
+                    } else {
+                        app.frame_input.pause_pressed = true;
+                    }
+                } else if (sc == SDL_SCANCODE_SPACE) {
+                    app.frame_input.pulse_pressed = true;
+                } else if (sc == SDL_SCANCODE_E) {
+                    if (app.session.snapshot().beat != gp::GameBeat::Aiming) {
+                        app.frame_input.interact_pressed = true;
+                    }
+                } else if (sc == SDL_SCANCODE_R) {
+                    app.frame_input.rush_pressed = true;
+                } else if (sc == SDL_SCANCODE_M) {
+                    app.session.toggle_mirror_settings();
+                } else if (sc == SDL_SCANCODE_B) {
+                    app.session.toggle_hygiene_board();
+                } else if (sc == SDL_SCANCODE_V) {
+                    app.session.toggle_vending_machine();
+                } else if (sc == SDL_SCANCODE_T) {
+                    const auto dt = gp::app::current_local_date();
+                    app.session.start_daily_toilet(dt.year, dt.month, dt.day);
+                } else if (sc == SDL_SCANCODE_C) {
+                    if (app.session.has_exhibition_card()) {
+                        gp::app::export_exhibition_card_png(
+                            app.session.exhibition_card(),
+                            app.session.snapshot().seed,
+                            app.session.snapshot().round_index);
+                        gp::app::copy_share_link_clipboard(app.session.share_query());
+                    }
+                } else if (sc == SDL_SCANCODE_K) {
+                    // Cycle stream skin in Mirror Settings
+                    const uint8_t next = (static_cast<uint8_t>(app.equipped_skin) + 1u) %
+                                         static_cast<uint8_t>(gp::StreamSkin::Count);
+                    app.equipped_skin = static_cast<gp::StreamSkin>(next);
+                } else if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_5) {
+                    const std::size_t idx = static_cast<std::size_t>(sc - SDL_SCANCODE_1);
+                    const auto& sn = app.session.snapshot();
+                    if (sn.beat == gp::GameBeat::VendingMachine) {
+                        if (idx < app.session.config().drinks.size()) {
+                            app.session.select_drink(app.session.config().drinks[idx].id);
+                        }
+                    } else if (sn.beat == gp::GameBeat::Lobby && idx < app.session.current_round().urinal_count) {
+                        app.frame_input.clicked_urinal_index = static_cast<int8_t>(idx);
+                    }
+                }
+                break;
+            }
+
+            case SDL_EVENT_MOUSE_MOTION:
+                if (app.pointer_locked || (ev.motion.state & SDL_BUTTON_LMASK)) {
+                    app.frame_input.look_delta_x += ev.motion.xrel;
+                    app.frame_input.look_delta_y -= ev.motion.yrel;
+                    app.frame_input.aim_delta_yaw += ev.motion.xrel * sens;
+                    app.frame_input.aim_delta_pitch -= ev.motion.yrel * sens;
+                }
+                break;
+
+            case SDL_EVENT_MOUSE_WHEEL:
+                app.throttle_val = gp::clamp_val(app.throttle_val + ev.wheel.y * 0.06f, 0.55f, 1.25f);
+                app.frame_input.pressure_throttle = app.throttle_val;
+                break;
+
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                app.audio.resume_from_user_gesture();
+                if (ev.button.button == SDL_BUTTON_LEFT) {
+                    if (app.session.snapshot().beat == gp::GameBeat::PausedPointerLost) {
+                        app.session.resume_from_pause();
+                        set_pointer_lock(app, true);
+                    } else if (app.session.snapshot().beat == gp::GameBeat::Aiming && !app.pointer_locked) {
+                        set_pointer_lock(app, true);
+                    } else if (app.session.snapshot().beat == gp::GameBeat::Lobby) {
+                        // Click-to-approach nearest urinal directly ahead
+                        app.frame_input.clicked_urinal_index =
+                            static_cast<int8_t>(app.session.current_round().safe_urinal_index);
+                    }
+                } else if (ev.button.button == SDL_BUTTON_RIGHT) {
+                    app.frame_input.secondary_pressed = true;
+                }
+                break;
+
+            case SDL_EVENT_FINGER_DOWN: {
+                app.touch_mode = true;
+                app.audio.resume_from_user_gesture();
+                for (auto& f : app.fingers) {
+                    if (!f.active) {
+                        f.id = ev.tfinger.fingerID;
+                        f.x = ev.tfinger.x;
+                        f.y = ev.tfinger.y;
+                        f.active = true;
+                        break;
+                    }
+                }
+                // Upper-screen tap triggers pulse (cough / final drop / QTE / push door)
+                if (ev.tfinger.y < 0.42f) {
+                    app.frame_input.pulse_pressed = true;
+                }
+                break;
+            }
+
+            case SDL_EVENT_FINGER_MOTION: {
+                app.touch_mode = true;
+                int active_idx = -1;
+                for (int i = 0; i < 4; ++i) {
+                    if (app.fingers[i].active && app.fingers[i].id == ev.tfinger.fingerID) {
+                        active_idx = i;
+                        app.fingers[i].x = ev.tfinger.x;
+                        app.fingers[i].y = ev.tfinger.y;
+                        break;
+                    }
+                }
+                // Right-edge vertical slider controls flow pressure on Touch
+                if (ev.tfinger.x > 0.84f) {
+                    app.throttle_val = gp::clamp_val(1.25f - ev.tfinger.y * 0.70f, 0.55f, 1.25f);
+                    app.frame_input.pressure_throttle = app.throttle_val;
+                } else if (active_idx == 1 && app.session.snapshot().beat == gp::GameBeat::Aiming) {
+                    // 2nd finger independently steers Morning Split Stream secondary arc!
+                    app.frame_input.split_steer_axis += ev.tfinger.dx * 24.0f;
+                } else {
+                    // Lower-half relative touchpad aim (never obscures urinal!)
+                    app.frame_input.look_delta_x += ev.tfinger.dx * 320.0f;
+                    app.frame_input.look_delta_y -= ev.tfinger.dy * 320.0f;
+                    app.frame_input.aim_delta_yaw += ev.tfinger.dx * 1.65f;
+                    app.frame_input.aim_delta_pitch -= ev.tfinger.dy * 1.45f;
+                }
+                break;
+            }
+
+            case SDL_EVENT_FINGER_UP:
+                app.audio.resume_from_user_gesture();
+                for (auto& f : app.fingers) {
+                    if (f.active && f.id == ev.tfinger.fingerID) f.active = false;
+                }
+                break;
+
+            case SDL_EVENT_GAMEPAD_ADDED:
+                if (!app.gamepad) {
+                    app.gamepad = SDL_OpenGamepad(ev.gdevice.which);
+                    app.touch_mode = false; // External gamepad automatically restores Desktop precision profile!
+                }
+                break;
+
+            case SDL_EVENT_GAMEPAD_REMOVED:
+                if (app.gamepad && SDL_GetGamepadID(app.gamepad) == ev.gdevice.which) {
+                    SDL_CloseGamepad(app.gamepad);
+                    app.gamepad = nullptr;
+                }
+                break;
+
+            default:
+                break;
+        }
+    }
+
+    // Continuous keyboard & mouse hold polling
+    const bool* keys = SDL_GetKeyboardState(nullptr);
+    if (keys) {
+        if (keys[SDL_SCANCODE_W]) {
+            app.frame_input.move_forward += 1.0f;
+            app.frame_input.stance_lean_axis -= 1.0f; // Lean forward (steadier, riskier splash)
+        }
+        if (keys[SDL_SCANCODE_S]) {
+            app.frame_input.move_forward -= 1.0f;
+            app.frame_input.stance_lean_axis += 1.0f; // Step back (Desktop Sniper Mode!)
+        }
+        // Strictly separated A/D (wet-tile anti-slip & lobby strafe) vs Q/E (Morning Split Stream!)
+        if (keys[SDL_SCANCODE_A]) {
+            app.frame_input.move_strafe -= 1.0f;
+            app.frame_input.slip_counter_axis -= 1.0f;
+        }
+        if (keys[SDL_SCANCODE_D]) {
+            app.frame_input.move_strafe += 1.0f;
+            app.frame_input.slip_counter_axis += 1.0f;
+        }
+        if (keys[SDL_SCANCODE_Q]) app.frame_input.split_steer_axis -= 1.0f;
+        if (keys[SDL_SCANCODE_E] && app.session.snapshot().beat == gp::GameBeat::Aiming) {
+            app.frame_input.split_steer_axis += 1.0f;
+        }
+        // Alt releases pointer lock freely without pausing
+        if (keys[SDL_SCANCODE_LALT] || keys[SDL_SCANCODE_RALT]) {
+            set_pointer_lock(app, false);
+        }
+    }
+
+    float mx = 0.0f, my = 0.0f;
+    const SDL_MouseButtonFlags mb = SDL_GetMouseState(&mx, &my);
+    if (mb & SDL_BUTTON_RMASK) app.frame_input.hold_breath = true;
+
+    // Optional SDL3 Gamepad polling
+    if (app.gamepad) {
+        auto axis = [&](SDL_GamepadAxis ax) -> float {
+            const float v = static_cast<float>(SDL_GetGamepadAxis(app.gamepad, ax)) / 32767.0f;
+            return std::fabs(v) > 0.14f ? v : 0.0f;
+        };
+        const float lx = axis(SDL_GAMEPAD_AXIS_LEFTX);
+        const float ly = axis(SDL_GAMEPAD_AXIS_LEFTY);
+        const float rx = axis(SDL_GAMEPAD_AXIS_RIGHTX);
+        const float ry = axis(SDL_GAMEPAD_AXIS_RIGHTY);
+        const float rt = axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
+        const float lt = axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
+
+        app.frame_input.move_strafe += lx;
+        app.frame_input.slip_counter_axis += lx;
+        app.frame_input.move_forward -= ly;
+        app.frame_input.stance_lean_axis += ly;
+        app.frame_input.aim_delta_yaw += rx * 0.024f;
+        app.frame_input.aim_delta_pitch -= ry * 0.020f;
+        if (rt > 0.05f) app.frame_input.pressure_throttle = 0.65f + rt * 0.60f;
+        if (lt > 0.35f) app.frame_input.hold_breath = true;
+        if (SDL_GetGamepadButton(app.gamepad, SDL_GAMEPAD_BUTTON_SOUTH)) app.frame_input.pulse_pressed = true;
+    }
+}
+
+void render_scene(AppState& app, int w, int h) {
+    const auto& sn = app.session.snapshot();
+    const auto& rnd = app.session.current_round();
+    const auto& theme = app.session.config().themes.front();
+
+    const gp::Vec4 bg_col = sn.sound_light_dark
+        ? gp::Vec4{0.03f, 0.06f, 0.04f, 1.0f}
+        : gp::Vec4{0.14f, 0.18f, 0.16f, 1.0f};
+    app.rhi.begin_frame(w, h, bg_col);
+
+    // Compute First-Person Camera with subtle comedic screen shake & Lagging Mirror sway
+    const float shake_x = sn.screen_shake * 0.025f * std::sin(app.time_sec * 52.0f);
+    const float shake_y = sn.screen_shake * 0.025f * std::cos(app.time_sec * 47.0f);
+    gp::Vec3 eye = sn.player_pos + gp::Vec3{shake_x, shake_y, 0.0f};
+    float cam_yaw = sn.player_yaw;
+    float cam_pitch = sn.player_pitch;
+
+    if (sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::FinalDrop) {
+        const float ux = app.session.urinal_world_x(sn.selected_urinal);
+        eye = {ux + sn.lateral_slip_x + shake_x, 1.56f + shake_y, 0.24f + sn.stance_z_offset};
+        cam_yaw = sn.aim_yaw * 0.28f;
+        cam_pitch = -0.58f + sn.aim_pitch * 0.25f;
+    } else if (sn.beat == gp::GameBeat::ExitFaucet || sn.beat == gp::GameBeat::ExitStealthWash) {
+        eye = {-2.25f, 1.55f, 1.35f};
+        cam_yaw = -gp::kPi * 0.5f;
+        cam_pitch = -0.22f;
+    } else if (sn.beat == gp::GameBeat::ExitDoor) {
+        eye = {0.0f, 1.55f, 2.25f};
+        cam_yaw = gp::kPi;
+        cam_pitch = 0.0f;
+    }
+
+    const gp::Vec3 fwd{
+        std::sin(cam_yaw) * std::cos(cam_pitch),
+        std::sin(cam_pitch),
+        -std::cos(cam_yaw) * std::cos(cam_pitch)
+    };
+    const float aspect = static_cast<float>(w) / static_cast<float>(h > 0 ? h : 1);
+    const gp::Mat4 proj = gp::Mat4::perspective(66.0f * gp::kDegToRad, aspect, 0.05f, 25.0f);
+    const gp::Mat4 view = gp::Mat4::look_at(eye, eye + fwd, {0.0f, 1.0f, 0.0f});
+
+    gp::rhi::SceneUniforms u{};
+    u.view_proj = proj * view;
+    u.model = gp::Mat4::identity();
+    u.light_color = theme.fluorescent_light_rgb;
+    u.emergency_green = theme.exit_emergency_rgb;
+    u.light_level = sn.light_level;
+    u.time_sec = app.time_sec;
+    u.glossiness = gp::has_anomaly(sn.active_anomalies, gp::AnomalyBit::WetFreshTiles) ? 0.85f : 0.22f;
+
+    // 1. Draw Institutional Restroom Room
+    app.rhi.draw_scene_mesh(app.mesh_room, u);
+
+    // 2. Draw Modular Urinals + Per-Slot Anomaly Props
+    for (uint8_t i = 0; i < rnd.urinal_count; ++i) {
+        const float ux = app.session.urinal_world_x(i);
+        u.model = gp::Mat4::translate({ux, 0.0f, 0.0f});
+        u.glossiness = 0.65f;
+        app.rhi.draw_scene_mesh(app.mesh_urinal, u);
+
+        const auto& slot = rnd.urinals[i];
+        const gp::AnomalyMask combined = rnd.global_anomalies | slot.local_anomalies;
+
+        // Fly sticker (static or awakened figure-8 orbiting!)
+        gp::Vec3 fly_p = (i == sn.selected_urinal && sn.beat == gp::GameBeat::Aiming)
+            ? app.session.fluid().fly_position()
+            : app.session.config().urinal_sdf.fly_center;
+        u.model = gp::Mat4::translate({ux + fly_p.x, fly_p.y, fly_p.z});
+        app.rhi.draw_scene_mesh(app.mesh_fly, u);
+
+        // Acoustic Masking Glowing Golden Bonus Ring inside selected urinal pit
+        if (i == sn.selected_urinal &&
+            (sn.acoustics.masking_phase == gp::MaskingPhase::Active ||
+             sn.acoustics.masking_phase == gp::MaskingPhase::Fading)) {
+            const float sc = 1.0f + 0.14f * std::sin(app.time_sec * 14.0f);
+            u.model = gp::Mat4::translate({ux, 0.498f, -0.35f}) * gp::Mat4::scale({sc, 1.0f, sc});
+            app.rhi.draw_scene_mesh(app.mesh_bonus_ring, u, true);
+        }
+
+        // Reversed Exhaust Fan spinning backwards above urinal
+        if (gp::has_anomaly(combined, gp::AnomalyBit::ReversedExhaustFan)) {
+            u.model = gp::Mat4::translate({ux, 2.75f, -0.25f}) * gp::Mat4::rotate_y(-app.time_sec * 6.5f);
+            app.rhi.draw_scene_mesh(app.mesh_fan, u);
+        }
+
+        // Adjacent Social Neighbor Silhouettes (Boss / Firehose / Side-Eye Peeker)
+        if (slot.has_neighbor_left || slot.has_neighbor_right) {
+            const float nx = ux + (slot.has_neighbor_left ? -0.78f : 0.78f);
+            float head_turn = 0.0f;
+            if (gp::has_anomaly(slot.local_anomalies, gp::AnomalyBit::SideEyePeeker) && sn.side_eye_active) {
+                head_turn = slot.has_neighbor_left ? -0.75f : 0.75f;
+            }
+            u.model = gp::Mat4::translate({nx, 0.0f, 0.05f}) * gp::Mat4::rotate_y(head_turn);
+            if (gp::has_anomaly(slot.local_anomalies, gp::AnomalyBit::ChattyBossNeighbor)) {
+                app.rhi.draw_scene_mesh(app.mesh_neighbor_boss, u);
+            } else if (gp::has_anomaly(slot.local_anomalies, gp::AnomalyBit::FirehoseNeighbor)) {
+                app.rhi.draw_scene_mesh(app.mesh_neighbor_fire, u);
+            } else {
+                app.rhi.draw_scene_mesh(app.mesh_neighbor_peek, u);
+            }
+        }
+    }
+
+    // 3. Global Exit-8 & Hardware Anomalies
+    if (gp::has_anomaly(rnd.global_anomalies, gp::AnomalyBit::WetFreshTiles)) {
+        u.model = gp::Mat4::translate({-1.15f, 0.0f, 1.45f}) * gp::Mat4::rotate_y(0.4f);
+        app.rhi.draw_scene_mesh(app.mesh_wet_sign, u);
+    }
+    if (gp::has_anomaly(rnd.global_anomalies, gp::AnomalyBit::WatermelonWasher)) {
+        u.model = gp::Mat4::translate({-2.55f, 0.0f, 1.35f}) * gp::Mat4::rotate_y(gp::kPi * 0.5f);
+        app.rhi.draw_scene_mesh(app.mesh_watermelon_guy, u);
+    }
+    if (gp::has_anomaly(rnd.global_anomalies, gp::AnomalyBit::InvertedCeilingUrinal)) {
+        // Upside-down urinal bolted to the ceiling right above a caution sign!
+        u.model = gp::Mat4::translate({0.0f, 3.05f, 1.45f}) * gp::Mat4::rotate_z(gp::kPi);
+        app.rhi.draw_scene_mesh(app.mesh_urinal, u);
+        u.model = gp::Mat4::translate({0.0f, 0.0f, 1.45f});
+        app.rhi.draw_scene_mesh(app.mesh_wet_sign, u);
+    }
+    if (gp::has_anomaly(rnd.global_anomalies, gp::AnomalyBit::LaggingMirrorSelf)) {
+        // Eerie delayed mirror avatar on left wall mirror
+        const float lag_bob = 0.04f * std::sin((app.time_sec - 0.6f) * 3.0f);
+        u.model = gp::Mat4::translate({-3.28f, 0.15f + lag_bob, 1.35f}) * gp::Mat4::rotate_y(gp::kPi * 0.5f) *
+                  gp::Mat4::scale({0.2f, 0.85f, 0.85f});
+        app.rhi.draw_scene_mesh(app.mesh_neighbor_boss, u);
+    }
+    // Predecessor Wipeout Ghost Chalk Sign
+    if (app.session.save_data().last_wipeout_ghost.valid) {
+        const auto& g = app.session.save_data().last_wipeout_ghost;
+        u.model = gp::Mat4::translate({g.x, 0.02f, g.z}) * gp::Mat4::scale({1.6f, 0.2f, 1.6f});
+        app.rhi.draw_scene_mesh(app.mesh_bonus_ring, u, true);
+    }
+
+    // 4. Golden Parabola Parallel Transport Fluid Ribbons (Primary + Optional Split Secondary)
+    if (sn.beat == gp::GameBeat::Aiming) {
+        const float ux = app.session.urinal_world_x(sn.selected_urinal);
+        u.model = gp::Mat4::translate({ux, 0.0f, 0.0f});
+        const gp::Vec4 drink_col = app.session.current_drink().stream_color_rgba;
+        const gp::Vec4 skin_col = gp::stream_skin_color(app.equipped_skin, app.time_sec);
+        const gp::Vec4 tint = (app.session.current_drink().id == "tap_water") ? skin_col : drink_col;
+
+        app.ribbon_primary.build(app.session.fluid().primary_chain(), {1.0f, 1.0f, 1.0f, 1.0f});
+        app.rhi.update_dynamic_mesh(app.mesh_stream_primary, app.ribbon_primary.vertices(), app.ribbon_primary.indices());
+        app.rhi.draw_fluid_mesh(app.mesh_stream_primary, u, tint, sn.bullet_time_active);
+
+        if (app.session.fluid().secondary_chain().active_count >= 2u) {
+            app.ribbon_secondary.build(app.session.fluid().secondary_chain(), {1.0f, 1.0f, 1.0f, 1.0f});
+            app.rhi.update_dynamic_mesh(app.mesh_stream_secondary, app.ribbon_secondary.vertices(), app.ribbon_secondary.indices());
+            app.rhi.draw_fluid_mesh(app.mesh_stream_secondary, u, tint, sn.bullet_time_active);
+        }
+    }
+
+    // 5. Minimalist 2D HUD & Portrait 9:16 Safe-Frame Overlay
+    app.hud.build_and_draw(app.rhi, sn, w, h, app.portrait_preview, app.time_sec);
+
+#if GP_HAS_IMGUI
+    // Dev-only Live Physics & Feel Tuning Panel (stripped in Release & Web!)
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::NewFrame();
+    if (ImGui::Begin("GP-Engine Dev Physics Tuner")) {
+        auto& ft = app.session.fluid_mut().tuning();
+        ImGui::SliderFloat("P_max (m/s)", &ft.p_max, 2.0f, 6.0f);
+        ImGui::SliderFloat("k1_ramp", &ft.k1_ramp, 8.0f, 80.0f);
+        ImGui::SliderFloat("Gravity", &ft.gravity, 5.0f, 15.0f);
+        ImGui::SliderFloat("Fan Wind Amp", &ft.fan_wind_amp, 0.0f, 6.0f);
+        ImGui::SliderFloat("Split Angle", &ft.split_base_angle, 0.04f, 0.30f);
+        ImGui::Checkbox("Portrait 9:16 Safe Frame (F9)", &app.portrait_preview);
+        ImGui::Separator();
+        ImGui::Text("Beat: %d | tau: %.3f | dB raw/pen: %.1f / %.1f",
+                    static_cast<int>(sn.beat), sn.tau_remaining, sn.acoustics.raw_db, sn.acoustics.penalized_db);
+        ImGui::Text("Score: %lld | Style: %s (%.1f)",
+                    static_cast<long long>(sn.score), gp::style_rank_label(sn.style_rank), sn.style_gauge);
+    }
+    ImGui::End();
+    ImGui::Render();
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+#endif
+
+    app.rhi.end_frame();
+    SDL_GL_SwapWindow(app.window);
+}
+
+void tick_one_frame(void* arg) {
+    auto& app = *static_cast<AppState*>(arg);
+    const uint64_t now = SDL_GetTicksNS();
+    const float dt = (app.last_ticks_ns == 0u)
+        ? (1.0f / 60.0f)
+        : gp::clamp_val(static_cast<float>(now - app.last_ticks_ns) * 1e-9f, 0.0001f, 0.1f);
+    app.last_ticks_ns = now;
+    app.time_sec += dt;
+
+    poll_events(app);
+
+    if (app.door_opened) {
+        const auto cues = app.session.update(dt, app.frame_input);
+        const auto& sn = app.session.snapshot();
+        app.audio.sync_from_session(sn, cues);
+
+        // Manage Pointer Lock lifecycle automatically across beats
+        if (sn.beat == gp::GameBeat::Aiming && app.prev_beat != gp::GameBeat::Aiming && !app.touch_mode) {
+            set_pointer_lock(app, true);
+        } else if (sn.beat != gp::GameBeat::Aiming && sn.beat != gp::GameBeat::FinalDrop && app.pointer_locked) {
+            set_pointer_lock(app, false);
+        }
+
+        // Persist save data on Exhibition or Cringe transition
+        if ((sn.beat == gp::GameBeat::ExhibitionSummary || sn.beat == gp::GameBeat::CringeEnding) &&
+            app.prev_beat != sn.beat) {
+            gp::app::save_progress_platform(app.session.save_data());
+        }
+        app.prev_beat = sn.beat;
+    }
+
+    int w = 1280, h = 720;
+    SDL_GetWindowSizeInPixels(app.window, &w, &h);
+    render_scene(app, w, h);
+    update_window_title(app);
+
+#if defined(__EMSCRIPTEN__)
+    if (!app.running) emscripten_cancel_main_loop();
+#endif
+}
+
+} // namespace
+
+// =============================================================================
+// Emscripten C ABI Bridge for web/index.html
+// =============================================================================
+#if defined(__EMSCRIPTEN__)
+extern "C" {
+
+EMSCRIPTEN_KEEPALIVE void gp_web_trigger_door_open() {
+    if (!g_app) return;
+    g_app->door_opened = true;
+    g_app->audio.resume_from_user_gesture();
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_set_url_params(const char* query) {
+    if (!g_app || !query) return;
+    const auto params = gp::parse_share_query(query);
+    if (params.has_seed || params.is_daily) {
+        g_app->session.apply_share_link(params);
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_on_pointer_lock_lost() {
+    if (!g_app) return;
+    g_app->pointer_locked = false;
+    gp::SemanticInputFrame f{};
+    f.pointer_lock_lost = true;
+    (void)g_app->session.update(0.0f, f);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_resume_from_pause() {
+    if (!g_app) return;
+    g_app->audio.resume_from_user_gesture();
+    g_app->session.resume_from_pause();
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_set_touch_mode(int enabled) {
+    if (!g_app) return;
+    g_app->touch_mode = (enabled != 0);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_toggle_portrait() {
+    if (!g_app) return;
+    g_app->portrait_preview = !g_app->portrait_preview;
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_request_rush() {
+    if (!g_app) return;
+    g_app->audio.resume_from_user_gesture();
+    g_app->session.trigger_approach_urinal(g_app->session.current_round().safe_urinal_index, true);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_interact_vending() {
+    if (g_app) g_app->session.toggle_vending_machine();
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_interact_mirror() {
+    if (g_app) g_app->session.toggle_mirror_settings();
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_interact_board() {
+    if (g_app) g_app->session.toggle_hygiene_board();
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_select_drink(const char* drink_id) {
+    if (g_app && drink_id) g_app->session.select_drink(drink_id);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_request_rescue() {
+    if (g_app) g_app->session.request_emergency_cleaner_rescue();
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_restart_next_round() {
+    if (g_app) g_app->session.advance_to_next_round();
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_set_locale(const char* locale_id) {
+    if (!g_app || !locale_id) return;
+    auto res = gp::load_localization(resolve_assets_dir(), locale_id);
+    if (res) {
+        g_app->loc = std::move(res.value());
+        g_app->session.save_data_mut().settings.locale = locale_id;
+        gp::app::save_progress_platform(g_app->session.save_data());
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_trigger_ad_result(int rewarded) {
+    (void)rewarded;
+    if (g_app) g_app->audio.set_muted(false);
+}
+
+EMSCRIPTEN_KEEPALIVE const uint8_t* gp_web_get_card_rgba() {
+    if (!g_app || !g_app->session.has_exhibition_card()) return nullptr;
+    return g_app->session.exhibition_card().pixels.data();
+}
+
+EMSCRIPTEN_KEEPALIVE int gp_web_get_card_width() {
+    if (!g_app || !g_app->session.has_exhibition_card()) return 0;
+    return static_cast<int>(g_app->session.exhibition_card().width);
+}
+
+EMSCRIPTEN_KEEPALIVE int gp_web_get_card_height() {
+    if (!g_app || !g_app->session.has_exhibition_card()) return 0;
+    return static_cast<int>(g_app->session.exhibition_card().height);
+}
+
+EMSCRIPTEN_KEEPALIVE const char* gp_web_get_share_query() {
+    if (!g_app) return "";
+    g_app->cached_share_query = g_app->session.share_query();
+    return g_app->cached_share_query.c_str();
+}
+
+EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
+    if (!g_app) return "{}";
+    const auto& sn = g_app->session.snapshot();
+    nlohmann::json j = {
+        {"beat", static_cast<int>(sn.beat)},
+        {"round", sn.round_index},
+        {"seed", sn.seed},
+        {"score", sn.score},
+        {"hold_it", sn.hold_it_tension},
+        {"emb", sn.embarrassment},
+        {"tau", sn.tau_remaining},
+        {"raw_db", sn.acoustics.raw_db},
+        {"pen_db", sn.acoustics.penalized_db},
+        {"mask_phase", static_cast<int>(sn.acoustics.masking_phase)},
+        {"style_rank", gp::style_rank_label(sn.style_rank)},
+        {"style_gauge", sn.style_gauge},
+        {"drink", g_app->session.current_drink().id},
+        {"dignity_coins", g_app->session.save_data().dignity_coins},
+        {"codex_count", g_app->session.save_data().discovered_anomaly_ids.size()},
+        {"sneeze", sn.sneeze_telegraphing},
+        {"boss_qte", sn.boss_qte_active},
+        {"side_eye", sn.side_eye_active},
+        {"dark", sn.sound_light_dark},
+        {"door_push", sn.door_is_push},
+        {"rescue_ready", sn.rescue_button_ready},
+        {"card_ready", g_app->session.has_exhibition_card()},
+        {"cringe_key", gp::cringe_ending_loc_key(sn.cringe_type)},
+        {"art_title_zh", g_app->session.exhibition_art_meta().title_zh},
+        {"art_crit_zh", g_app->session.exhibition_art_meta().critique_zh}
+    };
+    g_app->cached_hud_json = j.dump();
+    return g_app->cached_hud_json.c_str();
+}
+
+} // extern "C"
+#endif
+
+int main(int argc, char* argv[]) {
+    AppState app{};
+    g_app = &app;
+
+    // Parse CLI flags (--portrait, --seed=..., --daily)
+    gp::ShareLinkParams cli_share{};
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--portrait") == 0) {
+            app.portrait_preview = true;
+        } else if (std::strncmp(argv[i], "--query=", 8) == 0) {
+            cli_share = gp::parse_share_query(argv[i] + 8);
+        }
+    }
+
+#if defined(__EMSCRIPTEN__)
+    app.door_opened = false; // Show diegetic "Push Restroom Door" button to unlock WebAudio cleanly
+#endif
+
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
+        std::fprintf(stderr, "[GoldenParabola] SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+
+#if defined(__EMSCRIPTEN__)
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#elif defined(__APPLE__)
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+#else
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+#endif
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+
+    const int init_w = app.portrait_preview ? 540 : 1280;
+    const int init_h = app.portrait_preview ? 960 : 720;
+    app.window = SDL_CreateWindow(
+        "Golden Parabola — 黄金抛物线",
+        init_w, init_h,
+        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if (!app.window) {
+        std::fprintf(stderr, "[GoldenParabola] SDL_CreateWindow failed: %s\n", SDL_GetError());
+        SDL_Quit();
+        return 1;
+    }
+
+    app.gl_ctx = SDL_GL_CreateContext(app.window);
+    if (!app.gl_ctx) {
+        std::fprintf(stderr, "[GoldenParabola] SDL_GL_CreateContext failed: %s\n", SDL_GetError());
+        SDL_DestroyWindow(app.window);
+        SDL_Quit();
+        return 1;
+    }
+    SDL_GL_MakeCurrent(app.window, app.gl_ctx);
+    SDL_GL_SetSwapInterval(1);
+
+    if (auto r = app.rhi.init(); !r) {
+        std::fprintf(stderr, "[GoldenParabola] RHI init failed: %s\n", r.error().c_str());
+        SDL_GL_DestroyContext(app.gl_ctx);
+        SDL_DestroyWindow(app.window);
+        SDL_Quit();
+        return 1;
+    }
+
+#if GP_HAS_IMGUI
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGui::StyleColorsDark();
+    ImGui_ImplSDL3_InitForOpenGL(app.window, app.gl_ctx);
+    ImGui_ImplOpenGL3_Init("#version 330 core");
+#endif
+
+    // Load data-driven configs + localization + versioned save
+    const std::string assets_dir = resolve_assets_dir();
+    gp::GameConfig cfg = gp::load_game_config_from_dir(assets_dir).value_or(gp::make_default_config());
+    gp::SaveData save = gp::app::load_progress_platform();
+    if (auto lr = gp::load_localization(assets_dir, save.settings.locale)) {
+        app.loc = std::move(lr.value());
+    }
+
+    app.session.init(std::move(cfg), std::move(save));
+    if (cli_share.has_seed || cli_share.is_daily) {
+        app.session.apply_share_link(cli_share);
+    }
+
+    // Build modular procedural low-poly restroom meshes
+    const auto& theme = app.session.config().themes.front();
+    auto upload = [&](const gp::app::MeshData& md) {
+        return app.rhi.create_static_mesh(md.vertices, md.indices);
+    };
+    app.mesh_room = upload(gp::app::build_restroom_room_mesh(theme));
+    app.mesh_urinal = upload(gp::app::build_urinal_mesh(theme));
+    app.mesh_wet_sign = upload(gp::app::build_wet_floor_sign_mesh(theme));
+    app.mesh_neighbor_boss = upload(gp::app::build_neighbor_mesh({0.26f, 0.30f, 0.38f, 1.0f}));
+    app.mesh_neighbor_fire = upload(gp::app::build_neighbor_mesh({0.68f, 0.24f, 0.20f, 1.0f}));
+    app.mesh_neighbor_peek = upload(gp::app::build_neighbor_mesh({0.36f, 0.44f, 0.32f, 1.0f}));
+    app.mesh_watermelon_guy = upload(gp::app::build_watermelon_guy_mesh());
+    app.mesh_fan = upload(gp::app::build_fan_blade_mesh());
+    app.mesh_fly = upload(gp::app::build_fly_mesh());
+    app.mesh_bonus_ring = upload(gp::app::build_bonus_ring_mesh());
+    app.mesh_stream_primary = app.rhi.create_dynamic_mesh(
+        gp::app::FluidRibbonBuilder::kMaxVertices, gp::app::FluidRibbonBuilder::kMaxIndices);
+    app.mesh_stream_secondary = app.rhi.create_dynamic_mesh(
+        gp::app::FluidRibbonBuilder::kMaxVertices, gp::app::FluidRibbonBuilder::kMaxIndices);
+
+    // Initialize 4-bus procedural audio engine (on Web, starts on door-handle user gesture)
+#if !defined(__EMSCRIPTEN__)
+    (void)app.audio.init();
+#endif
+
+#if defined(__EMSCRIPTEN__)
+    emscripten_set_main_loop_arg(&tick_one_frame, &app, 0, true);
+#else
+    while (app.running) {
+        tick_one_frame(&app);
+    }
+#endif
+
+    // Clean shutdown
+    gp::app::save_progress_platform(app.session.save_data());
+    app.audio.shutdown();
+#if GP_HAS_IMGUI
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+#endif
+    app.rhi.shutdown();
+    if (app.gamepad) SDL_CloseGamepad(app.gamepad);
+    SDL_GL_DestroyContext(app.gl_ctx);
+    SDL_DestroyWindow(app.window);
+    SDL_Quit();
+    return 0;
+}

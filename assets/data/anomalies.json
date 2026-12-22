@@ -1,0 +1,155 @@
+{
+  "schema_version": 1,
+  "anomalies": [
+    {
+      "id": "faulty_sound_light",
+      "name_key": "anomaly.faulty_sound_light.name",
+      "desc_key": "anomaly.faulty_sound_light.desc",
+      "category": "hardware",
+      "mount_point": "global_lighting",
+      "budget_cost": 3,
+      "score_multiplier": 1.50,
+      "conflicts_with": []
+    },
+    {
+      "id": "wet_fresh_tiles",
+      "name_key": "anomaly.wet_fresh_tiles.name",
+      "desc_key": "anomaly.wet_fresh_tiles.desc",
+      "category": "hardware",
+      "mount_point": "floor",
+      "budget_cost": 2,
+      "score_multiplier": 1.25,
+      "conflicts_with": []
+    },
+    {
+      "id": "reversed_exhaust_fan",
+      "name_key": "anomaly.reversed_exhaust_fan.name",
+      "desc_key": "anomaly.reversed_exhaust_fan.desc",
+      "category": "hardware",
+      "mount_point": "above_urinal",
+      "budget_cost": 2,
+      "score_multiplier": 1.35,
+      "conflicts_with": []
+    },
+    {
+      "id": "runaway_flush_sensor",
+      "name_key": "anomaly.runaway_flush_sensor.name",
+      "desc_key": "anomaly.runaway_flush_sensor.desc",
+      "category": "hardware",
+      "mount_point": "urinal_slot",
+      "budget_cost": 1,
+      "score_multiplier": 1.20,
+      "conflicts_with": []
+    },
+    {
+      "id": "morning_split_stream",
+      "name_key": "anomaly.morning_split_stream.name",
+      "desc_key": "anomaly.morning_split_stream.desc",
+      "category": "fluid_mutation",
+      "mount_point": "emitter",
+      "budget_cost": 3,
+      "score_multiplier": 1.65,
+      "conflicts_with": []
+    },
+    {
+      "id": "overpressured_hold",
+      "name_key": "anomaly.overpressured_hold.name",
+      "desc_key": "anomaly.overpressured_hold.desc",
+      "category": "fluid_mutation",
+      "mount_point": "emitter",
+      "budget_cost": 2,
+      "score_multiplier": 1.40,
+      "conflicts_with": ["hiccup_pulsing_stream"]
+    },
+    {
+      "id": "hiccup_pulsing_stream",
+      "name_key": "anomaly.hiccup_pulsing_stream.name",
+      "desc_key": "anomaly.hiccup_pulsing_stream.desc",
+      "category": "fluid_mutation",
+      "mount_point": "emitter",
+      "budget_cost": 2,
+      "score_multiplier": 1.30,
+      "conflicts_with": ["overpressured_hold"]
+    },
+    {
+      "id": "awakened_fly_sticker",
+      "name_key": "anomaly.awakened_fly_sticker.name",
+      "desc_key": "anomaly.awakened_fly_sticker.desc",
+      "category": "anomaly",
+      "mount_point": "porcelain_target",
+      "budget_cost": 2,
+      "score_multiplier": 1.30,
+      "conflicts_with": []
+    },
+    {
+      "id": "chatty_boss_neighbor",
+      "name_key": "anomaly.chatty_boss_neighbor.name",
+      "desc_key": "anomaly.chatty_boss_neighbor.desc",
+      "category": "social",
+      "mount_point": "adjacent_urinal",
+      "budget_cost": 3,
+      "score_multiplier": 1.45,
+      "conflicts_with": ["side_eye_peeker"]
+    },
+    {
+      "id": "firehose_neighbor",
+      "name_key": "anomaly.firehose_neighbor.name",
+      "desc_key": "anomaly.firehose_neighbor.desc",
+      "category": "social",
+      "mount_point": "adjacent_urinal",
+      "budget_cost": 2,
+      "score_multiplier": 1.25,
+      "conflicts_with": []
+    },
+    {
+      "id": "side_eye_peeker",
+      "name_key": "anomaly.side_eye_peeker.name",
+      "desc_key": "anomaly.side_eye_peeker.desc",
+      "category": "social_anomaly",
+      "mount_point": "adjacent_urinal",
+      "budget_cost": 2,
+      "score_multiplier": 1.40,
+      "conflicts_with": ["chatty_boss_neighbor"]
+    },
+    {
+      "id": "lagging_mirror_self",
+      "name_key": "anomaly.lagging_mirror_self.name",
+      "desc_key": "anomaly.lagging_mirror_self.desc",
+      "category": "exit8_anomaly",
+      "mount_point": "lobby_mirror",
+      "budget_cost": 1,
+      "score_multiplier": 1.15,
+      "conflicts_with": []
+    },
+    {
+      "id": "watermelon_washer",
+      "name_key": "anomaly.watermelon_washer.name",
+      "desc_key": "anomaly.watermelon_washer.desc",
+      "category": "exit8_anomaly",
+      "mount_point": "sink",
+      "budget_cost": 1,
+      "score_multiplier": 1.20,
+      "conflicts_with": []
+    },
+    {
+      "id": "inverted_ceiling_urinal",
+      "name_key": "anomaly.inverted_ceiling_urinal.name",
+      "desc_key": "anomaly.inverted_ceiling_urinal.desc",
+      "category": "exit8_anomaly",
+      "mount_point": "ceiling",
+      "budget_cost": 1,
+      "score_multiplier": 1.25,
+      "conflicts_with": []
+    },
+    {
+      "id": "square_dance_dryer",
+      "name_key": "anomaly.square_dance_dryer.name",
+      "desc_key": "anomaly.square_dance_dryer.desc",
+      "category": "exit8_anomaly",
+      "mount_point": "hand_dryer",
+      "budget_cost": 1,
+      "score_multiplier": 1.20,
+      "conflicts_with": []
+    }
+  ]
+}

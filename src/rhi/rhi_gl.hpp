@@ -1,0 +1,487 @@
+#pragma once
+// =============================================================================
+// src/rhi/rhi_gl.hpp — OpenGL 3.3 / 4.1 Core & WebGL 2 RHI Implementation
+// =============================================================================
+// 1. State Invariants:
+//    - Loads ONLY the minimal ~26 OpenGL 3.3 Core / ES 3.0 entry points needed
+//      via SDL_GL_GetProcAddress (Desktop) or native <GLES3/gl3.h> (Emscripten)
+//      and <OpenGL/gl3.h> (macOS) — zero heavy GLAD generator bloat.
+//    - Shader compilation & link errors are returned as human-readable Result
+//      diagnostics naming the failing shader stage and GL info log.
+// 2. Ownership & Boundaries:
+//    - Exclusively owns all GL VAO/VBO/EBO/Program object IDs; releases all
+//      resources deterministically on shutdown().
+// 3. Concurrency & Performance Contract:
+//    - Main render thread only; dynamic fluid/HUD uploads use glBufferSubData
+//      on pre-allocated VBOs (zero per-frame heap or GPU allocation).
+// 4. Anti-Patterns / Do-Not List:
+//    - NEVER leak raw GL types or headers into `src/core/`.
+//    - NEVER ignore shader compilation errors silently.
+// =============================================================================
+
+#include "rhi.hpp"
+#include "shaders.hpp"
+
+#include <SDL3/SDL.h>
+
+#if defined(__EMSCRIPTEN__) || defined(GP_PLATFORM_WEB)
+#include <GLES3/gl3.h>
+#define GP_GL_NATIVE_PROCS 1
+#elif defined(__APPLE__)
+#include <OpenGL/gl3.h>
+#define GP_GL_NATIVE_PROCS 1
+#else
+#include <SDL3/SDL_opengl.h>
+#define GP_GL_NATIVE_PROCS 0
+#endif
+
+#include <cstddef>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace gp::rhi {
+
+namespace gl_loader {
+
+#if !GP_GL_NATIVE_PROCS
+struct Procs {
+    PFNGLCREATESHADERPROC CreateShader{nullptr};
+    PFNGLSHADERSOURCEPROC ShaderSource{nullptr};
+    PFNGLCOMPILESHADERPROC CompileShader{nullptr};
+    PFNGLGETSHADERIVPROC GetShaderiv{nullptr};
+    PFNGLGETSHADERINFOLOGPROC GetShaderInfoLog{nullptr};
+    PFNGLDELETESHADERPROC DeleteShader{nullptr};
+    PFNGLCREATEPROGRAMPROC CreateProgram{nullptr};
+    PFNGLATTACHSHADERPROC AttachShader{nullptr};
+    PFNGLLINKPROGRAMPROC LinkProgram{nullptr};
+    PFNGLGETPROGRAMIVPROC GetProgramiv{nullptr};
+    PFNGLGETPROGRAMINFOLOGPROC GetProgramInfoLog{nullptr};
+    PFNGLDELETEPROGRAMPROC DeleteProgram{nullptr};
+    PFNGLUSEPROGRAMPROC UseProgram{nullptr};
+    PFNGLGETUNIFORMLOCATIONPROC GetUniformLocation{nullptr};
+    PFNGLUNIFORM1FPROC Uniform1f{nullptr};
+    PFNGLUNIFORM2FPROC Uniform2f{nullptr};
+    PFNGLUNIFORM3FPROC Uniform3f{nullptr};
+    PFNGLUNIFORM4FPROC Uniform4f{nullptr};
+    PFNGLUNIFORMMATRIX4FVPROC UniformMatrix4fv{nullptr};
+    PFNGLGENVERTEXARRAYSPROC GenVertexArrays{nullptr};
+    PFNGLBINDVERTEXARRAYPROC BindVertexArray{nullptr};
+    PFNGLDELETEVERTEXARRAYSPROC DeleteVertexArrays{nullptr};
+    PFNGLGENBUFFERSPROC GenBuffers{nullptr};
+    PFNGLBINDBUFFERPROC BindBuffer{nullptr};
+    PFNGLBUFFERDATAPROC BufferData{nullptr};
+    PFNGLBUFFERSUBDATAPROC BufferSubData{nullptr};
+    PFNGLDELETEBUFFERSPROC DeleteBuffers{nullptr};
+    PFNGLENABLEVERTEXATTRIBARRAYPROC EnableVertexAttribArray{nullptr};
+    PFNGLVERTEXATTRIBPOINTERPROC VertexAttribPointer{nullptr};
+
+    template <typename Fn>
+    static bool load_one(Fn& dst, const char* name) noexcept {
+        dst = reinterpret_cast<Fn>(SDL_GL_GetProcAddress(name));
+        return dst != nullptr;
+    }
+
+    [[nodiscard]] Result<void> load_all() {
+        bool ok = true;
+        ok &= load_one(CreateShader, "glCreateShader");
+        ok &= load_one(ShaderSource, "glShaderSource");
+        ok &= load_one(CompileShader, "glCompileShader");
+        ok &= load_one(GetShaderiv, "glGetShaderiv");
+        ok &= load_one(GetShaderInfoLog, "glGetShaderInfoLog");
+        ok &= load_one(DeleteShader, "glDeleteShader");
+        ok &= load_one(CreateProgram, "glCreateProgram");
+        ok &= load_one(AttachShader, "glAttachShader");
+        ok &= load_one(LinkProgram, "glLinkProgram");
+        ok &= load_one(GetProgramiv, "glGetProgramiv");
+        ok &= load_one(GetProgramInfoLog, "glGetProgramInfoLog");
+        ok &= load_one(DeleteProgram, "glDeleteProgram");
+        ok &= load_one(UseProgram, "glUseProgram");
+        ok &= load_one(GetUniformLocation, "glGetUniformLocation");
+        ok &= load_one(Uniform1f, "glUniform1f");
+        ok &= load_one(Uniform2f, "glUniform2f");
+        ok &= load_one(Uniform3f, "glUniform3f");
+        ok &= load_one(Uniform4f, "glUniform4f");
+        ok &= load_one(UniformMatrix4fv, "glUniformMatrix4fv");
+        ok &= load_one(GenVertexArrays, "glGenVertexArrays");
+        ok &= load_one(BindVertexArray, "glBindVertexArray");
+        ok &= load_one(DeleteVertexArrays, "glDeleteVertexArrays");
+        ok &= load_one(GenBuffers, "glGenBuffers");
+        ok &= load_one(BindBuffer, "glBindBuffer");
+        ok &= load_one(BufferData, "glBufferData");
+        ok &= load_one(BufferSubData, "glBufferSubData");
+        ok &= load_one(DeleteBuffers, "glDeleteBuffers");
+        ok &= load_one(EnableVertexAttribArray, "glEnableVertexAttribArray");
+        ok &= load_one(VertexAttribPointer, "glVertexAttribPointer");
+        if (!ok) {
+            return Result<void>::err("Failed to resolve required OpenGL 3.3 Core entry points via SDL_GL_GetProcAddress");
+        }
+        return Result<void>::ok();
+    }
+};
+#endif
+
+} // namespace gl_loader
+
+class GlRenderBackend final : public IRenderBackend {
+public:
+    ~GlRenderBackend() override { shutdown(); }
+
+    [[nodiscard]] Result<void> init() override {
+#if !GP_GL_NATIVE_PROCS
+        auto loaded = fn_.load_all();
+        if (!loaded) return loaded;
+#endif
+        auto p1 = build_program("SceneToon", shaders::kSceneVertBody, shaders::kSceneFragBody);
+        if (!p1) return Result<void>::err(p1.error());
+        prog_scene_ = p1.value();
+
+        auto p2 = build_program("FluidRibbon", shaders::kFluidVertBody, shaders::kFluidFragBody);
+        if (!p2) return Result<void>::err(p2.error());
+        prog_fluid_ = p2.value();
+
+        auto p3 = build_program("Hud2D", shaders::kHudVertBody, shaders::kHudFragBody);
+        if (!p3) return Result<void>::err(p3.error());
+        prog_hud_ = p3.value();
+
+        // Cache uniform locations once
+        u_scene_vp_ = get_loc(prog_scene_, "uViewProj");
+        u_scene_model_ = get_loc(prog_scene_, "uModel");
+        u_scene_ldir_ = get_loc(prog_scene_, "uLightDir");
+        u_scene_lcol_ = get_loc(prog_scene_, "uLightColor");
+        u_scene_amb_ = get_loc(prog_scene_, "uAmbientColor");
+        u_scene_emg_ = get_loc(prog_scene_, "uEmergencyGreen");
+        u_scene_llvl_ = get_loc(prog_scene_, "uLightLevel");
+        u_scene_gloss_ = get_loc(prog_scene_, "uGlossiness");
+
+        u_fluid_vp_ = get_loc(prog_fluid_, "uViewProj");
+        u_fluid_model_ = get_loc(prog_fluid_, "uModel");
+        u_fluid_tint_ = get_loc(prog_fluid_, "uTint");
+        u_fluid_time_ = get_loc(prog_fluid_, "uTime");
+        u_fluid_llvl_ = get_loc(prog_fluid_, "uLightLevel");
+        u_fluid_bt_ = get_loc(prog_fluid_, "uBulletTime");
+
+        u_hud_vp_ = get_loc(prog_hud_, "uViewport");
+
+        // Pre-allocate dynamic 2D HUD VAO/VBO (up to 4096 vertices per frame, zero runtime alloc)
+        gl_gen_vaos(1, &hud_vao_);
+        gl_gen_bufs(1, &hud_vbo_);
+        gl_bind_vao(hud_vao_);
+        gl_bind_buf(GL_ARRAY_BUFFER, hud_vbo_);
+        gl_buf_data(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(kMaxHudVerts * sizeof(Vertex2D)), nullptr, GL_DYNAMIC_DRAW);
+        gl_enable_attr(0);
+        gl_attr_ptr(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex2D), reinterpret_cast<const void*>(offsetof(Vertex2D, pos)));
+        gl_enable_attr(1);
+        gl_attr_ptr(1, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex2D), reinterpret_cast<const void*>(offsetof(Vertex2D, color)));
+        gl_bind_vao(0);
+
+        initialized_ = true;
+        return Result<void>::ok();
+    }
+
+    void shutdown() noexcept override {
+        if (!initialized_) return;
+        for (auto& m : meshes_) {
+            if (m.vao) gl_del_vaos(1, &m.vao);
+            if (m.vbo) gl_del_bufs(1, &m.vbo);
+            if (m.ebo) gl_del_bufs(1, &m.ebo);
+        }
+        meshes_.clear();
+        if (hud_vao_) { gl_del_vaos(1, &hud_vao_); hud_vao_ = 0; }
+        if (hud_vbo_) { gl_del_bufs(1, &hud_vbo_); hud_vbo_ = 0; }
+        if (prog_scene_) { gl_del_prog(prog_scene_); prog_scene_ = 0; }
+        if (prog_fluid_) { gl_del_prog(prog_fluid_); prog_fluid_ = 0; }
+        if (prog_hud_) { gl_del_prog(prog_hud_); prog_hud_ = 0; }
+        initialized_ = false;
+    }
+
+    void begin_frame(int viewport_w, int viewport_h, Vec4 clear_color) noexcept override {
+        glViewport(0, 0, viewport_w > 0 ? viewport_w : 1, viewport_h > 0 ? viewport_h : 1);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LESS);
+        glDisable(GL_CULL_FACE);
+        glClearColor(clear_color.x, clear_color.y, clear_color.z, clear_color.w);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    }
+
+    void end_frame() noexcept override {
+        gl_bind_vao(0);
+        gl_use_prog(0);
+    }
+
+    [[nodiscard]] MeshHandle create_static_mesh(
+        std::span<const Vertex3D> vertices, std::span<const uint32_t> indices) override
+    {
+        GpuMesh gm{};
+        gm.index_count = static_cast<GLsizei>(indices.size());
+        gm.max_vertices = vertices.size();
+        gm.max_indices = indices.size();
+        setup_mesh_buffers(gm, vertices.data(), vertices.size(), indices.data(), indices.size(), GL_STATIC_DRAW);
+        meshes_.push_back(gm);
+        return MeshHandle{static_cast<uint32_t>(meshes_.size())};
+    }
+
+    [[nodiscard]] MeshHandle create_dynamic_mesh(std::size_t max_vertices, std::size_t max_indices) override {
+        GpuMesh gm{};
+        gm.index_count = 0;
+        gm.max_vertices = max_vertices;
+        gm.max_indices = max_indices;
+        setup_mesh_buffers(gm, nullptr, max_vertices, nullptr, max_indices, GL_DYNAMIC_DRAW);
+        meshes_.push_back(gm);
+        return MeshHandle{static_cast<uint32_t>(meshes_.size())};
+    }
+
+    void update_dynamic_mesh(
+        MeshHandle handle, std::span<const Vertex3D> vertices, std::span<const uint32_t> indices) noexcept override
+    {
+        if (!handle.valid() || handle.id > meshes_.size()) return;
+        auto& gm = meshes_[handle.id - 1u];
+        const std::size_t vc = vertices.size() < gm.max_vertices ? vertices.size() : gm.max_vertices;
+        const std::size_t ic = indices.size() < gm.max_indices ? indices.size() : gm.max_indices;
+        gm.index_count = static_cast<GLsizei>(ic);
+        if (vc == 0u || ic == 0u) return;
+
+        gl_bind_buf(GL_ARRAY_BUFFER, gm.vbo);
+        gl_buf_sub(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(vc * sizeof(Vertex3D)), vertices.data());
+        gl_bind_buf(GL_ELEMENT_ARRAY_BUFFER, gm.ebo);
+        gl_buf_sub(GL_ELEMENT_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(ic * sizeof(uint32_t)), indices.data());
+    }
+
+    void draw_scene_mesh(MeshHandle handle, const SceneUniforms& u, bool transparent) noexcept override {
+        if (!handle.valid() || handle.id > meshes_.size()) return;
+        const auto& gm = meshes_[handle.id - 1u];
+        if (gm.index_count <= 0) return;
+
+        if (transparent) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+        } else {
+            glDisable(GL_BLEND);
+            glDepthMask(GL_TRUE);
+        }
+
+        gl_use_prog(prog_scene_);
+        gl_uni_mat4(u_scene_vp_, u.view_proj.m);
+        gl_uni_mat4(u_scene_model_, u.model.m);
+        gl_uni_3f(u_scene_ldir_, u.light_dir.x, u.light_dir.y, u.light_dir.z);
+        gl_uni_3f(u_scene_lcol_, u.light_color.x, u.light_color.y, u.light_color.z);
+        gl_uni_3f(u_scene_amb_, u.ambient_color.x, u.ambient_color.y, u.ambient_color.z);
+        gl_uni_3f(u_scene_emg_, u.emergency_green.x, u.emergency_green.y, u.emergency_green.z);
+        gl_uni_1f(u_scene_llvl_, u.light_level);
+        gl_uni_1f(u_scene_gloss_, u.glossiness);
+
+        gl_bind_vao(gm.vao);
+        glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
+
+        if (transparent) {
+            glDepthMask(GL_TRUE);
+            glDisable(GL_BLEND);
+        }
+    }
+
+    void draw_fluid_mesh(MeshHandle handle, const SceneUniforms& u, Vec4 tint, bool bullet_time) noexcept override {
+        if (!handle.valid() || handle.id > meshes_.size()) return;
+        const auto& gm = meshes_[handle.id - 1u];
+        if (gm.index_count <= 0) return;
+
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+
+        gl_use_prog(prog_fluid_);
+        gl_uni_mat4(u_fluid_vp_, u.view_proj.m);
+        gl_uni_mat4(u_fluid_model_, u.model.m);
+        gl_uni_4f(u_fluid_tint_, tint.x, tint.y, tint.z, tint.w);
+        gl_uni_1f(u_fluid_time_, u.time_sec);
+        gl_uni_1f(u_fluid_llvl_, u.light_level);
+        gl_uni_1f(u_fluid_bt_, bullet_time ? 1.0f : 0.0f);
+
+        gl_bind_vao(gm.vao);
+        glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
+
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+    }
+
+    void draw_hud_triangles(std::span<const Vertex2D> vertices, int viewport_w, int viewport_h) noexcept override {
+        if (vertices.empty()) return;
+        const std::size_t count = vertices.size() < kMaxHudVerts ? vertices.size() : kMaxHudVerts;
+
+        glDisable(GL_DEPTH_TEST);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+        gl_use_prog(prog_hud_);
+        gl_uni_2f(u_hud_vp_, static_cast<float>(viewport_w), static_cast<float>(viewport_h));
+
+        gl_bind_vao(hud_vao_);
+        gl_bind_buf(GL_ARRAY_BUFFER, hud_vbo_);
+        gl_buf_sub(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(count * sizeof(Vertex2D)), vertices.data());
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(count));
+
+        glDisable(GL_BLEND);
+        glEnable(GL_DEPTH_TEST);
+    }
+
+private:
+    static constexpr std::size_t kMaxHudVerts = 4096;
+
+    struct GpuMesh {
+        GLuint vao{0};
+        GLuint vbo{0};
+        GLuint ebo{0};
+        GLsizei index_count{0};
+        std::size_t max_vertices{0};
+        std::size_t max_indices{0};
+    };
+
+    void setup_mesh_buffers(
+        GpuMesh& gm, const Vertex3D* verts, std::size_t vcount,
+        const uint32_t* inds, std::size_t icount, GLenum usage) noexcept
+    {
+        gl_gen_vaos(1, &gm.vao);
+        gl_gen_bufs(1, &gm.vbo);
+        gl_gen_bufs(1, &gm.ebo);
+
+        gl_bind_vao(gm.vao);
+        gl_bind_buf(GL_ARRAY_BUFFER, gm.vbo);
+        gl_buf_data(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(vcount * sizeof(Vertex3D)), verts, usage);
+
+        gl_bind_buf(GL_ELEMENT_ARRAY_BUFFER, gm.ebo);
+        gl_buf_data(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(icount * sizeof(uint32_t)), inds, usage);
+
+        gl_enable_attr(0);
+        gl_attr_ptr(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex3D), reinterpret_cast<const void*>(offsetof(Vertex3D, pos)));
+        gl_enable_attr(1);
+        gl_attr_ptr(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex3D), reinterpret_cast<const void*>(offsetof(Vertex3D, normal)));
+        gl_enable_attr(2);
+        gl_attr_ptr(2, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex3D), reinterpret_cast<const void*>(offsetof(Vertex3D, color)));
+        gl_enable_attr(3);
+        gl_attr_ptr(3, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex3D), reinterpret_cast<const void*>(offsetof(Vertex3D, uv)));
+        gl_bind_vao(0);
+    }
+
+    [[nodiscard]] Result<GLuint> compile_shader(GLenum type, const char* label, const char* body) {
+        const GLuint sh = gl_create_shader(type);
+        const char* sources[2] = {shaders::kGlslHeader, body};
+        gl_shader_src(sh, 2, sources, nullptr);
+        gl_compile_shader(sh);
+        GLint status = 0;
+        gl_get_shaderiv(sh, GL_COMPILE_STATUS, &status);
+        if (!status) {
+            char log[1024]{};
+            gl_get_shader_log(sh, sizeof(log), nullptr, log);
+            gl_del_shader(sh);
+            return Result<GLuint>::err(std::string("Shader compile error [") + label + "]: " + log);
+        }
+        return Result<GLuint>::ok(sh);
+    }
+
+    [[nodiscard]] Result<GLuint> build_program(const char* name, const char* vs_body, const char* fs_body) {
+        auto vs = compile_shader(GL_VERTEX_SHADER, (std::string(name) + ":VS").c_str(), vs_body);
+        if (!vs) return Result<GLuint>::err(vs.error());
+        auto fs = compile_shader(GL_FRAGMENT_SHADER, (std::string(name) + ":FS").c_str(), fs_body);
+        if (!fs) {
+            gl_del_shader(vs.value());
+            return Result<GLuint>::err(fs.error());
+        }
+        const GLuint prog = gl_create_prog();
+        gl_attach_shader(prog, vs.value());
+        gl_attach_shader(prog, fs.value());
+        gl_link_prog(prog);
+        gl_del_shader(vs.value());
+        gl_del_shader(fs.value());
+
+        GLint linked = 0;
+        gl_get_progiv(prog, GL_LINK_STATUS, &linked);
+        if (!linked) {
+            char log[1024]{};
+            gl_get_prog_log(prog, sizeof(log), nullptr, log);
+            gl_del_prog(prog);
+            return Result<GLuint>::err(std::string("Program link error [") + name + "]: " + log);
+        }
+        return Result<GLuint>::ok(prog);
+    }
+
+    // Thin dispatch helpers unifying native GL3/GLES3 and dynamically loaded Win/Linux GL3.3
+#if GP_GL_NATIVE_PROCS
+    GLuint gl_create_shader(GLenum t) noexcept { return glCreateShader(t); }
+    void gl_shader_src(GLuint s, GLsizei c, const char* const* src, const GLint* l) noexcept { glShaderSource(s, c, src, l); }
+    void gl_compile_shader(GLuint s) noexcept { glCompileShader(s); }
+    void gl_get_shaderiv(GLuint s, GLenum p, GLint* v) noexcept { glGetShaderiv(s, p, v); }
+    void gl_get_shader_log(GLuint s, GLsizei m, GLsizei* l, char* b) noexcept { glGetShaderInfoLog(s, m, l, b); }
+    void gl_del_shader(GLuint s) noexcept { glDeleteShader(s); }
+    GLuint gl_create_prog() noexcept { return glCreateProgram(); }
+    void gl_attach_shader(GLuint p, GLuint s) noexcept { glAttachShader(p, s); }
+    void gl_link_prog(GLuint p) noexcept { glLinkProgram(p); }
+    void gl_get_progiv(GLuint p, GLenum pn, GLint* v) noexcept { glGetProgramiv(p, pn, v); }
+    void gl_get_prog_log(GLuint p, GLsizei m, GLsizei* l, char* b) noexcept { glGetProgramInfoLog(p, m, l, b); }
+    void gl_del_prog(GLuint p) noexcept { glDeleteProgram(p); }
+    void gl_use_prog(GLuint p) noexcept { glUseProgram(p); }
+    GLint get_loc(GLuint p, const char* n) noexcept { return glGetUniformLocation(p, n); }
+    void gl_uni_1f(GLint l, float a) noexcept { glUniform1f(l, a); }
+    void gl_uni_2f(GLint l, float a, float b) noexcept { glUniform2f(l, a, b); }
+    void gl_uni_3f(GLint l, float a, float b, float c) noexcept { glUniform3f(l, a, b, c); }
+    void gl_uni_4f(GLint l, float a, float b, float c, float d) noexcept { glUniform4f(l, a, b, c, d); }
+    void gl_uni_mat4(GLint l, const float* m) noexcept { glUniformMatrix4fv(l, 1, GL_FALSE, m); }
+    void gl_gen_vaos(GLsizei n, GLuint* a) noexcept { glGenVertexArrays(n, a); }
+    void gl_bind_vao(GLuint a) noexcept { glBindVertexArray(a); }
+    void gl_del_vaos(GLsizei n, const GLuint* a) noexcept { glDeleteVertexArrays(n, a); }
+    void gl_gen_bufs(GLsizei n, GLuint* b) noexcept { glGenBuffers(n, b); }
+    void gl_bind_buf(GLenum t, GLuint b) noexcept { glBindBuffer(t, b); }
+    void gl_buf_data(GLenum t, GLsizeiptr s, const void* d, GLenum u) noexcept { glBufferData(t, s, d, u); }
+    void gl_buf_sub(GLenum t, GLintptr o, GLsizeiptr s, const void* d) noexcept { glBufferSubData(t, o, s, d); }
+    void gl_del_bufs(GLsizei n, const GLuint* b) noexcept { glDeleteBuffers(n, b); }
+    void gl_enable_attr(GLuint i) noexcept { glEnableVertexAttribArray(i); }
+    void gl_attr_ptr(GLuint i, GLint s, GLenum t, GLboolean n, GLsizei st, const void* p) noexcept { glVertexAttribPointer(i, s, t, n, st, p); }
+#else
+    gl_loader::Procs fn_{};
+    GLuint gl_create_shader(GLenum t) noexcept { return fn_.CreateShader(t); }
+    void gl_shader_src(GLuint s, GLsizei c, const char* const* src, const GLint* l) noexcept { fn_.ShaderSource(s, c, src, l); }
+    void gl_compile_shader(GLuint s) noexcept { fn_.CompileShader(s); }
+    void gl_get_shaderiv(GLuint s, GLenum p, GLint* v) noexcept { fn_.GetShaderiv(s, p, v); }
+    void gl_get_shader_log(GLuint s, GLsizei m, GLsizei* l, char* b) noexcept { fn_.GetShaderInfoLog(s, m, l, b); }
+    void gl_del_shader(GLuint s) noexcept { fn_.DeleteShader(s); }
+    GLuint gl_create_prog() noexcept { return fn_.CreateProgram(); }
+    void gl_attach_shader(GLuint p, GLuint s) noexcept { fn_.AttachShader(p, s); }
+    void gl_link_prog(GLuint p) noexcept { fn_.LinkProgram(p); }
+    void gl_get_progiv(GLuint p, GLenum pn, GLint* v) noexcept { fn_.GetProgramiv(p, pn, v); }
+    void gl_get_prog_log(GLuint p, GLsizei m, GLsizei* l, char* b) noexcept { fn_.GetProgramInfoLog(p, m, l, b); }
+    void gl_del_prog(GLuint p) noexcept { fn_.DeleteProgram(p); }
+    void gl_use_prog(GLuint p) noexcept { fn_.UseProgram(p); }
+    GLint get_loc(GLuint p, const char* n) noexcept { return fn_.GetUniformLocation(p, n); }
+    void gl_uni_1f(GLint l, float a) noexcept { fn_.Uniform1f(l, a); }
+    void gl_uni_2f(GLint l, float a, float b) noexcept { fn_.Uniform2f(l, a, b); }
+    void gl_uni_3f(GLint l, float a, float b, float c) noexcept { fn_.Uniform3f(l, a, b, c); }
+    void gl_uni_4f(GLint l, float a, float b, float c, float d) noexcept { fn_.Uniform4f(l, a, b, c, d); }
+    void gl_uni_mat4(GLint l, const float* m) noexcept { fn_.UniformMatrix4fv(l, 1, GL_FALSE, m); }
+    void gl_gen_vaos(GLsizei n, GLuint* a) noexcept { fn_.GenVertexArrays(n, a); }
+    void gl_bind_vao(GLuint a) noexcept { fn_.BindVertexArray(a); }
+    void gl_del_vaos(GLsizei n, const GLuint* a) noexcept { fn_.DeleteVertexArrays(n, a); }
+    void gl_gen_bufs(GLsizei n, GLuint* b) noexcept { fn_.GenBuffers(n, b); }
+    void gl_bind_buf(GLenum t, GLuint b) noexcept { fn_.BindBuffer(t, b); }
+    void gl_buf_data(GLenum t, GLsizeiptr s, const void* d, GLenum u) noexcept { fn_.BufferData(t, s, d, u); }
+    void gl_buf_sub(GLenum t, GLintptr o, GLsizeiptr s, const void* d) noexcept { fn_.BufferSubData(t, o, s, d); }
+    void gl_del_bufs(GLsizei n, const GLuint* b) noexcept { fn_.DeleteBuffers(n, b); }
+    void gl_enable_attr(GLuint i) noexcept { fn_.EnableVertexAttribArray(i); }
+    void gl_attr_ptr(GLuint i, GLint s, GLenum t, GLboolean n, GLsizei st, const void* p) noexcept { fn_.VertexAttribPointer(i, s, t, n, st, p); }
+#endif
+
+    bool initialized_{false};
+    GLuint prog_scene_{0};
+    GLuint prog_fluid_{0};
+    GLuint prog_hud_{0};
+    GLuint hud_vao_{0};
+    GLuint hud_vbo_{0};
+
+    GLint u_scene_vp_{-1}, u_scene_model_{-1}, u_scene_ldir_{-1}, u_scene_lcol_{-1};
+    GLint u_scene_amb_{-1}, u_scene_emg_{-1}, u_scene_llvl_{-1}, u_scene_gloss_{-1};
+    GLint u_fluid_vp_{-1}, u_fluid_model_{-1}, u_fluid_tint_{-1}, u_fluid_time_{-1};
+    GLint u_fluid_llvl_{-1}, u_fluid_bt_{-1};
+    GLint u_hud_vp_{-1};
+
+    std::vector<GpuMesh> meshes_;
+};
+
+} // namespace gp::rhi

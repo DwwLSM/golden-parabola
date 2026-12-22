@@ -1,0 +1,251 @@
+#pragma once
+// =============================================================================
+// src/core/data_models.hpp — Schema-Versioned Data-Driven Content Models
+// =============================================================================
+// 1. State Invariants:
+//    - Every catalog entry carries a stable English semantic ID (never array
+//      indices or localized display strings as persistence/network keys).
+//    - AnomalyMask bit indices map 1:1 to the 15 canonical v1 anomaly IDs via
+//      anomaly_id_to_bit(), enabling O(1) hot-path queries without string hashing.
+//    - All loaded configs validate schema_version >= 1.
+// 2. Ownership & Boundaries:
+//    - Owned by GameConfig / LocalizationCatalog at startup; read-only during
+//      active gameplay simulation.
+// 3. Concurrency & Performance Contract:
+//    - Simulation reads only POD values and bitmasks (zero heap allocation or
+//      string lookups on the 120Hz physics hot path).
+// 4. Anti-Patterns / Do-Not List:
+//    - NEVER key saves, codex entries, or URLs on localized strings or raw
+//      vector indices.
+//    - Do NOT hardcode gameplay balance values in rendering or platform code.
+// =============================================================================
+
+#include "compat.hpp"
+#include "math.hpp"
+#include "urinal_sdf.hpp"
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace gp {
+
+enum class AnomalyBit : uint32_t {
+    None                  = 0,
+    FaultySoundLight      = 1u << 0,
+    WetFreshTiles         = 1u << 1,
+    ReversedExhaustFan    = 1u << 2,
+    RunawayFlushSensor    = 1u << 3,
+    MorningSplitStream    = 1u << 4,
+    OverpressuredHold     = 1u << 5,
+    HiccupPulsingStream   = 1u << 6,
+    AwakenedFlySticker    = 1u << 7,
+    ChattyBossNeighbor    = 1u << 8,
+    FirehoseNeighbor      = 1u << 9,
+    SideEyePeeker         = 1u << 10,
+    LaggingMirrorSelf     = 1u << 11,
+    WatermelonWasher      = 1u << 12,
+    InvertedCeilingUrinal = 1u << 13,
+    SquareDanceDryer      = 1u << 14
+};
+
+using AnomalyMask = uint32_t;
+
+[[nodiscard]] constexpr bool has_anomaly(AnomalyMask mask, AnomalyBit bit) noexcept {
+    return (mask & static_cast<uint32_t>(bit)) != 0u;
+}
+
+[[nodiscard]] constexpr AnomalyMask set_anomaly(AnomalyMask mask, AnomalyBit bit) noexcept {
+    return mask | static_cast<uint32_t>(bit);
+}
+
+[[nodiscard]] constexpr AnomalyBit anomaly_id_to_bit(std::string_view id) noexcept {
+    if (id == "faulty_sound_light")      return AnomalyBit::FaultySoundLight;
+    if (id == "wet_fresh_tiles")         return AnomalyBit::WetFreshTiles;
+    if (id == "reversed_exhaust_fan")    return AnomalyBit::ReversedExhaustFan;
+    if (id == "runaway_flush_sensor")    return AnomalyBit::RunawayFlushSensor;
+    if (id == "morning_split_stream")    return AnomalyBit::MorningSplitStream;
+    if (id == "overpressured_hold")      return AnomalyBit::OverpressuredHold;
+    if (id == "hiccup_pulsing_stream")   return AnomalyBit::HiccupPulsingStream;
+    if (id == "awakened_fly_sticker")    return AnomalyBit::AwakenedFlySticker;
+    if (id == "chatty_boss_neighbor")    return AnomalyBit::ChattyBossNeighbor;
+    if (id == "firehose_neighbor")       return AnomalyBit::FirehoseNeighbor;
+    if (id == "side_eye_peeker")         return AnomalyBit::SideEyePeeker;
+    if (id == "lagging_mirror_self")     return AnomalyBit::LaggingMirrorSelf;
+    if (id == "watermelon_washer")       return AnomalyBit::WatermelonWasher;
+    if (id == "inverted_ceiling_urinal") return AnomalyBit::InvertedCeilingUrinal;
+    if (id == "square_dance_dryer")      return AnomalyBit::SquareDanceDryer;
+    return AnomalyBit::None;
+}
+
+enum class StreamSkin : uint8_t {
+    ClearWater = 0,
+    LemonFizz,
+    AmberGold,
+    RainbowPrism,
+    BubbleSoda,
+    Count
+};
+
+[[nodiscard]] constexpr const char* stream_skin_id(StreamSkin skin) noexcept {
+    switch (skin) {
+        case StreamSkin::ClearWater:   return "skin_clear_water";
+        case StreamSkin::LemonFizz:    return "skin_lemon_fizz";
+        case StreamSkin::AmberGold:    return "skin_amber_gold";
+        case StreamSkin::RainbowPrism: return "skin_rainbow_prism";
+        case StreamSkin::BubbleSoda:   return "skin_bubble_soda";
+        default:                       return "skin_amber_gold";
+    }
+}
+
+[[nodiscard]] constexpr Vec4 stream_skin_color(StreamSkin skin, float time_sec) noexcept {
+    switch (skin) {
+        case StreamSkin::ClearWater:   return {0.82f, 0.94f, 0.99f, 0.85f};
+        case StreamSkin::LemonFizz:    return {0.98f, 0.94f, 0.42f, 0.92f};
+        case StreamSkin::AmberGold:    return {0.96f, 0.76f, 0.18f, 0.95f};
+        case StreamSkin::RainbowPrism: {
+            // Smooth pastel spectrum cycle (constexpr-safe approx using triangle wave)
+            const float p = time_sec * 1.4f;
+            const float f = p - static_cast<float>(static_cast<int>(p));
+            const float r = clamp_val(1.0f - (f < 0.5f ? f * 2.0f : (1.0f - f) * 2.0f) + 0.35f, 0.2f, 1.0f);
+            const float g = clamp_val((f < 0.5f ? f * 2.0f : (1.0f - f) * 2.0f) + 0.25f, 0.2f, 1.0f);
+            const float b = clamp_val(0.35f + (1.0f - r) * 0.8f, 0.2f, 1.0f);
+            return {r, g, b, 0.94f};
+        }
+        case StreamSkin::BubbleSoda:   return {0.95f, 0.98f, 0.78f, 0.90f};
+        default:                       return {0.96f, 0.76f, 0.18f, 0.95f};
+    }
+}
+
+struct DrinkDef {
+    std::string id;
+    std::string name_key;
+    std::string desc_key;
+    bool free_forever{false};
+    int32_t cost_dignity{0};
+    float pressure_scale{1.0f};
+    float duration_scale{1.0f};
+    float decay_exponent{0.75f};
+    float oscillation_amp{0.015f};
+    float oscillation_freq{1.8f};
+    float recoil_scatter{0.0f};
+    float silent_angle_bonus_deg{0.0f};
+    float score_multiplier{1.0f};
+    float fizz_chain_bonus{0.0f};
+    float fly_bullet_time_sec{0.0f};
+    Vec4 stream_color_rgba{0.96f, 0.85f, 0.28f, 0.92f};
+};
+
+struct AnomalyDef {
+    std::string id;
+    std::string name_key;
+    std::string desc_key;
+    std::string category;
+    std::string mount_point;
+    int32_t budget_cost{1};
+    float score_multiplier{1.15f};
+    AnomalyBit bit{AnomalyBit::None};
+    std::vector<std::string> conflicts_with;
+};
+
+struct FeelProfile {
+    std::string fair_tag{"[Desktop]"};
+    float aim_sensitivity{0.0022f};
+    float silent_incidence_max_deg{18.0f};
+    float fly_radius_scale{1.0f};
+    float fly_magnet_strength{0.0f};
+    float slip_auto_damping{0.0f};
+    bool allow_stance_lean{true};
+    bool split_dual_touch{false};
+    float breath_hold_max_sec{3.5f};
+    float breath_steadiness_scale{0.25f};
+};
+
+struct RestroomTheme {
+    std::string id{"institutional_office_v1"};
+    std::string name_key{"theme.institutional_office_v1.name"};
+    Vec3 tile_primary_rgb{0.76f, 0.84f, 0.78f};
+    Vec3 tile_secondary_rgb{0.68f, 0.77f, 0.71f};
+    Vec3 floor_tile_rgb{0.58f, 0.62f, 0.60f};
+    Vec3 porcelain_rgb{0.95f, 0.96f, 0.97f};
+    Vec3 pipe_chrome_rgb{0.78f, 0.82f, 0.86f};
+    Vec3 fluorescent_light_rgb{0.93f, 0.97f, 1.0f};
+    Vec3 exit_emergency_rgb{0.12f, 0.92f, 0.36f};
+    Vec3 caution_sign_rgb{0.98f, 0.82f, 0.12f};
+};
+
+struct AdPlacementDef {
+    std::string id;
+    std::string reward_type;
+    bool enabled_desktop{false};
+    bool enabled_web_portal{true};
+    bool enabled_android{true};
+};
+
+struct AdConfig {
+    uint32_t schema_version{1};
+    float anti_misclick_lock_sec{0.70f};
+    int32_t max_rescues_per_run{1};
+    int32_t interstitial_every_n_rounds{4};
+    bool allow_in_daily_seed{false};
+    std::string sponsor_stamp_key{"stamp.property_sponsored"};
+    std::vector<AdPlacementDef> placements;
+};
+
+struct GameConfig {
+    uint32_t schema_version{1};
+    UrinalSdfParams urinal_sdf{};
+    std::vector<DrinkDef> drinks;
+    std::vector<AnomalyDef> anomalies;
+    FeelProfile desktop_feel{};
+    FeelProfile touch_feel{};
+    std::vector<RestroomTheme> themes;
+    AdConfig ads{};
+
+    [[nodiscard]] const DrinkDef* find_drink(std::string_view id) const noexcept {
+        for (const auto& d : drinks) {
+            if (d.id == id) return &d;
+        }
+        return drinks.empty() ? nullptr : &drinks.front();
+    }
+
+    [[nodiscard]] const AnomalyDef* find_anomaly(std::string_view id) const noexcept {
+        for (const auto& a : anomalies) {
+            if (a.id == id) return &a;
+        }
+        return nullptr;
+    }
+
+    [[nodiscard]] const AnomalyDef* find_anomaly_by_bit(AnomalyBit bit) const noexcept {
+        for (const auto& a : anomalies) {
+            if (a.bit == bit) return &a;
+        }
+        return nullptr;
+    }
+};
+
+class LocalizationCatalog {
+public:
+    void set_locale_table(std::string locale_id, std::unordered_map<std::string, std::string> strings) {
+        locale_ = std::move(locale_id);
+        strings_ = std::move(strings);
+    }
+
+    [[nodiscard]] std::string_view get(std::string_view key) const noexcept {
+        const auto it = strings_.find(std::string(key));
+        if (it != strings_.end()) return it->second;
+        return key;
+    }
+
+    [[nodiscard]] std::string_view locale() const noexcept { return locale_; }
+    [[nodiscard]] std::size_t size() const noexcept { return strings_.size(); }
+
+private:
+    std::string locale_{"zh-CN"};
+    std::unordered_map<std::string, std::string> strings_;
+};
+
+} // namespace gp

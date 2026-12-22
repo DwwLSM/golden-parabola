@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "themes": [
+    {
+      "id": "institutional_office_v1",
+      "name_key": "theme.institutional_office_v1.name",
+      "tile_primary_rgb": [0.76, 0.84, 0.78],
+      "tile_secondary_rgb": [0.68, 0.77, 0.71],
+      "floor_tile_rgb": [0.58, 0.62, 0.60],
+      "porcelain_rgb": [0.95, 0.96, 0.97],
+      "pipe_chrome_rgb": [0.78, 0.82, 0.86],
+      "fluorescent_light_rgb": [0.93, 0.97, 1.0],
+      "exit_emergency_rgb": [0.12, 0.92, 0.36],
+      "caution_sign_rgb": [0.98, 0.82, 0.12]
+    }
+  ]
+}

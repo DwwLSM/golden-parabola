@@ -1,0 +1,164 @@
+cmake_minimum_required(VERSION 3.24)
+project(GoldenParabola VERSION 0.1.0 LANGUAGES C CXX)
+
+# ==============================================================================
+# Build Options
+# ==============================================================================
+option(GP_BUILD_APP "Build the graphical desktop/web application" ON)
+option(GP_BUILD_TESTS "Build headless deterministic core unit tests" ON)
+option(GP_ENABLE_CPP26 "Opportunistically enable C++26 compiler flags when supported" OFF)
+option(GP_ENABLE_IMGUI "Enable Dear ImGui live physics tuning panel (Dev builds only)" OFF)
+
+if(EMSCRIPTEN)
+    set(GP_ENABLE_IMGUI OFF CACHE BOOL "ImGui stripped on Web builds" FORCE)
+endif()
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+include(CheckCXXCompilerFlag)
+
+if(GP_ENABLE_CPP26)
+    if(MSVC)
+        check_cxx_compiler_flag("/std:c++latest" GP_HAS_CPP26_FLAG)
+        if(GP_HAS_CPP26_FLAG)
+            add_compile_options(/std:c++latest)
+            add_compile_definitions(GP_CPP26_REQUESTED=1)
+        endif()
+    else()
+        check_cxx_compiler_flag("-std=c++26" GP_HAS_CPP26_FLAG)
+        if(GP_HAS_CPP26_FLAG)
+            add_compile_options(-std=c++26)
+            add_compile_definitions(GP_CPP26_REQUESTED=1)
+        endif()
+    endif()
+endif()
+
+# ==============================================================================
+# Pinned Third-Party Dependencies
+# ==============================================================================
+add_subdirectory(third_party)
+
+# ==============================================================================
+# Headless Deterministic Core Library (Zero SDL / Zero GL / Zero Audio Libs)
+# ==============================================================================
+add_library(gp_core INTERFACE)
+target_include_directories(gp_core INTERFACE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+target_link_libraries(gp_core INTERFACE
+    nlohmann_json::nlohmann_json
+)
+target_compile_definitions(gp_core INTERFACE
+    JSON_NOEXCEPTION=1
+    GP_VERSION_STRING="${PROJECT_VERSION}"
+)
+
+if(MSVC)
+    target_compile_options(gp_core INTERFACE /utf-8 /W4 /permissive-)
+else()
+    target_compile_options(gp_core INTERFACE -fno-exceptions -Wall -Wextra -Wpedantic)
+endif()
+
+# ==============================================================================
+# Headless Unit Tests & 50-Round Stress Verifier
+# ==============================================================================
+if(GP_BUILD_TESTS AND NOT EMSCRIPTEN)
+    enable_testing()
+    add_executable(gp_tests
+        tests/test_main.cpp
+        tests/test_core.cpp
+    )
+    target_link_libraries(gp_tests PRIVATE gp_core doctest stb)
+    target_compile_definitions(gp_tests PRIVATE
+        DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS
+        GP_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+    )
+    if(NOT MSVC)
+        target_compile_options(gp_tests PRIVATE -fno-exceptions)
+    endif()
+    add_test(NAME gp_core_tests COMMAND gp_tests)
+endif()
+
+# ==============================================================================
+# Graphical Application (Desktop: Win/Linux/macOS + Web: Emscripten/WebGL2)
+# ==============================================================================
+if(GP_BUILD_APP)
+    add_executable(golden_parabola
+        src/app/main.cpp
+    )
+    target_link_libraries(golden_parabola PRIVATE
+        gp_core
+        SDL3::SDL3
+        miniaudio
+        stb
+    )
+
+    if(GP_ENABLE_IMGUI AND TARGET gp_imgui)
+        target_link_libraries(golden_parabola PRIVATE gp_imgui)
+        target_compile_definitions(golden_parabola PRIVATE GP_HAS_IMGUI=1)
+    else()
+        target_compile_definitions(golden_parabola PRIVATE GP_HAS_IMGUI=0)
+    endif()
+
+    if(EMSCRIPTEN)
+        target_compile_definitions(golden_parabola PRIVATE GP_PLATFORM_WEB=1)
+        set_target_properties(golden_parabola PROPERTIES SUFFIX ".js")
+        target_link_options(golden_parabola PRIVATE
+            -sUSE_WEBGL2=1
+            -sFULL_ES3=1
+            -sMIN_WEBGL_VERSION=2
+            -sMAX_WEBGL_VERSION=2
+            -sALLOW_MEMORY_GROWTH=1
+            -sINITIAL_MEMORY=33554432
+            -sASSERTIONS=0
+            -sENVIRONMENT=web
+            "-sEXPORTED_FUNCTIONS=['_main','_gp_web_trigger_door_open','_gp_web_set_url_params','_gp_web_on_pointer_lock_lost','_gp_web_resume_from_pause','_gp_web_set_touch_mode','_gp_web_get_card_rgba','_gp_web_get_card_width','_gp_web_get_card_height','_gp_web_get_share_query','_gp_web_get_hud_json','_gp_web_set_locale','_gp_web_select_drink','_gp_web_trigger_ad_result','_gp_web_toggle_portrait','_gp_web_request_rush','_gp_web_interact_vending','_gp_web_interact_mirror','_gp_web_interact_board','_gp_web_request_rescue','_gp_web_restart_next_round']"
+            "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','UTF8ToString','stringToUTF8','HEAPU8']"
+            --preload-file "${CMAKE_CURRENT_SOURCE_DIR}/assets@/assets"
+        )
+        add_custom_command(TARGET golden_parabola POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html"
+                "$<TARGET_FILE_DIR:golden_parabola>/index.html"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/web/robots.txt"
+                "$<TARGET_FILE_DIR:golden_parabola>/robots.txt"
+        )
+    else()
+        if(WIN32)
+            target_compile_definitions(golden_parabola PRIVATE GP_PLATFORM_WINDOWS=1 NOMINMAX WIN32_LEAN_AND_MEAN)
+            target_link_libraries(golden_parabola PRIVATE opengl32)
+            # Release builds have no black console window
+            set_target_properties(golden_parabola PROPERTIES
+                WIN32_EXECUTABLE $<NOT:$<CONFIG:Debug>>
+            )
+        elseif(APPLE)
+            target_compile_definitions(golden_parabola PRIVATE GP_PLATFORM_MACOS=1 GL_SILENCE_DEPRECATION)
+            find_library(OPENGL_FRAMEWORK OpenGL REQUIRED)
+            find_library(COREAUDIO_FRAMEWORK CoreAudio REQUIRED)
+            find_library(AUDIOTOOLBOX_FRAMEWORK AudioToolbox REQUIRED)
+            find_library(COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
+            target_link_libraries(golden_parabola PRIVATE
+                ${OPENGL_FRAMEWORK}
+                ${COREAUDIO_FRAMEWORK}
+                ${AUDIOTOOLBOX_FRAMEWORK}
+                ${COREFOUNDATION_FRAMEWORK}
+            )
+        else()
+            target_compile_definitions(golden_parabola PRIVATE GP_PLATFORM_LINUX=1)
+            find_package(OpenGL REQUIRED)
+            find_package(Threads REQUIRED)
+            target_link_libraries(golden_parabola PRIVATE OpenGL::GL Threads::Threads dl m)
+        endif()
+
+        # Copy assets next to desktop executable for portable execution
+        add_custom_command(TARGET golden_parabola POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+                "$<TARGET_FILE_DIR:golden_parabola>/assets"
+        )
+    endif()
+endif()

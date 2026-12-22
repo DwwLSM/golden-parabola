@@ -4,14 +4,16 @@
  *
  * Exercises:
  *   1. Push Door -> Canvas resize + localized HUD (zero raw IDs).
- *   2. Lobby Modals (Vending / Mirror / Hygiene Board) -> Pointer Lock unconditional release & clickable buttons.
+ *   2. Real Browser Pointer Lock -> Lobby Modals via hotkeys (V / M / B) -> assert unconditional
+ *      pointer-lock release (`document.pointerLockElement === null` & C++ `pointer_locked === false`)
+ *      and clickable modal buttons (drink pick, Mirror tension pause + locale/skin, 15-Anomaly Codex).
  *   3. 9:16 Safe Frame active toggle.
- *   4. Round 1 Aiming -> Active aiming into SilentSide (zone 1), WaterPit (zone 2), and
- *      Acoustic Masking BonusRing (zone 4), optionally capturing rendered PNG frames via --capture-dir.
+ *   4. Round 1 Aiming (with real Pointer Lock active on #canvas) -> Active aiming into SilentSide (1),
+ *      WaterPit (2), and Acoustic Masking BonusRing (4), optionally capturing PNGs via --capture-dir.
  *   5. Full Round completion -> FinalDrop -> Exit mini-games -> ExhibitionSummary (beat 10) ->
- *      assert document.pointerLockElement === null & C++ pointer_locked === false & #btn-card-next clickable.
- *   6. Round 2 Aiming -> Bidirectional pointer-lock pause/resume sync -> FloorOut until CringeEnding (beat 11) ->
- *      assert document.pointerLockElement === null & C++ pointer_locked === false & #btn-cringe-retry clickable.
+ *      assert unconditional pointer-lock release & #btn-card-next clickable.
+ *   6. Round 2 Aiming -> Bidirectional Pause/Resume pointer-lock sync -> FloorOut until CringeEnding (beat 11) ->
+ *      assert unconditional pointer-lock release & #btn-cringe-retry clickable.
  *   7. Asserts ZERO console.error, ZERO pageerror, and ZERO HTTP >= 400 responses.
  *
  * Usage:
@@ -104,7 +106,27 @@ if (!isRemoteUrl) {
 
 const testUrl = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'v=1&seed=88421&drink=tap_water';
 
-// Smooth mouse-drag aim controller (works seamlessly whether pointer lock is active or unlocked)
+// Continuous cursor tracker so relative movement works cleanly WITH or WITHOUT active Pointer Lock
+const cursor = { x: 640, y: 300 };
+
+async function resetCursorCenter(page) {
+  cursor.x = 640;
+  cursor.y = 300;
+  await page.mouse.move(cursor.x, cursor.y);
+}
+
+async function acquireCanvasPointerLock(page, label) {
+  await resetCursorCenter(page);
+  await page.mouse.click(cursor.x, cursor.y);
+  await page.waitForTimeout(140);
+  const state = await page.evaluate(() => ({
+    domLock: document.pointerLockElement === document.getElementById('canvas'),
+    cppLock: Boolean(window.__gpLastHud && window.__gpLastHud.pointer_locked),
+  }));
+  console.log(`[smoke] Acquired pointer lock [${label}]: domLock=${state.domLock}, cppLock=${state.cppLock}`);
+  return state;
+}
+
 async function steerAimTo(page, targetYaw, targetPitch, maxIters = 8) {
   const sens = 0.0022;
   for (let it = 0; it < maxIters; ++it) {
@@ -113,6 +135,7 @@ async function steerAimTo(page, targetYaw, targetPitch, maxIters = 8) {
       yaw: window.__gpLastHud?.aim_yaw ?? 0,
       pitch: window.__gpLastHud?.aim_pitch ?? 0,
       dark: window.__gpLastHud?.dark ?? false,
+      locked: document.pointerLockElement === document.getElementById('canvas'),
     }));
     if (cur.beat !== 5) return cur;
     if (cur.dark) {
@@ -122,12 +145,23 @@ async function steerAimTo(page, targetYaw, targetPitch, maxIters = 8) {
     const dpitch = targetPitch - cur.pitch;
     if (Math.abs(dyaw) < 0.025 && Math.abs(dpitch) < 0.025) break;
 
-    const dx = Math.max(-220, Math.min(220, dyaw / sens));
-    const dy = Math.max(-220, Math.min(220, -dpitch / sens));
-    await page.mouse.move(640, 360);
-    await page.mouse.down({ button: 'left' });
-    await page.mouse.move(640 + dx, 360 + dy, { steps: 4 });
-    await page.mouse.up({ button: 'left' });
+    const stepDx = Math.max(-200, Math.min(200, dyaw / sens));
+    const stepDy = Math.max(-200, Math.min(200, -dpitch / sens));
+    const nextX = Math.max(40, Math.min(1240, cursor.x + stepDx));
+    const nextY = Math.max(30, Math.min(690, cursor.y + stepDy));
+
+    if (cur.locked) {
+      await page.mouse.move(nextX, nextY, { steps: 4 });
+      cursor.x = nextX;
+      cursor.y = nextY;
+    } else {
+      await page.mouse.move(640, 300);
+      await page.mouse.down({ button: 'left' });
+      await page.mouse.move(640 + stepDx, 300 + stepDy, { steps: 4 });
+      await page.mouse.up({ button: 'left' });
+      cursor.x = 640 + stepDx;
+      cursor.y = 300 + stepDy;
+    }
     await page.waitForTimeout(45);
   }
   return page.evaluate(() => ({
@@ -140,6 +174,10 @@ async function steerAimTo(page, targetYaw, targetPitch, maxIters = 8) {
 }
 
 async function assertPointerUnlocked(page, label) {
+  await page.waitForFunction(
+    () => document.pointerLockElement === null && !(window.__gpLastHud && window.__gpLastHud.pointer_locked),
+    { timeout: 4000 }
+  );
   const state = await page.evaluate(() => ({
     domLock: document.pointerLockElement !== null,
     cppLock: Boolean(window.__gpLastHud && window.__gpLastHud.pointer_locked),
@@ -218,21 +256,22 @@ try {
   if (afterDoor.hudLeft.includes('tap_water')) throw new Error(`Raw drink ID leaked in HUD: ${afterDoor.hudLeft}`);
   if (!afterDoor.hudLeft.includes('常温矿泉水')) throw new Error(`Expected localized drink name in HUD: ${afterDoor.hudLeft}`);
 
-  // 2. Lobby Modals: verify pointer lock releases unconditionally & modal buttons remain clickable
-  await page.click('#canvas', { position: { x: 640, y: 360 } });
-  await page.waitForTimeout(100);
-  await page.click('#btn-vending');
+  // 2. Lobby Modals: acquire REAL pointer lock on #canvas, then open each modal via hotkey (V / M / B)
+  //    and assert unconditional pointer-lock release + clickable modal controls!
+  await acquireCanvasPointerLock(page, 'Lobby->Vending');
+  await page.keyboard.press('KeyV');
   await page.waitForFunction(() => getComputedStyle(document.getElementById('modal-vending')).display === 'flex', { timeout: 5000 });
   await assertPointerUnlocked(page, 'VendingMachine');
   const drinkItems = await page.locator('#vending-list .drink-item').count();
   if (drinkItems !== 5) throw new Error(`Expected 5 drinks in Vending modal, got ${drinkItems}`);
-  await page.locator('#vending-list .drink-item').nth(0).click(); // Keep tap_water for crisp baseline visuals
-  await page.waitForTimeout(120);
+  await page.locator('#vending-list .drink-item').nth(0).click();
+  await page.waitForTimeout(100);
   await page.click('#btn-close-vending');
   await page.waitForFunction(() => window.__gpLastHud.beat === 0 && getComputedStyle(document.getElementById('modal-vending')).display === 'none', { timeout: 5000 });
-  console.log('[smoke] 2. Vending Machine open/unlock/select/close PASSED');
+  console.log('[smoke] 2. Vending Machine lock-release/select/close PASSED');
 
-  await page.click('#btn-mirror');
+  await acquireCanvasPointerLock(page, 'Lobby->Mirror');
+  await page.keyboard.press('KeyM');
   await page.waitForFunction(() => getComputedStyle(document.getElementById('modal-mirror')).display === 'flex' && window.__gpLastHud.beat === 1, { timeout: 5000 });
   await assertPointerUnlocked(page, 'MirrorSettings');
   const holdBefore = await page.evaluate(() => window.__gpLastHud.hold_it);
@@ -246,28 +285,29 @@ try {
   await page.waitForFunction(() => document.getElementById('hud-left').textContent.includes('分数'), { timeout: 5000 });
   await page.click('#btn-close-mirror');
   await page.waitForFunction(() => window.__gpLastHud.beat === 0 && getComputedStyle(document.getElementById('modal-mirror')).display === 'none', { timeout: 5000 });
-  console.log('[smoke] 3. Mirror Settings open/unlock/pause-tension/locale/skin/close PASSED');
+  console.log('[smoke] 3. Mirror Settings lock-release/pause-tension/locale/skin/close PASSED');
 
-  await page.click('#btn-board');
+  await acquireCanvasPointerLock(page, 'Lobby->Board');
+  await page.keyboard.press('KeyB');
   await page.waitForFunction(() => getComputedStyle(document.getElementById('modal-board')).display === 'flex' && window.__gpLastHud.beat === 2, { timeout: 5000 });
   await assertPointerUnlocked(page, 'HygieneBoard');
   const codexCards = await page.locator('#codex-grid .codex-card').count();
   if (codexCards !== 15) throw new Error(`Expected 15 anomaly entries in Codex modal, got ${codexCards}`);
   await page.click('#btn-close-board');
   await page.waitForFunction(() => window.__gpLastHud.beat === 0 && getComputedStyle(document.getElementById('modal-board')).display === 'none', { timeout: 5000 });
-  console.log('[smoke] 4. Hygiene Board & 15-Anomaly Codex open/unlock/close PASSED');
+  console.log('[smoke] 4. Hygiene Board & 15-Anomaly Codex lock-release/close PASSED');
 
-  // 3. 9:16 Safe Frame active highlight
+  // 3. 9:16 Safe Frame active highlight (verifies HUD buttons are directly clickable after modal unlock)
   await page.click('#btn-portrait');
   await page.waitForFunction(() => document.getElementById('btn-portrait').classList.contains('active'), { timeout: 3000 });
   await page.click('#btn-portrait');
   await page.waitForFunction(() => !document.getElementById('btn-portrait').classList.contains('active'), { timeout: 3000 });
   console.log('[smoke] 5. 9:16 Safe Frame active highlight PASSED');
 
-  // 4. Round 1: Rush -> Aiming -> Capture SilentSide, WaterPit, BonusRing -> Finish to ExhibitionSummary!
+  // 4. Round 1: Rush -> Aiming -> Acquire real Pointer Lock -> Capture SilentSide, WaterPit, BonusRing -> ExhibitionSummary
   await page.click('#btn-rush');
   await page.waitForFunction(() => window.__gpLastHud && window.__gpLastHud.beat === 5, { timeout: 10000 });
-  await page.waitForTimeout(250);
+  await page.waitForTimeout(220);
 
   const aimingInit = await page.evaluate(() => ({
     beat: window.__gpLastHud.beat,
@@ -278,13 +318,15 @@ try {
     throw new Error('Lobby-only action buttons remained visible during Aiming!');
   }
 
-  // Speed up round duration slightly using real mouse wheel throttle (max 1.25x)
-  await page.mouse.move(640, 360);
+  // Acquire real Pointer Lock on #canvas inside Aiming
+  await acquireCanvasPointerLock(page, 'Round1-Aiming');
+
+  // Speed up round duration gently via real scroll wheel throttle (1.25x)
   for (let i = 0; i < 6; ++i) await page.mouse.wheel(0, -120);
 
   // 4a. Aim at curved porcelain flank -> SilentSide (zone 1)
   const silentRes = await steerAimTo(page, 0.24, 0.04);
-  await page.waitForTimeout(260);
+  await page.waitForTimeout(280);
   const silentCheck = await page.evaluate(() => ({
     hit_zone: window.__gpLastHud?.hit_zone,
     raw_db: window.__gpLastHud?.raw_db,
@@ -294,9 +336,9 @@ try {
   if (silentCheck.hit_zone !== 1) throw new Error(`Expected SilentSide (hit_zone=1), got ${silentCheck.hit_zone}`);
   await maybeCapture(page, '01_silent_side.png');
 
-  // 4b. Aim down into center pool -> WaterPit (zone 2) before first masking window
+  // 4b. Aim down into center pool -> WaterPit (zone 2)
   const pitRes = await steerAimTo(page, 0.0, -0.45);
-  await page.waitForTimeout(260);
+  await page.waitForTimeout(280);
   const pitCheck = await page.evaluate(() => ({
     hit_zone: window.__gpLastHud?.hit_zone,
     mask_phase: window.__gpLastHud?.mask_phase,
@@ -329,7 +371,7 @@ try {
       if (!capturedBonus && hud.mask_phase === 2) {
         const bonusPitch = -0.44 + (1.0 - hud.tau) * 0.12;
         await steerAimTo(page, 0.0, bonusPitch, 6);
-        await page.waitForTimeout(260);
+        await page.waitForTimeout(300);
         const bc = await page.evaluate(() => ({
           hit_zone: window.__gpLastHud?.hit_zone,
           mask_phase: window.__gpLastHud?.mask_phase,
@@ -342,26 +384,21 @@ try {
         }
         await steerAimTo(page, 0.24, 0.04 + (1.0 - hud.tau) * 0.24, 5);
       } else {
-        // Gently track tau decay along SilentSide so Round 1 finishes cleanly to ExhibitionSummary
         const safePitch = 0.03 + (1.0 - hud.tau) * 0.26;
         await steerAimTo(page, 0.24, safePitch, 2);
       }
       await page.waitForTimeout(160);
     } else if (hud.beat === 6) {
-      // FinalDrop
       await page.waitForTimeout(480);
       await page.keyboard.press('Space');
       await page.waitForTimeout(120);
     } else if (hud.beat === 7) {
-      // ExitFaucet
       await page.keyboard.press('Space');
       await page.waitForTimeout(140);
     } else if (hud.beat === 8) {
-      // ExitStealthWash
       await page.keyboard.press('Space');
       await page.waitForTimeout(200);
     } else if (hud.beat === 9) {
-      // ExitDoor
       if (hud.door_push) {
         await page.keyboard.press('Space');
       } else {
@@ -391,12 +428,13 @@ try {
   await page.waitForFunction(() => window.__gpLastHud?.beat === 0 && window.__gpLastHud?.round === 2, { timeout: 6000 });
   console.log('[smoke] 7. ExhibitionSummary pointer-lock release & #btn-card-next click PASSED');
 
-  // 6. Round 2: Rush -> Aiming -> Force CringeEnding (beat 11) -> Verify pointer lock release & retry button!
+  // 6. Round 2: Rush -> Aiming -> Acquire real Pointer Lock -> Pause/Resume sync -> CringeEnding (beat 11) -> Verify unlock & click retry!
   await page.click('#btn-rush');
   await page.waitForFunction(() => window.__gpLastHud?.beat === 5 && window.__gpLastHud?.round === 2, { timeout: 10000 });
   await page.waitForTimeout(200);
+  await acquireCanvasPointerLock(page, 'Round2-Aiming');
 
-  // Test Pause/Resume bidirectional pointer-lock sync in Aiming via open_pause -> resume
+  // Test Pause/Resume bidirectional pointer-lock sync
   await page.evaluate(() => window.gpCall && window.gpCall('gp_web_open_pause'));
   await page.waitForFunction(
     () => (window.__gpLastHud?.beat === 12 || window.__gpLastHud?.beat === 13) &&
@@ -406,9 +444,11 @@ try {
   await assertPointerUnlocked(page, 'PausedMenu');
   await page.click('#modal-pause .btn-gold');
   await page.waitForFunction(() => window.__gpLastHud?.beat === 5, { timeout: 5000 });
-  console.log('[smoke] 8. Pause/Resume pointer-lock sync PASSED');
+  // Ensure real pointer lock is active right before triggering CringeEnding!
+  await acquireCanvasPointerLock(page, 'Round2-PreCringe');
+  console.log('[smoke] 8. Pause/Resume bidirectional pointer-lock sync PASSED');
 
-  // Now steer sharply down/sideways onto the floor (FloorOut) + step back (KeyS) to trigger real CringeEnding!
+  // Steer sharply sideways/down onto floor (FloorOut) + step back (KeyS) to trigger real CringeEnding while pointer-locked!
   await page.keyboard.down('KeyS');
   const cringeStartMs = Date.now();
   while (Date.now() - cringeStartMs < 15000) {

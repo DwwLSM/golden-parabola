@@ -1,0 +1,770 @@
+#pragma once
+// =============================================================================
+// src/app/ui_overlay.hpp — Flagship Desktop In-Viewport HUD, Menus & Art Card UI
+// =============================================================================
+// 1. State Invariants:
+//    - Renders 100% inside the OpenGL viewport using FontAtlasRenderer
+//      (`assets/fonts/gp_ui_subset.ttf`) + solid 2D quads + Exhibition Card
+//      RGBA8 TextureHandle — ZERO OS title-bar fallback and ZERO Dear ImGui
+//      dependency (works identically in Release windowed and F11 fullscreen).
+//    - All buttons, sliders, and panels are both mouse-clickable and keyboard-
+//      friendly; UI actions emit clean DesktopUiActions processed by main.cpp.
+// 2. Ownership & Boundaries:
+//    - Owned on heap inside AppState; reads GameSession + LocalizationCatalog
+//      and submits triangles to rhi::IRenderBackend.
+// 3. Concurrency & Performance Contract:
+//    - Main render thread only; pre-reserved solid quad buffer and fixed 6-slot
+//      floating combo popup pool keep frame time < 0.3 ms.
+// 4. Anti-Patterns / Do-Not List:
+//    - NEVER display raw internal IDs (`tap_water`) to players; always resolve
+//      through LocalizationCatalog.
+//    - NEVER leave any modal button unimplemented or silently no-op.
+// =============================================================================
+
+#include "app/font_atlas.hpp"
+#include "core/game_session.hpp"
+#include "core/math.hpp"
+#include "rhi/rhi.hpp"
+
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace gp::app {
+
+struct UiPointerState {
+    float mouse_x{0.0f};
+    float mouse_y{0.0f};
+    bool mouse_down{false};
+    bool mouse_clicked{false};
+};
+
+struct DesktopUiActions {
+    bool resume_clicked{false};
+    bool open_mirror_clicked{false};
+    bool toggle_fullscreen_clicked{false};
+    bool toggle_portrait_clicked{false};
+    bool quit_clicked{false};
+    bool close_modal_clicked{false};
+    bool daily_toilet_clicked{false};
+    bool save_card_clicked{false};
+    bool next_round_clicked{false};
+    bool rescue_clicked{false};
+    std::string select_drink_id;
+    std::string select_locale_id;
+    std::string select_skin_id;
+    bool volumes_changed{false};
+    float new_master_vol{0.85f};
+    float new_bgm_vol{0.65f};
+    float new_sfx_vol{0.90f};
+    bool sensitivity_changed{false};
+    float new_sensitivity{1.0f};
+};
+
+class DesktopUiOverlay {
+public:
+    void init(rhi::IRenderBackend& rhi, const std::string& subset_font_path) {
+        (void)font_.init(rhi, subset_font_path);
+        solid_verts_.reserve(4096);
+        // Placeholder 1x1 texture for exhibition card until first round completes
+        const uint8_t px[4] = {244, 241, 232, 255};
+        card_tex_ = rhi.create_texture_rgba8(1, 1, px, true);
+    }
+
+    void push_toast(std::string text, float duration_sec = 2.4f) {
+        toast_text_ = std::move(text);
+        toast_timer_ = duration_sec;
+    }
+
+    void push_combo_popup(std::string text, Vec4 color) {
+        auto& p = popups_[popup_cursor_];
+        popup_cursor_ = (popup_cursor_ + 1u) % popups_.size();
+        p.text = std::move(text);
+        p.color = color;
+        p.life = 1.65f;
+        p.max_life = 1.65f;
+    }
+
+    void trigger_rank_bounce() noexcept {
+        rank_bounce_ = 1.0f;
+    }
+
+    void tick_animations(float dt, const GameSession& session, const LocalizationCatalog& loc) {
+        if (toast_timer_ > 0.0f) toast_timer_ = std::fmax(0.0f, toast_timer_ - dt);
+        if (rank_bounce_ > 0.0f) rank_bounce_ = std::fmax(0.0f, rank_bounce_ - dt * 2.8f);
+
+        for (auto& p : popups_) {
+            if (p.life > 0.0f) p.life = std::fmax(0.0f, p.life - dt);
+        }
+
+        const auto& sn = session.snapshot();
+        if (sn.style_rank > prev_rank_ && sn.beat == GameBeat::Aiming) {
+            rank_bounce_ = 1.0f;
+        }
+        prev_rank_ = sn.style_rank;
+
+        if (sn.combo_event_seq != last_combo_seq_ && sn.latest_combo_key && sn.latest_combo_key[0] != '\0') {
+            last_combo_seq_ = sn.combo_event_seq;
+            push_combo_popup(std::string(loc.get(sn.latest_combo_key)), {1.0f, 0.88f, 0.28f, 1.0f});
+        }
+    }
+
+    [[nodiscard]] DesktopUiActions render(
+        rhi::IRenderBackend& rhi,
+        const GameSession& session,
+        const LocalizationCatalog& loc,
+        const UiPointerState& ptr,
+        int vp_w,
+        int vp_h,
+        bool fullscreen,
+        bool portrait_preview,
+        float time_sec)
+    {
+        DesktopUiActions act{};
+        if (!font_.ready()) return act;
+
+        const float w = static_cast<float>(vp_w > 0 ? vp_w : 1);
+        const float h = static_cast<float>(vp_h > 0 ? vp_h : 1);
+        const auto& sn = session.snapshot();
+        const auto& save = session.save_data();
+
+        solid_verts_.clear();
+        font_.begin_batch();
+
+        // Sync Exhibition Art Card GPU texture once when entering ExhibitionSummary
+        bool draw_card_texture = false;
+        float card_x = 0, card_y = 0, card_w = 0, card_h = 0;
+        if (sn.beat == GameBeat::ExhibitionSummary && session.has_exhibition_card()) {
+            const auto& img = session.exhibition_card();
+            if (uploaded_card_round_ != sn.round_index || uploaded_card_seed_ != sn.seed) {
+                rhi.update_texture_rgba8(card_tex_, img.width, img.height, img.pixels.data());
+                uploaded_card_round_ = sn.round_index;
+                uploaded_card_seed_ = sn.seed;
+            }
+            draw_card_texture = true;
+        }
+
+        // =====================================================================
+        // 1. Top-Left & Top-Right In-Viewport HUD Pills (Windowed & Fullscreen)
+        // =====================================================================
+        const float pad = 18.0f;
+        const float left_w = clamp_val(w * 0.29f, 250.0f, 360.0f);
+        const float left_h = 84.0f;
+        add_panel(pad, pad + 26.0f, left_w, left_h, {0.06f, 0.10f, 0.08f, 0.80f}, {0.68f, 0.80f, 0.72f, 0.35f});
+
+        char buf[256];
+        const std::string_view drink_name = loc.get(session.current_drink().name_key);
+        std::snprintf(buf, sizeof(buf), "R%u · %.*s%s",
+                      sn.round_index,
+                      static_cast<int>(drink_name.size()), drink_name.data(),
+                      sn.daily_challenge ? " [DAILY]" : "");
+        font_.draw_text(pad + 12.0f, pad + 34.0f, 18.0f, buf, {0.96f, 0.98f, 0.96f, 1.0f});
+
+        const std::string_view coins_lbl = loc.get("hud.coins");
+        const std::string_view codex_lbl = loc.get("hud.codex");
+        std::snprintf(buf, sizeof(buf), "%.*s: %d  ·  %.*s: %zu/15",
+                      static_cast<int>(coins_lbl.size()), coins_lbl.data(), save.dignity_coins,
+                      static_cast<int>(codex_lbl.size()), codex_lbl.data(), save.discovered_anomaly_ids.size());
+        font_.draw_text(pad + 12.0f, pad + 60.0f, 15.0f, buf, {0.76f, 0.88f, 0.80f, 0.95f});
+
+        if (sn.beat == GameBeat::Aiming || sn.beat == GameBeat::FinalDrop) {
+            const std::string_view vol_lbl = loc.get("hud.volume");
+            const std::string_view br_lbl = loc.get("hud.breath");
+            std::snprintf(buf, sizeof(buf), "%.*s %d%%  ·  %.*s %d%%",
+                          static_cast<int>(vol_lbl.size()), vol_lbl.data(), static_cast<int>(sn.tau_remaining * 100.0f),
+                          static_cast<int>(br_lbl.size()), br_lbl.data(), static_cast<int>(sn.breath_remaining * 100.0f));
+            font_.draw_text(pad + 12.0f, pad + 84.0f, 14.0f, buf, {0.98f, 0.86f, 0.34f, 0.95f});
+        } else {
+            const std::string_view hold_lbl = loc.get("hud.hold_it");
+            std::snprintf(buf, sizeof(buf), "%.*s: %d%%",
+                          static_cast<int>(hold_lbl.size()), hold_lbl.data(), static_cast<int>(sn.hold_it_tension * 100.0f));
+            const Vec4 hc = sn.hold_it_tension > 0.72f ? Vec4{0.98f, 0.38f, 0.30f, 1.0f} : Vec4{0.98f, 0.84f, 0.30f, 0.95f};
+            font_.draw_text(pad + 12.0f, pad + 84.0f, 14.0f, buf, hc);
+        }
+
+        // Top-Right Pill: Score + Reactive Style Rank Badge + Live dB
+        const float right_w = clamp_val(w * 0.27f, 240.0f, 340.0f);
+        const float rx = w - pad - right_w;
+        add_panel(rx, pad + 26.0f, right_w, left_h, {0.06f, 0.10f, 0.08f, 0.80f}, {0.68f, 0.80f, 0.72f, 0.35f});
+
+        const std::string_view score_lbl = loc.get("hud.score");
+        std::snprintf(buf, sizeof(buf), "%.*s: %lld",
+                      static_cast<int>(score_lbl.size()), score_lbl.data(), static_cast<long long>(sn.score));
+        font_.draw_text(rx + 12.0f, pad + 34.0f, 19.0f, buf, {0.98f, 0.96f, 0.92f, 1.0f});
+
+        const std::string_view db_lbl = loc.get("hud.db");
+        const std::string_view raw_lbl = loc.get("hud.raw");
+        std::snprintf(buf, sizeof(buf), "%.*s %.0f (%.*s %.0f)",
+                      static_cast<int>(db_lbl.size()), db_lbl.data(), sn.acoustics.penalized_db,
+                      static_cast<int>(raw_lbl.size()), raw_lbl.data(), sn.acoustics.raw_db);
+        const Vec4 db_col = sn.acoustics.penalized_db <= 54.0f
+            ? Vec4{0.42f, 0.96f, 0.60f, 1.0f}
+            : Vec4{0.98f, 0.44f, 0.32f, 1.0f};
+        font_.draw_text(rx + 12.0f, pad + 62.0f, 15.0f, buf, db_col);
+
+        const std::string_view emb_lbl = loc.get("hud.embarrassment");
+        std::snprintf(buf, sizeof(buf), "%.*s: %d%%",
+                      static_cast<int>(emb_lbl.size()), emb_lbl.data(), static_cast<int>(sn.embarrassment));
+        font_.draw_text(rx + 12.0f, pad + 84.0f, 14.0f, buf, {0.95f, 0.64f, 0.42f, 0.95f});
+
+        // Reactive Animated Style Rank Badge (D -> SSS) with scale bounce & rank tier colors!
+        const float bounce = 1.0f + 0.48f * rank_bounce_ * std::sin(rank_bounce_ * kPi);
+        const float badge_sz = 46.0f * bounce;
+        const float bx = rx + right_w - 64.0f - (badge_sz - 46.0f) * 0.5f;
+        const float by = pad + 42.0f - (badge_sz - 46.0f) * 0.5f;
+        const Vec4 rank_col = style_rank_color(sn.style_rank);
+        add_panel(bx, by, badge_sz + 8.0f, badge_sz, {0.09f, 0.12f, 0.10f, 0.94f}, rank_col);
+        font_.draw_text_centered(bx + (badge_sz + 8.0f) * 0.5f, by + badge_sz * 0.18f, 24.0f * bounce,
+                                 style_rank_label(sn.style_rank), rank_col);
+
+        // =====================================================================
+        // 2. Comedic Top-Center Event Banner
+        // =====================================================================
+        std::string_view banner_text;
+        Vec4 banner_border{0.98f, 0.82f, 0.22f, 0.92f};
+        if (sn.sneeze_telegraphing) {
+            banner_text = loc.get("hud.sneeze_telegraph");
+            banner_border = {1.0f, 0.72f, 0.16f, 1.0f};
+        } else if (sn.beat == GameBeat::Aiming && sn.acoustics.masking_phase == MaskingPhase::Telegraph) {
+            banner_text = loc.get("hud.masking_incoming");
+            banner_border = {0.36f, 0.88f, 0.98f, 0.95f};
+        } else if (sn.beat == GameBeat::Aiming && sn.acoustics.masking_phase == MaskingPhase::Active) {
+            banner_text = loc.get("hud.masking_active");
+            banner_border = {1.0f, 0.84f, 0.18f, 1.0f};
+        } else if (sn.beat == GameBeat::Aiming && sn.acoustics.masking_phase == MaskingPhase::Fading) {
+            banner_text = loc.get("hud.masking_fading");
+            banner_border = {0.98f, 0.44f, 0.20f, 1.0f};
+        } else if (sn.beat == GameBeat::Aiming && sn.boss_qte_active) {
+            banner_text = loc.get("hud.boss_qte");
+            banner_border = {0.36f, 0.88f, 0.98f, 1.0f};
+        } else if (sn.beat == GameBeat::Aiming && sn.side_eye_active) {
+            banner_text = loc.get("hud.side_eye");
+            banner_border = {0.98f, 0.28f, 0.26f, 1.0f};
+        } else if (sn.beat == GameBeat::Aiming && sn.sound_light_dark) {
+            banner_text = loc.get("hud.lights_out");
+            banner_border = {0.20f, 0.92f, 0.44f, 1.0f};
+        } else if (sn.beat == GameBeat::FinalDrop) {
+            banner_text = loc.get("hud.final_drop");
+            banner_border = {1.0f, 0.84f, 0.22f, 1.0f};
+        } else if (sn.beat == GameBeat::ExitFaucet) {
+            banner_text = loc.get("exit.faucet");
+            banner_border = {0.36f, 0.88f, 0.98f, 1.0f};
+        } else if (sn.beat == GameBeat::ExitStealthWash) {
+            banner_text = loc.get("exit.stealth_wash");
+            banner_border = sn.stealth_passerby_looking ? Vec4{0.98f, 0.30f, 0.26f, 1.0f} : Vec4{0.34f, 0.94f, 0.54f, 1.0f};
+        } else if (sn.beat == GameBeat::ExitDoor) {
+            banner_text = loc.get(sn.door_is_push ? "exit.door_push" : "exit.door_pull");
+            banner_border = sn.door_is_push ? Vec4{0.22f, 0.92f, 0.54f, 1.0f} : Vec4{0.98f, 0.46f, 0.22f, 1.0f};
+        }
+
+        if (!banner_text.empty()) {
+            const float bw = std::fmax(280.0f, font_.measure_width(banner_text, 19.0f) + 38.0f);
+            const float pulse = 0.86f + 0.14f * std::sin(time_sec * 10.0f);
+            add_panel((w - bw) * 0.5f, 44.0f, bw, 36.0f, {0.06f, 0.10f, 0.08f, 0.88f},
+                      {banner_border.x, banner_border.y, banner_border.z, banner_border.w * pulse});
+            font_.draw_text_centered(w * 0.5f, 51.0f, 19.0f, banner_text, banner_border);
+        }
+
+        // =====================================================================
+        // 3. Floating Localized Combo Callouts (ULTRAKILL / Hi-Fi RUSH Juice!)
+        // =====================================================================
+        for (const auto& p : popups_) {
+            if (p.life <= 0.0f || p.text.empty()) continue;
+            const float t = 1.0f - (p.life / p.max_life);
+            const float alpha = p.life < 0.45f ? (p.life / 0.45f) : 1.0f;
+            const float pop_scale = t < 0.15f ? (1.0f + (1.0f - t / 0.15f) * 0.35f) : 1.0f;
+            const float py = h * 0.38f - t * 62.0f;
+            font_.draw_text_centered(w * 0.5f, py, 21.0f * pop_scale, p.text,
+                                     {p.color.x, p.color.y, p.color.z, alpha});
+        }
+
+        // =====================================================================
+        // 4. Contextual Diegetic Lobby Hover Reticle Prompt & Control Legend
+        // =====================================================================
+        if (sn.beat == GameBeat::Lobby) {
+            const std::string hover_str = build_hover_prompt(session, loc);
+            if (!hover_str.empty()) {
+                const float pw = font_.measure_width(hover_str, 17.0f) + 32.0f;
+                add_panel((w - pw) * 0.5f, h * 0.55f, pw, 34.0f, {0.06f, 0.10f, 0.08f, 0.86f},
+                          {0.98f, 0.84f, 0.24f, 0.88f});
+                font_.draw_text_centered(w * 0.5f, h * 0.55f + 7.0f, 17.0f, hover_str, {0.98f, 0.92f, 0.64f, 1.0f});
+            }
+            const std::string_view hint = loc.get("hud.lobby_controls");
+            const float hw = font_.measure_width(hint, 14.0f) + 28.0f;
+            add_panel((w - hw) * 0.5f, h - 38.0f, hw, 26.0f, {0.05f, 0.08f, 0.07f, 0.72f}, {0.65f, 0.76f, 0.70f, 0.25f});
+            font_.draw_text_centered(w * 0.5f, h - 33.0f, 14.0f, hint, {0.82f, 0.90f, 0.85f, 0.90f});
+        } else if (sn.beat == GameBeat::Aiming) {
+            const std::string_view hint = loc.get("hud.aim_controls");
+            const float hw = font_.measure_width(hint, 14.0f) + 28.0f;
+            add_panel((w - hw) * 0.5f, h - 38.0f, hw, 26.0f, {0.05f, 0.08f, 0.07f, 0.65f}, {0.65f, 0.76f, 0.70f, 0.22f});
+            font_.draw_text_centered(w * 0.5f, h - 33.0f, 14.0f, hint, {0.82f, 0.90f, 0.85f, 0.86f});
+        }
+
+        // =====================================================================
+        // 5. Interactive In-Viewport Modals (Vending / Mirror / Board / Card / Cringe / Pause)
+        // =====================================================================
+        if (sn.beat == GameBeat::VendingMachine) {
+            draw_vending_panel(session, loc, ptr, w, h, act);
+        } else if (sn.beat == GameBeat::MirrorSettings) {
+            draw_mirror_settings_panel(session, loc, ptr, w, h, fullscreen, portrait_preview, act);
+        } else if (sn.beat == GameBeat::HygieneBoard) {
+            draw_hygiene_board_panel(session, loc, ptr, w, h, act);
+        } else if (sn.beat == GameBeat::ExhibitionSummary) {
+            draw_exhibition_panel(session, loc, ptr, w, h, card_x, card_y, card_w, card_h, act);
+        } else if (sn.beat == GameBeat::CringeEnding) {
+            draw_cringe_panel(session, loc, ptr, w, h, act);
+        } else if (sn.beat == GameBeat::PausedMenu || sn.beat == GameBeat::PausedPointerLost) {
+            draw_pause_panel(sn.beat == GameBeat::PausedPointerLost, loc, ptr, w, h, act);
+        }
+
+        // Transient Toast Banner
+        if (toast_timer_ > 0.0f && !toast_text_.empty()) {
+            const float a = toast_timer_ < 0.4f ? (toast_timer_ / 0.4f) : 1.0f;
+            const float tw = font_.measure_width(toast_text_, 17.0f) + 36.0f;
+            add_panel((w - tw) * 0.5f, h - 82.0f, tw, 34.0f, {0.08f, 0.14f, 0.11f, 0.92f * a},
+                      {0.34f, 0.94f, 0.56f, 0.90f * a});
+            font_.draw_text_centered(w * 0.5f, h - 75.0f, 17.0f, toast_text_, {0.94f, 1.0f, 0.96f, a});
+        }
+
+        // Flush solid UI geometry first, then Exhibition Art Card texture (if open), then crisp CJK/ASCII text!
+        rhi.draw_hud_triangles(solid_verts_, vp_w, vp_h);
+
+        if (draw_card_texture && card_w > 1.0f && card_h > 1.0f) {
+            const rhi::Vertex2DTex card_quad[6] = {
+                {{card_x, card_y}, {0.0f, 0.0f}, {1, 1, 1, 1}},
+                {{card_x + card_w, card_y}, {1.0f, 0.0f}, {1, 1, 1, 1}},
+                {{card_x + card_w, card_y + card_h}, {1.0f, 1.0f}, {1, 1, 1, 1}},
+                {{card_x, card_y}, {0.0f, 0.0f}, {1, 1, 1, 1}},
+                {{card_x + card_w, card_y + card_h}, {1.0f, 1.0f}, {1, 1, 1, 1}},
+                {{card_x, card_y + card_h}, {0.0f, 1.0f}, {1, 1, 1, 1}}
+            };
+            rhi.draw_textured_triangles(card_tex_, card_quad, vp_w, vp_h);
+        }
+
+        font_.flush(rhi, vp_w, vp_h);
+        return act;
+    }
+
+    [[nodiscard]] std::string build_hover_prompt(const GameSession& session, const LocalizationCatalog& loc) const {
+        const auto& sn = session.snapshot();
+        if (sn.hovered_target == LobbyTarget::VendingMachine) return std::string(loc.get("hover.vending"));
+        if (sn.hovered_target == LobbyTarget::Mirror) return std::string(loc.get("hover.mirror"));
+        if (sn.hovered_target == LobbyTarget::HygieneBoard) return std::string(loc.get("hover.board"));
+        if (sn.hovered_target == LobbyTarget::Urinal && sn.hovered_urinal_index >= 0 &&
+            sn.hovered_urinal_index < static_cast<int8_t>(session.current_round().urinals.size())) {
+            const auto& slot = session.current_round().urinals[static_cast<std::size_t>(sn.hovered_urinal_index)];
+            char mult_buf[32];
+            std::snprintf(mult_buf, sizeof(mult_buf), "%.2fx", slot.combined_multiplier);
+            char out[256];
+            if (slot.is_safe_urinal || slot.local_anomaly_ids.empty()) {
+                const std::string fmt(loc.get("hover.urinal_safe"));
+                std::snprintf(out, sizeof(out), fmt.c_str(), static_cast<unsigned>(slot.slot_index + 1u), mult_buf);
+            } else {
+                const auto* a = session.config().find_anomaly(slot.local_anomaly_ids.front());
+                const std::string_view aname = a ? loc.get(a->name_key) : std::string_view(slot.local_anomaly_ids.front());
+                const std::string fmt(loc.get("hover.urinal_hazard"));
+                std::snprintf(out, sizeof(out), fmt.c_str(),
+                              static_cast<unsigned>(slot.slot_index + 1u),
+                              std::string(aname).c_str(), mult_buf);
+            }
+            return std::string(out);
+        }
+        return {};
+    }
+
+private:
+    struct Popup {
+        std::string text;
+        Vec4 color{1, 1, 1, 1};
+        float life{0.0f};
+        float max_life{1.5f};
+    };
+
+    static Vec4 style_rank_color(StyleRank r) noexcept {
+        switch (r) {
+            case StyleRank::SSS: return {1.0f, 0.34f, 0.72f, 1.0f};
+            case StyleRank::S:   return {1.0f, 0.84f, 0.20f, 1.0f};
+            case StyleRank::A:   return {0.32f, 0.92f, 1.0f, 1.0f};
+            case StyleRank::B:   return {0.36f, 0.94f, 0.56f, 1.0f};
+            case StyleRank::C:   return {0.82f, 0.88f, 0.84f, 1.0f};
+            case StyleRank::D:
+            default:             return {0.62f, 0.68f, 0.65f, 1.0f};
+        }
+    }
+
+    void push_tri(Vec2 a, Vec2 b, Vec2 c, Vec4 col) {
+        solid_verts_.push_back({a, col});
+        solid_verts_.push_back({b, col});
+        solid_verts_.push_back({c, col});
+    }
+
+    void add_rect(float x, float y, float w, float h, Vec4 col) {
+        if (w <= 0.0f || h <= 0.0f) return;
+        push_tri({x, y}, {x + w, y}, {x + w, y + h}, col);
+        push_tri({x, y}, {x + w, y + h}, {x, y + h}, col);
+    }
+
+    void add_panel(float x, float y, float w, float h, Vec4 bg, Vec4 border, float bw = 2.0f) {
+        add_rect(x, y, w, h, bg);
+        add_rect(x, y, w, bw, border);
+        add_rect(x, y + h - bw, w, bw, border);
+        add_rect(x, y, bw, h, border);
+        add_rect(x + w - bw, y, bw, h, border);
+    }
+
+    bool draw_button(float x, float y, float w, float h, std::string_view label,
+                     const UiPointerState& ptr, bool highlighted = false, bool enabled = true) {
+        const bool hover = enabled && (ptr.mouse_x >= x && ptr.mouse_x <= x + w && ptr.mouse_y >= y && ptr.mouse_y <= y + h);
+        Vec4 bg = highlighted ? Vec4{0.92f, 0.74f, 0.16f, 0.94f} : Vec4{0.11f, 0.17f, 0.14f, 0.92f};
+        Vec4 bd = highlighted ? Vec4{1.0f, 0.90f, 0.42f, 1.0f} : Vec4{0.62f, 0.76f, 0.68f, 0.45f};
+        Vec4 tc = highlighted ? Vec4{0.08f, 0.12f, 0.09f, 1.0f} : Vec4{0.94f, 0.98f, 0.95f, 1.0f};
+        if (!enabled) {
+            bg.w = 0.45f;
+            tc = {0.58f, 0.64f, 0.60f, 0.75f};
+        } else if (hover) {
+            bg = highlighted ? Vec4{1.0f, 0.84f, 0.24f, 1.0f} : Vec4{0.18f, 0.28f, 0.22f, 0.96f};
+            bd = {0.98f, 0.84f, 0.26f, 0.95f};
+        }
+        add_panel(x, y, w, h, bg, bd);
+        font_.draw_text_centered(x + w * 0.5f, y + (h - 17.0f) * 0.5f, 16.5f, label, tc, !highlighted);
+        return hover && ptr.mouse_clicked;
+    }
+
+    bool draw_slider(float x, float y, float w, float h, std::string_view label,
+                     float value, float min_v, float max_v, const UiPointerState& ptr, float& out_val) {
+        out_val = value;
+        font_.draw_text(x, y, 16.0f, label, {0.88f, 0.94f, 0.90f, 1.0f});
+        char vbuf[32];
+        std::snprintf(vbuf, sizeof(vbuf), "%.0f%%", ((value - min_v) / std::fmax(0.001f, max_v - min_v)) * 100.0f);
+        font_.draw_text(x + w - 46.0f, y, 15.0f, vbuf, {0.98f, 0.84f, 0.28f, 1.0f});
+
+        const float ty = y + 24.0f;
+        const float th = h - 24.0f;
+        const float norm = clamp_val((value - min_v) / std::fmax(0.001f, max_v - min_v), 0.0f, 1.0f);
+        add_panel(x, ty, w, th, {0.05f, 0.08f, 0.07f, 0.92f}, {0.58f, 0.72f, 0.64f, 0.45f}, 1.0f);
+        add_rect(x + 2.0f, ty + 2.0f, (w - 4.0f) * norm, th - 4.0f, {0.96f, 0.78f, 0.20f, 0.92f});
+
+        const bool over = (ptr.mouse_x >= x && ptr.mouse_x <= x + w && ptr.mouse_y >= ty - 4.0f && ptr.mouse_y <= ty + th + 4.0f);
+        if (over && ptr.mouse_down) {
+            const float n = clamp_val((ptr.mouse_x - x) / std::fmax(1.0f, w), 0.0f, 1.0f);
+            out_val = min_v + n * (max_v - min_v);
+            return true;
+        }
+        return false;
+    }
+
+    void draw_vending_panel(const GameSession& session, const LocalizationCatalog& loc,
+                            const UiPointerState& ptr, float w, float h, DesktopUiActions& act) {
+        const float pw = clamp_val(w * 0.56f, 520.0f, 660.0f);
+        const float ph = 490.0f;
+        const float px = (w - pw) * 0.32f; // Offset slightly left so 3D vending machine glows on the right!
+        const float py = (h - ph) * 0.5f;
+        add_panel(px, py, pw, ph, {0.06f, 0.10f, 0.08f, 0.93f}, {0.98f, 0.82f, 0.22f, 0.85f});
+        font_.draw_text(px + 22.0f, py + 18.0f, 22.0f, loc.get("hud.vending_title"), {0.98f, 0.84f, 0.26f, 1.0f});
+
+        float ry = py + 62.0f;
+        const auto& drinks = session.config().drinks;
+        for (std::size_t i = 0; i < drinks.size(); ++i) {
+            const auto& d = drinks[i];
+            const bool equipped = (session.current_drink().id == d.id);
+            const bool owned = d.free_forever || session.save_data().has_drink(d.id);
+            const bool can_buy = owned || session.save_data().dignity_coins >= d.cost_dignity;
+
+            const float rh = 68.0f;
+            const bool hover = (ptr.mouse_x >= px + 20.0f && ptr.mouse_x <= px + pw - 20.0f &&
+                                ptr.mouse_y >= ry && ptr.mouse_y <= ry + rh);
+            Vec4 bg = equipped ? Vec4{0.16f, 0.26f, 0.19f, 0.95f}
+                               : (hover ? Vec4{0.13f, 0.20f, 0.16f, 0.95f} : Vec4{0.09f, 0.13f, 0.11f, 0.90f});
+            Vec4 bd = equipped ? Vec4{0.98f, 0.84f, 0.24f, 1.0f} : Vec4{0.58f, 0.72f, 0.64f, 0.35f};
+            add_panel(px + 20.0f, ry, pw - 40.0f, rh, bg, bd);
+
+            // Drink stream color swatch
+            add_rect(px + 30.0f, ry + 14.0f, 12.0f, rh - 28.0f, d.stream_color_rgba);
+
+            char header[192];
+            const std::string_view dname = loc.get(d.name_key);
+            std::snprintf(header, sizeof(header), "[%zu] %.*s  (%.2fx)",
+                          i + 1u, static_cast<int>(dname.size()), dname.data(), d.score_multiplier);
+            font_.draw_text(px + 54.0f, ry + 10.0f, 18.0f, header, {0.96f, 0.98f, 0.96f, 1.0f});
+            font_.draw_text(px + 54.0f, ry + 36.0f, 14.0f, loc.get(d.desc_key), {0.74f, 0.84f, 0.78f, 0.95f});
+
+            // Status pill on right
+            std::string badge;
+            if (equipped) badge = std::string(loc.get("vending.equipped"));
+            else if (d.free_forever) badge = std::string(loc.get("vending.free"));
+            else if (owned) badge = std::string(loc.get("vending.owned"));
+            else {
+                char cbuf[64];
+                std::snprintf(cbuf, sizeof(cbuf), std::string(loc.get("vending.cost")).c_str(), d.cost_dignity);
+                badge = cbuf;
+            }
+            const Vec4 bcol = equipped ? Vec4{0.34f, 0.96f, 0.56f, 1.0f}
+                                       : (can_buy ? Vec4{0.98f, 0.84f, 0.26f, 1.0f} : Vec4{0.62f, 0.62f, 0.62f, 0.8f});
+            font_.draw_text(px + pw - 135.0f, ry + 12.0f, 15.0f, badge, bcol);
+
+            if (hover && ptr.mouse_clicked && can_buy) {
+                act.select_drink_id = d.id;
+            }
+            ry += rh + 8.0f;
+        }
+
+        if (draw_button(px + pw - 230.0f, py + ph - 48.0f, 210.0f, 36.0f, loc.get("hud.close_hint"), ptr)) {
+            act.close_modal_clicked = true;
+        }
+    }
+
+    void draw_mirror_settings_panel(const GameSession& session, const LocalizationCatalog& loc,
+                                    const UiPointerState& ptr, float w, float h,
+                                    bool fullscreen, bool portrait_preview, DesktopUiActions& act) {
+        const float pw = clamp_val(w * 0.54f, 520.0f, 640.0f);
+        const float ph = 520.0f;
+        const float px = (w - pw) * 0.66f; // Offset slightly right while camera gazes at left-wall Mirror!
+        const float py = (h - ph) * 0.5f;
+        add_panel(px, py, pw, ph, {0.06f, 0.10f, 0.09f, 0.93f}, {0.58f, 0.86f, 0.94f, 0.85f});
+        font_.draw_text(px + 22.0f, py + 18.0f, 21.0f, loc.get("hud.mirror_settings"), {0.72f, 0.92f, 0.98f, 1.0f});
+
+        const auto& st = session.save_data().settings;
+        float cy = py + 58.0f;
+
+        // 1. Language Switcher
+        font_.draw_text(px + 22.0f, cy + 6.0f, 16.0f, loc.get("settings.language"), {0.90f, 0.95f, 0.92f, 1.0f});
+        const char* locs[3] = {"zh-CN", "zh-TW", "en-US"};
+        const char* loc_labels[3] = {"简体中文", "繁體中文", "English"};
+        for (int i = 0; i < 3; ++i) {
+            if (draw_button(px + 170.0f + i * 116.0f, cy, 108.0f, 34.0f, loc_labels[i], ptr, st.locale == locs[i])) {
+                act.select_locale_id = locs[i];
+            }
+        }
+        cy += 48.0f;
+
+        // 2. Volume & Sensitivity Sliders
+        act.new_master_vol = st.master_volume;
+        act.new_bgm_vol = st.bgm_volume;
+        act.new_sfx_vol = st.sfx_volume;
+        act.new_sensitivity = st.mouse_sensitivity;
+
+        if (draw_slider(px + 22.0f, cy, pw - 44.0f, 42.0f, loc.get("settings.master_vol"), st.master_volume, 0.0f, 1.0f, ptr, act.new_master_vol)) {
+            act.volumes_changed = true;
+        }
+        cy += 50.0f;
+        if (draw_slider(px + 22.0f, cy, pw - 44.0f, 42.0f, loc.get("settings.bgm_vol"), st.bgm_volume, 0.0f, 1.0f, ptr, act.new_bgm_vol)) {
+            act.volumes_changed = true;
+        }
+        cy += 50.0f;
+        if (draw_slider(px + 22.0f, cy, pw - 44.0f, 42.0f, loc.get("settings.sfx_vol"), st.sfx_volume, 0.0f, 1.0f, ptr, act.new_sfx_vol)) {
+            act.volumes_changed = true;
+        }
+        cy += 50.0f;
+        if (draw_slider(px + 22.0f, cy, pw - 44.0f, 42.0f, loc.get("settings.sensitivity"), st.mouse_sensitivity, 0.25f, 2.50f, ptr, act.new_sensitivity)) {
+            act.sensitivity_changed = true;
+        }
+        cy += 56.0f;
+
+        // 3. Stream Skin Selector (5 skins)
+        font_.draw_text(px + 22.0f, cy, 16.0f, loc.get("settings.skin"), {0.90f, 0.95f, 0.92f, 1.0f});
+        cy += 26.0f;
+        const float sw = (pw - 44.0f - 24.0f) / 5.0f;
+        for (uint8_t i = 0; i < static_cast<uint8_t>(StreamSkin::Count); ++i) {
+            const auto sk = static_cast<StreamSkin>(i);
+            const char* sid = stream_skin_id(sk);
+            const std::string lkey = std::string("skin.") + sid;
+            if (draw_button(px + 22.0f + i * (sw + 6.0f), cy, sw, 34.0f, loc.get(lkey), ptr, st.equipped_skin_id == sid)) {
+                act.select_skin_id = sid;
+            }
+        }
+        cy += 48.0f;
+
+        // 4. Display Toggles (Fullscreen F11 + Portrait 9:16 F9)
+        const float half_bw = (pw - 56.0f) * 0.5f;
+        if (draw_button(px + 22.0f, cy, half_bw, 36.0f, loc.get("settings.fullscreen"), ptr, fullscreen)) {
+            act.toggle_fullscreen_clicked = true;
+        }
+        if (draw_button(px + 34.0f + half_bw, cy, half_bw, 36.0f, loc.get("settings.portrait"), ptr, portrait_preview)) {
+            act.toggle_portrait_clicked = true;
+        }
+
+        if (draw_button(px + pw - 230.0f, py + ph - 48.0f, 210.0f, 36.0f, loc.get("hud.close_hint"), ptr)) {
+            act.close_modal_clicked = true;
+        }
+    }
+
+    void draw_hygiene_board_panel(const GameSession& session, const LocalizationCatalog& loc,
+                                  const UiPointerState& ptr, float w, float h, DesktopUiActions& act) {
+        const float pw = clamp_val(w * 0.80f, 700.0f, 940.0f);
+        const float ph = clamp_val(h * 0.82f, 540.0f, 640.0f);
+        const float px = (w - pw) * 0.5f;
+        const float py = (h - ph) * 0.5f;
+        add_panel(px, py, pw, ph, {0.06f, 0.10f, 0.08f, 0.95f}, {0.34f, 0.92f, 0.56f, 0.85f});
+        font_.draw_text(px + 22.0f, py + 16.0f, 22.0f, loc.get("hud.board_codex"), {0.42f, 0.96f, 0.62f, 1.0f});
+
+        // Summary Stats Row
+        const auto& sv = session.save_data();
+        char sbuf[256];
+        std::snprintf(sbuf, sizeof(sbuf), "%.*s: %lld   |   %.*s: %lld   |   %.*s: %u   |   %.*s: %u   |   %.*s: %d",
+                      static_cast<int>(loc.get("board.best_desktop").size()), loc.get("board.best_desktop").data(), static_cast<long long>(sv.best_score_desktop),
+                      static_cast<int>(loc.get("board.best_touch").size()), loc.get("board.best_touch").data(), static_cast<long long>(sv.best_score_touch),
+                      static_cast<int>(loc.get("board.rounds").size()), loc.get("board.rounds").data(), sv.total_rounds_completed,
+                      static_cast<int>(loc.get("board.streak").size()), loc.get("board.streak").data(), sv.best_streak,
+                      static_cast<int>(loc.get("hud.coins").size()), loc.get("hud.coins").data(), sv.dignity_coins);
+        font_.draw_text(px + 22.0f, py + 52.0f, 15.0f, sbuf, {0.88f, 0.95f, 0.90f, 1.0f});
+
+        // 15-Anomaly Codex Grid (3 columns x 5 rows)
+        const float gx = px + 20.0f;
+        const float gy = py + 84.0f;
+        const float cw = (pw - 56.0f) / 3.0f;
+        const float ch = (ph - 154.0f) / 5.0f;
+
+        const auto& anomalies = session.config().anomalies;
+        for (std::size_t i = 0; i < anomalies.size() && i < 15u; ++i) {
+            const auto& a = anomalies[i];
+            bool found = false;
+            for (const auto& fid : sv.discovered_anomaly_ids) {
+                if (fid == a.id) { found = true; break; }
+            }
+            const float cx = gx + static_cast<float>(i % 3u) * (cw + 8.0f);
+            const float cy = gy + static_cast<float>(i / 3u) * (ch + 6.0f);
+            add_panel(cx, cy, cw, ch - 4.0f,
+                      found ? Vec4{0.10f, 0.17f, 0.13f, 0.94f} : Vec4{0.07f, 0.09f, 0.08f, 0.85f},
+                      found ? Vec4{0.94f, 0.80f, 0.24f, 0.65f} : Vec4{0.42f, 0.48f, 0.45f, 0.30f}, 1.0f);
+
+            if (found) {
+                char nbuf[128];
+                const std::string_view an = loc.get(a.name_key);
+                std::snprintf(nbuf, sizeof(nbuf), "%.*s (%.2fx)", static_cast<int>(an.size()), an.data(), a.score_multiplier);
+                font_.draw_text(cx + 8.0f, cy + 6.0f, 14.5f, nbuf, {0.98f, 0.86f, 0.32f, 1.0f});
+                font_.draw_text_wrapped(cx + 8.0f, cy + 26.0f, cw - 16.0f, 12.5f, loc.get(a.desc_key), {0.82f, 0.90f, 0.85f, 0.92f}, false);
+            } else {
+                font_.draw_text(cx + 8.0f, cy + 8.0f, 14.5f, loc.get("board.locked_name"), {0.54f, 0.60f, 0.57f, 0.90f});
+                font_.draw_text_wrapped(cx + 8.0f, cy + 28.0f, cw - 16.0f, 12.0f, loc.get("board.locked_desc"), {0.48f, 0.54f, 0.51f, 0.80f}, false);
+            }
+        }
+
+        // Bottom Bar: One-Click Daily Toilet + Close
+        if (draw_button(px + 20.0f, py + ph - 50.0f, 240.0f, 38.0f, loc.get("hud.daily_toilet"), ptr, true)) {
+            act.daily_toilet_clicked = true;
+        }
+        if (draw_button(px + pw - 230.0f, py + ph - 50.0f, 210.0f, 38.0f, loc.get("hud.close_hint"), ptr)) {
+            act.close_modal_clicked = true;
+        }
+    }
+
+    void draw_exhibition_panel(const GameSession& session, const LocalizationCatalog& loc,
+                               const UiPointerState& ptr, float w, float h,
+                               float& card_x, float& card_y, float& card_w, float& card_h,
+                               DesktopUiActions& act) {
+        const float pw = clamp_val(w * 0.74f, 680.0f, 840.0f);
+        const float ph = clamp_val(h * 0.80f, 500.0f, 580.0f);
+        const float px = (w - pw) * 0.5f;
+        const float py = (h - ph) * 0.5f;
+        add_panel(px, py, pw, ph, {0.06f, 0.09f, 0.08f, 0.95f}, {0.98f, 0.82f, 0.22f, 0.92f});
+
+        // Left: Live 480x640 CPU-Rendered Exhibition Art Card Texture Quad
+        card_h = ph - 48.0f;
+        card_w = card_h * (480.0f / 640.0f);
+        card_x = px + 24.0f;
+        card_y = py + 24.0f;
+        add_panel(card_x - 3.0f, card_y - 3.0f, card_w + 6.0f, card_h + 6.0f, {0.15f, 0.18f, 0.16f, 1.0f}, {0.96f, 0.82f, 0.28f, 0.90f});
+
+        // Right: Localized Curator Plaque & Actions
+        const float rx = card_x + card_w + 28.0f;
+        const float rw = (px + pw) - rx - 22.0f;
+        const auto& meta = session.exhibition_art_meta();
+        const auto& sn = session.snapshot();
+
+        font_.draw_text(rx, py + 28.0f, 22.0f, loc.get("hud.exhibition_heading"), {0.98f, 0.84f, 0.26f, 1.0f});
+
+        const std::string localized_title = std::string(loc.get(meta.title_loc_key)) + " No." + std::to_string(meta.catalog_number);
+        float cy = font_.draw_text_wrapped(rx, py + 68.0f, rw, 19.0f, localized_title, {0.96f, 0.98f, 0.96f, 1.0f});
+        cy = font_.draw_text_wrapped(rx, cy + 12.0f, rw, 15.5f, loc.get(meta.critique_loc_key), {0.78f, 0.88f, 0.82f, 0.96f});
+
+        char sbuf[192];
+        std::snprintf(sbuf, sizeof(sbuf), "%.*s: %lld   |   %.*s: %s",
+                      static_cast<int>(loc.get("hud.score").size()), loc.get("hud.score").data(), static_cast<long long>(sn.score),
+                      static_cast<int>(loc.get("hud.style").size()), loc.get("hud.style").data(), style_rank_label(sn.style_rank));
+        font_.draw_text(rx, cy + 20.0f, 19.0f, sbuf, style_rank_color(sn.style_rank));
+
+        const std::string qline = "Seed: " + session.share_query();
+        font_.draw_text(rx, cy + 52.0f, 14.0f, qline, {0.66f, 0.78f, 0.72f, 0.92f});
+
+        if (draw_button(rx, py + ph - 108.0f, rw, 40.0f, loc.get("hud.save_png"), ptr)) {
+            act.save_card_clicked = true;
+        }
+        if (draw_button(rx, py + ph - 58.0f, rw, 42.0f, loc.get("hud.next_round"), ptr, true)) {
+            act.next_round_clicked = true;
+        }
+    }
+
+    void draw_cringe_panel(const GameSession& session, const LocalizationCatalog& loc,
+                           const UiPointerState& ptr, float w, float h, DesktopUiActions& act) {
+        add_rect(0, 0, w, h, {0.16f, 0.03f, 0.04f, 0.42f});
+        const float pw = clamp_val(w * 0.50f, 460.0f, 580.0f);
+        const float ph = 290.0f;
+        const float px = (w - pw) * 0.5f;
+        const float py = (h - ph) * 0.5f;
+        add_panel(px, py, pw, ph, {0.09f, 0.06f, 0.07f, 0.95f}, {0.94f, 0.28f, 0.26f, 0.95f});
+        font_.draw_text_centered(w * 0.5f, py + 24.0f, 25.0f, loc.get("hud.cringe_heading"), {0.98f, 0.36f, 0.32f, 1.0f});
+
+        const auto& sn = session.snapshot();
+        font_.draw_text_wrapped(px + 28.0f, py + 76.0f, pw - 56.0f, 18.0f,
+                                loc.get(cringe_ending_loc_key(sn.cringe_type)), {0.94f, 0.96f, 0.94f, 1.0f});
+
+        if (!sn.ad_status_loc_key.empty()) {
+            font_.draw_text_centered(w * 0.5f, py + 158.0f, 15.0f, loc.get(sn.ad_status_loc_key), {0.98f, 0.78f, 0.32f, 1.0f});
+        }
+
+        if (sn.rescue_button_ready) {
+            if (draw_button(px + 28.0f, py + ph - 102.0f, pw - 56.0f, 38.0f, loc.get("hud.cringe_rescue"), ptr)) {
+                act.rescue_clicked = true;
+            }
+        }
+        if (draw_button(px + 28.0f, py + ph - 54.0f, pw - 56.0f, 40.0f, loc.get("hud.cringe_retry"), ptr, true)) {
+            act.next_round_clicked = true;
+        }
+    }
+
+    void draw_pause_panel(bool pointer_lost, const LocalizationCatalog& loc,
+                          const UiPointerState& ptr, float w, float h, DesktopUiActions& act) {
+        add_rect(0, 0, w, h, {0.02f, 0.04f, 0.03f, 0.56f});
+        const float pw = 420.0f;
+        const float ph = 316.0f;
+        const float px = (w - pw) * 0.5f;
+        const float py = (h - ph) * 0.5f;
+        add_panel(px, py, pw, ph, {0.07f, 0.11f, 0.09f, 0.96f}, {0.98f, 0.82f, 0.24f, 0.92f});
+
+        font_.draw_text_centered(w * 0.5f, py + 22.0f, 23.0f, loc.get("pause.title"), {0.98f, 0.84f, 0.26f, 1.0f});
+        if (pointer_lost) {
+            font_.draw_text_centered(w * 0.5f, py + 56.0f, 14.0f, loc.get("pause.pointer_lost"), {0.82f, 0.90f, 0.85f, 0.92f});
+        }
+
+        const float bx = px + 34.0f;
+        const float bw = pw - 68.0f;
+        float by = py + 92.0f;
+        if (draw_button(bx, by, bw, 42.0f, loc.get("pause.resume"), ptr, true)) act.resume_clicked = true;
+        by += 52.0f;
+        if (draw_button(bx, by, bw, 40.0f, loc.get("pause.settings"), ptr)) act.open_mirror_clicked = true;
+        by += 50.0f;
+        if (draw_button(bx, by, bw, 40.0f, loc.get("pause.fullscreen"), ptr)) act.toggle_fullscreen_clicked = true;
+        by += 50.0f;
+        if (draw_button(bx, by, bw, 40.0f, loc.get("pause.quit"), ptr)) act.quit_clicked = true;
+    }
+
+    FontAtlasRenderer font_{};
+    std::vector<rhi::Vertex2D> solid_verts_;
+    rhi::TextureHandle card_tex_{};
+    uint32_t uploaded_card_round_{0};
+    uint64_t uploaded_card_seed_{0};
+
+    std::string toast_text_;
+    float toast_timer_{0.0f};
+    float rank_bounce_{0.0f};
+    StyleRank prev_rank_{StyleRank::D};
+    uint32_t last_combo_seq_{0};
+    std::array<Popup, 6> popups_{};
+    std::size_t popup_cursor_{0};
+};
+
+} // namespace gp::app

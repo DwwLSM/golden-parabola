@@ -1,12 +1,12 @@
 #pragma once
 // =============================================================================
-// src/rhi/shaders.hpp — Shared GLSL 330 Core / 300 ES Toon & Fluid Shaders
+// src/rhi/shaders.hpp — Shared GLSL 330 Core / 300 ES Toon, Fluid & UI Shaders
 // =============================================================================
 // 1. State Invariants:
 //    - Every shader strictly uses GLSL features valid in BOTH `#version 330 core`
 //      (Desktop GL 3.3 / macOS 4.1 Core) and `#version 300 es` (WebGL 2 / GLES 3).
 //    - Produces crisp cel-shaded institutional restroom lighting with emergency
-//      exit green glow when `uLightLevel` drops during Faulty Sound Light.
+//      exit green glow, wet-tile specular glints, and diegetic hover highlight.
 // 2. Ownership & Boundaries:
 //    - Immutable compile-time string literals consumed exclusively by `rhi_gl.hpp`.
 // 3. Concurrency & Performance Contract:
@@ -63,6 +63,7 @@ uniform vec3 uAmbientColor;
 uniform vec3 uEmergencyGreen;
 uniform float uLightLevel;
 uniform float uGlossiness;
+uniform float uHighlightBoost;
 
 out vec4 FragColor;
 
@@ -82,12 +83,19 @@ void main() {
         grout = smoothstep(0.015, 0.04, edge) * 0.14 + 0.86;
     }
 
-    // Porcelain / wet-tile glossy rim kick
-    float spec = pow(max(dot(N, normalize(L + vec3(0.0, 0.3, 0.9))), 0.0), 24.0) * uGlossiness;
+    // Porcelain & wet-tile glossy reflection kick (heightened on floor when wet)
+    float spec = pow(max(dot(N, normalize(L + vec3(0.0, 0.3, 0.9))), 0.0), 22.0) * uGlossiness;
+    if (uGlossiness > 0.75 && N.y > 0.85) {
+        float shimmer = 0.5 + 0.5 * sin(vWorldPos.x * 7.0 + vWorldPos.z * 5.0);
+        spec += 0.24 * shimmer * uGlossiness;
+    }
 
     vec3 lit = vColor.rgb * grout * (uAmbientColor + uLightColor * cel) + vec3(spec);
     vec3 dark_tint = vColor.rgb * (uEmergencyGreen * 0.26 + vec3(0.04, 0.06, 0.05));
     vec3 final_rgb = mix(dark_tint, lit, clamp(uLightLevel, 0.0, 1.0));
+
+    // Diegetic raycast hover warm-gold highlight
+    final_rgb += vec3(0.98, 0.84, 0.26) * (uHighlightBoost * 0.28);
 
     FragColor = vec4(final_rgb, vColor.a);
 }
@@ -142,7 +150,7 @@ void main() {
 )GLSL";
 
 // -----------------------------------------------------------------------------
-// 3. Minimal 2D HUD / Safe-Frame Overlay Shader
+// 3. Minimal 2D Solid HUD / Safe-Frame Overlay Shader
 // -----------------------------------------------------------------------------
 inline constexpr const char* kHudVertBody = R"GLSL(
 layout(location = 0) in vec2 aPos;
@@ -153,7 +161,6 @@ uniform vec2 uViewport;
 out vec4 vColor;
 
 void main() {
-    // Convert pixel coordinates (0..W, 0..H top-left origin) to NDC
     vec2 ndc = (aPos / max(uViewport, vec2(1.0))) * 2.0 - 1.0;
     gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
     vColor = aColor;
@@ -166,6 +173,41 @@ out vec4 FragColor;
 
 void main() {
     FragColor = vColor;
+}
+)GLSL";
+
+// -----------------------------------------------------------------------------
+// 4. 2D Textured Overlay Shader (CJK/ASCII TrueType Font Atlas & Exhibition Card)
+// -----------------------------------------------------------------------------
+inline constexpr const char* kTex2DVertBody = R"GLSL(
+layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec2 aUv;
+layout(location = 2) in vec4 aColor;
+
+uniform vec2 uViewport;
+
+out vec2 vUv;
+out vec4 vColor;
+
+void main() {
+    vec2 ndc = (aPos / max(uViewport, vec2(1.0))) * 2.0 - 1.0;
+    gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
+    vUv = aUv;
+    vColor = aColor;
+}
+)GLSL";
+
+inline constexpr const char* kTex2DFragBody = R"GLSL(
+in vec2 vUv;
+in vec4 vColor;
+
+uniform sampler2D uTex;
+
+out vec4 FragColor;
+
+void main() {
+    vec4 texel = texture(uTex, vUv);
+    FragColor = texel * vColor;
 }
 )GLSL";
 

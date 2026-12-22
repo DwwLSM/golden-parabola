@@ -38,11 +38,25 @@ public:
         int vp_w,
         int vp_h,
         bool portrait_safe_preview,
-        float time_sec) noexcept
+        float time_sec,
+        float perfect_flash = 0.0f) noexcept
     {
         count_ = 0;
         const float w = static_cast<float>(vp_w > 0 ? vp_w : 1);
         const float h = static_cast<float>(vp_h > 0 ? vp_h : 1);
+
+        // 0. Perfect Final Drop golden celebratory flash!
+        if (perfect_flash > 0.01f) {
+            const float a = clamp_val(perfect_flash, 0.0f, 1.0f);
+            const Vec4 g{1.0f, 0.88f, 0.30f, a * 0.28f};
+            add_rect(0, 0, w, h, g);
+            const float b = 18.0f + a * 26.0f;
+            const Vec4 edge{1.0f, 0.90f, 0.35f, a * 0.55f};
+            add_rect(0, 0, w, b, edge);
+            add_rect(0, h - b, w, b, edge);
+            add_rect(0, b, b, h - 2.0f * b, edge);
+            add_rect(w - b, b, b, h - 2.0f * b, edge);
+        }
 
         // 1. Sneeze Telegraph edge-shrink vignette (comedic "Ah... ah..." squeeze!)
         if (snap.sneeze_telegraphing) {
@@ -102,10 +116,18 @@ public:
             add_rect(mx, pad, mw, 16.0f, col);
         }
 
-        // 5. Center Minimalist Reticle & Decibel Arc during Aiming / Final Drop
+        // 5. Center Minimalist Reticle & Decibel Arc during Lobby / Aiming / Final Drop
         const float cx = w * 0.5f;
         const float cy = h * 0.5f;
-        if (snap.beat == GameBeat::Aiming) {
+        if (snap.beat == GameBeat::Lobby) {
+            const bool hovering = (snap.hovered_target != LobbyTarget::None);
+            const Vec4 dot_col = hovering ? Vec4{0.98f, 0.84f, 0.24f, 0.95f} : Vec4{0.88f, 0.94f, 0.90f, 0.55f};
+            const float r = hovering ? 4.5f : 2.5f;
+            add_rect(cx - r, cy - r, r * 2.0f, r * 2.0f, dot_col);
+            if (hovering) {
+                add_arc(cx, cy, 11.0f, 13.5f, 0.0f, kTwoPi, 20, dot_col);
+            }
+        } else if (snap.beat == GameBeat::Aiming) {
             // Subtle crosshair
             const bool quiet = snap.acoustics.penalized_db <= 54.0f;
             const Vec4 ret_col = quiet ? Vec4{0.34f, 0.96f, 0.54f, 0.85f} : Vec4{0.98f, 0.40f, 0.24f, 0.90f};

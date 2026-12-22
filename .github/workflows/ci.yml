@@ -110,10 +110,10 @@ jobs:
       - name: Build WebAssembly Bundle
         run: cmake --build build-web --parallel
 
-      - name: Run Font Subsetting Glyph Audit & Verify Web Bundle
+      - name: Run Font Subsetting Glyph Verification & Verify Web Bundle
         run: |
-          python3 tools/subset_fonts.py --i18n-dir assets/i18n --data-dir assets/data --out-chars build-web/glyph_charset.txt
-          ls -lh build-web/golden_parabola.wasm build-web/golden_parabola.js build-web/golden_parabola.data build-web/index.html build-web/robots.txt
+          python3 tools/subset_fonts.py --i18n-dir assets/i18n --data-dir assets/data --verify-font assets/fonts/gp_ui_subset.ttf --out-chars build-web/glyph_charset.txt
+          ls -lh build-web/golden_parabola.wasm build-web/golden_parabola.js build-web/golden_parabola.data build-web/index.html build-web/robots.txt assets/fonts/gp_ui_subset.ttf
           grep -q "ClaudeBot" build-web/robots.txt
 
       - name: Run Headless Browser WebAssembly / WebGL2 Smoke Test

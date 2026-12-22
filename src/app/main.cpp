@@ -1,19 +1,23 @@
 // =============================================================================
-// src/app/main.cpp — Golden Parabola Thin Desktop & Emscripten Platform Shell
+// src/app/main.cpp — Golden Parabola Flagship Desktop & Emscripten Shell
 // =============================================================================
 // Responsibilities:
-//   - Owns SDL3 window, OpenGL 3.3/4.1 Core / WebGL 2 context, GlRenderBackend,
-//     ProceduralAudioEngine, GameSession, and optional Dev-only Dear ImGui.
-//   - Translates raw SDL3 mouse/keyboard/gamepad/touch events into platform-
-//     agnostic SemanticInputFrame (keeping A/D anti-slip strictly separate from
-//     Q/E Morning Split Stream secondary steer).
-//   - Supports Emscripten main-loop inversion, Pointer Lock auto-pause on Esc,
-//     F9 / --portrait mobile safe-frame preview, and CPU card export.
+//   - Owns heap-allocated AppState, SDL3 window, OpenGL 3.3/4.1 Core / WebGL 2
+//     context, GlRenderBackend, ProceduralAudioEngine, GameSession,
+//     FluidParticleSystem, DesktopUiOverlay (SIL OFL subset font + textured
+//     Exhibition Art Card), and optional Dev-only Dear ImGui.
+//   - Translates raw SDL3 mouse/keyboard/gamepad/touch events into semantic
+//     inputs (keeping A/D anti-slip strictly separate from Q/E split stream).
+//   - Drives smooth diegetic camera easing, 3D PUSH/PULL door signage, raycast
+//     fixture highlights, FOV kick, 50ms Perfect Final Drop hitstop + golden
+//     flash, SDL3 gamepad haptics, F11/Alt+Enter fullscreen, and full Web C ABI.
 // =============================================================================
 
 #include "app/hud_renderer.hpp"
 #include "app/mesh_builder.hpp"
+#include "app/particle_system.hpp"
 #include "app/platform_bridge.hpp"
+#include "app/ui_overlay.hpp"
 #include "audio/audio_engine.hpp"
 #include "core/config_loader.hpp"
 #include "core/game_session.hpp"
@@ -59,11 +63,18 @@ struct AppState {
     gp::GameSession session{};
     gp::LocalizationCatalog loc{};
     gp::app::HudRenderer hud{};
+    gp::app::DesktopUiOverlay desktop_ui{};
     gp::app::FluidRibbonBuilder ribbon_primary{};
     gp::app::FluidRibbonBuilder ribbon_secondary{};
+    gp::app::FluidParticleSystem particles{};
 
     // Static & dynamic GPU meshes
     gp::rhi::MeshHandle mesh_room{};
+    gp::rhi::MeshHandle mesh_mirror{};
+    gp::rhi::MeshHandle mesh_board{};
+    gp::rhi::MeshHandle mesh_vending{};
+    gp::rhi::MeshHandle mesh_door_sign_push{};
+    gp::rhi::MeshHandle mesh_door_sign_pull{};
     gp::rhi::MeshHandle mesh_urinal{};
     gp::rhi::MeshHandle mesh_wet_sign{};
     gp::rhi::MeshHandle mesh_neighbor_boss{};
@@ -75,10 +86,12 @@ struct AppState {
     gp::rhi::MeshHandle mesh_bonus_ring{};
     gp::rhi::MeshHandle mesh_stream_primary{};
     gp::rhi::MeshHandle mesh_stream_secondary{};
+    gp::rhi::MeshHandle mesh_particles{};
 
     bool running{true};
     bool ready{false};
-    bool door_opened{true}; // On Web, starts false until user clicks "PUSH RESTROOM DOOR"
+    bool door_opened{true};
+    bool fullscreen{false};
     bool portrait_preview{false};
     bool pointer_locked{false};
     bool touch_mode{false};
@@ -86,11 +99,25 @@ struct AppState {
     uint64_t last_ticks_ns{0};
     float throttle_val{1.0f};
     gp::StreamSkin equipped_skin{gp::StreamSkin::AmberGold};
+    std::string assets_dir{"assets"};
     std::string cached_hud_json;
     std::string cached_share_query;
     gp::GameBeat prev_beat{gp::GameBeat::Lobby};
 
-    // Multi-touch tracking (left finger = primary, right/2nd finger = split stream or pressure slider)
+    // Smooth Diegetic Camera & Arcade Juice State
+    bool cam_initialized{false};
+    gp::Vec3 cam_eye_smooth{0.0f, 1.62f, 2.35f};
+    gp::Vec3 cam_target_smooth{0.0f, 1.60f, 1.35f};
+    float fov_deg_smooth{66.0f};
+    float hitstop_timer{0.0f};
+    float perfect_flash{0.0f};
+    float particle_emit_accum{0.0f};
+    float masking_rumble_cooldown{0.0f};
+
+    // Desktop Mouse Pointer State for Interactive In-Viewport Menus
+    gp::app::UiPointerState ui_ptr{};
+
+    // Multi-touch tracking
     TouchFinger fingers[4]{};
 
     // Pending one-shot frame inputs accumulated from SDL events
@@ -116,6 +143,24 @@ std::string resolve_assets_dir() {
 #endif
 }
 
+gp::StreamSkin skin_from_id(std::string_view id) noexcept {
+    for (uint8_t i = 0; i < static_cast<uint8_t>(gp::StreamSkin::Count); ++i) {
+        const auto s = static_cast<gp::StreamSkin>(i);
+        if (id == gp::stream_skin_id(s)) return s;
+    }
+    return gp::StreamSkin::AmberGold;
+}
+
+bool is_modal_or_pause_beat(gp::GameBeat b) noexcept {
+    return b == gp::GameBeat::MirrorSettings ||
+           b == gp::GameBeat::HygieneBoard ||
+           b == gp::GameBeat::VendingMachine ||
+           b == gp::GameBeat::ExhibitionSummary ||
+           b == gp::GameBeat::CringeEnding ||
+           b == gp::GameBeat::PausedMenu ||
+           b == gp::GameBeat::PausedPointerLost;
+}
+
 void set_pointer_lock(AppState& app, bool lock) {
     if (app.touch_mode) lock = false;
     if (app.pointer_locked == lock) return;
@@ -123,29 +168,52 @@ void set_pointer_lock(AppState& app, bool lock) {
     app.pointer_locked = lock;
 }
 
-void update_window_title(AppState& app) {
+void toggle_fullscreen(AppState& app) {
 #if !defined(__EMSCRIPTEN__)
-    const auto& sn = app.session.snapshot();
-    char title[256];
-    std::snprintf(title, sizeof(title),
-        "Golden Parabola | R%u | Score: %lld | Style: %s | dB: %.0f (Exp: %.0f) | Drink: %s%s",
-        sn.round_index,
-        static_cast<long long>(sn.score),
-        gp::style_rank_label(sn.style_rank),
-        sn.acoustics.raw_db,
-        sn.acoustics.penalized_db,
-        app.session.current_drink().id.c_str(),
-        app.portrait_preview ? " [9:16]" : "");
-    SDL_SetWindowTitle(app.window, title);
+    app.fullscreen = !app.fullscreen;
+    SDL_SetWindowFullscreen(app.window, app.fullscreen);
 #else
     (void)app;
 #endif
+}
+
+void switch_locale(AppState& app, std::string_view locale_id) {
+    if (auto lr = gp::load_localization(app.assets_dir, locale_id)) {
+        app.loc = std::move(lr.value());
+        app.session.save_data_mut().settings.locale = std::string(locale_id);
+        gp::app::save_progress_platform(app.session.save_data());
+    }
+}
+
+void apply_audio_settings(AppState& app) {
+    const auto& st = app.session.save_data().settings;
+    app.audio.set_volumes(st.master_volume, st.bgm_volume, st.sfx_volume);
+}
+
+void trigger_gamepad_haptics(AppState& app, const gp::SessionSnapshot& sn, const gp::AudioCueEvents& cues, float dt) {
+    if (!app.gamepad) return;
+    if (app.masking_rumble_cooldown > 0.0f) {
+        app.masking_rumble_cooldown = std::fmax(0.0f, app.masking_rumble_cooldown - dt);
+    }
+    if (cues.sneeze_fired) {
+        SDL_RumbleGamepad(app.gamepad, 0x9000, 0x7000, 220);
+    } else if (cues.final_drop_perfect_ding) {
+        SDL_RumbleGamepad(app.gamepad, 0x2600, 0x9800, 140);
+    } else if (cues.door_bonk || cues.cringe_triggered) {
+        SDL_RumbleGamepad(app.gamepad, 0xA000, 0x5000, 260);
+    } else if (sn.beat == gp::GameBeat::Aiming &&
+               sn.acoustics.masking_phase == gp::MaskingPhase::Active &&
+               app.masking_rumble_cooldown <= 0.0f) {
+        SDL_RumbleGamepad(app.gamepad, 0x1600, 0x3400, 95);
+        app.masking_rumble_cooldown = 0.22f;
+    }
 }
 
 void poll_events(AppState& app) {
     app.frame_input = gp::SemanticInputFrame{};
     app.frame_input.mode = app.touch_mode ? gp::InputMode::Touch : gp::InputMode::Desktop;
     app.frame_input.pressure_throttle = app.throttle_val;
+    app.ui_ptr.mouse_clicked = false;
 
     const auto& feel = app.session.active_feel();
     const float sens = feel.aim_sensitivity * app.session.save_data().settings.mouse_sensitivity;
@@ -163,88 +231,140 @@ void poll_events(AppState& app) {
             case SDL_EVENT_KEY_DOWN: {
                 if (ev.key.repeat) break;
                 const SDL_Scancode sc = ev.key.scancode;
-                if (sc == SDL_SCANCODE_F9) {
+                const bool alt_down = (ev.key.mod & SDL_KMOD_ALT) != 0;
+                const auto cur_beat = app.session.snapshot().beat;
+
+                if (sc == SDL_SCANCODE_F11 || (alt_down && sc == SDL_SCANCODE_RETURN)) {
+                    toggle_fullscreen(app);
+                } else if (sc == SDL_SCANCODE_F9) {
                     app.portrait_preview = !app.portrait_preview;
+                    app.desktop_ui.push_toast(std::string(app.loc.get(
+                        app.portrait_preview ? "hud.portrait_on" : "hud.portrait_off")));
                 } else if (sc == SDL_SCANCODE_ESCAPE) {
-                    if (app.pointer_locked) {
+                    if (is_modal_or_pause_beat(cur_beat)) {
+                        app.frame_input.pause_pressed = true;
+                    } else if (app.pointer_locked && (cur_beat == gp::GameBeat::Aiming || cur_beat == gp::GameBeat::FinalDrop)) {
                         set_pointer_lock(app, false);
                         app.frame_input.pointer_lock_lost = true;
                     } else {
+                        set_pointer_lock(app, false);
                         app.frame_input.pause_pressed = true;
                     }
                 } else if (sc == SDL_SCANCODE_SPACE) {
-                    app.frame_input.pulse_pressed = true;
+                    if (!is_modal_or_pause_beat(cur_beat) ||
+                        cur_beat == gp::GameBeat::ExhibitionSummary ||
+                        cur_beat == gp::GameBeat::CringeEnding ||
+                        cur_beat == gp::GameBeat::PausedPointerLost) {
+                        app.frame_input.pulse_pressed = true;
+                    }
                 } else if (sc == SDL_SCANCODE_E) {
-                    if (app.session.snapshot().beat != gp::GameBeat::Aiming) {
+                    if (cur_beat != gp::GameBeat::Aiming) {
                         app.frame_input.interact_pressed = true;
                     }
                 } else if (sc == SDL_SCANCODE_R) {
-                    app.frame_input.rush_pressed = true;
+                    if (cur_beat == gp::GameBeat::Lobby || cur_beat == gp::GameBeat::Approach) {
+                        app.frame_input.rush_pressed = true;
+                    }
                 } else if (sc == SDL_SCANCODE_M) {
-                    app.session.toggle_mirror_settings();
+                    if (cur_beat == gp::GameBeat::Lobby || cur_beat == gp::GameBeat::MirrorSettings) {
+                        app.session.toggle_mirror_settings();
+                    }
                 } else if (sc == SDL_SCANCODE_B) {
-                    app.session.toggle_hygiene_board();
+                    if (cur_beat == gp::GameBeat::Lobby || cur_beat == gp::GameBeat::HygieneBoard) {
+                        app.session.toggle_hygiene_board();
+                    }
                 } else if (sc == SDL_SCANCODE_V) {
-                    app.session.toggle_vending_machine();
+                    if (cur_beat == gp::GameBeat::Lobby || cur_beat == gp::GameBeat::VendingMachine) {
+                        app.session.toggle_vending_machine();
+                    }
                 } else if (sc == SDL_SCANCODE_T) {
-                    const auto dt = gp::app::current_local_date();
-                    app.session.start_daily_toilet(dt.year, dt.month, dt.day);
+                    if (cur_beat == gp::GameBeat::Lobby || cur_beat == gp::GameBeat::HygieneBoard) {
+                        const auto dt = gp::app::current_local_date();
+                        app.session.start_daily_toilet(dt.year, dt.month, dt.day);
+                    }
                 } else if (sc == SDL_SCANCODE_C) {
                     if (app.session.has_exhibition_card()) {
-                        gp::app::export_exhibition_card_png(
-                            app.session.exhibition_card(),
-                            app.session.snapshot().seed,
-                            app.session.snapshot().round_index);
-                        gp::app::copy_share_link_clipboard(app.session.share_query());
+                        if (gp::app::export_exhibition_card_png(
+                                app.session.exhibition_card(),
+                                app.session.snapshot().seed,
+                                app.session.snapshot().round_index)) {
+                            gp::app::copy_share_link_clipboard(app.session.share_query());
+                            app.desktop_ui.push_toast(std::string(app.loc.get("hud.card_saved")));
+                        }
                     }
                 } else if (sc == SDL_SCANCODE_K) {
-                    // Cycle stream skin in Mirror Settings
                     const uint8_t next = (static_cast<uint8_t>(app.equipped_skin) + 1u) %
                                          static_cast<uint8_t>(gp::StreamSkin::Count);
                     app.equipped_skin = static_cast<gp::StreamSkin>(next);
+                    app.session.save_data_mut().settings.equipped_skin_id = gp::stream_skin_id(app.equipped_skin);
+                    gp::app::save_progress_platform(app.session.save_data());
                 } else if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_5) {
                     const std::size_t idx = static_cast<std::size_t>(sc - SDL_SCANCODE_1);
-                    const auto& sn = app.session.snapshot();
-                    if (sn.beat == gp::GameBeat::VendingMachine) {
+                    if (cur_beat == gp::GameBeat::VendingMachine) {
                         if (idx < app.session.config().drinks.size()) {
                             app.session.select_drink(app.session.config().drinks[idx].id);
+                            gp::app::save_progress_platform(app.session.save_data());
                         }
-                    } else if (sn.beat == gp::GameBeat::Lobby && idx < app.session.current_round().urinal_count) {
+                    } else if (cur_beat == gp::GameBeat::Lobby && idx < app.session.current_round().urinal_count) {
                         app.frame_input.clicked_urinal_index = static_cast<int8_t>(idx);
                     }
                 }
                 break;
             }
 
-            case SDL_EVENT_MOUSE_MOTION:
-                if (app.pointer_locked || (ev.motion.state & SDL_BUTTON_LMASK)) {
+            case SDL_EVENT_MOUSE_MOTION: {
+                int win_w = 1, win_h = 1, pix_w = 1, pix_h = 1;
+                SDL_GetWindowSize(app.window, &win_w, &win_h);
+                SDL_GetWindowSizeInPixels(app.window, &pix_w, &pix_h);
+                const float sx = static_cast<float>(pix_w) / static_cast<float>(win_w > 0 ? win_w : 1);
+                const float sy = static_cast<float>(pix_h) / static_cast<float>(win_h > 0 ? win_h : 1);
+                app.ui_ptr.mouse_x = ev.motion.x * sx;
+                app.ui_ptr.mouse_y = ev.motion.y * sy;
+
+                const auto cur_beat = app.session.snapshot().beat;
+                if (!is_modal_or_pause_beat(cur_beat) &&
+                    (app.pointer_locked || (ev.motion.state & SDL_BUTTON_LMASK))) {
                     app.frame_input.look_delta_x += ev.motion.xrel;
                     app.frame_input.look_delta_y -= ev.motion.yrel;
                     app.frame_input.aim_delta_yaw += ev.motion.xrel * sens;
                     app.frame_input.aim_delta_pitch -= ev.motion.yrel * sens;
                 }
                 break;
+            }
 
             case SDL_EVENT_MOUSE_WHEEL:
                 app.throttle_val = gp::clamp_val(app.throttle_val + ev.wheel.y * 0.06f, 0.55f, 1.25f);
                 app.frame_input.pressure_throttle = app.throttle_val;
                 break;
 
-            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            case SDL_EVENT_MOUSE_BUTTON_DOWN: {
                 app.audio.resume_from_user_gesture();
+                const auto cur_beat = app.session.snapshot().beat;
                 if (ev.button.button == SDL_BUTTON_LEFT) {
-                    if (app.session.snapshot().beat == gp::GameBeat::PausedPointerLost) {
-                        app.session.resume_from_pause();
+                    app.ui_ptr.mouse_down = true;
+                    app.ui_ptr.mouse_clicked = true;
+
+                    if (is_modal_or_pause_beat(cur_beat)) {
+                        // Click handled by DesktopUiOverlay interactive panels!
+                    } else if (cur_beat == gp::GameBeat::Aiming && !app.pointer_locked) {
                         set_pointer_lock(app, true);
-                    } else if (app.session.snapshot().beat == gp::GameBeat::Aiming && !app.pointer_locked) {
-                        set_pointer_lock(app, true);
-                    } else if (app.session.snapshot().beat == gp::GameBeat::Lobby) {
-                        // Click-to-approach nearest urinal directly ahead
-                        app.frame_input.clicked_urinal_index =
-                            static_cast<int8_t>(app.session.current_round().safe_urinal_index);
+                    } else if (cur_beat == gp::GameBeat::Lobby) {
+                        const auto& sn = app.session.snapshot();
+                        if (sn.hovered_target != gp::LobbyTarget::None) {
+                            app.frame_input.interact_pressed = true;
+                        } else if (!app.pointer_locked) {
+                            set_pointer_lock(app, true);
+                        }
                     }
                 } else if (ev.button.button == SDL_BUTTON_RIGHT) {
                     app.frame_input.secondary_pressed = true;
+                }
+                break;
+            }
+
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                if (ev.button.button == SDL_BUTTON_LEFT) {
+                    app.ui_ptr.mouse_down = false;
                 }
                 break;
 
@@ -260,8 +380,7 @@ void poll_events(AppState& app) {
                         break;
                     }
                 }
-                // Upper-screen tap triggers pulse (cough / final drop / QTE / push door)
-                if (ev.tfinger.y < 0.42f) {
+                if (ev.tfinger.y < 0.42f && !is_modal_or_pause_beat(app.session.snapshot().beat)) {
                     app.frame_input.pulse_pressed = true;
                 }
                 break;
@@ -278,19 +397,18 @@ void poll_events(AppState& app) {
                         break;
                     }
                 }
-                // Right-edge vertical slider controls flow pressure on Touch
-                if (ev.tfinger.x > 0.84f) {
-                    app.throttle_val = gp::clamp_val(1.25f - ev.tfinger.y * 0.70f, 0.55f, 1.25f);
-                    app.frame_input.pressure_throttle = app.throttle_val;
-                } else if (active_idx == 1 && app.session.snapshot().beat == gp::GameBeat::Aiming) {
-                    // 2nd finger independently steers Morning Split Stream secondary arc!
-                    app.frame_input.split_steer_axis += ev.tfinger.dx * 24.0f;
-                } else {
-                    // Lower-half relative touchpad aim (never obscures urinal!)
-                    app.frame_input.look_delta_x += ev.tfinger.dx * 320.0f;
-                    app.frame_input.look_delta_y -= ev.tfinger.dy * 320.0f;
-                    app.frame_input.aim_delta_yaw += ev.tfinger.dx * 1.65f;
-                    app.frame_input.aim_delta_pitch -= ev.tfinger.dy * 1.45f;
+                if (!is_modal_or_pause_beat(app.session.snapshot().beat)) {
+                    if (ev.tfinger.x > 0.84f) {
+                        app.throttle_val = gp::clamp_val(1.25f - ev.tfinger.y * 0.70f, 0.55f, 1.25f);
+                        app.frame_input.pressure_throttle = app.throttle_val;
+                    } else if (active_idx == 1 && app.session.snapshot().beat == gp::GameBeat::Aiming) {
+                        app.frame_input.split_steer_axis += ev.tfinger.dx * 24.0f;
+                    } else {
+                        app.frame_input.look_delta_x += ev.tfinger.dx * 320.0f;
+                        app.frame_input.look_delta_y -= ev.tfinger.dy * 320.0f;
+                        app.frame_input.aim_delta_yaw += ev.tfinger.dx * 1.65f;
+                        app.frame_input.aim_delta_pitch -= ev.tfinger.dy * 1.45f;
+                    }
                 }
                 break;
             }
@@ -305,7 +423,7 @@ void poll_events(AppState& app) {
             case SDL_EVENT_GAMEPAD_ADDED:
                 if (!app.gamepad) {
                     app.gamepad = SDL_OpenGamepad(ev.gdevice.which);
-                    app.touch_mode = false; // External gamepad automatically restores Desktop precision profile!
+                    app.touch_mode = false;
                 }
                 break;
 
@@ -321,18 +439,18 @@ void poll_events(AppState& app) {
         }
     }
 
-    // Continuous keyboard & mouse hold polling
+    // Continuous keyboard & mouse hold polling (suppressed while in menus)
     const bool* keys = SDL_GetKeyboardState(nullptr);
-    if (keys) {
+    const auto cur_beat = app.session.snapshot().beat;
+    if (keys && !is_modal_or_pause_beat(cur_beat)) {
         if (keys[SDL_SCANCODE_W]) {
             app.frame_input.move_forward += 1.0f;
-            app.frame_input.stance_lean_axis -= 1.0f; // Lean forward (steadier, riskier splash)
+            app.frame_input.stance_lean_axis -= 1.0f;
         }
         if (keys[SDL_SCANCODE_S]) {
             app.frame_input.move_forward -= 1.0f;
-            app.frame_input.stance_lean_axis += 1.0f; // Step back (Desktop Sniper Mode!)
+            app.frame_input.stance_lean_axis += 1.0f;
         }
-        // Strictly separated A/D (wet-tile anti-slip & lobby strafe) vs Q/E (Morning Split Stream!)
         if (keys[SDL_SCANCODE_A]) {
             app.frame_input.move_strafe -= 1.0f;
             app.frame_input.slip_counter_axis -= 1.0f;
@@ -342,10 +460,9 @@ void poll_events(AppState& app) {
             app.frame_input.slip_counter_axis += 1.0f;
         }
         if (keys[SDL_SCANCODE_Q]) app.frame_input.split_steer_axis -= 1.0f;
-        if (keys[SDL_SCANCODE_E] && app.session.snapshot().beat == gp::GameBeat::Aiming) {
+        if (keys[SDL_SCANCODE_E] && cur_beat == gp::GameBeat::Aiming) {
             app.frame_input.split_steer_axis += 1.0f;
         }
-        // Alt releases pointer lock freely without pausing
         if (keys[SDL_SCANCODE_LALT] || keys[SDL_SCANCODE_RALT]) {
             set_pointer_lock(app, false);
         }
@@ -353,10 +470,11 @@ void poll_events(AppState& app) {
 
     float mx = 0.0f, my = 0.0f;
     const SDL_MouseButtonFlags mb = SDL_GetMouseState(&mx, &my);
-    if (mb & SDL_BUTTON_RMASK) app.frame_input.hold_breath = true;
+    if ((mb & SDL_BUTTON_RMASK) && cur_beat == gp::GameBeat::Aiming) {
+        app.frame_input.hold_breath = true;
+    }
 
-    // Optional SDL3 Gamepad polling
-    if (app.gamepad) {
+    if (app.gamepad && !is_modal_or_pause_beat(cur_beat)) {
         auto axis = [&](SDL_GamepadAxis ax) -> float {
             const float v = static_cast<float>(SDL_GetGamepadAxis(app.gamepad, ax)) / 32767.0f;
             return std::fabs(v) > 0.14f ? v : 0.0f;
@@ -380,7 +498,65 @@ void poll_events(AppState& app) {
     }
 }
 
-void render_scene(AppState& app, int w, int h) {
+void process_desktop_ui_actions(AppState& app, const gp::app::DesktopUiActions& act) {
+    if (act.resume_clicked) {
+        app.session.resume_from_pause();
+        if (app.session.snapshot().beat == gp::GameBeat::Aiming) set_pointer_lock(app, true);
+    }
+    if (act.open_mirror_clicked) app.session.toggle_mirror_settings();
+    if (act.toggle_fullscreen_clicked) toggle_fullscreen(app);
+    if (act.toggle_portrait_clicked) {
+        app.portrait_preview = !app.portrait_preview;
+        app.desktop_ui.push_toast(std::string(app.loc.get(
+            app.portrait_preview ? "hud.portrait_on" : "hud.portrait_off")));
+    }
+    if (act.quit_clicked) app.running = false;
+    if (act.close_modal_clicked) app.session.close_active_modal();
+    if (act.daily_toilet_clicked) {
+        const auto dt = gp::app::current_local_date();
+        app.session.start_daily_toilet(dt.year, dt.month, dt.day);
+    }
+    if (act.save_card_clicked && app.session.has_exhibition_card()) {
+        if (gp::app::export_exhibition_card_png(
+                app.session.exhibition_card(),
+                app.session.snapshot().seed,
+                app.session.snapshot().round_index)) {
+            gp::app::copy_share_link_clipboard(app.session.share_query());
+            app.desktop_ui.push_toast(std::string(app.loc.get("hud.card_saved")));
+        }
+    }
+    if (act.next_round_clicked) {
+        app.particles.reset();
+        app.session.advance_to_next_round();
+    }
+    if (act.rescue_clicked) app.session.request_emergency_cleaner_rescue();
+    if (!act.select_drink_id.empty()) {
+        app.session.select_drink(act.select_drink_id);
+        gp::app::save_progress_platform(app.session.save_data());
+    }
+    if (!act.select_locale_id.empty()) {
+        switch_locale(app, act.select_locale_id);
+    }
+    if (!act.select_skin_id.empty()) {
+        app.equipped_skin = skin_from_id(act.select_skin_id);
+        app.session.save_data_mut().settings.equipped_skin_id = act.select_skin_id;
+        gp::app::save_progress_platform(app.session.save_data());
+    }
+    if (act.volumes_changed) {
+        auto& st = app.session.save_data_mut().settings;
+        st.master_volume = act.new_master_vol;
+        st.bgm_volume = act.new_bgm_vol;
+        st.sfx_volume = act.new_sfx_vol;
+        apply_audio_settings(app);
+        gp::app::save_progress_platform(app.session.save_data());
+    }
+    if (act.sensitivity_changed) {
+        app.session.save_data_mut().settings.mouse_sensitivity = act.new_sensitivity;
+        gp::app::save_progress_platform(app.session.save_data());
+    }
+}
+
+void render_scene(AppState& app, int w, int h, float dt) {
     const auto& sn = app.session.snapshot();
     const auto& rnd = app.session.current_round();
     const auto& theme = app.session.config().themes.front();
@@ -390,36 +566,73 @@ void render_scene(AppState& app, int w, int h) {
         : gp::Vec4{0.14f, 0.18f, 0.16f, 1.0f};
     app.rhi.begin_frame(w, h, bg_col);
 
-    // Compute First-Person Camera with subtle comedic screen shake & Lagging Mirror sway
+    // Compute target First-Person Camera + Smooth Diegetic Station Easing + FOV Kick
     const float shake_x = sn.screen_shake * 0.025f * std::sin(app.time_sec * 52.0f);
     const float shake_y = sn.screen_shake * 0.025f * std::cos(app.time_sec * 47.0f);
-    gp::Vec3 eye = sn.player_pos + gp::Vec3{shake_x, shake_y, 0.0f};
-    float cam_yaw = sn.player_yaw;
-    float cam_pitch = sn.player_pitch;
+    gp::Vec3 target_eye = sn.player_pos + gp::Vec3{shake_x, shake_y, 0.0f};
+    gp::Vec3 target_look{};
+    float target_fov = 66.0f;
 
-    if (sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::FinalDrop) {
+    if (sn.beat == gp::GameBeat::VendingMachine) {
+        target_eye = {1.35f, 1.38f, 2.45f};
+        target_look = {3.02f, 1.24f, 2.45f};
+        target_fov = 58.0f;
+    } else if (sn.beat == gp::GameBeat::MirrorSettings) {
+        target_eye = {-1.72f, 1.58f, 1.35f};
+        target_look = {-3.34f, 1.56f, 1.35f};
+        target_fov = 58.0f;
+    } else if (sn.beat == gp::GameBeat::HygieneBoard) {
+        target_eye = {-1.85f, 1.56f, 2.75f};
+        target_look = {-3.35f, 1.56f, 2.75f};
+        target_fov = 56.0f;
+    } else if (sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::FinalDrop) {
         const float ux = app.session.urinal_world_x(sn.selected_urinal);
-        eye = {ux + sn.lateral_slip_x + shake_x, 1.56f + shake_y, 0.24f + sn.stance_z_offset};
-        cam_yaw = sn.aim_yaw * 0.28f;
-        cam_pitch = -0.58f + sn.aim_pitch * 0.25f;
+        target_eye = {ux + sn.lateral_slip_x + shake_x, 1.56f + shake_y, 0.24f + sn.stance_z_offset};
+        const float cam_yaw = sn.aim_yaw * 0.28f;
+        const float cam_pitch = -0.58f + sn.aim_pitch * 0.25f;
+        target_look = target_eye + gp::Vec3{
+            std::sin(cam_yaw) * std::cos(cam_pitch), std::sin(cam_pitch), -std::cos(cam_yaw) * std::cos(cam_pitch)
+        };
+        target_fov = sn.bullet_time_active ? 57.5f : 66.0f;
     } else if (sn.beat == gp::GameBeat::ExitFaucet || sn.beat == gp::GameBeat::ExitStealthWash) {
-        eye = {-2.25f, 1.55f, 1.35f};
-        cam_yaw = -gp::kPi * 0.5f;
-        cam_pitch = -0.22f;
+        target_eye = {-2.25f, 1.55f, 1.35f};
+        target_look = {-3.15f, 1.15f, 1.35f};
+        target_fov = 64.0f;
     } else if (sn.beat == gp::GameBeat::ExitDoor) {
-        eye = {0.0f, 1.55f, 2.25f};
-        cam_yaw = gp::kPi;
-        cam_pitch = 0.0f;
+        target_eye = {0.0f, 1.55f, 2.15f};
+        target_look = {0.0f, 1.46f, 3.50f};
+        target_fov = 64.0f;
+    } else {
+        const float cp = std::cos(sn.player_pitch);
+        target_look = target_eye + gp::Vec3{
+            std::sin(sn.player_yaw) * cp, std::sin(sn.player_pitch), -std::cos(sn.player_yaw) * cp
+        };
+        if (sn.beat == gp::GameBeat::Approach && sn.approach_rushing) {
+            target_fov = 73.5f; // Crisp FOV kick during Rush sprint!
+        }
     }
 
-    const gp::Vec3 fwd{
-        std::sin(cam_yaw) * std::cos(cam_pitch),
-        std::sin(cam_pitch),
-        -std::cos(cam_yaw) * std::cos(cam_pitch)
-    };
+    if (!app.cam_initialized) {
+        app.cam_eye_smooth = target_eye;
+        app.cam_target_smooth = target_look;
+        app.fov_deg_smooth = target_fov;
+        app.cam_initialized = true;
+    } else {
+        const bool snap_aim = (sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::Lobby);
+        const float ease_pos = 1.0f - std::exp(-dt * (snap_aim ? 22.0f : 9.0f));
+        const float ease_fov = 1.0f - std::exp(-dt * 10.0f);
+        app.cam_eye_smooth = gp::lerp_v3(app.cam_eye_smooth, target_eye, ease_pos);
+        app.cam_target_smooth = gp::lerp_v3(app.cam_target_smooth, target_look, ease_pos);
+        app.fov_deg_smooth = gp::lerp_f(app.fov_deg_smooth, target_fov, ease_fov);
+    }
+
+    const gp::Vec3 cam_fwd = gp::normalize_safe(app.cam_target_smooth - app.cam_eye_smooth, {0.0f, 0.0f, -1.0f});
+    const gp::Vec3 cam_right = gp::normalize_safe(gp::cross(cam_fwd, {0.0f, 1.0f, 0.0f}), {1.0f, 0.0f, 0.0f});
+    const gp::Vec3 cam_up = gp::normalize_safe(gp::cross(cam_right, cam_fwd), {0.0f, 1.0f, 0.0f});
+
     const float aspect = static_cast<float>(w) / static_cast<float>(h > 0 ? h : 1);
-    const gp::Mat4 proj = gp::Mat4::perspective(66.0f * gp::kDegToRad, aspect, 0.05f, 25.0f);
-    const gp::Mat4 view = gp::Mat4::look_at(eye, eye + fwd, {0.0f, 1.0f, 0.0f});
+    const gp::Mat4 proj = gp::Mat4::perspective(app.fov_deg_smooth * gp::kDegToRad, aspect, 0.05f, 25.0f);
+    const gp::Mat4 view = gp::Mat4::look_at(app.cam_eye_smooth, app.cam_target_smooth, {0.0f, 1.0f, 0.0f});
 
     gp::rhi::SceneUniforms u{};
     u.view_proj = proj * view;
@@ -428,29 +641,51 @@ void render_scene(AppState& app, int w, int h) {
     u.emergency_green = theme.exit_emergency_rgb;
     u.light_level = sn.light_level;
     u.time_sec = app.time_sec;
-    u.glossiness = gp::has_anomaly(sn.active_anomalies, gp::AnomalyBit::WetFreshTiles) ? 0.85f : 0.22f;
+    const bool wet_floor = gp::has_anomaly(sn.active_anomalies, gp::AnomalyBit::WetFreshTiles);
+    u.glossiness = wet_floor ? 0.92f : 0.22f;
+    u.highlight_boost = 0.0f;
 
-    // 1. Draw Institutional Restroom Room
+    // 1. Institutional Restroom Architecture + High-Contrast 3D PUSH/PULL Door Signage
     app.rhi.draw_scene_mesh(app.mesh_room, u);
+    u.glossiness = 0.15f;
+    app.rhi.draw_scene_mesh(sn.door_is_push ? app.mesh_door_sign_push : app.mesh_door_sign_pull, u);
 
-    // 2. Draw Modular Urinals + Per-Slot Anomaly Props
+    // 2. Highlightable Diegetic Lobby Fixtures (Mirror, Hygiene Board, Vending Machine)
+    const float pulse_hl = 0.72f + 0.28f * std::sin(app.time_sec * 6.0f);
+    u.glossiness = 0.55f;
+    u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::Mirror) ? pulse_hl : 0.0f;
+    app.rhi.draw_scene_mesh(app.mesh_mirror, u);
+
+    u.glossiness = 0.18f;
+    u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::HygieneBoard) ? pulse_hl : 0.0f;
+    app.rhi.draw_scene_mesh(app.mesh_board, u);
+
+    u.glossiness = 0.42f;
+    u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::VendingMachine) ? pulse_hl : 0.0f;
+    app.rhi.draw_scene_mesh(app.mesh_vending, u);
+    u.highlight_boost = 0.0f;
+
+    // 3. Modular Urinals + Per-Slot Anomaly Props
     for (uint8_t i = 0; i < rnd.urinal_count; ++i) {
         const float ux = app.session.urinal_world_x(i);
         u.model = gp::Mat4::translate({ux, 0.0f, 0.0f});
         u.glossiness = 0.65f;
+        u.highlight_boost = (sn.beat == gp::GameBeat::Lobby &&
+                             sn.hovered_target == gp::LobbyTarget::Urinal &&
+                             sn.hovered_urinal_index == static_cast<int8_t>(i))
+            ? pulse_hl : 0.0f;
         app.rhi.draw_scene_mesh(app.mesh_urinal, u);
+        u.highlight_boost = 0.0f;
 
         const auto& slot = rnd.urinals[i];
         const gp::AnomalyMask combined = rnd.global_anomalies | slot.local_anomalies;
 
-        // Fly sticker (static or awakened figure-8 orbiting!)
         gp::Vec3 fly_p = (i == sn.selected_urinal && sn.beat == gp::GameBeat::Aiming)
             ? app.session.fluid().fly_position()
             : app.session.config().urinal_sdf.fly_center;
         u.model = gp::Mat4::translate({ux + fly_p.x, fly_p.y, fly_p.z});
         app.rhi.draw_scene_mesh(app.mesh_fly, u);
 
-        // Acoustic Masking Glowing Golden Bonus Ring inside selected urinal pit
         if (i == sn.selected_urinal &&
             (sn.acoustics.masking_phase == gp::MaskingPhase::Active ||
              sn.acoustics.masking_phase == gp::MaskingPhase::Fading)) {
@@ -459,13 +694,11 @@ void render_scene(AppState& app, int w, int h) {
             app.rhi.draw_scene_mesh(app.mesh_bonus_ring, u, true);
         }
 
-        // Reversed Exhaust Fan spinning backwards above urinal
         if (gp::has_anomaly(combined, gp::AnomalyBit::ReversedExhaustFan)) {
             u.model = gp::Mat4::translate({ux, 2.75f, -0.25f}) * gp::Mat4::rotate_y(-app.time_sec * 6.5f);
             app.rhi.draw_scene_mesh(app.mesh_fan, u);
         }
 
-        // Adjacent Social Neighbor Silhouettes (Boss / Firehose / Side-Eye Peeker)
         if (slot.has_neighbor_left || slot.has_neighbor_right) {
             const float nx = ux + (slot.has_neighbor_left ? -0.78f : 0.78f);
             float head_turn = 0.0f;
@@ -483,7 +716,7 @@ void render_scene(AppState& app, int w, int h) {
         }
     }
 
-    // 3. Global Exit-8 & Hardware Anomalies
+    // 4. Global Exit-8 & Hardware Anomalies
     if (gp::has_anomaly(rnd.global_anomalies, gp::AnomalyBit::WetFreshTiles)) {
         u.model = gp::Mat4::translate({-1.15f, 0.0f, 1.45f}) * gp::Mat4::rotate_y(0.4f);
         app.rhi.draw_scene_mesh(app.mesh_wet_sign, u);
@@ -493,33 +726,31 @@ void render_scene(AppState& app, int w, int h) {
         app.rhi.draw_scene_mesh(app.mesh_watermelon_guy, u);
     }
     if (gp::has_anomaly(rnd.global_anomalies, gp::AnomalyBit::InvertedCeilingUrinal)) {
-        // Upside-down urinal bolted to the ceiling right above a caution sign!
         u.model = gp::Mat4::translate({0.0f, 3.05f, 1.45f}) * gp::Mat4::rotate_z(gp::kPi);
         app.rhi.draw_scene_mesh(app.mesh_urinal, u);
         u.model = gp::Mat4::translate({0.0f, 0.0f, 1.45f});
         app.rhi.draw_scene_mesh(app.mesh_wet_sign, u);
     }
     if (gp::has_anomaly(rnd.global_anomalies, gp::AnomalyBit::LaggingMirrorSelf)) {
-        // Eerie delayed mirror avatar on left wall mirror
         const float lag_bob = 0.04f * std::sin((app.time_sec - 0.6f) * 3.0f);
         u.model = gp::Mat4::translate({-3.28f, 0.15f + lag_bob, 1.35f}) * gp::Mat4::rotate_y(gp::kPi * 0.5f) *
                   gp::Mat4::scale({0.2f, 0.85f, 0.85f});
         app.rhi.draw_scene_mesh(app.mesh_neighbor_boss, u);
     }
-    // Predecessor Wipeout Ghost Chalk Sign
     if (app.session.save_data().last_wipeout_ghost.valid) {
         const auto& g = app.session.save_data().last_wipeout_ghost;
         u.model = gp::Mat4::translate({g.x, 0.02f, g.z}) * gp::Mat4::scale({1.6f, 0.2f, 1.6f});
         app.rhi.draw_scene_mesh(app.mesh_bonus_ring, u, true);
     }
 
-    // 4. Golden Parabola Parallel Transport Fluid Ribbons (Primary + Optional Split Secondary)
+    // 5. Golden Parabola Fluid Ribbons + Impact Mist/Spark/Splatter Particles
+    const gp::Vec4 drink_col = app.session.current_drink().stream_color_rgba;
+    const gp::Vec4 skin_col = gp::stream_skin_color(app.equipped_skin, app.time_sec);
+    const gp::Vec4 tint = (app.session.current_drink().id == "tap_water") ? skin_col : drink_col;
+
     if (sn.beat == gp::GameBeat::Aiming) {
         const float ux = app.session.urinal_world_x(sn.selected_urinal);
         u.model = gp::Mat4::translate({ux, 0.0f, 0.0f});
-        const gp::Vec4 drink_col = app.session.current_drink().stream_color_rgba;
-        const gp::Vec4 skin_col = gp::stream_skin_color(app.equipped_skin, app.time_sec);
-        const gp::Vec4 tint = (app.session.current_drink().id == "tap_water") ? skin_col : drink_col;
 
         app.ribbon_primary.build(app.session.fluid().primary_chain(), {1.0f, 1.0f, 1.0f, 1.0f});
         app.rhi.update_dynamic_mesh(app.mesh_stream_primary, app.ribbon_primary.vertices(), app.ribbon_primary.indices());
@@ -530,13 +761,41 @@ void render_scene(AppState& app, int w, int h) {
             app.rhi.update_dynamic_mesh(app.mesh_stream_secondary, app.ribbon_secondary.vertices(), app.ribbon_secondary.indices());
             app.rhi.draw_fluid_mesh(app.mesh_stream_secondary, u, tint, sn.bullet_time_active);
         }
+
+        // Emit fluid impact particles at ~45 Hz (zero heap allocation!)
+        app.particle_emit_accum += dt;
+        if (app.particle_emit_accum >= 0.022f) {
+            app.particle_emit_accum = 0.0f;
+            const auto& p_imp = app.session.fluid().primary_chain().impact;
+            if (p_imp.hit) {
+                app.particles.emit_impact(p_imp.point + gp::Vec3{ux, 0.0f, 0.0f}, p_imp.normal, p_imp.zone, tint);
+            }
+            const auto& s_imp = app.session.fluid().secondary_chain().impact;
+            if (s_imp.hit) {
+                app.particles.emit_impact(s_imp.point + gp::Vec3{ux, 0.0f, 0.0f}, s_imp.normal, s_imp.zone, tint);
+            }
+        }
     }
 
-    // 5. Minimalist 2D HUD & Portrait 9:16 Safe-Frame Overlay
-    app.hud.build_and_draw(app.rhi, sn, w, h, app.portrait_preview, app.time_sec);
+    app.particles.update_and_build(dt, cam_right, cam_up);
+    if (!app.particles.indices().empty()) {
+        app.rhi.update_dynamic_mesh(app.mesh_particles, app.particles.vertices(), app.particles.indices());
+        u.model = gp::Mat4::identity();
+        u.glossiness = 0.5f;
+        app.rhi.draw_scene_mesh(app.mesh_particles, u, true);
+    }
+
+    // 6. Minimalist 2D Geometric HUD (Reticle, dB Arc, Gauges, Golden Flash, 9:16 Safe-Frame)
+    app.hud.build_and_draw(app.rhi, sn, w, h, app.portrait_preview, app.time_sec, app.perfect_flash);
+
+    // 7. Flagship Desktop In-Viewport Typography, Menus, Exhibition Card & Cringe UI
+#if !defined(__EMSCRIPTEN__)
+    const auto ui_actions = app.desktop_ui.render(
+        app.rhi, app.session, app.loc, app.ui_ptr, w, h, app.fullscreen, app.portrait_preview, app.time_sec);
+    process_desktop_ui_actions(app, ui_actions);
+#endif
 
 #if GP_HAS_IMGUI
-    // Dev-only Live Physics & Feel Tuning Panel (stripped in Release & Web!)
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
@@ -566,27 +825,46 @@ void render_scene(AppState& app, int w, int h) {
 void tick_one_frame(void* arg) {
     auto& app = *static_cast<AppState*>(arg);
     const uint64_t now = SDL_GetTicksNS();
-    const float dt = (app.last_ticks_ns == 0u)
+    const float raw_dt = (app.last_ticks_ns == 0u)
         ? (1.0f / 60.0f)
         : gp::clamp_val(static_cast<float>(now - app.last_ticks_ns) * 1e-9f, 0.0001f, 0.1f);
     app.last_ticks_ns = now;
-    app.time_sec += dt;
+    app.time_sec += raw_dt;
+
+    if (app.perfect_flash > 0.0f) {
+        app.perfect_flash = std::fmax(0.0f, app.perfect_flash - raw_dt * 2.6f);
+    }
 
     poll_events(app);
 
+    // 50ms crisp hitstop freeze on Perfect Final Drop!
+    float sim_dt = raw_dt;
+    if (app.hitstop_timer > 0.0f) {
+        app.hitstop_timer = std::fmax(0.0f, app.hitstop_timer - raw_dt);
+        sim_dt = 0.0f;
+    }
+
     if (app.door_opened) {
-        const auto cues = app.session.update(dt, app.frame_input);
+        const auto cues = app.session.update(sim_dt, app.frame_input);
         const auto& sn = app.session.snapshot();
         app.audio.sync_from_session(sn, cues);
+        trigger_gamepad_haptics(app, sn, cues, raw_dt);
+
+        if (cues.final_drop_perfect_ding) {
+            app.hitstop_timer = 0.050f;
+            app.perfect_flash = 1.0f;
+            app.desktop_ui.push_combo_popup(std::string(app.loc.get("style.perfect_drop")), {1.0f, 0.90f, 0.30f, 1.0f});
+            app.desktop_ui.trigger_rank_bounce();
+        }
+        app.desktop_ui.tick_animations(raw_dt, app.session, app.loc);
 
         // Manage Pointer Lock lifecycle automatically across beats
         if (sn.beat == gp::GameBeat::Aiming && app.prev_beat != gp::GameBeat::Aiming && !app.touch_mode) {
             set_pointer_lock(app, true);
-        } else if (sn.beat != gp::GameBeat::Aiming && sn.beat != gp::GameBeat::FinalDrop && app.pointer_locked) {
+        } else if (is_modal_or_pause_beat(sn.beat) && app.pointer_locked) {
             set_pointer_lock(app, false);
         }
 
-        // Persist save data on Exhibition or Cringe transition
         if ((sn.beat == gp::GameBeat::ExhibitionSummary || sn.beat == gp::GameBeat::CringeEnding) &&
             app.prev_beat != sn.beat) {
             gp::app::save_progress_platform(app.session.save_data());
@@ -596,8 +874,7 @@ void tick_one_frame(void* arg) {
 
     int w = 1280, h = 720;
     SDL_GetWindowSizeInPixels(app.window, &w, &h);
-    render_scene(app, w, h);
-    update_window_title(app);
+    render_scene(app, w, h, raw_dt);
 
 #if defined(__EMSCRIPTEN__)
     if (!app.running) emscripten_cancel_main_loop();
@@ -607,7 +884,7 @@ void tick_one_frame(void* arg) {
 } // namespace
 
 // =============================================================================
-// Emscripten C ABI Bridge for web/index.html
+// Emscripten C ABI Bridge for web/index.html (Full Desktop Feature Parity!)
 // =============================================================================
 #if defined(__EMSCRIPTEN__)
 extern "C" {
@@ -644,6 +921,16 @@ EMSCRIPTEN_KEEPALIVE void gp_web_resume_from_pause() {
     g_app->session.resume_from_pause();
 }
 
+EMSCRIPTEN_KEEPALIVE void gp_web_open_pause() {
+    if (!g_app) return;
+    g_app->session.open_pause_menu();
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_close_modal() {
+    if (!g_app) return;
+    g_app->session.close_active_modal();
+}
+
 EMSCRIPTEN_KEEPALIVE void gp_web_set_touch_mode(int enabled) {
     if (!g_app) return;
     g_app->touch_mode = (enabled != 0);
@@ -656,6 +943,8 @@ EMSCRIPTEN_KEEPALIVE void gp_web_toggle_portrait() {
 
 EMSCRIPTEN_KEEPALIVE void gp_web_request_rush() {
     if (!g_app) return;
+    if (g_app->session.snapshot().beat != gp::GameBeat::Lobby &&
+        g_app->session.snapshot().beat != gp::GameBeat::Approach) return;
     g_app->audio.resume_from_user_gesture();
     g_app->session.trigger_approach_urinal(g_app->session.current_round().safe_urinal_index, true);
 }
@@ -673,7 +962,38 @@ EMSCRIPTEN_KEEPALIVE void gp_web_interact_board() {
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_select_drink(const char* drink_id) {
-    if (g_app && drink_id) g_app->session.select_drink(drink_id);
+    if (!g_app || !drink_id) return;
+    g_app->session.select_drink(drink_id);
+    gp::app::save_progress_platform(g_app->session.save_data());
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_set_audio_volumes(float master, float bgm, float sfx) {
+    if (!g_app) return;
+    auto& st = g_app->session.save_data_mut().settings;
+    st.master_volume = gp::clamp_val(master, 0.0f, 1.0f);
+    st.bgm_volume = gp::clamp_val(bgm, 0.0f, 1.0f);
+    st.sfx_volume = gp::clamp_val(sfx, 0.0f, 1.0f);
+    apply_audio_settings(*g_app);
+    gp::app::save_progress_platform(g_app->session.save_data());
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_set_mouse_sensitivity(float sens) {
+    if (!g_app) return;
+    g_app->session.save_data_mut().settings.mouse_sensitivity = gp::clamp_val(sens, 0.25f, 2.50f);
+    gp::app::save_progress_platform(g_app->session.save_data());
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_set_stream_skin(const char* skin_id) {
+    if (!g_app || !skin_id) return;
+    g_app->equipped_skin = skin_from_id(skin_id);
+    g_app->session.save_data_mut().settings.equipped_skin_id = skin_id;
+    gp::app::save_progress_platform(g_app->session.save_data());
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_start_daily_toilet() {
+    if (!g_app) return;
+    const auto dt = gp::app::current_local_date();
+    g_app->session.start_daily_toilet(dt.year, dt.month, dt.day);
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_request_rescue() {
@@ -681,17 +1001,14 @@ EMSCRIPTEN_KEEPALIVE void gp_web_request_rescue() {
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_restart_next_round() {
-    if (g_app) g_app->session.advance_to_next_round();
+    if (!g_app) return;
+    g_app->particles.reset();
+    g_app->session.advance_to_next_round();
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_set_locale(const char* locale_id) {
     if (!g_app || !locale_id) return;
-    auto res = gp::load_localization(resolve_assets_dir(), locale_id);
-    if (res) {
-        g_app->loc = std::move(res.value());
-        g_app->session.save_data_mut().settings.locale = locale_id;
-        gp::app::save_progress_platform(g_app->session.save_data());
-    }
+    switch_locale(*g_app, locale_id);
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_trigger_ad_result(int rewarded) {
@@ -723,6 +1040,44 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_share_query() {
 EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
     if (!g_app) return "{}";
     const auto& sn = g_app->session.snapshot();
+    const auto& sv = g_app->session.save_data();
+    const auto& loc = g_app->loc;
+    const auto& cur_d = g_app->session.current_drink();
+
+    nlohmann::json drinks_arr = nlohmann::json::array();
+    for (const auto& d : g_app->session.config().drinks) {
+        drinks_arr.push_back({
+            {"id", d.id},
+            {"name", std::string(loc.get(d.name_key))},
+            {"desc", std::string(loc.get(d.desc_key))},
+            {"free", d.free_forever},
+            {"owned", d.free_forever || sv.has_drink(d.id)},
+            {"equipped", d.id == cur_d.id},
+            {"cost", d.cost_dignity},
+            {"mult", d.score_multiplier}
+        });
+    }
+
+    nlohmann::json anom_arr = nlohmann::json::array();
+    for (const auto& a : g_app->session.config().anomalies) {
+        bool found = false;
+        for (const auto& fid : sv.discovered_anomaly_ids) {
+            if (fid == a.id) { found = true; break; }
+        }
+        anom_arr.push_back({
+            {"id", a.id},
+            {"discovered", found},
+            {"name", found ? std::string(loc.get(a.name_key)) : std::string(loc.get("board.locked_name"))},
+            {"desc", found ? std::string(loc.get(a.desc_key)) : std::string(loc.get("board.locked_desc"))},
+            {"mult", a.score_multiplier}
+        });
+    }
+
+    const auto& meta = g_app->session.exhibition_art_meta();
+    const std::string art_title = std::string(loc.get(meta.title_loc_key)) + " No." + std::to_string(meta.catalog_number);
+    const std::string combo_label = (sn.latest_combo_key && sn.latest_combo_key[0] != '\0')
+        ? std::string(loc.get(sn.latest_combo_key)) : "";
+
     nlohmann::json j = {
         {"beat", static_cast<int>(sn.beat)},
         {"round", sn.round_index},
@@ -736,9 +1091,25 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"mask_phase", static_cast<int>(sn.acoustics.masking_phase)},
         {"style_rank", gp::style_rank_label(sn.style_rank)},
         {"style_gauge", sn.style_gauge},
-        {"drink", g_app->session.current_drink().id},
-        {"dignity_coins", g_app->session.save_data().dignity_coins},
-        {"codex_count", g_app->session.save_data().discovered_anomaly_ids.size()},
+        {"combo_seq", sn.combo_event_seq},
+        {"combo_label", combo_label},
+        {"drink", cur_d.id},
+        {"drink_name", std::string(loc.get(cur_d.name_key))},
+        {"dignity_coins", sv.dignity_coins},
+        {"codex_count", sv.discovered_anomaly_ids.size()},
+        {"best_desktop", sv.best_score_desktop},
+        {"best_touch", sv.best_score_touch},
+        {"rounds_done", sv.total_rounds_completed},
+        {"best_streak", sv.best_streak},
+        {"locale", sv.settings.locale},
+        {"master_vol", sv.settings.master_volume},
+        {"bgm_vol", sv.settings.bgm_volume},
+        {"sfx_vol", sv.settings.sfx_volume},
+        {"mouse_sens", sv.settings.mouse_sensitivity},
+        {"skin_id", sv.settings.equipped_skin_id},
+        {"portrait", g_app->portrait_preview},
+        {"daily", sn.daily_challenge},
+        {"hover_prompt", g_app->desktop_ui.build_hover_prompt(g_app->session, loc)},
         {"sneeze", sn.sneeze_telegraphing},
         {"boss_qte", sn.boss_qte_active},
         {"side_eye", sn.side_eye_active},
@@ -747,8 +1118,11 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"rescue_ready", sn.rescue_button_ready},
         {"card_ready", g_app->session.has_exhibition_card()},
         {"cringe_key", gp::cringe_ending_loc_key(sn.cringe_type)},
-        {"art_title_zh", g_app->session.exhibition_art_meta().title_zh},
-        {"art_crit_zh", g_app->session.exhibition_art_meta().critique_zh}
+        {"cringe_text", std::string(loc.get(gp::cringe_ending_loc_key(sn.cringe_type)))},
+        {"art_title", art_title},
+        {"art_crit", std::string(loc.get(meta.critique_loc_key))},
+        {"drinks", drinks_arr},
+        {"anomalies", anom_arr}
     };
     g_app->cached_hud_json = j.dump();
     return g_app->cached_hud_json.c_str();
@@ -758,13 +1132,10 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
 #endif
 
 int main(int argc, char* argv[]) {
-    // Heap-allocate AppState (~194 KiB of zero-alloc fixed simulation/render buffers)
-    // to keep main()'s stack frame tiny on WebAssembly & desktop targets.
     g_app_owner = std::make_unique<AppState>();
     AppState& app = *g_app_owner;
     g_app = &app;
 
-    // Parse CLI flags (--portrait, --seed=..., --daily)
     gp::ShareLinkParams cli_share{};
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--portrait") == 0) {
@@ -775,7 +1146,7 @@ int main(int argc, char* argv[]) {
     }
 
 #if defined(__EMSCRIPTEN__)
-    app.door_opened = false; // Show diegetic "Push Restroom Door" button to unlock WebAudio cleanly
+    app.door_opened = false;
 #endif
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
@@ -838,25 +1209,38 @@ int main(int argc, char* argv[]) {
     ImGui_ImplOpenGL3_Init("#version 330 core");
 #endif
 
-    // Load data-driven configs + localization + versioned save
-    const std::string assets_dir = resolve_assets_dir();
-    gp::GameConfig cfg = gp::load_game_config_from_dir(assets_dir).value_or(gp::make_default_config());
+    // Load data-driven configs + localization + versioned save + wired SIL OFL subset font
+    app.assets_dir = resolve_assets_dir();
+    gp::GameConfig cfg = gp::load_game_config_from_dir(app.assets_dir).value_or(gp::make_default_config());
     gp::SaveData save = gp::app::load_progress_platform();
-    if (auto lr = gp::load_localization(assets_dir, save.settings.locale)) {
+    app.equipped_skin = skin_from_id(save.settings.equipped_skin_id);
+    if (auto lr = gp::load_localization(app.assets_dir, save.settings.locale)) {
         app.loc = std::move(lr.value());
+    } else if (auto fallback = gp::load_localization(app.assets_dir, "zh-CN")) {
+        app.loc = std::move(fallback.value());
     }
 
     app.session.init(std::move(cfg), std::move(save));
+    apply_audio_settings(app);
     if (cli_share.has_seed || cli_share.is_daily) {
         app.session.apply_share_link(cli_share);
     }
 
-    // Build modular procedural low-poly restroom meshes
+#if !defined(__EMSCRIPTEN__)
+    app.desktop_ui.init(app.rhi, app.assets_dir + "/fonts/gp_ui_subset.ttf");
+#endif
+
+    // Build modular procedural low-poly restroom meshes + 3D PUSH/PULL signage + dynamic ribbons/particles
     const auto& theme = app.session.config().themes.front();
     auto upload = [&](const gp::app::MeshData& md) {
         return app.rhi.create_static_mesh(md.vertices, md.indices);
     };
     app.mesh_room = upload(gp::app::build_restroom_room_mesh(theme));
+    app.mesh_mirror = upload(gp::app::build_mirror_fixture_mesh(theme));
+    app.mesh_board = upload(gp::app::build_hygiene_board_mesh());
+    app.mesh_vending = upload(gp::app::build_vending_machine_mesh());
+    app.mesh_door_sign_push = upload(gp::app::build_door_sign_mesh(true));
+    app.mesh_door_sign_pull = upload(gp::app::build_door_sign_mesh(false));
     app.mesh_urinal = upload(gp::app::build_urinal_mesh(theme));
     app.mesh_wet_sign = upload(gp::app::build_wet_floor_sign_mesh(theme));
     app.mesh_neighbor_boss = upload(gp::app::build_neighbor_mesh({0.26f, 0.30f, 0.38f, 1.0f}));
@@ -870,8 +1254,9 @@ int main(int argc, char* argv[]) {
         gp::app::FluidRibbonBuilder::kMaxVertices, gp::app::FluidRibbonBuilder::kMaxIndices);
     app.mesh_stream_secondary = app.rhi.create_dynamic_mesh(
         gp::app::FluidRibbonBuilder::kMaxVertices, gp::app::FluidRibbonBuilder::kMaxIndices);
+    app.mesh_particles = app.rhi.create_dynamic_mesh(
+        gp::app::FluidParticleSystem::kMaxVertices, gp::app::FluidParticleSystem::kMaxIndices);
 
-    // Initialize 4-bus procedural audio engine (on Web, starts on door-handle user gesture)
 #if !defined(__EMSCRIPTEN__)
     (void)app.audio.init();
 #endif
@@ -883,7 +1268,6 @@ int main(int argc, char* argv[]) {
             window.__gpOnEngineReady();
         }
     });
-    // g_app_owner keeps AppState alive on the heap; simulate_infinite_loop=false avoids synthetic unwind throws.
     emscripten_set_main_loop_arg(&tick_one_frame, &app, 0, false);
     return 0;
 #else
@@ -892,7 +1276,6 @@ int main(int argc, char* argv[]) {
     }
 #endif
 
-    // Clean shutdown
     app.ready = false;
     gp::app::save_progress_platform(app.session.save_data());
     app.audio.shutdown();

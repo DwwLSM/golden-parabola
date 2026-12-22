@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 /**
- * Golden Parabola — Headless Chromium WebAssembly / WebGL 2 Smoke Test
+ * Golden Parabola — End-to-End Headless Chromium WebAssembly / WebGL 2 Smoke Test
  *
- * Serves the built Emscripten directory over local HTTP, boots index.html in
- * headless Chromium (SwiftShader WebGL 2), and asserts:
- *   1. Zero pageerror exceptions, zero console.error logs, zero HTTP >= 400 (incl. favicon)
- *   2. Wasm + SDL3 + WebGL 2 initialize cleanly (window.__gpReady === true & #btn-push-door enabled)
- *   3. Clicking #btn-push-door hides #door-gate, resizes #canvas beyond 300x150, and ticks live HUD
- *   4. Triggering Rush advances the C++ GameSession beat (Approach / Aiming)
+ * Exercises the complete player-facing Web flow:
+ *   Push Door -> Localized HUD check -> Vending Machine modal -> Mirror Settings modal
+ *   (language switch + volume + skin) -> Hygiene Board & 15-Anomaly Codex modal ->
+ *   9:16 Safe Frame toggle -> Rush -> Live Aiming loop with lobby actions hidden.
+ * Asserts ZERO console.error, ZERO pageerror, and ZERO HTTP >= 400 responses.
  */
 
 import http from 'node:http';
@@ -28,6 +27,7 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.ttf': 'font/ttf',
 };
 
 function startServer(rootDir) {
@@ -46,8 +46,7 @@ function startServer(rootDir) {
       fs.createReadStream(fullPath).pipe(res);
     });
     server.listen(0, '127.0.0.1', () => {
-      const addr = server.address();
-      resolve({ server, port: addr.port });
+      resolve({ server, port: server.address().port });
     });
   });
 }
@@ -73,10 +72,8 @@ console.log(`[smoke] Serving ${webDir} at ${baseUrl}`);
 let browser;
 try {
   const executablePath = findChrome();
-  if (!executablePath) {
-    throw new Error('Could not locate Chromium/Chrome executable on runner');
-  }
-  console.log(`[smoke] Launching ${executablePath}`);
+  if (!executablePath) throw new Error('Could not locate Chromium/Chrome executable on runner');
+
   browser = await chromium.launch({
     executablePath,
     headless: true,
@@ -109,55 +106,92 @@ try {
   });
 
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-
-  // Wait for Wasm + SDL3 + WebGL2 to initialize cleanly
   await page.waitForFunction(() => window.__gpReady === true, { timeout: 20000 });
 
-  const btnDisabled = await page.$eval('#btn-push-door', (el) => el.disabled);
-  if (btnDisabled) throw new Error('#btn-push-door remained disabled after __gpReady');
-
-  // Click the diegetic door button
+  // 1. Push Door & verify resized canvas + localized drink name in HUD (not raw tap_water)
   await page.click('#btn-push-door');
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(350);
 
-  const stateAfterDoor = await page.evaluate(() => {
-    const cv = document.getElementById('canvas');
-    const gate = document.getElementById('door-gate');
-    return {
-      gateDisplay: getComputedStyle(gate).display,
-      canvasW: cv.width,
-      canvasH: cv.height,
-      hud: window.__gpLastHud || null,
-      lastError: window.__gpLastError || null,
-    };
-  });
+  const afterDoor = await page.evaluate(() => ({
+    gateDisplay: getComputedStyle(document.getElementById('door-gate')).display,
+    canvasW: document.getElementById('canvas').width,
+    canvasH: document.getElementById('canvas').height,
+    hudLeft: document.getElementById('hud-left').textContent,
+    hud: window.__gpLastHud,
+  }));
+  console.log('[smoke] 1. After Push Door:', JSON.stringify({ ...afterDoor, hud: { beat: afterDoor.hud.beat, drink_name: afterDoor.hud.drink_name } }));
+  if (afterDoor.gateDisplay !== 'none') throw new Error('#door-gate did not hide');
+  if (afterDoor.canvasW < 600 || afterDoor.canvasH < 400) throw new Error(`Canvas did not resize: ${afterDoor.canvasW}x${afterDoor.canvasH}`);
+  if (afterDoor.hudLeft.includes('tap_water')) throw new Error(`Raw drink ID leaked in HUD: ${afterDoor.hudLeft}`);
+  if (!afterDoor.hudLeft.includes('常温矿泉水')) throw new Error(`Expected localized drink name in HUD: ${afterDoor.hudLeft}`);
 
-  console.log('[smoke] State after clicking door:', JSON.stringify(stateAfterDoor));
+  // 2. Vending Machine Modal open -> select drink -> close -> returns to Lobby (beat === 0)
+  await page.click('#btn-vending');
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('modal-vending')).display === 'flex', { timeout: 5000 });
+  const drinkItems = await page.locator('#vending-list .drink-item').count();
+  if (drinkItems !== 5) throw new Error(`Expected 5 drinks in Vending modal, got ${drinkItems}`);
+  await page.locator('#vending-list .drink-item').nth(2).click(); // Sparkling Soda (30 coins, player starts with 50)
+  await page.waitForTimeout(150);
+  await page.click('#btn-close-vending');
+  await page.waitForFunction(() => window.__gpLastHud && window.__gpLastHud.beat === 0 && getComputedStyle(document.getElementById('modal-vending')).display === 'none', { timeout: 5000 });
+  console.log('[smoke] 2. Vending Machine open/select/close PASSED');
 
-  if (stateAfterDoor.lastError) throw new Error('Runtime error surfaced: ' + stateAfterDoor.lastError);
-  if (stateAfterDoor.gateDisplay !== 'none') throw new Error('#door-gate did not hide after click');
-  if (stateAfterDoor.canvasW < 600 || stateAfterDoor.canvasH < 400) {
-    throw new Error(`Canvas did not resize properly: ${stateAfterDoor.canvasW}x${stateAfterDoor.canvasH}`);
+  // 3. Mirror Settings Modal open -> switch language en-US -> verify HUD translates -> switch skin -> back zh-CN -> close
+  await page.click('#btn-mirror');
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('modal-mirror')).display === 'flex' && window.__gpLastHud.beat === 1, { timeout: 5000 });
+  const holdBefore = await page.evaluate(() => window.__gpLastHud.hold_it);
+  await page.waitForTimeout(300);
+  const holdAfter = await page.evaluate(() => window.__gpLastHud.hold_it);
+  if (Math.abs(holdAfter - holdBefore) > 0.001) throw new Error('Hold-It Tension did not pause inside Mirror Settings!');
+
+  await page.click('.lang-btn[data-locale="en-US"]');
+  await page.waitForFunction(() => document.getElementById('hud-left').textContent.includes('Score'), { timeout: 5000 });
+  await page.click('.skin-btn[data-skin="skin_rainbow_prism"]');
+  await page.click('.lang-btn[data-locale="zh-CN"]');
+  await page.waitForFunction(() => document.getElementById('hud-left').textContent.includes('分数'), { timeout: 5000 });
+  await page.click('#btn-close-mirror');
+  await page.waitForFunction(() => window.__gpLastHud.beat === 0 && getComputedStyle(document.getElementById('modal-mirror')).display === 'none', { timeout: 5000 });
+  console.log('[smoke] 3. Mirror Settings (pause tension + locale + skin + close) PASSED');
+
+  // 4. Hygiene Board & 15-Anomaly Codex Modal open -> verify 15 codex entries -> close
+  await page.click('#btn-board');
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('modal-board')).display === 'flex' && window.__gpLastHud.beat === 2, { timeout: 5000 });
+  const codexCards = await page.locator('#codex-grid .codex-card').count();
+  if (codexCards !== 15) throw new Error(`Expected 15 anomaly entries in Codex modal, got ${codexCards}`);
+  await page.click('#btn-close-board');
+  await page.waitForFunction(() => window.__gpLastHud.beat === 0 && getComputedStyle(document.getElementById('modal-board')).display === 'none', { timeout: 5000 });
+  console.log('[smoke] 4. Hygiene Board & 15-Anomaly Codex open/close PASSED');
+
+  // 5. 9:16 Safe Frame toggle active visual state
+  await page.click('#btn-portrait');
+  await page.waitForFunction(() => document.getElementById('btn-portrait').classList.contains('active'), { timeout: 3000 });
+  await page.click('#btn-portrait');
+  await page.waitForFunction(() => !document.getElementById('btn-portrait').classList.contains('active'), { timeout: 3000 });
+  console.log('[smoke] 5. 9:16 Safe Frame active highlight PASSED');
+
+  // 6. Rush -> Aiming: verify lobby-only buttons hide and live gameplay progresses
+  await page.click('#btn-rush');
+  await page.waitForFunction(() => window.__gpLastHud && window.__gpLastHud.beat === 5, { timeout: 8000 });
+  await page.waitForTimeout(450);
+
+  const aimingState = await page.evaluate(() => ({
+    beat: window.__gpLastHud.beat,
+    tau: window.__gpLastHud.tau,
+    score: window.__gpLastHud.score,
+    vendingBtnDisplay: getComputedStyle(document.getElementById('btn-vending')).display,
+    mirrorBtnDisplay: getComputedStyle(document.getElementById('btn-mirror')).display,
+  }));
+  console.log('[smoke] 6. Aiming state:', JSON.stringify(aimingState));
+  if (aimingState.vendingBtnDisplay !== 'none' || aimingState.mirrorBtnDisplay !== 'none') {
+    throw new Error('Lobby-only action buttons remained visible during Aiming!');
   }
-  if (!stateAfterDoor.hud || stateAfterDoor.hud.round !== 1) {
-    throw new Error('Live HUD JSON did not sync from C++ Wasm core');
-  }
-
-  // Trigger Rush and confirm the C++ 60Hz game loop transitions Lobby -> Approach/Aiming
-  await page.click('button:has-text("Rush")');
-  await page.waitForTimeout(900);
-
-  const hudAfterRush = await page.evaluate(() => window.__gpLastHud || null);
-  console.log('[smoke] HUD after Rush:', JSON.stringify(hudAfterRush));
-  if (!hudAfterRush || hudAfterRush.beat < 4) {
-    throw new Error(`Game loop did not transition after Rush (beat=${hudAfterRush && hudAfterRush.beat})`);
-  }
+  if (aimingState.tau >= 1.0) throw new Error('Fluid volume tau did not tick during Aiming!');
 
   if (badResponses.length > 0) throw new Error('HTTP errors detected: ' + badResponses.join('; '));
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s): ' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s): ' + consoleErrors.join('\n'));
 
-  console.log('[smoke] PASSED: WebAssembly + SDL3 + WebGL2 booted, resized canvas, and ran live game loop with 0 errors!');
+  console.log('[smoke] ALL E2E CHECKS PASSED: Push Door -> Vending -> Mirror -> Board (15 Codex) -> Safe Frame -> Rush -> Aiming with 0 errors!');
 } finally {
   if (browser) await browser.close();
   server.close();

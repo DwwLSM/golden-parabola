@@ -11,8 +11,9 @@
       --tile: #c2d6c7;
       --gold: #f5c838;
       --green: #38e078;
+      --cyan: #52e5f5;
       --crimson: #e84840;
-      --panel: rgba(16, 24, 20, 0.88);
+      --panel: rgba(16, 24, 20, 0.90);
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
     html, body {
@@ -48,31 +49,56 @@
       box-shadow: 0 10px 30px rgba(245, 200, 56, 0.35);
       transition: transform 0.12s ease, opacity 0.2s ease;
     }
-    .door-btn:disabled {
-      opacity: 0.55; cursor: wait; filter: grayscale(0.4);
-    }
+    .door-btn:disabled { opacity: 0.55; cursor: wait; filter: grayscale(0.4); }
     .door-btn:active:not(:disabled) { transform: scale(0.96); }
     #runtime-error {
       display: none; max-width: 520px; padding: 12px 16px; border-radius: 10px;
-      background: rgba(160, 28, 28, 0.9); border: 1px solid #ff7a70;
+      background: rgba(160, 28, 28, 0.92); border: 1px solid #ff7a70;
       color: #fff2f0; font-size: 13px; line-height: 1.5; text-align: left;
       word-break: break-word; z-index: 60;
     }
     #hud-top {
       position: fixed; top: max(12px, env(safe-area-inset-top)); left: 16px; right: 16px;
-      display: flex; justify-content: space-between; align-items: flex-start;
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;
       pointer-events: none; z-index: 15; font-size: 13px;
     }
     .pill {
       background: var(--panel); border: 1px solid rgba(194, 214, 199, 0.28);
-      border-radius: 10px; padding: 8px 12px; backdrop-filter: blur(6px);
-      pointer-events: auto;
+      border-radius: 10px; padding: 8px 13px; backdrop-filter: blur(6px);
+      pointer-events: auto; display: flex; align-items: center; gap: 10px;
     }
+    #style-badge {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 38px; height: 28px; padding: 0 8px; border-radius: 7px;
+      font-weight: 900; font-size: 15px; border: 1.5px solid var(--gold);
+      color: var(--gold); background: rgba(20, 26, 22, 0.95);
+      transition: transform 0.18s cubic-bezier(0.2, 1.5, 0.4, 1);
+    }
+    #style-badge.pop { transform: scale(1.38); }
     #hud-banner {
-      position: fixed; top: max(56px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+      position: fixed; top: max(58px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
       padding: 8px 18px; border-radius: 99px; font-weight: 700; font-size: 14px;
       background: var(--panel); border: 1px solid var(--gold); color: var(--gold);
       display: none; z-index: 16; pointer-events: none; white-space: nowrap;
+    }
+    #combo-popup {
+      position: fixed; top: 36%; left: 50%; transform: translate(-50%, -50%);
+      font-size: 22px; font-weight: 900; color: var(--gold);
+      text-shadow: 0 2px 12px rgba(0,0,0,0.85); pointer-events: none;
+      opacity: 0; transition: opacity 0.25s ease, transform 0.35s ease; z-index: 18;
+    }
+    #combo-popup.show { opacity: 1; transform: translate(-50%, -80%); }
+    #hover-prompt {
+      position: fixed; top: 56%; left: 50%; transform: translateX(-50%);
+      background: var(--panel); border: 1px solid rgba(245, 200, 56, 0.8);
+      color: #f9eb9b; padding: 7px 15px; border-radius: 99px; font-size: 13px;
+      font-weight: 600; display: none; z-index: 17; pointer-events: none;
+    }
+    #toast {
+      position: fixed; bottom: max(76px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+      background: rgba(18, 34, 26, 0.95); border: 1px solid var(--green); color: #eafff2;
+      padding: 8px 16px; border-radius: 99px; font-size: 13px; font-weight: 600;
+      display: none; z-index: 50; pointer-events: none;
     }
     #hud-actions {
       position: fixed; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
@@ -81,18 +107,46 @@
     .btn {
       background: var(--panel); color: #eef4f0; border: 1px solid rgba(194, 214, 199, 0.35);
       padding: 9px 14px; border-radius: 10px; font-size: 13px; font-weight: 600;
-      cursor: pointer; pointer-events: auto;
+      cursor: pointer; pointer-events: auto; transition: background 0.12s, border-color 0.12s;
     }
+    .btn:hover:not(:disabled) { border-color: var(--gold); background: rgba(34, 52, 42, 0.96); }
     .btn-gold { background: var(--gold); color: #151f19; border-color: var(--gold); }
+    .btn-gold:hover:not(:disabled) { background: #ffe066; }
+    .btn.active { background: rgba(56, 224, 120, 0.24); border-color: var(--green); color: #d8ffea; }
     .modal {
-      position: fixed; inset: 0; background: rgba(10, 16, 13, 0.82);
+      position: fixed; inset: 0; background: rgba(10, 16, 13, 0.78);
       display: none; align-items: center; justify-content: center; z-index: 30;
-      pointer-events: auto; padding: 16px;
+      pointer-events: auto; padding: 16px; backdrop-filter: blur(4px);
     }
     .card-box {
-      background: #17231d; border: 1px solid rgba(245, 200, 56, 0.5); border-radius: 14px;
-      padding: 18px; max-width: 440px; width: 100%; text-align: center;
-      max-height: 92vh; overflow-y: auto;
+      background: #15211b; border: 1px solid rgba(245, 200, 56, 0.55); border-radius: 14px;
+      padding: 18px 20px; max-width: 520px; width: 100%; text-align: left;
+      max-height: 90vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+    }
+    .card-box.wide { max-width: 780px; }
+    .card-box h3 { margin: 0 0 12px 0; color: var(--gold); font-size: 19px; display: flex; justify-content: space-between; align-items: center; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0; font-size: 13px; }
+    .row input[type="range"] { flex: 1; accent-color: var(--gold); }
+    .drink-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(194,214,199,0.22); margin-bottom: 8px; cursor: pointer;
+    }
+    .drink-item:hover { border-color: var(--gold); background: rgba(245,200,56,0.08); }
+    .drink-item.equipped { border-color: var(--green); background: rgba(56,224,120,0.12); }
+    .codex-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 8px; margin: 12px 0;
+    }
+    .codex-card {
+      padding: 9px 11px; border-radius: 9px; font-size: 12px; line-height: 1.45;
+      background: rgba(255,255,255,0.04); border: 1px solid rgba(194,214,199,0.2);
+    }
+    .codex-card.found { border-color: rgba(245, 200, 56, 0.55); background: rgba(245, 200, 56, 0.08); }
+    .codex-card.locked { opacity: 0.58; }
+    .stats-bar {
+      display: flex; flex-wrap: wrap; gap: 10px; padding: 9px 12px; border-radius: 10px;
+      background: rgba(0,0,0,0.26); font-size: 12px; color: #cde0d4; margin-bottom: 10px;
     }
     #exhibition-canvas {
       width: 100%; max-width: 300px; height: auto; border-radius: 8px;
@@ -103,7 +157,7 @@
 <body>
   <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
 
-  <!-- Diegetic Door Handle Gate: unlocks WebAudio + Pointer Lock ONLY after Wasm/RHI init succeeds -->
+  <!-- Diegetic Door Handle Gate -->
   <div id="door-gate" class="overlay">
     <div class="door-badge">MEN'S RESTROOM · B1F · DwwLSM</div>
     <h1 class="door-title">《黄金抛物线》</h1>
@@ -116,49 +170,122 @@
     <div style="font-size:12px;color:#8fa699;">点击门把手解锁程序化音频与视角控制 · 支持桌面键鼠与手机双指触控</div>
   </div>
 
+  <!-- In-Viewport Top HUD Pills -->
   <div id="hud-top" style="display:none;">
-    <div class="pill" id="hud-left">R1 · 分数 0 · 饮料: tap_water</div>
-    <div class="pill" id="hud-right">Style D · 28 dB</div>
+    <div class="pill" id="hud-left">R1 · 常温矿泉水 · 分数 0</div>
+    <div class="pill">
+      <span id="style-badge">D</span>
+      <span id="hud-right">28 dB</span>
+    </div>
   </div>
 
   <div id="hud-banner"></div>
+  <div id="combo-popup"></div>
+  <div id="hover-prompt"></div>
+  <div id="toast"></div>
 
+  <!-- Context-Aware Bottom Action Bar (Lobby controls hide during Aiming/FinalDrop/Exit!) -->
   <div id="hud-actions" style="display:none;">
-    <button class="btn btn-gold" onclick="gpCall('gp_web_request_rush')">憋不住了 (Rush)</button>
-    <button class="btn" onclick="openVending()">售货机饮料</button>
-    <button class="btn" onclick="gpCall('gp_web_interact_mirror')">镜子设置</button>
-    <button class="btn" onclick="gpCall('gp_web_interact_board')">评比表/图鉴</button>
-    <button class="btn" onclick="gpCall('gp_web_toggle_portrait')">9:16 安全框</button>
+    <button id="btn-rush" class="btn btn-gold lobby-only" onclick="gpCall('gp_web_request_rush')">憋不住了 (Rush)</button>
+    <button id="btn-vending" class="btn lobby-only" onclick="gpCall('gp_web_interact_vending')">售货机饮料</button>
+    <button id="btn-mirror" class="btn lobby-only" onclick="gpCall('gp_web_interact_mirror')">镜子设置</button>
+    <button id="btn-board" class="btn lobby-only" onclick="gpCall('gp_web_interact_board')">评比表/图鉴</button>
+    <button id="btn-portrait" class="btn" onclick="togglePortraitSafeFrame()">9:16 安全框</button>
   </div>
 
-  <!-- Pointer Lock Lost Auto-Pause Modal -->
+  <!-- Pause / Pointer Lock Lost Modal (beat === 12 || beat === 13) -->
   <div id="modal-pause" class="modal">
-    <div class="card-box">
-      <h3 style="margin-top:0;color:var(--gold);">已暂停（指针锁已松开）</h3>
-      <p style="font-size:13px;color:#c2d4c8;">按 Esc 释放了鼠标视角。点击下方按钮重新锁定并继续本局。</p>
-      <button class="btn btn-gold" onclick="resumePointerLock()">继续返回站位</button>
+    <div class="card-box" style="text-align:center;max-width:400px;">
+      <h3 id="pause-title" style="justify-content:center;">游戏已暂停</h3>
+      <p id="pause-sub" style="font-size:13px;color:#c2d4c8;margin:0 0 14px 0;">点击继续返回男厕。</p>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <button class="btn btn-gold" onclick="resumePointerLock()">继续游玩 / Resume</button>
+        <button class="btn" onclick="gpCall('gp_web_interact_mirror')">镜子设置 / Mirror Settings</button>
+      </div>
     </div>
   </div>
 
-  <!-- Vending Machine Drink Modal -->
+  <!-- Vending Machine Modal (beat === 3) -->
   <div id="modal-vending" class="modal">
     <div class="card-box">
-      <h3 style="margin-top:0;color:var(--gold);">门口自动售货机（饮料 Build）</h3>
-      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
-        <button class="btn" onclick="pickDrink('tap_water')">常温矿泉水（永久免费 · 最稳纯技术）</button>
-        <button class="btn" onclick="pickDrink('iced_americano')">冰美式（利尿高压 · 1.35x）</button>
-        <button class="btn" onclick="pickDrink('sparkling_soda')">气泡苏打（Fizz 连锁爆分 · 1.25x）</button>
-        <button class="btn" onclick="pickDrink('strong_tea')">浓茶（柔顺弧线 · 掩护连击 · 1.20x）</button>
-        <button class="btn" onclick="pickDrink('energy_drink')">能量饮料（苍蝇靶 0.4s 子弹时间 · 1.30x）</button>
+      <h3>
+        <span id="vending-heading">门口自动售货机（饮料 Build）</span>
+        <span id="vending-coins" style="font-size:13px;color:var(--green);"></span>
+      </h3>
+      <div id="vending-list"></div>
+      <div style="text-align:right;margin-top:10px;">
+        <button id="btn-close-vending" class="btn" onclick="gpCall('gp_web_close_modal')">返回大厅 / Close</button>
       </div>
-      <button class="btn" onclick="document.getElementById('modal-vending').style.display='none'">关闭</button>
     </div>
   </div>
 
-  <!-- Exhibition Art Card Modal (Pure CPU RGBA -> HTML5 Canvas, zero glReadPixels!) -->
-  <div id="modal-card" class="modal">
+  <!-- Mirror Settings Modal (beat === 1) -->
+  <div id="modal-mirror" class="modal">
     <div class="card-box">
-      <h3 id="card-title" style="margin:0 0 6px 0;color:var(--gold);">《当代流体艺术展》</h3>
+      <h3>
+        <span id="mirror-heading">镜子设置态（憋意已暂停）</span>
+      </h3>
+      <div class="row">
+        <span id="lbl-lang">语言 / Language</span>
+        <div style="display:flex;gap:6px;">
+          <button class="btn lang-btn" data-locale="zh-CN" onclick="setLocale('zh-CN')">简体中文</button>
+          <button class="btn lang-btn" data-locale="zh-TW" onclick="setLocale('zh-TW')">繁體中文</button>
+          <button class="btn lang-btn" data-locale="en-US" onclick="setLocale('en-US')">English</button>
+        </div>
+      </div>
+      <div class="row">
+        <span style="min-width:96px;" id="lbl-master">主音量</span>
+        <input id="sl-master" type="range" min="0" max="1" step="0.02" oninput="onVolumeInput()" />
+        <span id="val-master" style="min-width:38px;text-align:right;">85%</span>
+      </div>
+      <div class="row">
+        <span style="min-width:96px;" id="lbl-bgm">环境 BGM</span>
+        <input id="sl-bgm" type="range" min="0" max="1" step="0.02" oninput="onVolumeInput()" />
+        <span id="val-bgm" style="min-width:38px;text-align:right;">65%</span>
+      </div>
+      <div class="row">
+        <span style="min-width:96px;" id="lbl-sfx">水声与特效</span>
+        <input id="sl-sfx" type="range" min="0" max="1" step="0.02" oninput="onVolumeInput()" />
+        <span id="val-sfx" style="min-width:38px;text-align:right;">90%</span>
+      </div>
+      <div class="row">
+        <span style="min-width:96px;" id="lbl-sens">鼠标灵敏度</span>
+        <input id="sl-sens" type="range" min="0.25" max="2.5" step="0.05" oninput="onSensInput()" />
+        <span id="val-sens" style="min-width:38px;text-align:right;">1.0x</span>
+      </div>
+      <div style="margin:12px 0 6px 0;font-size:13px;" id="lbl-skin">水流皮肤 / Stream Skin</div>
+      <div id="skin-buttons" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;">
+        <button class="btn skin-btn" data-skin="skin_clear_water" onclick="setSkin('skin_clear_water')">清水</button>
+        <button class="btn skin-btn" data-skin="skin_lemon_fizz" onclick="setSkin('skin_lemon_fizz')">柠檬汽水</button>
+        <button class="btn skin-btn" data-skin="skin_amber_gold" onclick="setSkin('skin_amber_gold')">琥珀流金</button>
+        <button class="btn skin-btn" data-skin="skin_rainbow_prism" onclick="setSkin('skin_rainbow_prism')">彩虹棱镜</button>
+        <button class="btn skin-btn" data-skin="skin_bubble_soda" onclick="setSkin('skin_bubble_soda')">气泡苏打</button>
+      </div>
+      <div style="text-align:right;">
+        <button id="btn-close-mirror" class="btn btn-gold" onclick="gpCall('gp_web_close_modal')">返回大厅 / Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hygiene Board & 15-Anomaly Codex Modal (beat === 2) -->
+  <div id="modal-board" class="modal">
+    <div class="card-box wide">
+      <h3>
+        <span id="board-heading">卫生评比表 & 15 项异常图鉴（憋意已暂停）</span>
+        <button id="btn-daily-launch" class="btn btn-gold" onclick="startDailyToilet()">每日一厕 / Daily Toilet</button>
+      </h3>
+      <div id="board-stats" class="stats-bar"></div>
+      <div id="codex-grid" class="codex-grid"></div>
+      <div style="text-align:right;margin-top:8px;">
+        <button id="btn-close-board" class="btn" onclick="gpCall('gp_web_close_modal')">返回大厅 / Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Exhibition Art Card Modal (beat === 10) -->
+  <div id="modal-card" class="modal">
+    <div class="card-box" style="text-align:center;">
+      <h3 id="card-title" style="justify-content:center;">《当代流体艺术展》</h3>
       <p id="card-critique" style="font-size:12px;color:#b8ccc0;margin:0 0 8px 0;"></p>
       <canvas id="exhibition-canvas" width="480" height="640"></canvas>
       <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:10px;">
@@ -169,10 +296,10 @@
     </div>
   </div>
 
-  <!-- Cringe Ending Modal -->
+  <!-- Cringe Ending Modal (beat === 11) -->
   <div id="modal-cringe" class="modal">
-    <div class="card-box">
-      <h3 style="margin-top:0;color:var(--crimson);">社死定格</h3>
+    <div class="card-box" style="text-align:center;max-width:440px;">
+      <h3 style="color:var(--crimson);justify-content:center;">社死定格</h3>
       <p id="cringe-text" style="font-size:14px;line-height:1.6;color:#e0ece4;"></p>
       <div style="display:flex;gap:10px;justify-content:center;margin-top:12px;">
         <button id="btn-rescue" class="btn" style="display:none;" onclick="gpCall('gp_web_request_rescue')">呼叫保洁阿姨救场</button>
@@ -182,7 +309,6 @@
   </div>
 
   <script>
-    // Prevent iOS Safari pinch-zoom / double-tap zoom during dual-finger Morning Split Stream
     ['gesturestart', 'gesturechange', 'gestureend'].forEach(evt => {
       document.addEventListener(evt, e => e.preventDefault(), { passive: false });
     });
@@ -195,24 +321,13 @@
       const gate = document.getElementById('door-gate');
       const btn = document.getElementById('btn-push-door');
       if (gate) gate.style.display = 'flex';
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = '启动失败 / STARTUP FAILED';
-      }
-      if (box) {
-        box.style.display = 'block';
-        box.textContent = 'WebAssembly / WebGL 2 运行错误：' + text;
-      }
+      if (btn) { btn.disabled = true; btn.textContent = '启动失败 / STARTUP FAILED'; }
+      if (box) { box.style.display = 'block'; box.textContent = 'WebAssembly / WebGL 2 运行错误：' + text; }
     }
 
-    window.addEventListener('error', e => {
-      showFatalError(e.message || (e.error && e.error.stack) || 'Uncaught script error');
-    });
-    window.addEventListener('unhandledrejection', e => {
-      showFatalError(e.reason && (e.reason.stack || e.reason.message) || String(e.reason));
-    });
+    window.addEventListener('error', e => showFatalError(e.message || (e.error && e.error.stack) || 'Uncaught script error'));
+    window.addEventListener('unhandledrejection', e => showFatalError(e.reason && (e.reason.stack || e.reason.message) || String(e.reason)));
 
-    // Resume suspended WebAudio context on iOS Safari after background return
     function resumeWebAudioOnGesture() {
       try {
         if (window.Module && Module.miniaudio && Module.miniaudio.devices) {
@@ -231,6 +346,21 @@
     let hudLoopStarted = false;
     let cardRenderedRound = -1;
     let hudErrorCount = 0;
+    let lastRank = 'D';
+    let lastComboSeq = 0;
+    let lastModalBeat = -1;
+    let lastLocale = '';
+    let lastCodexSignature = '';
+    let lastVendingSignature = '';
+    let toastTimer = null;
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2200);
+    }
 
     function markEngineReady() {
       if (engineReady) return;
@@ -251,7 +381,6 @@
         requestAnimationFrame(pollHudOverlay);
       }
     }
-
     window.__gpOnEngineReady = markEngineReady;
 
     function gpCall(fnName) {
@@ -282,20 +411,65 @@
       }
     });
 
+    // Ensure Esc closes open Web modals cleanly even when canvas doesn't have focus
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && engineReady && window.__gpLastHud) {
+        const b = window.__gpLastHud.beat;
+        if (b === 1 || b === 2 || b === 3) {
+          gpCall('gp_web_close_modal');
+        }
+      }
+    });
+
     function resumePointerLock() {
       document.getElementById('modal-pause').style.display = 'none';
       const canvas = document.getElementById('canvas');
-      if (canvas.requestPointerLock) canvas.requestPointerLock();
+      if (window.__gpLastHud && window.__gpLastHud.beat === 12 && canvas.requestPointerLock) {
+        canvas.requestPointerLock();
+      }
       gpCall('gp_web_resume_from_pause');
-    }
-
-    function openVending() {
-      document.getElementById('modal-vending').style.display = 'flex';
     }
 
     function pickDrink(id) {
       if (engineReady) Module.ccall('gp_web_select_drink', null, ['string'], [id]);
-      document.getElementById('modal-vending').style.display = 'none';
+    }
+
+    function setLocale(locId) {
+      if (engineReady) Module.ccall('gp_web_set_locale', null, ['string'], [locId]);
+    }
+
+    function setSkin(skinId) {
+      if (engineReady) Module.ccall('gp_web_set_stream_skin', null, ['string'], [skinId]);
+    }
+
+    function onVolumeInput() {
+      if (!engineReady) return;
+      const m = parseFloat(document.getElementById('sl-master').value);
+      const b = parseFloat(document.getElementById('sl-bgm').value);
+      const s = parseFloat(document.getElementById('sl-sfx').value);
+      document.getElementById('val-master').textContent = Math.round(m * 100) + '%';
+      document.getElementById('val-bgm').textContent = Math.round(b * 100) + '%';
+      document.getElementById('val-sfx').textContent = Math.round(s * 100) + '%';
+      Module._gp_web_set_audio_volumes(m, b, s);
+    }
+
+    function onSensInput() {
+      if (!engineReady) return;
+      const v = parseFloat(document.getElementById('sl-sens').value);
+      document.getElementById('val-sens').textContent = v.toFixed(2) + 'x';
+      Module._gp_web_set_mouse_sensitivity(v);
+    }
+
+    function startDailyToilet() {
+      gpCall('gp_web_start_daily_toilet');
+      showToast(lastLocale === 'en-US' ? 'Daily Toilet Challenge started!' : '已开启今日「每日一厕」纯技术挑战！');
+    }
+
+    function togglePortraitSafeFrame() {
+      if (window.innerWidth <= window.innerHeight * 0.62) {
+        showToast(lastLocale === 'en-US' ? 'Already in portrait viewport' : '当前已是竖屏视口');
+      }
+      gpCall('gp_web_toggle_portrait');
     }
 
     function nextRound() {
@@ -324,6 +498,7 @@
       a.download = 'golden_parabola_exhibition.png';
       a.href = cv.toDataURL('image/png');
       a.click();
+      showToast(lastLocale === 'en-US' ? 'Saved PNG exhibition card!' : '已保存 PNG 作品卡！');
     }
 
     function copyChallengeLink() {
@@ -331,50 +506,202 @@
       const q = Module.UTF8ToString(Module._gp_web_get_share_query());
       const url = window.location.origin + window.location.pathname + q;
       if (navigator.clipboard) navigator.clipboard.writeText(url);
-      alert('已复制挑战链接：' + url);
+      showToast((lastLocale === 'en-US' ? 'Copied challenge link: ' : '已复制挑战链：') + q);
     }
 
-    const CRINGE_ZH = {
-      'cringe.vanish_smoke': '你面色平静地原地化作一缕卡通青烟，离开了这个尴尬的世界。',
-      'cringe.furious_mop': '你面无表情抄起墙角拖把狂拖三秒，假装自己只是新来的保洁主管。',
-      'cringe.eternal_wash': '你站在洗手台前沉默地搓手，一直搓到窗外天色彻底暗下来。',
-      'cringe.wet_floor_avalanche': '你慌乱推错隔间门，被十几个漂浮的黄色防滑警示牌温柔淹没。'
+    const UI_STRINGS = {
+      'zh-CN': {
+        rush: '憋不住了 (Rush)', vending: '售货机饮料', mirror: '镜子设置', board: '评比表/图鉴', portrait: '9:16 安全框',
+        vendingTitle: '门口自动售货机（饮料 Build）', mirrorTitle: '镜子设置态（憋意已暂停）',
+        boardTitle: '卫生评比表 & 15 项异常图鉴（憋意已暂停）', daily: '开启每日一厕', close: '返回大厅',
+        score: '分数', coins: '体面币', codex: '图鉴', raw: '原', bestD: '桌面最高', bestT: '触屏最高', rounds: '通关轮数', streak: '最佳连胜',
+        free: '免费', owned: '已拥有', equipped: '已装备', pause: '游戏已暂停', ptrLost: '指针锁已松开 — 点击继续返回站位'
+      },
+      'zh-TW': {
+        rush: '憋不住了 (Rush)', vending: '售貨機飲料', mirror: '鏡子設定', board: '評比表/圖鑑', portrait: '9:16 安全框',
+        vendingTitle: '門口自動售貨機（飲料 Build）', mirrorTitle: '鏡子設定態（憋意已暫停）',
+        boardTitle: '衛生評比表 & 15 項異常圖鑑（憋意已暫停）', daily: '開啟每日一廁', close: '返回大廳',
+        score: '分數', coins: '體面幣', codex: '圖鑑', raw: '原', bestD: '桌面最高', bestT: '觸控最高', rounds: '通關輪數', streak: '最佳連勝',
+        free: '免費', owned: '已擁有', equipped: '已裝備', pause: '遊戲已暫停', ptrLost: '指標鎖已解除 — 點擊繼續返回站位'
+      },
+      'en-US': {
+        rush: 'Rush! (Space)', vending: 'Vending Drinks', mirror: 'Mirror Settings', board: 'Board & Codex', portrait: '9:16 Safe Frame',
+        vendingTitle: 'Vending Machine (Drink Builds)', mirrorTitle: 'Mirror Settings (Tension Paused)',
+        boardTitle: 'Hygiene Board & 15-Anomaly Codex', daily: 'Daily Toilet', close: 'Return to Lobby',
+        score: 'Score', coins: 'Coins', codex: 'Codex', raw: 'Raw', bestD: 'Desktop Best', bestT: 'Touch Best', rounds: 'Rounds', streak: 'Streak',
+        free: 'FREE', owned: 'OWNED', equipped: 'EQUIPPED', pause: 'GAME PAUSED', ptrLost: 'Pointer Lock released — Click Resume'
+      }
     };
+
+    function syncLocaleLabels(locale) {
+      const s = UI_STRINGS[locale] || UI_STRINGS['zh-CN'];
+      document.getElementById('btn-rush').textContent = s.rush;
+      document.getElementById('btn-vending').textContent = s.vending;
+      document.getElementById('btn-mirror').textContent = s.mirror;
+      document.getElementById('btn-board').textContent = s.board;
+      document.getElementById('btn-portrait').textContent = s.portrait;
+      document.getElementById('vending-heading').textContent = s.vendingTitle;
+      document.getElementById('mirror-heading').textContent = s.mirrorTitle;
+      document.getElementById('board-heading').textContent = s.boardTitle;
+      document.getElementById('btn-daily-launch').textContent = s.daily;
+      document.getElementById('btn-close-vending').textContent = s.close;
+      document.getElementById('btn-close-mirror').textContent = s.close;
+      document.getElementById('btn-close-board').textContent = s.close;
+    }
+
+    function syncVendingList(data, s) {
+      const sig = `${data.locale}|${data.drink}|${data.dignity_coins}|${data.drinks.map(d => d.owned ? '1' : '0').join('')}`;
+      if (sig === lastVendingSignature) return;
+      lastVendingSignature = sig;
+      document.getElementById('vending-coins').textContent = `${s.coins}: ${data.dignity_coins}`;
+      const list = document.getElementById('vending-list');
+      list.innerHTML = '';
+      data.drinks.forEach(d => {
+        const div = document.createElement('div');
+        div.className = 'drink-item' + (d.equipped ? ' equipped' : '');
+        const tag = d.equipped ? s.equipped : (d.free ? s.free : (d.owned ? s.owned : `${d.cost} ${s.coins}`));
+        div.innerHTML = `<div><div style="font-weight:700;color:#fff;">${d.name} <span style="color:var(--gold);font-size:12px;">(${d.mult.toFixed(2)}x)</span></div><div style="font-size:12px;color:#b2c6ba;margin-top:2px;">${d.desc}</div></div><span style="font-size:12px;font-weight:700;color:${d.equipped ? 'var(--green)' : 'var(--gold)'};white-space:nowrap;">${tag}</span>`;
+        div.onclick = () => pickDrink(d.id);
+        list.appendChild(div);
+      });
+    }
+
+    function syncMirrorControls(data) {
+      document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('active', b.dataset.locale === data.locale));
+      document.querySelectorAll('.skin-btn').forEach(b => b.classList.toggle('active', b.dataset.skin === data.skin_id));
+      if (lastModalBeat !== 1) {
+        document.getElementById('sl-master').value = data.master_vol;
+        document.getElementById('val-master').textContent = Math.round(data.master_vol * 100) + '%';
+        document.getElementById('sl-bgm').value = data.bgm_vol;
+        document.getElementById('val-bgm').textContent = Math.round(data.bgm_vol * 100) + '%';
+        document.getElementById('sl-sfx').value = data.sfx_vol;
+        document.getElementById('val-sfx').textContent = Math.round(data.sfx_vol * 100) + '%';
+        document.getElementById('sl-sens').value = data.mouse_sens;
+        document.getElementById('val-sens').textContent = data.mouse_sens.toFixed(2) + 'x';
+      }
+    }
+
+    function syncBoardCodex(data, s) {
+      document.getElementById('board-stats').innerHTML =
+        `<span>${s.coins}: <b>${data.dignity_coins}</b></span>` +
+        `<span>${s.bestD}: <b>${data.best_desktop}</b></span>` +
+        `<span>${s.bestT}: <b>${data.best_touch}</b></span>` +
+        `<span>${s.rounds}: <b>${data.rounds_done}</b></span>` +
+        `<span>${s.streak}: <b>${data.best_streak}</b></span>` +
+        `<span>${s.codex}: <b>${data.codex_count}/15</b></span>`;
+
+      const sig = `${data.locale}|${data.codex_count}|${data.anomalies.map(a => a.discovered ? '1' : '0').join('')}`;
+      if (sig === lastCodexSignature) return;
+      lastCodexSignature = sig;
+
+      const grid = document.getElementById('codex-grid');
+      grid.innerHTML = '';
+      data.anomalies.forEach(a => {
+        const div = document.createElement('div');
+        div.className = 'codex-card ' + (a.discovered ? 'found' : 'locked');
+        div.innerHTML = `<div style="font-weight:700;color:${a.discovered ? 'var(--gold)' : '#8fa096'};">${a.name}${a.discovered ? ` <span style="color:var(--green);">(${a.mult.toFixed(2)}x)</span>` : ''}</div><div style="color:#c4d4ca;margin-top:3px;">${a.desc}</div>`;
+        grid.appendChild(div);
+      });
+    }
 
     function pollHudOverlay() {
       if (engineReady && Module._gp_web_get_hud_json) {
         try {
           const data = JSON.parse(Module.UTF8ToString(Module._gp_web_get_hud_json()));
           window.__gpLastHud = data;
-          document.getElementById('hud-left').textContent =
-            `R${data.round} · 分数 ${data.score} · 体面币 ${data.dignity_coins} · 图鉴 ${data.codex_count}/15`;
-          document.getElementById('hud-right').textContent =
-            `Style ${data.style_rank} · ${Math.round(data.pen_db)} dB (原 ${Math.round(data.raw_db)} dB)`;
+          const s = UI_STRINGS[data.locale] || UI_STRINGS['zh-CN'];
 
+          if (data.locale !== lastLocale) {
+            lastLocale = data.locale;
+            syncLocaleLabels(data.locale);
+          }
+
+          // Localized HUD Pills (uses drink_name, never raw ID!)
+          document.getElementById('hud-left').textContent =
+            `R${data.round} · ${data.drink_name} · ${s.score} ${data.score} · ${s.coins} ${data.dignity_coins} · ${s.codex} ${data.codex_count}/15`;
+          document.getElementById('hud-right').textContent =
+            `${Math.round(data.pen_db)} dB (${s.raw} ${Math.round(data.raw_db)} dB)`;
+
+          // Reactive Style Badge bounce on rank up
+          const badge = document.getElementById('style-badge');
+          badge.textContent = data.style_rank;
+          if (data.style_rank !== lastRank) {
+            lastRank = data.style_rank;
+            badge.classList.remove('pop');
+            void badge.offsetWidth;
+            badge.classList.add('pop');
+            setTimeout(() => badge.classList.remove('pop'), 260);
+          }
+
+          // Floating Combo Callout
+          if (data.combo_seq !== lastComboSeq && data.combo_label) {
+            lastComboSeq = data.combo_seq;
+            const pop = document.getElementById('combo-popup');
+            pop.textContent = data.combo_label;
+            pop.classList.add('show');
+            setTimeout(() => pop.classList.remove('show'), 1400);
+          }
+
+          // Contextual Raycast Hover Prompt in Lobby
+          const hp = document.getElementById('hover-prompt');
+          if (data.beat === 0 && data.hover_prompt) {
+            hp.textContent = data.hover_prompt;
+            hp.style.display = 'block';
+          } else {
+            hp.style.display = 'none';
+          }
+
+          // Context-Aware Bottom Bar: hide lobby-only actions during Aiming / FinalDrop / Exit!
+          const inLobbyContext = (data.beat === 0 || data.beat === 1 || data.beat === 2 || data.beat === 3);
+          document.querySelectorAll('.lobby-only').forEach(btn => {
+            btn.style.display = inLobbyContext ? 'inline-block' : 'none';
+          });
+          document.getElementById('btn-portrait').classList.toggle('active', !!data.portrait);
+
+          // Event Banner
           const banner = document.getElementById('hud-banner');
           let msg = '';
-          if (data.sneeze) msg = '阿……阿……嚏！！（快预甩压枪！）';
-          else if (data.mask_phase === 1) msg = '噪音掩护即将到来…';
-          else if (data.mask_phase === 2) msg = '借声掩护！放飞狂轰黄金环！';
-          else if (data.mask_phase === 3) msg = '掩护即将消退！快拉回侧壁！';
-          else if (data.boss_qte) msg = '隔壁社牛老板搭话！按 Space / 轻拍屏幕敷衍！';
-          else if (data.side_eye) msg = '余光扫射者偷瞄中！死盯前方瓷砖缝！';
-          else if (data.dark) msg = '声控灯熄灭！轻咳 (Space) 续亮或盲射加分！';
-          else if (data.beat === 6) msg = '最后一滴玄学：抓准余韵轻抖收尾！';
-          else if (data.beat === 7) msg = '傲娇感应水龙头：按 Space 晃手骗水！';
-          else if (data.beat === 8) msg = '虚空洗手潜行：趁路人移开视线沾水！';
-          else if (data.beat === 9) msg = data.door_push ? '门牌【推 PUSH】：按 Space！' : '门牌【拉 PULL】：按右键！';
+          if (data.sneeze) msg = data.locale === 'en-US' ? 'Ah... ah... CHOO!! (Counter-flick!)' : '阿……阿……嚏！！（快预甩压枪！）';
+          else if (data.mask_phase === 1) msg = data.locale === 'en-US' ? 'Acoustic cover incoming...' : '噪音掩护即将到来…';
+          else if (data.mask_phase === 2) msg = data.locale === 'en-US' ? 'ACOUSTIC MASKING! BLAST THE GOLD RING!' : '借声掩护！放飞狂轰黄金环！';
+          else if (data.mask_phase === 3) msg = data.locale === 'en-US' ? 'Noise fading! Snap back to wall!' : '掩护即将消退！快拉回侧壁！';
+          else if (data.boss_qte) msg = data.locale === 'en-US' ? 'Chatty Boss! Press Space / Tap!' : '隔壁社牛老板搭话！按 Space / 轻拍敷衍！';
+          else if (data.side_eye) msg = data.locale === 'en-US' ? 'Side-Eye Peeker! Stare straight ahead!' : '余光扫射者偷瞄中！死盯前方瓷砖缝！';
+          else if (data.dark) msg = data.locale === 'en-US' ? 'Sound light died! Cough (Space) or Blind-Fire!' : '声控灯熄灭！按 Space 轻咳续亮或盲射加分！';
+          else if (data.beat === 6) msg = data.locale === 'en-US' ? 'FINAL DROP: Press Space to shake!' : '最后一滴玄学：抓准余韵轻抖收尾！';
+          else if (data.beat === 7) msg = data.locale === 'en-US' ? 'Sensor Faucet: Wave with Space!' : '傲娇感应水龙头：按 Space 晃手骗水！';
+          else if (data.beat === 8) msg = data.locale === 'en-US' ? 'Phantom Handwash: Press Space while unobserved!' : '虚空洗手潜行：趁路人移开视线沾水！';
+          else if (data.beat === 9) msg = data.door_push ? '【PUSH】Space' : '【PULL】Right-Click';
           banner.style.display = msg ? 'block' : 'none';
           banner.textContent = msg;
 
-          document.getElementById('modal-pause').style.display = (data.beat === 12) ? 'flex' : 'none';
+          // Synchronized Modals: Mirror (1), Hygiene Board (2), Vending (3), Card (10), Cringe (11), Pause (12/13)
+          const showMirror = (data.beat === 1);
+          const showBoard = (data.beat === 2);
+          const showVending = (data.beat === 3);
+          const showPause = (data.beat === 12 || data.beat === 13);
+
+          document.getElementById('modal-mirror').style.display = showMirror ? 'flex' : 'none';
+          if (showMirror) syncMirrorControls(data);
+
+          document.getElementById('modal-board').style.display = showBoard ? 'flex' : 'none';
+          if (showBoard) syncBoardCodex(data, s);
+
+          document.getElementById('modal-vending').style.display = showVending ? 'flex' : 'none';
+          if (showVending) syncVendingList(data, s);
+
+          document.getElementById('modal-pause').style.display = showPause ? 'flex' : 'none';
+          if (showPause) {
+            document.getElementById('pause-title').textContent = s.pause;
+            document.getElementById('pause-sub').textContent = (data.beat === 12) ? s.ptrLost : s.close;
+          }
 
           const cardModal = document.getElementById('modal-card');
           if (data.beat === 10 && data.card_ready) {
             if (cardRenderedRound !== data.round) {
               drawCpuCardToCanvas();
-              document.getElementById('card-title').textContent = data.art_title_zh || '《当代流体艺术展》';
-              document.getElementById('card-critique').textContent = data.art_crit_zh || '';
+              document.getElementById('card-title').textContent = data.art_title || '《当代流体艺术展》';
+              document.getElementById('card-critique').textContent = data.art_crit || '';
               cardRenderedRound = data.round;
             }
             cardModal.style.display = 'flex';
@@ -384,12 +711,14 @@
 
           const cringeModal = document.getElementById('modal-cringe');
           if (data.beat === 11) {
-            document.getElementById('cringe-text').textContent = CRINGE_ZH[data.cringe_key] || data.cringe_key;
+            document.getElementById('cringe-text').textContent = data.cringe_text || data.cringe_key;
             document.getElementById('btn-rescue').style.display = data.rescue_ready ? 'inline-block' : 'none';
             cringeModal.style.display = 'flex';
           } else {
             cringeModal.style.display = 'none';
           }
+
+          lastModalBeat = data.beat;
         } catch (e) {
           hudErrorCount++;
           console.error('[GoldenParabola] HUD poll error:', e);
@@ -404,14 +733,9 @@
 
     var Module = {
       canvas: document.getElementById('canvas'),
-      printErr: function(text) {
-        console.error('[Wasm stderr]', text);
-      },
-      onAbort: function(what) {
-        showFatalError('Wasm aborted: ' + what);
-      },
+      printErr: function(text) { console.error('[Wasm stderr]', text); },
+      onAbort: function(what) { showFatalError('Wasm aborted: ' + what); },
       onRuntimeInitialized: function() {
-        // Check immediately and retry briefly in case main() runs right after onRuntimeInitialized
         markEngineReady();
         if (!engineReady) {
           let attempts = 0;

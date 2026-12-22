@@ -62,6 +62,8 @@ struct ExhibitionArtMeta {
     std::string title_zh;    // Shown in UTF-8 UI / web overlay
     std::string critique_ascii;
     std::string critique_zh;
+    std::string title_loc_key{"art.title.0"};
+    std::string critique_loc_key{"art.crit.0"};
     uint32_t catalog_number{1};
 };
 
@@ -132,6 +134,24 @@ public:
 
         if (hitting_fly) {
             gauge_ += dt * 10.0f;
+            if (fly_popup_cooldown_ <= 0.0f) {
+                latest_combo_key_ = "style.fly_hit";
+                latest_combo_timer_ = 1.4f;
+                ++combo_event_seq_;
+                fly_popup_cooldown_ = 2.0f;
+            }
+        }
+        if (fly_popup_cooldown_ > 0.0f) {
+            fly_popup_cooldown_ = std::fmax(0.0f, fly_popup_cooldown_ - dt);
+        }
+        if (fizz_chain && fizz_popup_cooldown_ <= 0.0f) {
+            latest_combo_key_ = "style.fizz_chain";
+            latest_combo_timer_ = 1.4f;
+            ++combo_event_seq_;
+            fizz_popup_cooldown_ = 2.4f;
+        }
+        if (fizz_popup_cooldown_ > 0.0f) {
+            fizz_popup_cooldown_ = std::fmax(0.0f, fizz_popup_cooldown_ - dt);
         }
 
         if (floor_splat) {
@@ -183,6 +203,7 @@ public:
     [[nodiscard]] uint32_t floor_splat_ticks() const noexcept { return floor_splats_; }
     [[nodiscard]] const char* latest_combo_key() const noexcept { return latest_combo_key_; }
     [[nodiscard]] float latest_combo_timer() const noexcept { return latest_combo_timer_; }
+    [[nodiscard]] uint32_t combo_event_seq() const noexcept { return combo_event_seq_; }
 
     [[nodiscard]] ExhibitionArtMeta generate_art_meta(uint64_t seed, uint32_t round_index) const {
         Pcg32 rng(seed ^ (static_cast<uint64_t>(round_index) << 17U), 0xA87C417CULL);
@@ -228,6 +249,8 @@ public:
         m.title_zh = std::string(kTitlesZh[ti]) + " No." + std::to_string(m.catalog_number);
         m.critique_ascii = kCritEn[ci];
         m.critique_zh = kCritZh[ci];
+        m.title_loc_key = "art.title." + std::to_string(ti);
+        m.critique_loc_key = "art.crit." + std::to_string(ci);
         return m;
     }
 
@@ -237,15 +260,19 @@ private:
         gauge_ = clamp_val(gauge_ + bonus_gauge, 0.0f, 100.0f);
         latest_combo_key_ = key;
         latest_combo_timer_ = 2.4f;
+        ++combo_event_seq_;
     }
 
     float gauge_{18.0f};
     float tangent_streak_sec_{0.0f};
     float blind_silent_sec_{0.0f};
     float dual_clean_sec_{0.0f};
+    float fly_popup_cooldown_{0.0f};
+    float fizz_popup_cooldown_{0.0f};
     uint32_t thunder_hits_{0};
     uint32_t floor_splats_{0};
     uint32_t combos_earned_{0};
+    uint32_t combo_event_seq_{0};
     const char* latest_combo_key_{""};
     float latest_combo_timer_{0.0f};
 };

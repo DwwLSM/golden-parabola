@@ -5,15 +5,15 @@
 // 1. State Invariants:
 //    - All shaders strictly reside in the common subset of OpenGL 3.3/4.1 Core,
 //      WebGL 2, and GLES 3.0 (NO Compute Shaders, NO SSBO, NO Geometry Shaders).
-//    - Every MeshHandle / ShaderHandle is valid only between create() and
+//    - Every MeshHandle / TextureHandle is valid only between create() and
 //      shutdown(); handle ID 0 represents an empty/invalid resource.
 // 2. Ownership & Boundaries:
 //    - Clean backend abstraction isolating GL/WebGL2 specifics from gameplay and
 //      scene rendering, leaving a clean replacement seam for future Metal/Vulkan.
 // 3. Concurrency & Performance Contract:
 //    - Single-threaded render submission on the main graphics thread.
-//    - Dynamic stream/HUD vertex uploads reuse pre-allocated GPU buffers with
-//      zero per-frame heap allocation.
+//    - Dynamic stream/HUD/text vertex uploads reuse pre-allocated GPU buffers
+//      with zero per-frame heap allocation.
 // 4. Anti-Patterns / Do-Not List:
 //    - NEVER call raw `gl*` functions outside `src/rhi/rhi_gl.hpp`.
 //    - NEVER use `glReadPixels` or GPU FBO readbacks for exhibition art cards
@@ -36,11 +36,22 @@ struct Vertex3D {
 };
 
 struct Vertex2D {
-    Vec2 pos{}; // NDC [-1, 1] or pixel coordinates mapped by ortho
+    Vec2 pos{};
+    Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+};
+
+struct Vertex2DTex {
+    Vec2 pos{};
+    Vec2 uv{};
     Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
 };
 
 struct MeshHandle {
+    uint32_t id{0};
+    [[nodiscard]] constexpr bool valid() const noexcept { return id != 0u; }
+};
+
+struct TextureHandle {
     uint32_t id{0};
     [[nodiscard]] constexpr bool valid() const noexcept { return id != 0u; }
 };
@@ -55,6 +66,7 @@ struct SceneUniforms {
     float light_level{1.0f};
     float glossiness{0.2f};
     float time_sec{0.0f};
+    float highlight_boost{0.0f}; // Subtle diegetic hover highlight [0..1]
 };
 
 class IRenderBackend {
@@ -70,19 +82,26 @@ public:
     [[nodiscard]] virtual MeshHandle create_static_mesh(
         std::span<const Vertex3D> vertices, std::span<const uint32_t> indices) = 0;
 
-    // Pre-allocated dynamic 3D mesh (used for golden fluid ribbons & splats)
     [[nodiscard]] virtual MeshHandle create_dynamic_mesh(std::size_t max_vertices, std::size_t max_indices) = 0;
     virtual void update_dynamic_mesh(
         MeshHandle handle, std::span<const Vertex3D> vertices, std::span<const uint32_t> indices) noexcept = 0;
 
+    [[nodiscard]] virtual TextureHandle create_texture_rgba8(
+        uint32_t width, uint32_t height, const uint8_t* pixels, bool linear_filter = true) = 0;
+    virtual void update_texture_rgba8(
+        TextureHandle handle, uint32_t width, uint32_t height, const uint8_t* pixels) noexcept = 0;
+
     virtual void draw_scene_mesh(MeshHandle handle, const SceneUniforms& u, bool transparent = false) noexcept = 0;
     virtual void draw_fluid_mesh(MeshHandle handle, const SceneUniforms& u, Vec4 tint, bool bullet_time) noexcept = 0;
 
-    // 2D HUD / Safe-Frame pass (alpha blended, depth test disabled)
+    // 2D HUD / Safe-Frame & Textured Overlay (Font Atlas / Exhibition Art Card) passes
     virtual void draw_hud_triangles(std::span<const Vertex2D> vertices, int viewport_w, int viewport_h) noexcept = 0;
+    virtual void draw_textured_triangles(
+        TextureHandle texture, std::span<const Vertex2DTex> vertices, int viewport_w, int viewport_h) noexcept = 0;
 };
 
 static_assert(sizeof(Vertex3D) == 48, "Vertex3D must remain tightly packed");
 static_assert(sizeof(Vertex2D) == 24, "Vertex2D must remain tightly packed");
+static_assert(sizeof(Vertex2DTex) == 32, "Vertex2DTex must remain tightly packed");
 
 } // namespace gp::rhi

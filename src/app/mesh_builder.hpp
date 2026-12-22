@@ -119,20 +119,40 @@ struct MeshData {
     m.add_box({0.36f, 1.05f, 3.48f}, {0.03f, 0.14f, 0.04f}, chrome); // Door handle
     m.add_box({0.0f, 2.42f, 3.52f}, {0.36f, 0.12f, 0.05f}, exit_g);  // Emergency EXIT lamp
 
-    // Diegetic Mirror & Sink Counter (Left wall, X = -3.15)
-    m.add_box({-3.10f, 0.82f, 1.35f}, {0.28f, 0.08f, 0.95f}, {0.88f, 0.90f, 0.89f, 1.0f}); // Counter
-    m.add_box({-3.05f, 0.94f, 1.35f}, {0.04f, 0.08f, 0.04f}, chrome);                      // Sensor faucet
-    m.add_box({-3.34f, 1.62f, 1.35f}, {0.03f, 0.56f, 0.88f}, {0.66f, 0.80f, 0.86f, 1.0f}); // Mirror glass
-    m.add_box({-3.36f, 1.62f, 1.35f}, {0.02f, 0.60f, 0.92f}, chrome);                      // Mirror frame
+    // Sink Counter & Sensor Faucet (Left wall, X = -3.10)
+    m.add_box({-3.10f, 0.82f, 1.35f}, {0.28f, 0.08f, 0.95f}, {0.88f, 0.90f, 0.89f, 1.0f});
+    m.add_box({-3.05f, 0.94f, 1.35f}, {0.04f, 0.08f, 0.04f}, chrome);
 
-    // Diegetic Hygiene Rating Board / Codex (Left wall, closer to entrance)
+    // Hand Dryer (Right wall, X = +3.24, Z = 0.95)
+    m.add_box({3.24f, 1.28f, 0.95f}, {0.14f, 0.22f, 0.18f}, {0.92f, 0.94f, 0.95f, 1.0f});
+
+    return m;
+}
+
+// Separate highlightable diegetic fixtures (Mirror, Hygiene Board, Vending Machine)
+[[nodiscard]] inline MeshData build_mirror_fixture_mesh(const RestroomTheme& th) {
+    MeshData m;
+    const Vec4 chrome{th.pipe_chrome_rgb, 1.0f};
+    m.add_box({-3.34f, 1.62f, 1.35f}, {0.03f, 0.56f, 0.88f}, {0.66f, 0.80f, 0.86f, 1.0f});
+    m.add_box({-3.36f, 1.62f, 1.35f}, {0.02f, 0.60f, 0.92f}, chrome);
+    return m;
+}
+
+[[nodiscard]] inline MeshData build_hygiene_board_mesh() {
+    MeshData m;
     m.add_box({-3.35f, 1.56f, 2.75f}, {0.03f, 0.45f, 0.42f}, {0.95f, 0.93f, 0.84f, 1.0f});
     m.add_box({-3.36f, 1.92f, 2.75f}, {0.04f, 0.08f, 0.42f}, {0.16f, 0.46f, 0.32f, 1.0f});
+    // Miniature chart bars on the board for visual storytelling
+    m.add_box({-3.31f, 1.62f, 2.75f}, {0.01f, 0.04f, 0.30f}, {0.26f, 0.52f, 0.40f, 1.0f});
+    m.add_box({-3.31f, 1.46f, 2.75f}, {0.01f, 0.04f, 0.24f}, {0.88f, 0.68f, 0.18f, 1.0f});
+    m.add_box({-3.31f, 1.30f, 2.75f}, {0.01f, 0.04f, 0.32f}, {0.72f, 0.28f, 0.24f, 1.0f});
+    return m;
+}
 
-    // Diegetic Vending Machine (Right wall, X = +3.02, Z = 2.45)
+[[nodiscard]] inline MeshData build_vending_machine_mesh() {
+    MeshData m;
     m.add_box({3.02f, 1.05f, 2.45f}, {0.35f, 1.05f, 0.52f}, {0.20f, 0.34f, 0.46f, 1.0f});
-    m.add_box({2.66f, 1.25f, 2.45f}, {0.02f, 0.56f, 0.38f}, {0.72f, 0.88f, 0.96f, 1.0f}); // Glass front
-    // 5 colorful drink cans inside vending display
+    m.add_box({2.66f, 1.25f, 2.45f}, {0.02f, 0.56f, 0.38f}, {0.72f, 0.88f, 0.96f, 1.0f});
     const Vec4 cans[5] = {
         {0.82f, 0.92f, 0.98f, 1.0f}, {0.36f, 0.22f, 0.12f, 1.0f},
         {0.96f, 0.92f, 0.42f, 1.0f}, {0.72f, 0.46f, 0.14f, 1.0f},
@@ -141,10 +161,51 @@ struct MeshData {
     for (int i = 0; i < 5; ++i) {
         m.add_box({2.64f, 1.52f - i * 0.16f, 2.45f}, {0.03f, 0.05f, 0.26f}, cans[i]);
     }
+    return m;
+}
 
-    // Hand Dryer (Right wall, X = +3.24, Z = 0.95)
-    m.add_box({3.24f, 1.28f, 0.95f}, {0.14f, 0.22f, 0.18f}, {0.92f, 0.94f, 0.95f, 1.0f});
+// High-contrast 3D world PUSH / PULL signage mounted directly on the interior Exit Door face
+[[nodiscard]] inline MeshData build_door_sign_mesh(bool is_push) {
+    MeshData m;
+    const Vec4 plate = is_push ? Vec4{0.10f, 0.58f, 0.36f, 1.0f} : Vec4{0.82f, 0.30f, 0.16f, 1.0f};
+    const Vec4 border{0.96f, 0.96f, 0.94f, 1.0f};
+    const Vec4 letter{1.0f, 0.99f, 0.95f, 1.0f};
 
+    // Placard centered on door at (0, 1.50, 3.495) facing -Z into restroom
+    m.add_box({0.0f, 1.50f, 3.498f}, {0.34f, 0.14f, 0.012f}, border);
+    m.add_box({0.0f, 1.50f, 3.488f}, {0.32f, 0.12f, 0.010f}, plate);
+
+    // 5x7 voxel-block letter bitmaps (readable from anywhere in the room!)
+    auto glyph = [](char c) -> std::array<uint8_t, 7> {
+        switch (c) {
+            case 'P': return {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10};
+            case 'U': return {0x11,0x11,0x11,0x11,0x11,0x11,0x0E};
+            case 'S': return {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E};
+            case 'H': return {0x11,0x11,0x11,0x1F,0x11,0x11,0x11};
+            case 'L': return {0x10,0x10,0x10,0x10,0x10,0x10,0x1F};
+            default:  return {0,0,0,0,0,0,0};
+        }
+    };
+
+    const char* word = is_push ? "PUSH" : "PULL";
+    const float px = 0.022f;
+    // Facing -Z means left-to-right from viewer looking toward +Z goes from +X toward -X!
+    const float total_w = 4.0f * 6.0f * px - px;
+    const float start_x = total_w * 0.5f;
+    const float top_y = 1.50f + 3.5f * px;
+
+    for (int ci = 0; ci < 4; ++ci) {
+        const auto rows = glyph(word[ci]);
+        for (int r = 0; r < 7; ++r) {
+            for (int c = 0; c < 5; ++c) {
+                if ((rows[static_cast<std::size_t>(r)] & (1u << (4 - c))) != 0u) {
+                    const float x = start_x - (static_cast<float>(ci * 6 + c) + 0.5f) * px;
+                    const float y = top_y - (static_cast<float>(r) + 0.5f) * px;
+                    m.add_box({x, y, 3.474f}, {px * 0.48f, px * 0.48f, 0.008f}, letter);
+                }
+            }
+        }
+    }
     return m;
 }
 

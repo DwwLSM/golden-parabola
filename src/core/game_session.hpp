@@ -50,7 +50,7 @@ enum class GameBeat : uint8_t {
     Lobby = 0,
     MirrorSettings,     // Tension paused
     HygieneBoard,       // Tension paused (Daily Seed, Codex, High Scores)
-    VendingMachine,     // Pick Drink Build (Tension still ticks slightly or paused while picking)
+    VendingMachine,     // Pick Drink Build (Tension paused while picking)
     Approach,           // Walking / Rushing toward chosen urinal
     Aiming,             // Core physics gameplay (Beat 3)
     FinalDrop,          // Last-drop timing metaphysics (0.3s..1.2s hidden drop)
@@ -59,7 +59,16 @@ enum class GameBeat : uint8_t {
     ExitDoor,           // Beat 4c: Push/Pull sign door check
     ExhibitionSummary,  // CPU art card + share query + next seamless loop
     CringeEnding,       // 4 deadpan non-death social embarrassment freeze-frames
-    PausedPointerLost   // Auto-pause on Esc / Pointer Lock loss
+    PausedPointerLost,  // Auto-pause on Esc / Pointer Lock loss during Aiming
+    PausedMenu          // Cohesive Esc pause menu (Lobby or Aiming)
+};
+
+enum class LobbyTarget : uint8_t {
+    None = 0,
+    Urinal,
+    VendingMachine,
+    Mirror,
+    HygieneBoard
 };
 
 enum class CringeEndingType : uint8_t {
@@ -125,8 +134,12 @@ struct SessionSnapshot {
     StyleRank style_rank{StyleRank::D};
     float style_gauge{0.0f};
     const char* latest_combo_key{""};
+    uint32_t combo_event_seq{0};
     std::string ad_status_loc_key;
     uint8_t selected_urinal{0};
+    LobbyTarget hovered_target{LobbyTarget::None};
+    int8_t hovered_urinal_index{-1};
+    bool approach_rushing{false};
     AnomalyMask active_anomalies{0};
     Vec3 player_pos{0.0f, 1.62f, 2.5f};
     float player_yaw{0.0f};
@@ -274,22 +287,58 @@ public:
     }
 
     void toggle_mirror_settings() {
-        if (snap_.beat == GameBeat::Lobby) snap_.beat = GameBeat::MirrorSettings;
-        else if (snap_.beat == GameBeat::MirrorSettings) snap_.beat = GameBeat::Lobby;
+        if (snap_.beat == GameBeat::Lobby || snap_.beat == GameBeat::PausedMenu ||
+            snap_.beat == GameBeat::PausedPointerLost) {
+            pre_modal_beat_ = (snap_.beat == GameBeat::Lobby) ? GameBeat::Lobby : pre_pause_beat_;
+            snap_.beat = GameBeat::MirrorSettings;
+        } else if (snap_.beat == GameBeat::MirrorSettings) {
+            snap_.beat = (pre_modal_beat_ == GameBeat::Aiming || pre_modal_beat_ == GameBeat::FinalDrop)
+                ? GameBeat::PausedMenu : GameBeat::Lobby;
+        }
     }
 
     void toggle_hygiene_board() {
-        if (snap_.beat == GameBeat::Lobby) snap_.beat = GameBeat::HygieneBoard;
-        else if (snap_.beat == GameBeat::HygieneBoard) snap_.beat = GameBeat::Lobby;
+        if (snap_.beat == GameBeat::Lobby) {
+            pre_modal_beat_ = GameBeat::Lobby;
+            snap_.beat = GameBeat::HygieneBoard;
+        } else if (snap_.beat == GameBeat::HygieneBoard) {
+            snap_.beat = GameBeat::Lobby;
+        }
     }
 
     void toggle_vending_machine() {
-        if (snap_.beat == GameBeat::Lobby) snap_.beat = GameBeat::VendingMachine;
-        else if (snap_.beat == GameBeat::VendingMachine) snap_.beat = GameBeat::Lobby;
+        if (snap_.beat == GameBeat::Lobby) {
+            pre_modal_beat_ = GameBeat::Lobby;
+            snap_.beat = GameBeat::VendingMachine;
+        } else if (snap_.beat == GameBeat::VendingMachine) {
+            snap_.beat = GameBeat::Lobby;
+        }
+    }
+
+    void close_active_modal() {
+        if (snap_.beat == GameBeat::MirrorSettings) {
+            snap_.beat = (pre_modal_beat_ == GameBeat::Aiming || pre_modal_beat_ == GameBeat::FinalDrop)
+                ? GameBeat::PausedMenu : GameBeat::Lobby;
+        } else if (snap_.beat == GameBeat::HygieneBoard || snap_.beat == GameBeat::VendingMachine) {
+            snap_.beat = GameBeat::Lobby;
+        } else if (snap_.beat == GameBeat::PausedMenu || snap_.beat == GameBeat::PausedPointerLost) {
+            snap_.beat = pre_pause_beat_;
+        }
+    }
+
+    void open_pause_menu() {
+        if (snap_.beat == GameBeat::PausedMenu || snap_.beat == GameBeat::PausedPointerLost) return;
+        if (snap_.beat == GameBeat::MirrorSettings || snap_.beat == GameBeat::HygieneBoard ||
+            snap_.beat == GameBeat::VendingMachine) {
+            close_active_modal();
+            return;
+        }
+        pre_pause_beat_ = snap_.beat;
+        snap_.beat = GameBeat::PausedMenu;
     }
 
     void resume_from_pause() {
-        if (snap_.beat == GameBeat::PausedPointerLost) {
+        if (snap_.beat == GameBeat::PausedPointerLost || snap_.beat == GameBeat::PausedMenu) {
             snap_.beat = pre_pause_beat_;
         }
     }
@@ -299,6 +348,7 @@ public:
         snap_.selected_urinal = slot_index;
         snap_.beat = GameBeat::Approach;
         approach_rushing_ = rush;
+        snap_.approach_rushing = rush;
     }
 
     // Main per-frame entry point (accumulates fixed 1/120s simulation ticks)
@@ -307,14 +357,33 @@ public:
         last_input_mode_ = in.mode;
         const float clamped_dt = clamp_val(frame_dt, 0.0f, 0.10f);
 
-        // Pointer Lock loss auto-pause (PROPOSAL Section 5)
-        if ((in.pointer_lock_lost || in.pause_pressed) &&
+        // Pointer Lock loss auto-pause (PROPOSAL Section 5) & Cohesive Esc Pause Menu
+        if (in.pointer_lock_lost &&
             (snap_.beat == GameBeat::Aiming || snap_.beat == GameBeat::FinalDrop)) {
             pre_pause_beat_ = snap_.beat;
             snap_.beat = GameBeat::PausedPointerLost;
             return cues;
         }
-        if (snap_.beat == GameBeat::PausedPointerLost) {
+        if (in.pause_pressed) {
+            if (snap_.beat == GameBeat::MirrorSettings || snap_.beat == GameBeat::HygieneBoard ||
+                snap_.beat == GameBeat::VendingMachine) {
+                close_active_modal();
+                return cues;
+            }
+            if (snap_.beat == GameBeat::PausedMenu || snap_.beat == GameBeat::PausedPointerLost) {
+                resume_from_pause();
+                return cues;
+            }
+            if (snap_.beat == GameBeat::Lobby || snap_.beat == GameBeat::Approach ||
+                snap_.beat == GameBeat::Aiming || snap_.beat == GameBeat::FinalDrop ||
+                snap_.beat == GameBeat::ExitFaucet || snap_.beat == GameBeat::ExitStealthWash ||
+                snap_.beat == GameBeat::ExitDoor) {
+                pre_pause_beat_ = snap_.beat;
+                snap_.beat = GameBeat::PausedMenu;
+                return cues;
+            }
+        }
+        if (snap_.beat == GameBeat::PausedPointerLost || snap_.beat == GameBeat::PausedMenu) {
             if (in.pulse_pressed || in.interact_pressed) {
                 resume_from_pause();
             }
@@ -382,7 +451,7 @@ private:
 
         switch (snap_.beat) {
             case GameBeat::Lobby:
-                step_lobby(dt, in, pulse, interact, cues);
+                step_lobby(dt, in, pulse, interact, first_substep, cues);
                 break;
             case GameBeat::MirrorSettings:
                 // Tension PAUSED strictly inside explicit Mirror Settings state
@@ -434,11 +503,74 @@ private:
                 }
                 break;
             case GameBeat::PausedPointerLost:
+            case GameBeat::PausedMenu:
                 break;
         }
     }
 
-    void step_lobby(float dt, const SemanticInputFrame& in, bool pulse, bool interact, AudioCueEvents& cues) {
+    static bool ray_hits_aabb(Vec3 origin, Vec3 dir, Vec3 bmin, Vec3 bmax, float& out_t) noexcept {
+        float tmin = 0.0f;
+        float tmax = 9.0f;
+        const float o[3] = {origin.x, origin.y, origin.z};
+        const float d[3] = {dir.x, dir.y, dir.z};
+        const float mn[3] = {bmin.x, bmin.y, bmin.z};
+        const float mx[3] = {bmax.x, bmax.y, bmax.z};
+        for (int i = 0; i < 3; ++i) {
+            if (std::fabs(d[i]) < 1e-6f) {
+                if (o[i] < mn[i] || o[i] > mx[i]) return false;
+            } else {
+                const float inv = 1.0f / d[i];
+                float t1 = (mn[i] - o[i]) * inv;
+                float t2 = (mx[i] - o[i]) * inv;
+                if (t1 > t2) std::swap(t1, t2);
+                if (t1 > tmin) tmin = t1;
+                if (t2 < tmax) tmax = t2;
+                if (tmin > tmax) return false;
+            }
+        }
+        out_t = tmin;
+        return true;
+    }
+
+    void update_lobby_raycast() noexcept {
+        const float cp = std::cos(snap_.player_pitch);
+        const Vec3 dir = normalize_safe({
+            std::sin(snap_.player_yaw) * cp,
+            std::sin(snap_.player_pitch),
+            -std::cos(snap_.player_yaw) * cp
+        }, {0.0f, 0.0f, -1.0f});
+
+        float best_t = 9.0f;
+        LobbyTarget best = LobbyTarget::None;
+        int8_t best_urinal = -1;
+
+        auto test_box = [&](Vec3 bmin, Vec3 bmax, LobbyTarget kind, int8_t u_idx) {
+            float t = 0.0f;
+            if (ray_hits_aabb(snap_.player_pos, dir, bmin, bmax, t) && t < best_t) {
+                best_t = t;
+                best = kind;
+                best_urinal = u_idx;
+            }
+        };
+
+        // 1. All modular urinals on back wall (-Z)
+        for (uint8_t i = 0; i < round_.urinal_count; ++i) {
+            const float ux = urinal_world_x(i);
+            test_box({ux - 0.30f, 0.35f, -0.64f}, {ux + 0.30f, 1.56f, -0.08f},
+                     LobbyTarget::Urinal, static_cast<int8_t>(i));
+        }
+        // 2. Vending Machine on right wall (+X)
+        test_box({2.55f, 0.0f, 1.85f}, {3.42f, 2.15f, 3.05f}, LobbyTarget::VendingMachine, -1);
+        // 3. Restroom Mirror on left wall (-X)
+        test_box({-3.42f, 0.95f, 0.42f}, {-2.92f, 2.28f, 2.28f}, LobbyTarget::Mirror, -1);
+        // 4. Hygiene Rating Board on left wall (-X, near entrance)
+        test_box({-3.42f, 1.05f, 2.28f}, {-3.12f, 2.08f, 3.22f}, LobbyTarget::HygieneBoard, -1);
+
+        snap_.hovered_target = best;
+        snap_.hovered_urinal_index = best_urinal;
+    }
+
+    void step_lobby(float dt, const SemanticInputFrame& in, bool pulse, bool interact, bool first_substep, AudioCueEvents& cues) {
         // Hold-It Tension climbs continuously in Lobby (INCLUDING while casually looking at mirror!)
         snap_.hold_it_tension = clamp_val(snap_.hold_it_tension + dt * 0.036f, 0.0f, 1.0f);
         if (snap_.hold_it_tension >= 1.0f) {
@@ -446,9 +578,11 @@ private:
             return;
         }
 
-        // Camera look & free walk
-        snap_.player_yaw += in.look_delta_x * 0.0025f;
-        snap_.player_pitch = clamp_val(snap_.player_pitch + in.look_delta_y * 0.0025f, -1.15f, 1.25f);
+        // Apply per-frame relative mouse/touch look delta exactly once per rendered frame
+        if (first_substep) {
+            snap_.player_yaw += in.look_delta_x * 0.0025f;
+            snap_.player_pitch = clamp_val(snap_.player_pitch + in.look_delta_y * 0.0025f, -1.15f, 1.25f);
+        }
 
         // Spot Inverted Ceiling Urinal anomaly by looking upward (> 0.65 rad)
         if (has_anomaly(round_.global_anomalies, AnomalyBit::InvertedCeilingUrinal) &&
@@ -467,17 +601,20 @@ private:
         snap_.player_pos.x = clamp_val(snap_.player_pos.x, -2.8f, 2.8f);
         snap_.player_pos.z = clamp_val(snap_.player_pos.z, -0.6f, 3.0f);
 
+        // Update contextual diegetic raycast hover target
+        update_lobby_raycast();
+
         // Diegetic lobby shortcuts
         if (in.clicked_mirror_settings) {
-            snap_.beat = GameBeat::MirrorSettings;
+            toggle_mirror_settings();
             return;
         }
         if (in.clicked_hygiene_board) {
-            snap_.beat = GameBeat::HygieneBoard;
+            toggle_hygiene_board();
             return;
         }
         if (in.clicked_vending) {
-            snap_.beat = GameBeat::VendingMachine;
+            toggle_vending_machine();
             return;
         }
 
@@ -486,29 +623,51 @@ private:
             return;
         }
 
+        // Contextual [E / Click] interact with hovered diegetic station
+        if (interact) {
+            if (snap_.hovered_target == LobbyTarget::VendingMachine) {
+                toggle_vending_machine();
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::Mirror) {
+                toggle_mirror_settings();
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::HygieneBoard) {
+                toggle_hygiene_board();
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::Urinal && snap_.hovered_urinal_index >= 0) {
+                trigger_approach_urinal(static_cast<uint8_t>(snap_.hovered_urinal_index), false);
+                return;
+            }
+        }
+
         if (in.rush_pressed || pulse) {
-            // Rush straight to nearest urinal
+            // Rush straight to hovered urinal if aiming at one, else nearest urinal
             uint8_t best = round_.safe_urinal_index;
-            float best_d = 999.0f;
-            for (uint8_t i = 0; i < round_.urinal_count; ++i) {
-                const float d = std::fabs(snap_.player_pos.x - urinal_world_x(i));
-                if (d < best_d) { best_d = d; best = i; }
+            if (snap_.hovered_target == LobbyTarget::Urinal && snap_.hovered_urinal_index >= 0) {
+                best = static_cast<uint8_t>(snap_.hovered_urinal_index);
+            } else {
+                float best_d = 999.0f;
+                for (uint8_t i = 0; i < round_.urinal_count; ++i) {
+                    const float d = std::fabs(snap_.player_pos.x - urinal_world_x(i));
+                    if (d < best_d) { best_d = d; best = i; }
+                }
             }
             trigger_approach_urinal(best, true);
             return;
         }
 
         // Entering trigger zone in front of a urinal smoothly locks into Approach
-        if (snap_.player_pos.z < 0.35f || interact) {
+        if (snap_.player_pos.z < 0.35f) {
             uint8_t nearest = 0;
             float best_d = 999.0f;
             for (uint8_t i = 0; i < round_.urinal_count; ++i) {
                 const float d = std::fabs(snap_.player_pos.x - urinal_world_x(i));
                 if (d < best_d) { best_d = d; nearest = i; }
             }
-            if (snap_.player_pos.z < 0.35f) {
-                trigger_approach_urinal(nearest, false);
-            }
+            trigger_approach_urinal(nearest, false);
         }
     }
 
@@ -760,6 +919,7 @@ private:
         snap_.style_rank = style_.rank();
         snap_.style_gauge = style_.gauge();
         snap_.latest_combo_key = style_.latest_combo_key();
+        snap_.combo_event_seq = style_.combo_event_seq();
 
         // Multipliers: Hold-It Tension bonus + Distance sniper bonus + Slot/Anomalies + Drink + Style + Blind-Fire
         const float tension_mult = 1.0f + snap_.hold_it_tension * 0.50f;
@@ -1045,6 +1205,7 @@ private:
     float exit_stealth_water_{0.0f};
     InputMode last_input_mode_{InputMode::Desktop};
     GameBeat pre_pause_beat_{GameBeat::Lobby};
+    GameBeat pre_modal_beat_{GameBeat::Lobby};
     GameBeat pre_cringe_beat_{GameBeat::Aiming};
 
     std::vector<CardTrajectoryDot> card_dots_;

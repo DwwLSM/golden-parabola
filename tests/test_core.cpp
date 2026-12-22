@@ -433,3 +433,86 @@ TEST_CASE("50-Round Automated Full State-Machine Stress Loop (Desktop + Touch + 
     CHECK(completed_exhibitions >= 40u);
     CHECK(seen_anomalies.size() == 15u);
 }
+
+TEST_CASE("Diegetic Lobby raycast hover, contextual interact, Esc pause & localized art keys") {
+    const gp::GameConfig cfg = gp::make_default_config();
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+
+    // 1. Look straight toward Vending Machine on right wall (+X, z=2.45): yaw = +pi/2
+    {
+        gp::SemanticInputFrame look{};
+        look.look_delta_x = (gp::kPi * 0.5f) / 0.0025f;
+        (void)sess.update(1.0f / 60.0f, look);
+        CHECK(sess.snapshot().hovered_target == gp::LobbyTarget::VendingMachine);
+
+        gp::SemanticInputFrame inter{};
+        inter.interact_pressed = true;
+        (void)sess.update(1.0f / 60.0f, inter);
+        CHECK(sess.snapshot().beat == gp::GameBeat::VendingMachine);
+
+        // Esc closes Vending modal cleanly back to Lobby
+        gp::SemanticInputFrame esc{};
+        esc.pause_pressed = true;
+        (void)sess.update(1.0f / 60.0f, esc);
+        CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+    }
+
+    // 2. Look toward Hygiene Board on left wall (-X, z=2.75): rotate from +pi/2 to -pi/2 (-pi delta)
+    {
+        gp::SemanticInputFrame look{};
+        look.look_delta_x = (-gp::kPi) / 0.0025f;
+        look.move_forward = 0.0f;
+        (void)sess.update(1.0f / 60.0f, look);
+        // Step slightly toward z=2.75 (player starts at z=2.35; facing -X so strafe left = +Z)
+        for (int i = 0; i < 12; ++i) {
+            gp::SemanticInputFrame step{};
+            step.move_strafe = -1.0f;
+            (void)sess.update(1.0f / 60.0f, step);
+        }
+        CHECK(sess.snapshot().hovered_target == gp::LobbyTarget::HygieneBoard);
+
+        gp::SemanticInputFrame inter{};
+        inter.interact_pressed = true;
+        (void)sess.update(1.0f / 60.0f, inter);
+        CHECK(sess.snapshot().beat == gp::GameBeat::HygieneBoard);
+
+        sess.close_active_modal();
+        CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+    }
+
+    // 3. Move along left wall to z~1.35 to hover Mirror, open MirrorSettings, and test Esc Pause Menu
+    {
+        for (int i = 0; i < 36; ++i) {
+            gp::SemanticInputFrame step{};
+            step.move_strafe = 1.0f; // facing -X -> strafe right = -Z toward z=1.35
+            (void)sess.update(1.0f / 60.0f, step);
+        }
+        CHECK(sess.snapshot().hovered_target == gp::LobbyTarget::Mirror);
+
+        gp::SemanticInputFrame inter{};
+        inter.interact_pressed = true;
+        (void)sess.update(1.0f / 60.0f, inter);
+        CHECK(sess.snapshot().beat == gp::GameBeat::MirrorSettings);
+        sess.close_active_modal();
+        CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+
+        // Esc in Lobby opens cohesive PausedMenu and Esc again resumes
+        gp::SemanticInputFrame esc{};
+        esc.pause_pressed = true;
+        (void)sess.update(1.0f / 60.0f, esc);
+        CHECK(sess.snapshot().beat == gp::GameBeat::PausedMenu);
+        (void)sess.update(1.0f / 60.0f, esc);
+        CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+    }
+
+    // 4. Verify ExhibitionArtMeta loc keys resolve in all 3 locales
+    gp::StyleMeter sm;
+    const auto meta = sm.generate_art_meta(88421ULL, 1u);
+    for (const char* loc_id : {"zh-CN", "zh-TW", "en-US"}) {
+        auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
+        REQUIRE(lr.has_value());
+        CHECK(lr.value().get(meta.title_loc_key) != meta.title_loc_key);
+        CHECK(lr.value().get(meta.critique_loc_key) != meta.critique_loc_key);
+    }
+}

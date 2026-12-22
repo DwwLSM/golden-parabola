@@ -3,17 +3,17 @@
 // src/rhi/rhi_gl.hpp — OpenGL 3.3 / 4.1 Core & WebGL 2 RHI Implementation
 // =============================================================================
 // 1. State Invariants:
-//    - Loads ONLY the minimal ~26 OpenGL 3.3 Core / ES 3.0 entry points needed
+//    - Loads ONLY the minimal ~30 OpenGL 3.3 Core / ES 3.0 entry points needed
 //      via SDL_GL_GetProcAddress (Desktop) or native <GLES3/gl3.h> (Emscripten)
 //      and <OpenGL/gl3.h> (macOS) — zero heavy GLAD generator bloat.
 //    - Shader compilation & link errors are returned as human-readable Result
 //      diagnostics naming the failing shader stage and GL info log.
 // 2. Ownership & Boundaries:
-//    - Exclusively owns all GL VAO/VBO/EBO/Program object IDs; releases all
-//      resources deterministically on shutdown().
+//    - Exclusively owns all GL VAO/VBO/EBO/Texture/Program object IDs; releases
+//      all resources deterministically on shutdown().
 // 3. Concurrency & Performance Contract:
-//    - Main render thread only; dynamic fluid/HUD uploads use glBufferSubData
-//      on pre-allocated VBOs (zero per-frame heap or GPU allocation).
+//    - Main render thread only; dynamic fluid/HUD/font uploads use
+//      glBufferSubData on pre-allocated VBOs (zero per-frame heap/GPU alloc).
 // 4. Anti-Patterns / Do-Not List:
 //    - NEVER leak raw GL types or headers into `src/core/`.
 //    - NEVER ignore shader compilation errors silently.
@@ -60,11 +60,13 @@ struct Procs {
     PFNGLDELETEPROGRAMPROC DeleteProgram{nullptr};
     PFNGLUSEPROGRAMPROC UseProgram{nullptr};
     PFNGLGETUNIFORMLOCATIONPROC GetUniformLocation{nullptr};
+    PFNGLUNIFORM1IPROC Uniform1i{nullptr};
     PFNGLUNIFORM1FPROC Uniform1f{nullptr};
     PFNGLUNIFORM2FPROC Uniform2f{nullptr};
     PFNGLUNIFORM3FPROC Uniform3f{nullptr};
     PFNGLUNIFORM4FPROC Uniform4f{nullptr};
     PFNGLUNIFORMMATRIX4FVPROC UniformMatrix4fv{nullptr};
+    PFNGLACTIVETEXTUREPROC ActiveTexture{nullptr};
     PFNGLGENVERTEXARRAYSPROC GenVertexArrays{nullptr};
     PFNGLBINDVERTEXARRAYPROC BindVertexArray{nullptr};
     PFNGLDELETEVERTEXARRAYSPROC DeleteVertexArrays{nullptr};
@@ -98,11 +100,13 @@ struct Procs {
         ok &= load_one(DeleteProgram, "glDeleteProgram");
         ok &= load_one(UseProgram, "glUseProgram");
         ok &= load_one(GetUniformLocation, "glGetUniformLocation");
+        ok &= load_one(Uniform1i, "glUniform1i");
         ok &= load_one(Uniform1f, "glUniform1f");
         ok &= load_one(Uniform2f, "glUniform2f");
         ok &= load_one(Uniform3f, "glUniform3f");
         ok &= load_one(Uniform4f, "glUniform4f");
         ok &= load_one(UniformMatrix4fv, "glUniformMatrix4fv");
+        ok &= load_one(ActiveTexture, "glActiveTexture");
         ok &= load_one(GenVertexArrays, "glGenVertexArrays");
         ok &= load_one(BindVertexArray, "glBindVertexArray");
         ok &= load_one(DeleteVertexArrays, "glDeleteVertexArrays");
@@ -144,7 +148,10 @@ public:
         if (!p3) return Result<void>::err(p3.error());
         prog_hud_ = p3.value();
 
-        // Cache uniform locations once
+        auto p4 = build_program("Tex2D", shaders::kTex2DVertBody, shaders::kTex2DFragBody);
+        if (!p4) return Result<void>::err(p4.error());
+        prog_tex2d_ = p4.value();
+
         u_scene_vp_ = get_loc(prog_scene_, "uViewProj");
         u_scene_model_ = get_loc(prog_scene_, "uModel");
         u_scene_ldir_ = get_loc(prog_scene_, "uLightDir");
@@ -153,6 +160,7 @@ public:
         u_scene_emg_ = get_loc(prog_scene_, "uEmergencyGreen");
         u_scene_llvl_ = get_loc(prog_scene_, "uLightLevel");
         u_scene_gloss_ = get_loc(prog_scene_, "uGlossiness");
+        u_scene_hl_ = get_loc(prog_scene_, "uHighlightBoost");
 
         u_fluid_vp_ = get_loc(prog_fluid_, "uViewProj");
         u_fluid_model_ = get_loc(prog_fluid_, "uModel");
@@ -162,8 +170,10 @@ public:
         u_fluid_bt_ = get_loc(prog_fluid_, "uBulletTime");
 
         u_hud_vp_ = get_loc(prog_hud_, "uViewport");
+        u_tex2d_vp_ = get_loc(prog_tex2d_, "uViewport");
+        u_tex2d_tex_ = get_loc(prog_tex2d_, "uTex");
 
-        // Pre-allocate dynamic 2D HUD VAO/VBO (up to 4096 vertices per frame, zero runtime alloc)
+        // Pre-allocate dynamic 2D solid HUD VAO/VBO
         gl_gen_vaos(1, &hud_vao_);
         gl_gen_bufs(1, &hud_vbo_);
         gl_bind_vao(hud_vao_);
@@ -173,6 +183,19 @@ public:
         gl_attr_ptr(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex2D), reinterpret_cast<const void*>(offsetof(Vertex2D, pos)));
         gl_enable_attr(1);
         gl_attr_ptr(1, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex2D), reinterpret_cast<const void*>(offsetof(Vertex2D, color)));
+
+        // Pre-allocate dynamic 2D textured quad VAO/VBO (Font Atlas + Exhibition Art Card)
+        gl_gen_vaos(1, &tex2d_vao_);
+        gl_gen_bufs(1, &tex2d_vbo_);
+        gl_bind_vao(tex2d_vao_);
+        gl_bind_buf(GL_ARRAY_BUFFER, tex2d_vbo_);
+        gl_buf_data(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(kMaxTexVerts * sizeof(Vertex2DTex)), nullptr, GL_DYNAMIC_DRAW);
+        gl_enable_attr(0);
+        gl_attr_ptr(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex2DTex), reinterpret_cast<const void*>(offsetof(Vertex2DTex, pos)));
+        gl_enable_attr(1);
+        gl_attr_ptr(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex2DTex), reinterpret_cast<const void*>(offsetof(Vertex2DTex, uv)));
+        gl_enable_attr(2);
+        gl_attr_ptr(2, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex2DTex), reinterpret_cast<const void*>(offsetof(Vertex2DTex, color)));
         gl_bind_vao(0);
 
         initialized_ = true;
@@ -187,11 +210,18 @@ public:
             if (m.ebo) gl_del_bufs(1, &m.ebo);
         }
         meshes_.clear();
+        for (auto& t : textures_) {
+            if (t.gl_id) glDeleteTextures(1, &t.gl_id);
+        }
+        textures_.clear();
         if (hud_vao_) { gl_del_vaos(1, &hud_vao_); hud_vao_ = 0; }
         if (hud_vbo_) { gl_del_bufs(1, &hud_vbo_); hud_vbo_ = 0; }
+        if (tex2d_vao_) { gl_del_vaos(1, &tex2d_vao_); tex2d_vao_ = 0; }
+        if (tex2d_vbo_) { gl_del_bufs(1, &tex2d_vbo_); tex2d_vbo_ = 0; }
         if (prog_scene_) { gl_del_prog(prog_scene_); prog_scene_ = 0; }
         if (prog_fluid_) { gl_del_prog(prog_fluid_); prog_fluid_ = 0; }
         if (prog_hud_) { gl_del_prog(prog_hud_); prog_hud_ = 0; }
+        if (prog_tex2d_) { gl_del_prog(prog_tex2d_); prog_tex2d_ = 0; }
         initialized_ = false;
     }
 
@@ -247,6 +277,49 @@ public:
         gl_buf_sub(GL_ELEMENT_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(ic * sizeof(uint32_t)), indices.data());
     }
 
+    [[nodiscard]] TextureHandle create_texture_rgba8(
+        uint32_t width, uint32_t height, const uint8_t* pixels, bool linear_filter = true) override
+    {
+        GpuTexture gt{};
+        gt.width = width;
+        gt.height = height;
+        glGenTextures(1, &gt.gl_id);
+        glBindTexture(GL_TEXTURE_2D, gt.gl_id);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        const GLint flt = linear_filter ? GL_LINEAR : GL_NEAREST;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, flt);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, flt);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8,
+                     static_cast<GLsizei>(width), static_cast<GLsizei>(height),
+                     0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        textures_.push_back(gt);
+        return TextureHandle{static_cast<uint32_t>(textures_.size())};
+    }
+
+    void update_texture_rgba8(
+        TextureHandle handle, uint32_t width, uint32_t height, const uint8_t* pixels) noexcept override
+    {
+        if (!handle.valid() || handle.id > textures_.size() || !pixels) return;
+        auto& gt = textures_[handle.id - 1u];
+        glBindTexture(GL_TEXTURE_2D, gt.gl_id);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        if (gt.width == width && gt.height == height) {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0,
+                            static_cast<GLsizei>(width), static_cast<GLsizei>(height),
+                            GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        } else {
+            gt.width = width;
+            gt.height = height;
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8,
+                         static_cast<GLsizei>(width), static_cast<GLsizei>(height),
+                         0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        }
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+
     void draw_scene_mesh(MeshHandle handle, const SceneUniforms& u, bool transparent = false) noexcept override {
         if (!handle.valid() || handle.id > meshes_.size()) return;
         const auto& gm = meshes_[handle.id - 1u];
@@ -270,6 +343,7 @@ public:
         gl_uni_3f(u_scene_emg_, u.emergency_green.x, u.emergency_green.y, u.emergency_green.z);
         gl_uni_1f(u_scene_llvl_, u.light_level);
         gl_uni_1f(u_scene_gloss_, u.glossiness);
+        gl_uni_1f(u_scene_hl_, u.highlight_boost);
 
         gl_bind_vao(gm.vao);
         glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
@@ -306,26 +380,62 @@ public:
 
     void draw_hud_triangles(std::span<const Vertex2D> vertices, int viewport_w, int viewport_h) noexcept override {
         if (vertices.empty()) return;
-        const std::size_t count = vertices.size() < kMaxHudVerts ? vertices.size() : kMaxHudVerts;
-
         glDisable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
         gl_use_prog(prog_hud_);
         gl_uni_2f(u_hud_vp_, static_cast<float>(viewport_w), static_cast<float>(viewport_h));
-
         gl_bind_vao(hud_vao_);
         gl_bind_buf(GL_ARRAY_BUFFER, hud_vbo_);
-        gl_buf_sub(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(count * sizeof(Vertex2D)), vertices.data());
-        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(count));
+
+        std::size_t offset = 0;
+        while (offset < vertices.size()) {
+            const std::size_t chunk = (vertices.size() - offset) < kMaxHudVerts ? (vertices.size() - offset) : kMaxHudVerts;
+            gl_buf_sub(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(chunk * sizeof(Vertex2D)), vertices.data() + offset);
+            glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(chunk));
+            offset += chunk;
+        }
 
         glDisable(GL_BLEND);
         glEnable(GL_DEPTH_TEST);
     }
 
+    void draw_textured_triangles(
+        TextureHandle texture, std::span<const Vertex2DTex> vertices, int viewport_w, int viewport_h) noexcept override
+    {
+        if (vertices.empty() || !texture.valid() || texture.id > textures_.size()) return;
+        const GLuint gl_tex = textures_[texture.id - 1u].gl_id;
+
+        glDisable(GL_DEPTH_TEST);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+        gl_use_prog(prog_tex2d_);
+        gl_uni_2f(u_tex2d_vp_, static_cast<float>(viewport_w), static_cast<float>(viewport_h));
+        gl_active_tex(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, gl_tex);
+        gl_uni_1i(u_tex2d_tex_, 0);
+
+        gl_bind_vao(tex2d_vao_);
+        gl_bind_buf(GL_ARRAY_BUFFER, tex2d_vbo_);
+
+        std::size_t offset = 0;
+        while (offset < vertices.size()) {
+            const std::size_t chunk = (vertices.size() - offset) < kMaxTexVerts ? (vertices.size() - offset) : kMaxTexVerts;
+            gl_buf_sub(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(chunk * sizeof(Vertex2DTex)), vertices.data() + offset);
+            glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(chunk));
+            offset += chunk;
+        }
+
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glDisable(GL_BLEND);
+        glEnable(GL_DEPTH_TEST);
+    }
+
 private:
-    static constexpr std::size_t kMaxHudVerts = 4096;
+    static constexpr std::size_t kMaxHudVerts = 8192;
+    static constexpr std::size_t kMaxTexVerts = 12288;
 
     struct GpuMesh {
         GLuint vao{0};
@@ -334,6 +444,12 @@ private:
         GLsizei index_count{0};
         std::size_t max_vertices{0};
         std::size_t max_indices{0};
+    };
+
+    struct GpuTexture {
+        GLuint gl_id{0};
+        uint32_t width{0};
+        uint32_t height{0};
     };
 
     void setup_mesh_buffers(
@@ -404,7 +520,6 @@ private:
         return Result<GLuint>::ok(prog);
     }
 
-    // Thin dispatch helpers unifying native GL3/GLES3 and dynamically loaded Win/Linux GL3.3
 #if GP_GL_NATIVE_PROCS
     GLuint gl_create_shader(GLenum t) noexcept { return glCreateShader(t); }
     void gl_shader_src(GLuint s, GLsizei c, const char* const* src, const GLint* l) noexcept { glShaderSource(s, c, src, l); }
@@ -420,11 +535,13 @@ private:
     void gl_del_prog(GLuint p) noexcept { glDeleteProgram(p); }
     void gl_use_prog(GLuint p) noexcept { glUseProgram(p); }
     GLint get_loc(GLuint p, const char* n) noexcept { return glGetUniformLocation(p, n); }
+    void gl_uni_1i(GLint l, GLint a) noexcept { glUniform1i(l, a); }
     void gl_uni_1f(GLint l, float a) noexcept { glUniform1f(l, a); }
     void gl_uni_2f(GLint l, float a, float b) noexcept { glUniform2f(l, a, b); }
     void gl_uni_3f(GLint l, float a, float b, float c) noexcept { glUniform3f(l, a, b, c); }
     void gl_uni_4f(GLint l, float a, float b, float c, float d) noexcept { glUniform4f(l, a, b, c, d); }
     void gl_uni_mat4(GLint l, const float* m) noexcept { glUniformMatrix4fv(l, 1, GL_FALSE, m); }
+    void gl_active_tex(GLenum t) noexcept { glActiveTexture(t); }
     void gl_gen_vaos(GLsizei n, GLuint* a) noexcept { glGenVertexArrays(n, a); }
     void gl_bind_vao(GLuint a) noexcept { glBindVertexArray(a); }
     void gl_del_vaos(GLsizei n, const GLuint* a) noexcept { glDeleteVertexArrays(n, a); }
@@ -451,11 +568,13 @@ private:
     void gl_del_prog(GLuint p) noexcept { fn_.DeleteProgram(p); }
     void gl_use_prog(GLuint p) noexcept { fn_.UseProgram(p); }
     GLint get_loc(GLuint p, const char* n) noexcept { return fn_.GetUniformLocation(p, n); }
+    void gl_uni_1i(GLint l, GLint a) noexcept { fn_.Uniform1i(l, a); }
     void gl_uni_1f(GLint l, float a) noexcept { fn_.Uniform1f(l, a); }
     void gl_uni_2f(GLint l, float a, float b) noexcept { fn_.Uniform2f(l, a, b); }
     void gl_uni_3f(GLint l, float a, float b, float c) noexcept { fn_.Uniform3f(l, a, b, c); }
     void gl_uni_4f(GLint l, float a, float b, float c, float d) noexcept { fn_.Uniform4f(l, a, b, c, d); }
     void gl_uni_mat4(GLint l, const float* m) noexcept { fn_.UniformMatrix4fv(l, 1, GL_FALSE, m); }
+    void gl_active_tex(GLenum t) noexcept { fn_.ActiveTexture(t); }
     void gl_gen_vaos(GLsizei n, GLuint* a) noexcept { fn_.GenVertexArrays(n, a); }
     void gl_bind_vao(GLuint a) noexcept { fn_.BindVertexArray(a); }
     void gl_del_vaos(GLsizei n, const GLuint* a) noexcept { fn_.DeleteVertexArrays(n, a); }
@@ -472,16 +591,18 @@ private:
     GLuint prog_scene_{0};
     GLuint prog_fluid_{0};
     GLuint prog_hud_{0};
-    GLuint hud_vao_{0};
-    GLuint hud_vbo_{0};
+    GLuint prog_tex2d_{0};
+    GLuint hud_vao_{0}, hud_vbo_{0};
+    GLuint tex2d_vao_{0}, tex2d_vbo_{0};
 
     GLint u_scene_vp_{-1}, u_scene_model_{-1}, u_scene_ldir_{-1}, u_scene_lcol_{-1};
-    GLint u_scene_amb_{-1}, u_scene_emg_{-1}, u_scene_llvl_{-1}, u_scene_gloss_{-1};
+    GLint u_scene_amb_{-1}, u_scene_emg_{-1}, u_scene_llvl_{-1}, u_scene_gloss_{-1}, u_scene_hl_{-1};
     GLint u_fluid_vp_{-1}, u_fluid_model_{-1}, u_fluid_tint_{-1}, u_fluid_time_{-1};
     GLint u_fluid_llvl_{-1}, u_fluid_bt_{-1};
-    GLint u_hud_vp_{-1};
+    GLint u_hud_vp_{-1}, u_tex2d_vp_{-1}, u_tex2d_tex_{-1};
 
     std::vector<GpuMesh> meshes_;
+    std::vector<GpuTexture> textures_;
 };
 
 } // namespace gp::rhi

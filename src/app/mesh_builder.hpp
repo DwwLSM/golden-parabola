@@ -302,13 +302,18 @@ struct MeshData {
 }
 
 // Zero-Alloc Pre-Allocated Parallel Transport Fluid Ribbon Builder
+// - Continuity-inspired radius taper (r ~ 1/sqrt(v)) + tail thinning with tau
+// - Non-periodic dual-frequency organic surface tension undulation (~8-10%)
+// - Seamless circumferential UV wrapping (kRingVerts = kRingSides + 1, u in [0,1])
+// - Strictly outward CCW winding for clean single-layer backface-culled translucency
 class FluidRibbonBuilder {
 public:
-    static constexpr std::size_t kRingSides = 8;
-    static constexpr std::size_t kMaxVertices = StreamChain::kMaxNodes * kRingSides;
+    static constexpr std::size_t kRingSides = 10;
+    static constexpr std::size_t kRingVerts = kRingSides + 1u;
+    static constexpr std::size_t kMaxVertices = StreamChain::kMaxNodes * kRingVerts;
     static constexpr std::size_t kMaxIndices = (StreamChain::kMaxNodes - 1u) * kRingSides * 6u;
 
-    void build(const StreamChain& chain, Vec4 color) noexcept {
+    void build(const StreamChain& chain, Vec4 color, float time_sec = 0.0f, float tau = 1.0f) noexcept {
         vertex_count_ = 0;
         index_count_ = 0;
         if (chain.active_count < 2u) return;
@@ -316,39 +321,84 @@ public:
         ParallelTransportFrame ptf = ParallelTransportFrame::init(
             chain.nodes[1].position - chain.nodes[0].position);
 
+        // Emitter speed baseline for continuity equation taper: A(s) * v(s) = const => r ~ 1/sqrt(v)
+        const float v0 = std::fmax(0.45f, length(chain.nodes[0].velocity));
+        // Clean filament thinning as remaining volume tau drops through tail window
+        const float tail_scale = 0.44f + 0.56f * smoothstep_f(0.03f, 0.18f, clamp_val(tau, 0.0f, 1.0f));
+
+        float arc_dist = 0.0f;
+        const float denom = static_cast<float>(chain.active_count - 1u);
+
         for (std::size_t i = 0; i < chain.active_count; ++i) {
             if (i > 0u) {
+                arc_dist += length(chain.nodes[i].position - chain.nodes[i - 1u].position);
                 const Vec3 seg = (i + 1u < chain.active_count)
                     ? (chain.nodes[i + 1u].position - chain.nodes[i - 1u].position)
                     : (chain.nodes[i].position - chain.nodes[i - 1u].position);
                 ptf.advance(seg);
             }
 
-            const float v_coord = static_cast<float>(i) / static_cast<float>(chain.active_count - 1u);
-            const float rad = std::fmax(0.004f, chain.nodes[i].radius * 1.45f);
-            for (std::size_t s = 0; s < kRingSides; ++s) {
-                const float angle = (static_cast<float>(s) / static_cast<float>(kRingSides)) * kTwoPi;
+            const float v_arc = static_cast<float>(i) / denom;
+            const float v_cur = std::fmax(0.45f, length(chain.nodes[i].velocity));
+            // Slightly fuller/steadier near emitter, tapering smoothly thinner along gravity-accelerated arc
+            const float continuity = clamp_val(std::sqrt(v0 / v_cur), 0.70f, 1.10f);
+            const float nozzle_fullness = 1.0f + 0.14f * (1.0f - smoothstep_f(0.0f, 0.22f, v_arc));
+
+            // Soft transition approaching impact (or gentle taper if airborne)
+            float impact_mod = 1.0f;
+            if (v_arc > 0.86f) {
+                const float tip_t = smoothstep_f(0.86f, 1.0f, v_arc);
+                impact_mod = chain.impact.hit
+                    ? lerp_f(1.0f, 0.88f, tip_t)
+                    : lerp_f(1.0f, 0.58f, tip_t);
+            }
+
+            // Subtle (~8-9%) non-periodic dual-frequency surface tension undulation (zero regular spirals/rings)
+            const float calm_gate = smoothstep_f(0.0f, 0.14f, v_arc);
+            const float w1 = std::sin(arc_dist * 17.30f - time_sec * 16.50f);
+            const float w2 = std::sin(arc_dist * 27.91f - time_sec * 23.17f + 1.37f);
+            const float surf_tension = 1.0f + calm_gate * (0.052f * w1 + 0.036f * w2);
+
+            const float base_rad = std::fmax(
+                0.0028f,
+                chain.nodes[i].radius * 1.38f * continuity * nozzle_fullness * impact_mod * tail_scale * surf_tension);
+
+            // Soft alpha feathering at emitter exit and final contact/tip
+            float node_alpha = color.w;
+            if (i == 0u) node_alpha *= 0.65f;
+            else if (i + 1u == chain.active_count) node_alpha *= (chain.impact.hit ? 0.90f : 0.30f);
+            const Vec4 node_col{color.x, color.y, color.z, node_alpha};
+
+            // Emit kRingSides + 1 vertices so u wraps cleanly 0.0 -> 1.0 with zero backward UV seam
+            for (std::size_t s = 0; s <= kRingSides; ++s) {
+                const bool is_seam = (s == kRingSides);
+                const float u_coord = static_cast<float>(s) / static_cast<float>(kRingSides);
+                const float angle = is_seam ? 0.0f : (u_coord * kTwoPi);
                 const float ca = std::cos(angle);
                 const float sa = std::sin(angle);
+                // Mild non-spiral cross-sectional ellipticity breathing
+                const float oval = 1.0f + calm_gate * 0.035f * std::cos(angle * 2.0f + w1 * 0.6f);
                 const Vec3 radial_dir = ptf.normal * ca + ptf.binormal * sa;
-                const Vec3 pos = chain.nodes[i].position + radial_dir * rad;
+                const Vec3 pos = chain.nodes[i].position + radial_dir * (base_rad * oval);
                 vertices_[vertex_count_++] = rhi::Vertex3D{
-                    pos, radial_dir, color, {static_cast<float>(s) / static_cast<float>(kRingSides), v_coord}
+                    pos, radial_dir, node_col, {u_coord, arc_dist}
                 };
             }
         }
 
+        // Outward-facing CCW winding: (e_angle x e_tangent) = +radial_normal
         for (std::size_t i = 0; i + 1u < chain.active_count; ++i) {
-            const uint32_t r0 = static_cast<uint32_t>(i * kRingSides);
-            const uint32_t r1 = static_cast<uint32_t>((i + 1u) * kRingSides);
+            const uint32_t r0 = static_cast<uint32_t>(i * kRingVerts);
+            const uint32_t r1 = static_cast<uint32_t>((i + 1u) * kRingVerts);
             for (std::size_t s = 0; s < kRingSides; ++s) {
-                const uint32_t s_next = static_cast<uint32_t>((s + 1u) % kRingSides);
-                indices_[index_count_++] = r0 + static_cast<uint32_t>(s);
-                indices_[index_count_++] = r1 + static_cast<uint32_t>(s);
-                indices_[index_count_++] = r1 + s_next;
-                indices_[index_count_++] = r0 + static_cast<uint32_t>(s);
-                indices_[index_count_++] = r1 + s_next;
-                indices_[index_count_++] = r0 + s_next;
+                const uint32_t u0 = static_cast<uint32_t>(s);
+                const uint32_t u1 = static_cast<uint32_t>(s + 1u);
+                indices_[index_count_++] = r0 + u0;
+                indices_[index_count_++] = r0 + u1;
+                indices_[index_count_++] = r1 + u1;
+                indices_[index_count_++] = r0 + u0;
+                indices_[index_count_++] = r1 + u1;
+                indices_[index_count_++] = r1 + u0;
             }
         }
     }

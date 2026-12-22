@@ -59,6 +59,7 @@ struct TextureHandle {
 struct SceneUniforms {
     Mat4 view_proj{};
     Mat4 model{};
+    Vec3 cam_pos{0.0f, 1.56f, 0.24f};
     Vec3 light_dir{0.35f, 0.85f, 0.40f};
     Vec3 light_color{0.93f, 0.97f, 1.0f};
     Vec3 ambient_color{0.26f, 0.30f, 0.28f};
@@ -92,7 +93,9 @@ public:
         TextureHandle handle, uint32_t width, uint32_t height, const uint8_t* pixels) noexcept = 0;
 
     virtual void draw_scene_mesh(MeshHandle handle, const SceneUniforms& u, bool transparent = false) noexcept = 0;
-    virtual void draw_fluid_mesh(MeshHandle handle, const SceneUniforms& u, Vec4 tint, bool bullet_time) noexcept = 0;
+    virtual void draw_fluid_mesh(
+        MeshHandle handle, const SceneUniforms& u, Vec4 tint, bool bullet_time, float style_glow = 0.0f) noexcept = 0;
+    virtual void draw_particle_mesh(MeshHandle handle, const SceneUniforms& u) noexcept = 0;
 
     // 2D HUD / Safe-Frame & Textured Overlay (Font Atlas / Exhibition Art Card) passes
     virtual void draw_hud_triangles(std::span<const Vertex2D> vertices, int viewport_w, int viewport_h) noexcept = 0;

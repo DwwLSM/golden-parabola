@@ -94,6 +94,7 @@ struct AppState {
     bool fullscreen{false};
     bool portrait_preview{false};
     bool pointer_locked{false};
+    bool web_pointer_locked{false};
     bool touch_mode{false};
     float time_sec{0.0f};
     uint64_t last_ticks_ns{0};
@@ -161,11 +162,46 @@ bool is_modal_or_pause_beat(gp::GameBeat b) noexcept {
            b == gp::GameBeat::PausedPointerLost;
 }
 
+bool is_pointer_locked_authoritative(const AppState& app) noexcept {
+    if (!app.window) return false;
+#if defined(__EMSCRIPTEN__)
+    return SDL_GetWindowRelativeMouseMode(app.window) || app.web_pointer_locked;
+#else
+    return SDL_GetWindowRelativeMouseMode(app.window);
+#endif
+}
+
 void set_pointer_lock(AppState& app, bool lock) {
-    if (app.touch_mode) lock = false;
-    if (app.pointer_locked == lock) return;
-    SDL_SetWindowRelativeMouseMode(app.window, lock);
-    app.pointer_locked = lock;
+    if (!app.window) return;
+    if (app.touch_mode || is_modal_or_pause_beat(app.session.snapshot().beat)) {
+        lock = false;
+    }
+
+    const bool sdl_locked = SDL_GetWindowRelativeMouseMode(app.window);
+    const bool any_locked = sdl_locked || app.pointer_locked || app.web_pointer_locked;
+    if (!lock) {
+        if (sdl_locked || app.pointer_locked || app.web_pointer_locked) {
+            SDL_SetWindowRelativeMouseMode(app.window, false);
+        }
+        if (!SDL_CursorVisible() || any_locked) {
+            SDL_ShowCursor();
+        }
+        app.web_pointer_locked = false;
+        app.pointer_locked = SDL_GetWindowRelativeMouseMode(app.window);
+#if defined(__EMSCRIPTEN__)
+        EM_ASM({
+            if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+                try { document.exitPointerLock(); } catch (e) {}
+            }
+        });
+#endif
+        return;
+    }
+
+    if (!sdl_locked) {
+        SDL_SetWindowRelativeMouseMode(app.window, true);
+    }
+    app.pointer_locked = is_pointer_locked_authoritative(app);
 }
 
 void toggle_fullscreen(AppState& app) {
@@ -214,6 +250,9 @@ void poll_events(AppState& app) {
     app.frame_input.mode = app.touch_mode ? gp::InputMode::Touch : gp::InputMode::Desktop;
     app.frame_input.pressure_throttle = app.throttle_val;
     app.ui_ptr.mouse_clicked = false;
+    if (app.window) {
+        app.pointer_locked = is_pointer_locked_authoritative(app);
+    }
 
     const auto& feel = app.session.active_feel();
     const float sens = feel.aim_sensitivity * app.session.save_data().settings.mouse_sensitivity;
@@ -268,14 +307,17 @@ void poll_events(AppState& app) {
                 } else if (sc == SDL_SCANCODE_M) {
                     if (cur_beat == gp::GameBeat::Lobby || cur_beat == gp::GameBeat::MirrorSettings) {
                         app.session.toggle_mirror_settings();
+                        if (is_modal_or_pause_beat(app.session.snapshot().beat)) set_pointer_lock(app, false);
                     }
                 } else if (sc == SDL_SCANCODE_B) {
                     if (cur_beat == gp::GameBeat::Lobby || cur_beat == gp::GameBeat::HygieneBoard) {
                         app.session.toggle_hygiene_board();
+                        if (is_modal_or_pause_beat(app.session.snapshot().beat)) set_pointer_lock(app, false);
                     }
                 } else if (sc == SDL_SCANCODE_V) {
                     if (cur_beat == gp::GameBeat::Lobby || cur_beat == gp::GameBeat::VendingMachine) {
                         app.session.toggle_vending_machine();
+                        if (is_modal_or_pause_beat(app.session.snapshot().beat)) set_pointer_lock(app, false);
                     }
                 } else if (sc == SDL_SCANCODE_T) {
                     if (cur_beat == gp::GameBeat::Lobby || cur_beat == gp::GameBeat::HygieneBoard) {
@@ -322,8 +364,10 @@ void poll_events(AppState& app) {
                 app.ui_ptr.mouse_y = ev.motion.y * sy;
 
                 const auto cur_beat = app.session.snapshot().beat;
+                const bool rel_locked = is_pointer_locked_authoritative(app);
+                app.pointer_locked = rel_locked;
                 if (!is_modal_or_pause_beat(cur_beat) &&
-                    (app.pointer_locked || (ev.motion.state & SDL_BUTTON_LMASK))) {
+                    (rel_locked || (ev.motion.state & SDL_BUTTON_LMASK))) {
                     app.frame_input.look_delta_x += ev.motion.xrel;
                     app.frame_input.look_delta_y -= ev.motion.yrel;
                     app.frame_input.aim_delta_yaw += ev.motion.xrel * sens;
@@ -346,13 +390,13 @@ void poll_events(AppState& app) {
 
                     if (is_modal_or_pause_beat(cur_beat)) {
                         // Click handled by DesktopUiOverlay interactive panels!
-                    } else if (cur_beat == gp::GameBeat::Aiming && !app.pointer_locked) {
+                    } else if (cur_beat == gp::GameBeat::Aiming && !is_pointer_locked_authoritative(app)) {
                         set_pointer_lock(app, true);
                     } else if (cur_beat == gp::GameBeat::Lobby) {
                         const auto& sn = app.session.snapshot();
                         if (sn.hovered_target != gp::LobbyTarget::None) {
                             app.frame_input.interact_pressed = true;
-                        } else if (!app.pointer_locked) {
+                        } else if (!is_pointer_locked_authoritative(app)) {
                             set_pointer_lock(app, true);
                         }
                     }
@@ -612,14 +656,21 @@ void render_scene(AppState& app, int w, int h, float dt) {
         }
     }
 
-    if (!app.cam_initialized) {
+    const bool direct_aim = (sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::FinalDrop);
+    if (!app.cam_initialized || direct_aim) {
+        // Zero-lag aiming camera during active Aiming & FinalDrop; retain smooth Bullet Time FOV easing
         app.cam_eye_smooth = target_eye;
         app.cam_target_smooth = target_look;
-        app.fov_deg_smooth = target_fov;
-        app.cam_initialized = true;
+        if (!app.cam_initialized) {
+            app.fov_deg_smooth = target_fov;
+            app.cam_initialized = true;
+        } else {
+            const float ease_fov = 1.0f - std::exp(-dt * 10.0f);
+            app.fov_deg_smooth = gp::lerp_f(app.fov_deg_smooth, target_fov, ease_fov);
+        }
     } else {
-        const bool snap_aim = (sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::Lobby);
-        const float ease_pos = 1.0f - std::exp(-dt * (snap_aim ? 22.0f : 9.0f));
+        const float ease_speed = (sn.beat == gp::GameBeat::Lobby) ? 18.0f : 9.0f;
+        const float ease_pos = 1.0f - std::exp(-dt * ease_speed);
         const float ease_fov = 1.0f - std::exp(-dt * 10.0f);
         app.cam_eye_smooth = gp::lerp_v3(app.cam_eye_smooth, target_eye, ease_pos);
         app.cam_target_smooth = gp::lerp_v3(app.cam_target_smooth, target_look, ease_pos);
@@ -637,6 +688,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
     gp::rhi::SceneUniforms u{};
     u.view_proj = proj * view;
     u.model = gp::Mat4::identity();
+    u.cam_pos = app.cam_eye_smooth;
     u.light_color = theme.fluorescent_light_rgb;
     u.emergency_green = theme.exit_emergency_rgb;
     u.light_level = sn.light_level;
@@ -743,23 +795,28 @@ void render_scene(AppState& app, int w, int h, float dt) {
         app.rhi.draw_scene_mesh(app.mesh_bonus_ring, u, true);
     }
 
-    // 5. Golden Parabola Fluid Ribbons + Impact Mist/Spark/Splatter Particles
+    // 5. Golden Parabola Fluid Ribbons + Soft Droplet/Mist/Spark Particles
     const gp::Vec4 drink_col = app.session.current_drink().stream_color_rgba;
     const gp::Vec4 skin_col = gp::stream_skin_color(app.equipped_skin, app.time_sec);
     const gp::Vec4 tint = (app.session.current_drink().id == "tap_water") ? skin_col : drink_col;
+    float style_glow = 0.0f;
+    if (sn.style_rank == gp::StyleRank::SSS) style_glow = 0.85f;
+    else if (sn.style_rank == gp::StyleRank::S) style_glow = 0.35f;
 
     if (sn.beat == gp::GameBeat::Aiming) {
         const float ux = app.session.urinal_world_x(sn.selected_urinal);
         u.model = gp::Mat4::translate({ux, 0.0f, 0.0f});
 
-        app.ribbon_primary.build(app.session.fluid().primary_chain(), {1.0f, 1.0f, 1.0f, 1.0f});
+        app.ribbon_primary.build(
+            app.session.fluid().primary_chain(), {1.0f, 1.0f, 1.0f, 1.0f}, app.time_sec, sn.tau_remaining);
         app.rhi.update_dynamic_mesh(app.mesh_stream_primary, app.ribbon_primary.vertices(), app.ribbon_primary.indices());
-        app.rhi.draw_fluid_mesh(app.mesh_stream_primary, u, tint, sn.bullet_time_active);
+        app.rhi.draw_fluid_mesh(app.mesh_stream_primary, u, tint, sn.bullet_time_active, style_glow);
 
         if (app.session.fluid().secondary_chain().active_count >= 2u) {
-            app.ribbon_secondary.build(app.session.fluid().secondary_chain(), {1.0f, 1.0f, 1.0f, 1.0f});
+            app.ribbon_secondary.build(
+                app.session.fluid().secondary_chain(), {1.0f, 1.0f, 1.0f, 1.0f}, app.time_sec, sn.tau_remaining);
             app.rhi.update_dynamic_mesh(app.mesh_stream_secondary, app.ribbon_secondary.vertices(), app.ribbon_secondary.indices());
-            app.rhi.draw_fluid_mesh(app.mesh_stream_secondary, u, tint, sn.bullet_time_active);
+            app.rhi.draw_fluid_mesh(app.mesh_stream_secondary, u, tint, sn.bullet_time_active, style_glow);
         }
 
         // Emit fluid impact particles at ~45 Hz (zero heap allocation!)
@@ -777,12 +834,11 @@ void render_scene(AppState& app, int w, int h, float dt) {
         }
     }
 
-    app.particles.update_and_build(dt, cam_right, cam_up);
+    app.particles.update_and_build(dt, cam_right, cam_up, cam_fwd);
     if (!app.particles.indices().empty()) {
         app.rhi.update_dynamic_mesh(app.mesh_particles, app.particles.vertices(), app.particles.indices());
         u.model = gp::Mat4::identity();
-        u.glossiness = 0.5f;
-        app.rhi.draw_scene_mesh(app.mesh_particles, u, true);
+        app.rhi.draw_particle_mesh(app.mesh_particles, u);
     }
 
     // 6. Minimalist 2D Geometric HUD (Reticle, dB Arc, Gauges, Golden Flash, 9:16 Safe-Frame)
@@ -858,11 +914,14 @@ void tick_one_frame(void* arg) {
         }
         app.desktop_ui.tick_animations(raw_dt, app.session, app.loc);
 
-        // Manage Pointer Lock lifecycle automatically across beats
-        if (sn.beat == gp::GameBeat::Aiming && app.prev_beat != gp::GameBeat::Aiming && !app.touch_mode) {
+        // Authoritative Pointer Lock lifecycle across beats (unconditional release on ANY modal/summary/cringe/pause!)
+        if (is_modal_or_pause_beat(sn.beat)) {
+            if (app.prev_beat != sn.beat || is_pointer_locked_authoritative(app) ||
+                app.pointer_locked || !SDL_CursorVisible()) {
+                set_pointer_lock(app, false);
+            }
+        } else if (sn.beat == gp::GameBeat::Aiming && app.prev_beat != gp::GameBeat::Aiming && !app.touch_mode) {
             set_pointer_lock(app, true);
-        } else if (is_modal_or_pause_beat(sn.beat) && app.pointer_locked) {
-            set_pointer_lock(app, false);
         }
 
         if ((sn.beat == gp::GameBeat::ExhibitionSummary || sn.beat == gp::GameBeat::CringeEnding) &&
@@ -907,12 +966,38 @@ EMSCRIPTEN_KEEPALIVE void gp_web_set_url_params(const char* query) {
     }
 }
 
-EMSCRIPTEN_KEEPALIVE void gp_web_on_pointer_lock_lost() {
+EMSCRIPTEN_KEEPALIVE void gp_web_on_pointer_lock_changed(int locked) {
     if (!g_app) return;
+    const bool is_locked = (locked != 0);
+    const auto cur_beat = g_app->session.snapshot().beat;
+    if (is_locked) {
+        if (is_modal_or_pause_beat(cur_beat) || g_app->touch_mode) {
+            set_pointer_lock(*g_app, false);
+        } else {
+            g_app->web_pointer_locked = true;
+            if (g_app->window && !SDL_GetWindowRelativeMouseMode(g_app->window)) {
+                SDL_SetWindowRelativeMouseMode(g_app->window, true);
+            }
+            g_app->pointer_locked = true;
+        }
+        return;
+    }
+
+    g_app->web_pointer_locked = false;
     g_app->pointer_locked = false;
-    gp::SemanticInputFrame f{};
-    f.pointer_lock_lost = true;
-    (void)g_app->session.update(0.0f, f);
+    if (g_app->window && SDL_GetWindowRelativeMouseMode(g_app->window)) {
+        SDL_SetWindowRelativeMouseMode(g_app->window, false);
+    }
+    SDL_ShowCursor();
+    if (cur_beat == gp::GameBeat::Aiming || cur_beat == gp::GameBeat::FinalDrop) {
+        gp::SemanticInputFrame f{};
+        f.pointer_lock_lost = true;
+        (void)g_app->session.update(0.0f, f);
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_on_pointer_lock_lost() {
+    gp_web_on_pointer_lock_changed(0);
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_resume_from_pause() {
@@ -924,6 +1009,7 @@ EMSCRIPTEN_KEEPALIVE void gp_web_resume_from_pause() {
 EMSCRIPTEN_KEEPALIVE void gp_web_open_pause() {
     if (!g_app) return;
     g_app->session.open_pause_menu();
+    if (is_modal_or_pause_beat(g_app->session.snapshot().beat)) set_pointer_lock(*g_app, false);
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_close_modal() {
@@ -934,6 +1020,7 @@ EMSCRIPTEN_KEEPALIVE void gp_web_close_modal() {
 EMSCRIPTEN_KEEPALIVE void gp_web_set_touch_mode(int enabled) {
     if (!g_app) return;
     g_app->touch_mode = (enabled != 0);
+    if (g_app->touch_mode) set_pointer_lock(*g_app, false);
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_toggle_portrait() {
@@ -950,15 +1037,21 @@ EMSCRIPTEN_KEEPALIVE void gp_web_request_rush() {
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_interact_vending() {
-    if (g_app) g_app->session.toggle_vending_machine();
+    if (!g_app) return;
+    g_app->session.toggle_vending_machine();
+    if (is_modal_or_pause_beat(g_app->session.snapshot().beat)) set_pointer_lock(*g_app, false);
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_interact_mirror() {
-    if (g_app) g_app->session.toggle_mirror_settings();
+    if (!g_app) return;
+    g_app->session.toggle_mirror_settings();
+    if (is_modal_or_pause_beat(g_app->session.snapshot().beat)) set_pointer_lock(*g_app, false);
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_interact_board() {
-    if (g_app) g_app->session.toggle_hygiene_board();
+    if (!g_app) return;
+    g_app->session.toggle_hygiene_board();
+    if (is_modal_or_pause_beat(g_app->session.snapshot().beat)) set_pointer_lock(*g_app, false);
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_select_drink(const char* drink_id) {
@@ -1078,6 +1171,10 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
     const std::string combo_label = (sn.latest_combo_key && sn.latest_combo_key[0] != '\0')
         ? std::string(loc.get(sn.latest_combo_key)) : "";
 
+    const auto& p_imp = g_app->session.fluid().primary_chain().impact;
+    const int hit_zone_i = p_imp.hit ? static_cast<int>(p_imp.zone) : 0;
+    const bool auth_locked = is_pointer_locked_authoritative(*g_app);
+
     nlohmann::json j = {
         {"beat", static_cast<int>(sn.beat)},
         {"round", sn.round_index},
@@ -1086,6 +1183,10 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"hold_it", sn.hold_it_tension},
         {"emb", sn.embarrassment},
         {"tau", sn.tau_remaining},
+        {"aim_yaw", sn.aim_yaw},
+        {"aim_pitch", sn.aim_pitch},
+        {"hit_zone", hit_zone_i},
+        {"pointer_locked", auth_locked},
         {"raw_db", sn.acoustics.raw_db},
         {"pen_db", sn.acoustics.penalized_db},
         {"mask_phase", static_cast<int>(sn.acoustics.masking_phase)},

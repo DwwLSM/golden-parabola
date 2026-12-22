@@ -152,6 +152,10 @@ public:
         if (!p4) return Result<void>::err(p4.error());
         prog_tex2d_ = p4.value();
 
+        auto p5 = build_program("FluidParticle", shaders::kParticleVertBody, shaders::kParticleFragBody);
+        if (!p5) return Result<void>::err(p5.error());
+        prog_particle_ = p5.value();
+
         u_scene_vp_ = get_loc(prog_scene_, "uViewProj");
         u_scene_model_ = get_loc(prog_scene_, "uModel");
         u_scene_ldir_ = get_loc(prog_scene_, "uLightDir");
@@ -164,10 +168,17 @@ public:
 
         u_fluid_vp_ = get_loc(prog_fluid_, "uViewProj");
         u_fluid_model_ = get_loc(prog_fluid_, "uModel");
+        u_fluid_cam_ = get_loc(prog_fluid_, "uCamPos");
+        u_fluid_ldir_ = get_loc(prog_fluid_, "uLightDir");
         u_fluid_tint_ = get_loc(prog_fluid_, "uTint");
         u_fluid_time_ = get_loc(prog_fluid_, "uTime");
         u_fluid_llvl_ = get_loc(prog_fluid_, "uLightLevel");
         u_fluid_bt_ = get_loc(prog_fluid_, "uBulletTime");
+        u_fluid_style_ = get_loc(prog_fluid_, "uStyleGlow");
+
+        u_part_vp_ = get_loc(prog_particle_, "uViewProj");
+        u_part_model_ = get_loc(prog_particle_, "uModel");
+        u_part_llvl_ = get_loc(prog_particle_, "uLightLevel");
 
         u_hud_vp_ = get_loc(prog_hud_, "uViewport");
         u_tex2d_vp_ = get_loc(prog_tex2d_, "uViewport");
@@ -220,6 +231,7 @@ public:
         if (tex2d_vbo_) { gl_del_bufs(1, &tex2d_vbo_); tex2d_vbo_ = 0; }
         if (prog_scene_) { gl_del_prog(prog_scene_); prog_scene_ = 0; }
         if (prog_fluid_) { gl_del_prog(prog_fluid_); prog_fluid_ = 0; }
+        if (prog_particle_) { gl_del_prog(prog_particle_); prog_particle_ = 0; }
         if (prog_hud_) { gl_del_prog(prog_hud_); prog_hud_ = 0; }
         if (prog_tex2d_) { gl_del_prog(prog_tex2d_); prog_tex2d_ = 0; }
         initialized_ = false;
@@ -354,7 +366,9 @@ public:
         }
     }
 
-    void draw_fluid_mesh(MeshHandle handle, const SceneUniforms& u, Vec4 tint, bool bullet_time) noexcept override {
+    void draw_fluid_mesh(
+        MeshHandle handle, const SceneUniforms& u, Vec4 tint, bool bullet_time, float style_glow = 0.0f) noexcept override
+    {
         if (!handle.valid() || handle.id > meshes_.size()) return;
         const auto& gm = meshes_[handle.id - 1u];
         if (gm.index_count <= 0) return;
@@ -362,14 +376,43 @@ public:
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);
+        // Cull back faces of closed outward-CCW fluid tube for crisp single-layer translucency
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_BACK);
 
         gl_use_prog(prog_fluid_);
         gl_uni_mat4(u_fluid_vp_, u.view_proj.m);
         gl_uni_mat4(u_fluid_model_, u.model.m);
+        gl_uni_3f(u_fluid_cam_, u.cam_pos.x, u.cam_pos.y, u.cam_pos.z);
+        gl_uni_3f(u_fluid_ldir_, u.light_dir.x, u.light_dir.y, u.light_dir.z);
         gl_uni_4f(u_fluid_tint_, tint.x, tint.y, tint.z, tint.w);
         gl_uni_1f(u_fluid_time_, u.time_sec);
         gl_uni_1f(u_fluid_llvl_, u.light_level);
         gl_uni_1f(u_fluid_bt_, bullet_time ? 1.0f : 0.0f);
+        gl_uni_1f(u_fluid_style_, style_glow);
+
+        gl_bind_vao(gm.vao);
+        glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
+
+        glDisable(GL_CULL_FACE);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+    }
+
+    void draw_particle_mesh(MeshHandle handle, const SceneUniforms& u) noexcept override {
+        if (!handle.valid() || handle.id > meshes_.size()) return;
+        const auto& gm = meshes_[handle.id - 1u];
+        if (gm.index_count <= 0) return;
+
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+
+        gl_use_prog(prog_particle_);
+        gl_uni_mat4(u_part_vp_, u.view_proj.m);
+        gl_uni_mat4(u_part_model_, u.model.m);
+        gl_uni_1f(u_part_llvl_, u.light_level);
 
         gl_bind_vao(gm.vao);
         glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
@@ -590,6 +633,7 @@ private:
     bool initialized_{false};
     GLuint prog_scene_{0};
     GLuint prog_fluid_{0};
+    GLuint prog_particle_{0};
     GLuint prog_hud_{0};
     GLuint prog_tex2d_{0};
     GLuint hud_vao_{0}, hud_vbo_{0};
@@ -597,8 +641,9 @@ private:
 
     GLint u_scene_vp_{-1}, u_scene_model_{-1}, u_scene_ldir_{-1}, u_scene_lcol_{-1};
     GLint u_scene_amb_{-1}, u_scene_emg_{-1}, u_scene_llvl_{-1}, u_scene_gloss_{-1}, u_scene_hl_{-1};
-    GLint u_fluid_vp_{-1}, u_fluid_model_{-1}, u_fluid_tint_{-1}, u_fluid_time_{-1};
-    GLint u_fluid_llvl_{-1}, u_fluid_bt_{-1};
+    GLint u_fluid_vp_{-1}, u_fluid_model_{-1}, u_fluid_cam_{-1}, u_fluid_ldir_{-1};
+    GLint u_fluid_tint_{-1}, u_fluid_time_{-1}, u_fluid_llvl_{-1}, u_fluid_bt_{-1}, u_fluid_style_{-1};
+    GLint u_part_vp_{-1}, u_part_model_{-1}, u_part_llvl_{-1};
     GLint u_hud_vp_{-1}, u_tex2d_vp_{-1}, u_tex2d_tex_{-1};
 
     std::vector<GpuMesh> meshes_;

@@ -289,9 +289,9 @@
       <p id="card-critique" style="font-size:12px;color:#b8ccc0;margin:0 0 8px 0;"></p>
       <canvas id="exhibition-canvas" width="480" height="640"></canvas>
       <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:10px;">
-        <button class="btn btn-gold" onclick="saveCardPng()">保存作品卡 PNG</button>
-        <button class="btn" onclick="copyChallengeLink()">复制同款男厕挑战链</button>
-        <button class="btn" onclick="nextRound()">推门进入下一轮</button>
+        <button id="btn-card-save" class="btn btn-gold" onclick="saveCardPng()">保存作品卡 PNG</button>
+        <button id="btn-card-copy" class="btn" onclick="copyChallengeLink()">复制同款男厕挑战链</button>
+        <button id="btn-card-next" class="btn" onclick="nextRound()">推门进入下一轮</button>
       </div>
     </div>
   </div>
@@ -303,7 +303,7 @@
       <p id="cringe-text" style="font-size:14px;line-height:1.6;color:#e0ece4;"></p>
       <div style="display:flex;gap:10px;justify-content:center;margin-top:12px;">
         <button id="btn-rescue" class="btn" style="display:none;" onclick="gpCall('gp_web_request_rescue')">呼叫保洁阿姨救场</button>
-        <button class="btn btn-gold" onclick="nextRound()">冷静推门重来</button>
+        <button id="btn-cringe-retry" class="btn btn-gold" onclick="nextRound()">冷静推门重来</button>
       </div>
     </div>
   </div>
@@ -383,9 +383,21 @@
     }
     window.__gpOnEngineReady = markEngineReady;
 
+    const MODAL_OR_PAUSE_BEATS = new Set([1, 2, 3, 10, 11, 12, 13]);
+
+    function releaseBrowserPointerLockIfNeeded() {
+      if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+        try { document.exitPointerLock(); } catch (e) {}
+      }
+    }
+
     function gpCall(fnName) {
       if (!engineReady || !window.Module || !Module['_' + fnName]) return;
       resumeWebAudioOnGesture();
+      if (fnName === 'gp_web_interact_vending' || fnName === 'gp_web_interact_mirror' ||
+          fnName === 'gp_web_interact_board' || fnName === 'gp_web_open_pause') {
+        releaseBrowserPointerLockIfNeeded();
+      }
       Module['_' + fnName]();
     }
 
@@ -404,9 +416,37 @@
       document.getElementById('hud-actions').style.display = 'flex';
     });
 
+    function readLiveBeat() {
+      if (engineReady && window.Module && Module._gp_web_get_hud_json) {
+        try {
+          const live = JSON.parse(Module.UTF8ToString(Module._gp_web_get_hud_json()));
+          window.__gpLastHud = live;
+          return live.beat;
+        } catch (e) {}
+      }
+      return window.__gpLastHud ? window.__gpLastHud.beat : -1;
+    }
+
+    // Bidirectional Pointer Lock synchronization between browser and C++ SDL3 engine
     document.addEventListener('pointerlockchange', () => {
       const canvas = document.getElementById('canvas');
-      if (document.pointerLockElement !== canvas && engineReady && Module._gp_web_on_pointer_lock_lost) {
+      const locked = (document.pointerLockElement === canvas);
+      window.__gpPointerLocked = locked;
+      if (!engineReady || !window.Module) return;
+
+      const curBeat = readLiveBeat();
+      if (locked && MODAL_OR_PAUSE_BEATS.has(curBeat)) {
+        // Reject stray pointer lock acquired during any modal/summary/cringe/pause beat
+        releaseBrowserPointerLockIfNeeded();
+        if (Module._gp_web_on_pointer_lock_changed) {
+          Module._gp_web_on_pointer_lock_changed(0);
+        }
+        return;
+      }
+
+      if (Module._gp_web_on_pointer_lock_changed) {
+        Module._gp_web_on_pointer_lock_changed(locked ? 1 : 0);
+      } else if (!locked && Module._gp_web_on_pointer_lock_lost) {
         Module._gp_web_on_pointer_lock_lost();
       }
     });
@@ -424,10 +464,12 @@
     function resumePointerLock() {
       document.getElementById('modal-pause').style.display = 'none';
       const canvas = document.getElementById('canvas');
-      if (window.__gpLastHud && window.__gpLastHud.beat === 12 && canvas.requestPointerLock) {
-        canvas.requestPointerLock();
-      }
+      // Resume C++ state FIRST so pointerlockchange sees Aiming (beat 5) rather than stale Paused (beat 12/13)
       gpCall('gp_web_resume_from_pause');
+      const liveBeat = readLiveBeat();
+      if ((liveBeat === 5 || liveBeat === 6) && canvas.requestPointerLock) {
+        try { canvas.requestPointerLock(); } catch (e) {}
+      }
     }
 
     function pickDrink(id) {
@@ -674,6 +716,11 @@
           else if (data.beat === 9) msg = data.door_push ? '【PUSH】Space' : '【PULL】Right-Click';
           banner.style.display = msg ? 'block' : 'none';
           banner.textContent = msg;
+
+          // Unconditionally release browser pointer lock whenever entering or inside any modal/summary/cringe/pause beat
+          if (MODAL_OR_PAUSE_BEATS.has(data.beat)) {
+            releaseBrowserPointerLockIfNeeded();
+          }
 
           // Synchronized Modals: Mirror (1), Hygiene Board (2), Vending (3), Card (10), Cringe (11), Pause (12/13)
           const showMirror = (data.beat === 1);

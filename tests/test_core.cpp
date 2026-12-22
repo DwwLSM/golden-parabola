@@ -1,6 +1,8 @@
 #define DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS
 #include <doctest.h>
 
+#include "app/mesh_builder.hpp"
+#include "app/particle_system.hpp"
 #include "core/acoustics.hpp"
 #include "core/ad_service.hpp"
 #include "core/config_loader.hpp"
@@ -12,6 +14,7 @@
 #include "core/save_system.hpp"
 #include "core/style_meter.hpp"
 #include "core/urinal_sdf.hpp"
+#include "rhi/shaders.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -515,4 +518,122 @@ TEST_CASE("Diegetic Lobby raycast hover, contextual interact, Esc pause & locali
         CHECK(lr.value().get(meta.title_loc_key) != meta.title_loc_key);
         CHECK(lr.value().get(meta.critique_loc_key) != meta.critique_loc_key);
     }
+}
+
+TEST_CASE("Stylized FluidRibbonBuilder UV seams, outward CCW winding, taper & Soft Particle invariants") {
+    // 1. Build a real gravity-accelerated stream chain
+    const gp::GameConfig cfg = gp::make_default_config();
+    const auto& water = *cfg.find_drink("tap_water");
+    gp::FluidSimulator sim;
+    sim.reset(cfg.urinal_sdf, water, cfg.desktop_feel, 0u, 0.0f, 88421ULL);
+    gp::AcousticParams ap{};
+    gp::AcousticMaskingScheduler::MaskingQuery no_mask{};
+    gp::FluidStepInput in{};
+    in.aim_yaw = 0.24f;
+    in.aim_pitch = 0.02f;
+    for (int i = 0; i < 40; ++i) (void)sim.step(in, ap, no_mask);
+
+    const auto& chain = sim.primary_chain();
+    REQUIRE(chain.active_count >= 12u);
+
+    gp::app::FluidRibbonBuilder ribbon_hi, ribbon_lo;
+    ribbon_hi.build(chain, {1, 1, 1, 1}, 1.35f, 0.90f);
+    ribbon_lo.build(chain, {1, 1, 1, 1}, 1.35f, 0.05f);
+
+    const auto verts = ribbon_hi.vertices();
+    const auto inds = ribbon_hi.indices();
+    constexpr std::size_t kRV = gp::app::FluidRibbonBuilder::kRingVerts;
+    constexpr std::size_t kRS = gp::app::FluidRibbonBuilder::kRingSides;
+    REQUIRE(verts.size() == chain.active_count * kRV);
+    REQUIRE(inds.size() == (chain.active_count - 1u) * kRS * 6u);
+
+    // 1a. Clean UV seam wrapping: s=0 (u=0.0) and s=kRingSides (u=1.0) share exact position/normal,
+    //     and every quad steps strictly forward in u (+1/kRingSides) with zero backward UV wrap!
+    for (std::size_t r = 0; r < chain.active_count; ++r) {
+        const auto& v_first = verts[r * kRV + 0u];
+        const auto& v_seam = verts[r * kRV + kRS];
+        CHECK(v_first.uv.x == doctest::Approx(0.0f));
+        CHECK(v_seam.uv.x == doctest::Approx(1.0f));
+        CHECK(gp::distance(v_first.pos, v_seam.pos) < 1e-5f);
+        CHECK(gp::distance(v_first.normal, v_seam.normal) < 1e-5f);
+    }
+
+    // 1b. Strictly outward CCW triangle winding (for clean backface-culled single-layer translucency)
+    for (std::size_t t = 0; t < inds.size(); t += 3u) {
+        const auto& a = verts[inds[t + 0u]];
+        const auto& b = verts[inds[t + 1u]];
+        const auto& c = verts[inds[t + 2u]];
+        const gp::Vec3 face_n = gp::cross(b.pos - a.pos, c.pos - a.pos);
+        const gp::Vec3 avg_n = a.normal + b.normal + c.normal;
+        CHECK(gp::dot(face_n, avg_n) > 0.0f);
+        // Zero backward UV seam interpolation on any triangle
+        CHECK(b.uv.x >= a.uv.x - 1e-5f);
+        CHECK(c.uv.x >= a.uv.x - 1e-5f);
+    }
+
+    // 1c. Continuity-inspired taper (nozzle fuller than gravity-accelerated mid-arc) & tail thinning (tau)
+    auto ring_avg_radius = [&](std::span<const gp::rhi::Vertex3D> vs, std::size_t ring_idx) -> float {
+        float sum = 0.0f;
+        for (std::size_t s = 0; s < kRS; ++s) {
+            sum += gp::distance(vs[ring_idx * kRV + s].pos, chain.nodes[ring_idx].position);
+        }
+        return sum / static_cast<float>(kRS);
+    };
+    const float r_nozzle = ring_avg_radius(verts, 0u);
+    const float r_mid = ring_avg_radius(verts, chain.active_count / 2u);
+    const float r_mid_tail = ring_avg_radius(ribbon_lo.vertices(), chain.active_count / 2u);
+    CHECK(r_nozzle > r_mid);
+    CHECK(r_mid_tail < r_mid * 0.72f);
+
+    // 2. Shader invariants: true view-space Fresnel, seamless longitudinal noise, zero periodic spiral sin(vUv.y * 28)
+    const std::string fluid_fs(gp::rhi::shaders::kFluidFragBody);
+    CHECK(fluid_fs.find("uCamPos") != std::string::npos);
+    CHECK(fluid_fs.find("periodicNoiseX") != std::string::npos);
+    CHECK(fluid_fs.find("vUv.y * 28.0") == std::string::npos);
+    const std::string part_fs(gp::rhi::shaders::kParticleFragBody);
+    CHECK(part_fs.find("smoothstep") != std::string::npos);
+    CHECK(part_fs.find("discard") != std::string::npos);
+
+    // 3. Soft Droplet & Porcelain-Mist Particle System invariants
+    gp::app::FluidParticleSystem ps;
+    const gp::Vec4 gold{0.96f, 0.85f, 0.28f, 0.92f};
+
+    // 3a. SilentSide emits mode 0 (PorcelainMist), low opacity, wall-hugging downward drift (never floating grey squares)
+    ps.reset();
+    ps.emit_impact({0.18f, 0.76f, -0.42f}, {-1.0f, 0.0f, 0.2f}, gp::HitZone::SilentSide, gold);
+    ps.update_and_build(1.0f / 60.0f, {1, 0, 0}, {0, 1, 0}, {0, 0, -1});
+    REQUIRE(ps.vertices().size() == 8u); // 2 mist puffs * 4 verts
+    for (const auto& v : ps.vertices()) {
+        CHECK(v.normal.x == doctest::Approx(0.0f)); // Mode 0 = PorcelainMist
+        CHECK(v.color.w <= 0.30f);
+        CHECK(v.uv.x >= 0.0f); CHECK(v.uv.x <= 1.0f);
+        CHECK(v.uv.y >= 0.0f); CHECK(v.uv.y <= 1.0f);
+    }
+
+    // 3b. WaterPit emits mode 1 (LiquidDroplet) with velocity-aligned elongation (height > width)
+    ps.reset();
+    ps.emit_impact({0.0f, 0.49f, -0.35f}, {0.0f, 1.0f, 0.0f}, gp::HitZone::WaterPit, gold);
+    ps.update_and_build(1.0f / 60.0f, {1, 0, 0}, {0, 1, 0}, {0, 0, -1});
+    REQUIRE(ps.vertices().size() == 16u); // 4 droplets * 4 verts
+    int elongated_count = 0;
+    for (std::size_t q = 0; q < ps.vertices().size(); q += 4u) {
+        const auto& v0 = ps.vertices()[q + 0u];
+        const auto& v1 = ps.vertices()[q + 1u];
+        const auto& v3 = ps.vertices()[q + 3u];
+        CHECK(v0.normal.x == doctest::Approx(1.0f)); // Mode 1 = LiquidDroplet
+        const float quad_w = gp::distance(v1.pos, v0.pos);
+        const float quad_h = gp::distance(v3.pos, v0.pos);
+        if (quad_h > quad_w * 1.3f) ++elongated_count;
+    }
+    CHECK(elongated_count >= 3);
+
+    // 3c. BonusRing emits celebratory RewardSpark (mode 2) + fine splash droplets
+    ps.reset();
+    ps.emit_impact({0.0f, 0.50f, -0.35f}, {0.0f, 1.0f, 0.0f}, gp::HitZone::BonusRing, gold);
+    ps.update_and_build(1.0f / 60.0f, {1, 0, 0}, {0, 1, 0}, {0, 0, -1});
+    int spark_verts = 0;
+    for (const auto& v : ps.vertices()) {
+        if (v.normal.x > 1.5f) ++spark_verts;
+    }
+    CHECK(spark_verts == 20); // 5 golden sparks * 4 verts
 }

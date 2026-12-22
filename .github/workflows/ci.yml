@@ -116,7 +116,15 @@ jobs:
           ls -lh build-web/golden_parabola.wasm build-web/golden_parabola.js build-web/golden_parabola.data build-web/index.html build-web/robots.txt assets/fonts/gp_ui_subset.ttf
           grep -q "ClaudeBot" build-web/robots.txt
 
-      - name: Run Headless Browser WebAssembly / WebGL2 Smoke Test
+      - name: Run Headless Browser WebAssembly / WebGL2 Smoke Test & Visual Craft Capture
         run: |
           npm install --no-save --prefix /tmp/gp-smoke playwright-core
-          PW_CORE_PATH=/tmp/gp-smoke/node_modules/playwright-core node tools/web_smoke_test.mjs build-web
+          PW_CORE_PATH=/tmp/gp-smoke/node_modules/playwright-core node tools/web_smoke_test.mjs build-web --capture-dir build-web/visual-frames
+
+      - name: Upload Visual Craft Verification Frames
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-craft-frames
+          path: build-web/visual-frames/*.png
+          if-no-files-found: ignore

@@ -978,7 +978,12 @@ try {
   await maybeCapture(page, '27_v017_piano_rhythm_4lane.png');
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => window.__gpLastHud?.beat === 0 && getComputedStyle(document.getElementById('modal-piano')).display === 'none', { timeout: 5000 });
-  console.log('[smoke] 12b. 4-Lane PianoRhythm (unlock, scrolling notes, lane hit, Esc exit) PASSED');
+  await page.waitForTimeout(180);
+  const afterEscBeat = await page.evaluate(() => window.__gpLastHud?.beat);
+  if (afterEscBeat !== 0) {
+    throw new Error(`Expected beat=0 to remain stable after Esc closed PianoRhythm (no Pause double-trigger), got beat=${afterEscBeat}`);
+  }
+  console.log('[smoke] 12b. 4-Lane PianoRhythm (unlock, scrolling notes, lane hit, Esc exit without Pause bounce) PASSED');
 
   // Rush to urinal on seed=19 (SpeakerMusic FromStart) -> capture live Top Stream-Gesture Rhythm Track (←↑↓→ V ∧ O)!
   await page.click('#btn-rush');

@@ -198,7 +198,7 @@
       display: none; z-index: 50; pointer-events: none;
     }
     #banter-toast {
-      position: fixed; top: max(68px, calc(env(safe-area-inset-top) + 56px)); right: 16px;
+      position: fixed; top: max(106px, calc(env(safe-area-inset-top) + 96px)); right: 16px;
       max-width: 340px; padding: 10px 14px; border-radius: 11px;
       background: rgba(16, 26, 23, 0.90); border: 1px solid rgba(82, 229, 245, 0.65);
       color: #eaf6f2; font-size: 13px; line-height: 1.45; font-weight: 600;
@@ -1052,9 +1052,9 @@
                 : (data.locale === 'zh-TW' ? '堵塞水位急升！快調低水壓防止溢出！' : '堵塞水位急升！快调低水压防止溢出！');
           }
           else if (data.beat === 6) {
-            msg = (data.final_drop_verdict === 1) ? s.fdPerfect
-                : ((data.final_drop_verdict === 2) ? s.fdSlap
-                : (data.locale === 'en-US' ? 'FINAL DROP: Press Space when yellow meets green!' : '最后一滴玄学：黄圈重合绿圈瞬间按 Space！'));
+            msg = (data.final_drop_verdict && data.final_drop_verdict !== 0)
+                ? ''
+                : (data.locale === 'en-US' ? 'FINAL DROP: Press Space when yellow meets green!' : '最后一滴玄学：黄圈重合绿圈瞬间按 Space！');
           }
           else if (data.beat === 0 && data.post_aim_phase) {
             msg = data.hands_washed

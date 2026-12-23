@@ -152,6 +152,7 @@ struct AppState {
     float particle_emit_accum{0.0f};
     float faucet_flow_timer{0.0f};
     float masking_rumble_cooldown{0.0f};
+    float web_modal_esc_debounce{0.0f};
     std::string active_theme_id;
     bool active_has_window{false};
     uint8_t active_stall_count{0};
@@ -371,7 +372,9 @@ void poll_events(AppState& app) {
                     app.portrait_preview = !app.portrait_preview;
 #endif
                 } else if (sc == SDL_SCANCODE_ESCAPE) {
-                    if (is_modal_or_pause_beat(cur_beat)) {
+                    if (app.web_modal_esc_debounce > 0.0f) {
+                        // Modal was just closed via Web window keydown Escape; ignore duplicate SDL Escape event!
+                    } else if (is_modal_or_pause_beat(cur_beat)) {
                         app.frame_input.pause_pressed = true;
                     } else if (app.pointer_locked && (cur_beat == gp::GameBeat::Aiming || cur_beat == gp::GameBeat::FinalDrop)) {
                         set_pointer_lock(app, false);
@@ -388,6 +391,7 @@ void poll_events(AppState& app) {
                         cur_beat == gp::GameBeat::PausedPointerLost) {
                         app.frame_input.pulse_pressed = true;
                     }
+#if !defined(__EMSCRIPTEN__)
                 } else if (cur_beat == gp::GameBeat::PianoRhythm &&
                            (sc == SDL_SCANCODE_D || sc == SDL_SCANCODE_F ||
                             sc == SDL_SCANCODE_J || sc == SDL_SCANCODE_K)) {
@@ -395,6 +399,7 @@ void poll_events(AppState& app) {
                     else if (sc == SDL_SCANCODE_F) app.frame_input.piano_lane_pressed[1] = true;
                     else if (sc == SDL_SCANCODE_J) app.frame_input.piano_lane_pressed[2] = true;
                     else if (sc == SDL_SCANCODE_K) app.frame_input.piano_lane_pressed[3] = true;
+#endif
                 } else if (sc == SDL_SCANCODE_E) {
                     if (cur_beat != gp::GameBeat::Aiming) {
                         app.frame_input.interact_pressed = true;
@@ -1284,9 +1289,9 @@ void render_scene(AppState& app, int w, int h, float dt) {
         }
     }
     if (gp::has_anomaly(rnd.global_anomalies, gp::AnomalyBit::LaggingMirrorSelf)) {
-        const float lag_bob = 0.04f * std::sin((app.time_sec - 0.6f) * 3.0f);
-        u.model = gp::Mat4::translate({-3.28f + rd.left_dx, 0.15f + lag_bob, 1.35f}) * gp::Mat4::rotate_y(gp::kPi * 0.5f) *
-                  gp::Mat4::scale({0.2f, 0.85f, 0.85f});
+        const float lag_bob = 0.03f * std::sin((app.time_sec - 0.6f) * 3.0f);
+        u.model = gp::Mat4::translate({-3.35f + rd.left_dx, 1.05f + lag_bob, 1.35f}) * gp::Mat4::rotate_y(gp::kPi * 0.5f) *
+                  gp::Mat4::scale({0.06f, 0.58f, 0.72f});
         app.rhi.draw_scene_mesh(app.mesh_neighbor_boss, u);
     }
     if (app.session.save_data().last_wipeout_ghost.valid) {
@@ -1505,6 +1510,9 @@ void tick_one_frame(void* arg) {
     if (app.faucet_flow_timer > 0.0f) {
         app.faucet_flow_timer = std::fmax(0.0f, app.faucet_flow_timer - raw_dt);
     }
+    if (app.web_modal_esc_debounce > 0.0f) {
+        app.web_modal_esc_debounce = std::fmax(0.0f, app.web_modal_esc_debounce - raw_dt);
+    }
 
     poll_events(app);
 
@@ -1666,6 +1674,7 @@ EMSCRIPTEN_KEEPALIVE void gp_web_open_pause() {
 EMSCRIPTEN_KEEPALIVE void gp_web_close_modal() {
     if (!g_app) return;
     g_app->session.close_active_modal();
+    g_app->web_modal_esc_debounce = 0.25f;
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_set_touch_mode(int enabled) {

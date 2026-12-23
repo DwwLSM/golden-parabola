@@ -385,7 +385,7 @@ struct MeshData {
     m.add_box({0.0f, 1.18f, -0.50f}, {0.175f, 0.035f, 0.08f}, trim);
     m.add_box({0.0f, 1.28f, -0.50f}, {0.185f, 0.018f, 0.018f}, chrome);
     m.add_box({0.0f, 0.35f, -0.36f}, {0.175f, 0.065f, 0.21f}, inner);
-    m.add_box({0.0f, 0.435f, -0.17f}, {0.175f, 0.055f, 0.028f}, ceramic);
+    m.add_box({0.0f, 0.452f, -0.17f}, {0.175f, 0.072f, 0.028f}, ceramic);
     m.add_box({0.0f, 0.422f, -0.35f}, {0.185f, 0.012f, 0.13f}, water);
     m.add_box({0.0f, 0.436f, -0.35f}, {0.185f, 0.005f, 0.032f}, chrome);
     return m;

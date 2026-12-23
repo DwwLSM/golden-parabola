@@ -187,7 +187,7 @@ struct SessionSnapshot {
     bool passerby_in_doorway{false};
     bool open_door_exposed_now{false};
     bool auntie_active{false};
-    float auntie_x{-1.85f};
+    float auntie_x{-0.85f};
     float auntie_dir{1.0f};
     float auntie_mop_phase{0.0f};
     bool gay_prompt_active{false};
@@ -259,7 +259,7 @@ public:
         snap_.open_door_active = round_.open_door_event;
         snap_.auntie_active = round_.mopping_auntie_event;
         snap_.passerby_x = 3.4f;
-        snap_.auntie_x = -1.85f;
+        snap_.auntie_x = -0.85f;
         snap_.auntie_dir = 1.0f;
         snap_.auntie_mop_phase = 0.0f;
         snap_.active_anomalies = round_.global_anomalies;
@@ -1673,6 +1673,7 @@ private:
         snap_.boss_qte_active = false;
         snap_.side_eye_active = false;
         snap_.open_door_exposed_now = false;
+        snap_.acoustics = AcousticSample{};
         snap_.wedding_elapsed_sec = 0.0f;
         snap_.wedding_in_chapel = false;
         snap_.wedding_funeral_gag = rng_.next_bool(0.50f);

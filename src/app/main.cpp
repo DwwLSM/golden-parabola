@@ -843,7 +843,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
     }
 
     // 1c. Unfazed Mopping Cleaning Auntie patrolling with mop & yellow bucket!
-    if (sn.auntie_active) {
+    if (sn.auntie_active && sn.beat != gp::GameBeat::WeddingEnding) {
         const float mop_swish = 0.26f * std::sin(sn.auntie_mop_phase);
         const float base_yaw = (sn.auntie_dir >= 0.0f) ? 0.52f : -0.52f;
         u.glossiness = 0.24f;

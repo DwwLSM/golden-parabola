@@ -465,31 +465,6 @@ public:
         glDisable(GL_BLEND);
     }
 
-    void draw_wet_tissue_mesh(MeshHandle handle, const SceneUniforms& u) noexcept override {
-        if (!handle.valid() || handle.id > meshes_.size()) return;
-        const auto& gm = meshes_[handle.id - 1u];
-        if (gm.index_count <= 0) return;
-
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glDepthMask(GL_FALSE);
-        glDisable(GL_CULL_FACE);
-
-        gl_use_prog(prog_wet_tissue_);
-        gl_uni_mat4(u_wtis_vp_, u.view_proj.m);
-        gl_uni_mat4(u_wtis_model_, u.model.m);
-        gl_uni_3f(u_wtis_cam_, u.cam_pos.x, u.cam_pos.y, u.cam_pos.z);
-        gl_uni_3f(u_wtis_ldir_, u.light_dir.x, u.light_dir.y, u.light_dir.z);
-        gl_uni_1f(u_wtis_llvl_, u.light_level);
-
-        gl_bind_vao(gm.vao);
-        glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
-        gl_bind_vao(0);
-
-        glDepthMask(GL_TRUE);
-        glDisable(GL_BLEND);
-    }
-
     void draw_splat_mesh(MeshHandle handle, const SceneUniforms& u) noexcept override {
         if (!handle.valid() || handle.id > meshes_.size()) return;
         const auto& gm = meshes_[handle.id - 1u];

@@ -1291,7 +1291,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
     if (gp::has_anomaly(rnd.global_anomalies, gp::AnomalyBit::LaggingMirrorSelf)) {
         const float lag_bob = 0.03f * std::sin((app.time_sec - 0.6f) * 3.0f);
         u.model = gp::Mat4::translate({-3.35f + rd.left_dx, 1.05f + lag_bob, 1.35f}) * gp::Mat4::rotate_y(gp::kPi * 0.5f) *
-                  gp::Mat4::scale({0.06f, 0.58f, 0.72f});
+                  gp::Mat4::scale({0.72f, 0.58f, 0.06f});
         app.rhi.draw_scene_mesh(app.mesh_neighbor_boss, u);
     }
     if (app.session.save_data().last_wipeout_ghost.valid) {

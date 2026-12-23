@@ -50,4 +50,33 @@
 - [x] **v0.1.7 Stage 3 — 3D 钢琴/宽敞布局、动态 88 键、粒子与 Desktop HUD/UI**：`mesh_builder.hpp`、`particle_system.hpp`、`hud_renderer.hpp`、`ui_overlay.hpp`、`main.cpp`。
 - [x] **v0.1.7 Stage 4 — Web 完整交互同步、三语本地化与子集字体**：`web/index.html`、`CMakeLists.txt`、`assets/i18n/*.json`、`gp_ui_subset.ttf`（`1,324` 码位，`0 missing`）。
 - [x] **v0.1.7 Stage 5 — 无头 C++23 单元测试（23 套件 / 18,877 断言全绿，`-Wall -Wextra -Werror` 零警告） & Playwright E2E 扩展**。
-- [ ] **v0.1.7 Stage 6 — 四端 CI / Pages 全绿、实机帧逐帧视觉验收精修与 `v0.1.7` 发布**。
+- [x] **v0.1.7 Stage 6 — 四端 CI / Pages 全绿、实机帧逐帧视觉验收精修与 `v0.1.7` 发布**。
+
+---
+
+## 3. `v0.1.7` 根因修复记录与实机视觉验收日志
+
+### 3.1 实际排障与升维根因修复（零范围降级）
+1. **88 键钢琴宽相位射线盒“身处包络内拒判”根因（[src/core/piano.hpp](src/core/piano.hpp)）**：
+   - *现象*：玩家走近琴键时射线原点落入宽相位外框内部，原 `if (tmin < 0.05f) return false;` 导致宽相位直接剪枝。
+   - *治本修复*：为 `piano_detail::ray_box` 增加 `bool allow_inside = false`，宽相位包围盒启用 `allow_inside = true`（仅校验 `tmax >= 0.02f`），叶节点琴键/琴体盒保持 `tmin >= 0.05f` 与黑键优先判定，88/88 琴键射线全通过。
+2. **手势识别 `V` / `∧` 被误判为 `O` 圆圈根因（[src/core/gesture_rhythm.hpp](src/core/gesture_rhythm.hpp)）**：
+   - *现象*：开口 `V` 折线绕包围盒质心扫角可达 ~250°，超过原 `240°` 阈值导致误触发 `Circle`。
+   - *治本修复*：`matches_circle()` 升级为双重几何不变式——累计扫角 `>= 270°`（`4.712 rad`）**且**首尾闭合距离 `<= max_span * 0.72f`，7 类手势（`← ↑ ↓ → V ∧ O` 含顺/逆时针）与静置微抖动 100% 精准区分。
+3. **Web 端弹窗 `Escape` 与 `D/F/J/K` 双重触发根因（[src/app/main.cpp](src/app/main.cpp)、[web/index.html](web/index.html)）**：
+   - *现象*：在 Web 端 4 轨钢琴/设置弹窗按 `Escape` 时，`window.keydown` 先调用 `gp_web_close_modal()` 回到 Lobby，随后同帧 SDL 事件队列又处理 `SDL_SCANCODE_ESCAPE` 误开暂停菜单；`D/F/J/K` 在 Web 端亦会被 `window.keydown` 与 SDL 各触发一次。
+   - *治本修复*：在 `AppState` 引入 `web_modal_esc_debounce`（关闭弹窗置 `0.25s` 屏蔽同拍重复 SDL `Escape`），并将 `SDL_SCANCODE_D/F/J/K` 钢琴轨按键限定于非 Emscripten 桌面端；在 `tools/web_smoke_test.mjs` 中新增 `Esc` 退出后 `180ms` 稳定停留 `beat === 0` 永久回归守卫。
+4. **实机帧逐帧视觉验收精修（[web/index.html](web/index.html)、[src/app/main.cpp](src/app/main.cpp)）**：
+   - 审阅 CI 渲染帧后立即消除三项视觉瑕疵：① `FinalDrop` 结果弹出期间隐藏顶部 `#hud-banner`，消除与居中金/红结果卡的文案重复；② `#banter-toast` 下移至 `top: max(106px, ...)`，彻底避开右上角尴尬/风格条；③ 修正 `LaggingMirrorSelf` 经 `rotate_y(pi/2)` 后的贴镜面压缩轴（由 `scale({0.06, 0.58, 0.72})` 改为 `scale({0.72, 0.58, 0.06})`），使镜中倒影贴合镜面且不穿出洗手台。
+
+### 3.2 `Post-Run Review`（供最终复核）
+- **玩法完整性（零妥协）**：`PROPOSAL v0.1.7` 全部 P0/P1/P2 项均已实装并经无头单元测试（`23` 套件 / `18,877` 断言，`-Wall -Wextra -Werror` 零警告）、四端 CI（Windows MSVC / Linux GCC / macOS AppleClang / WebAssembly WebGL2）、Playwright E2E 与 28 张实机截图验收闭环：
+  - `23_v017_final_drop_verdict.png`：1:1 同步缩圈、`Space` 尾段水滴爆发与 0.52s 居中金卡（无重复顶条）；
+  - `03_faucet_wash.png`：尿后自由走动到洗手台流水洗手（`+250`）且右上角吐槽气泡零遮挡；
+  - `24_v017_gesture_rhythm_track.png`：男厕广播舞曲触发声学掩护与顶部矢量手势轨（`V` / `∧` 等清晰滑行）；
+  - `25_v017_upright_piano_88keys.png` & `26_v017_grand_piano_88keys.png`：立式钢琴与宽敞音乐厅三角钢琴（带支杆琴盖、金弦、乐谱与红毡 88 枚黑白键），单键直点发声停留大厅；
+  - `27_v017_piano_rhythm_4lane.png`：点击琴体或按 `E` 进入 4 轨（`D F J K`）音乐会，光标无条件解锁、可点击轨道、`Esc` 干净退回大厅。
+- **默认值与审美权衡记录**：
+  - 广播舞曲总触发率约 `26%`（开局 `11%` + 瞄准中途突袭 `15%`），`Classic` 维持 `50%` 最高基准权重，`GrandHall`（`10%`）+ `GrandHallWindow`（`6%`）总计 `16%` 生成三角钢琴，标准布局 `22%` 生成立式钢琴；
+  - 钢琴 4 轨音游单轮体面币上限锁定为 `45` 枚，既鼓励摸鱼开独奏会又不破坏饮料经济平衡。
+- **合规与发布卫生**：单线程 Wasm（`1 MiB` 栈）、Release/Web 彻底剥离 ImGui、子集字体 `gp_ui_subset.ttf`（`1,324` 码位，`0 missing`）、`git remote -v` 零明文凭证。

@@ -395,7 +395,7 @@ struct MeshData {
     return m;
 }
 
-// Hinged Stall Door Leaf (local origin at hinge (0,0,0), extends along -Z [0..-0.76], Y [0.20..2.02])
+// Hinged Stall Door Leaf (local origin at -Z hinge (0,0,0), extends along +Z [0..+0.78], Y [0.20..2.02])
 [[nodiscard]] inline MeshData build_stall_door_mesh(const RestroomTheme& th) {
     MeshData m;
     const Vec4 door_c{
@@ -407,11 +407,11 @@ struct MeshData {
     const Vec4 chrome{th.pipe_chrome_rgb, 1.0f};
     const Vec4 vacant_g{0.20f, 0.86f, 0.42f, 1.0f};
     // Door panel
-    m.add_box({0.0f, 1.11f, -0.38f}, {0.020f, 0.91f, 0.38f}, door_c);
+    m.add_box({0.0f, 1.11f, 0.39f}, {0.020f, 0.91f, 0.39f}, door_c);
     // Outer & inner chrome pulls + latch + green vacant indicator dot
-    m.add_box({-0.034f, 1.04f, -0.66f}, {0.016f, 0.09f, 0.016f}, chrome);
-    m.add_box({ 0.034f, 1.04f, -0.66f}, {0.016f, 0.09f, 0.016f}, chrome);
-    m.add_box({-0.026f, 1.16f, -0.66f}, {0.012f, 0.022f, 0.022f}, vacant_g);
+    m.add_box({-0.034f, 1.04f, 0.66f}, {0.016f, 0.09f, 0.016f}, chrome);
+    m.add_box({ 0.034f, 1.04f, 0.66f}, {0.016f, 0.09f, 0.016f}, chrome);
+    m.add_box({-0.026f, 1.16f, 0.66f}, {0.012f, 0.022f, 0.022f}, vacant_g);
     return m;
 }
 

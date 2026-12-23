@@ -884,14 +884,14 @@ void render_scene(AppState& app, int w, int h, float dt) {
             const float z0 = 0.14f + static_cast<float>(s) * 0.84f;
             const float z1 = z0 + 0.84f;
             const float zc = 0.5f * (z0 + z1);
-            const float target_sa = sn.stall_door_open[s] ? 1.42f : 0.0f;
+            const float target_sa = sn.stall_door_open[s] ? -1.48f : 0.0f;
             app.stall_door_angle_smooth[s] = gp::lerp_f(
                 app.stall_door_angle_smooth[s], target_sa, gp::clamp_val(dt * 10.0f, 0.0f, 1.0f));
             u.glossiness = 0.28f;
             u.highlight_boost = (sn.beat == gp::GameBeat::Lobby &&
                                  sn.hovered_target == gp::LobbyTarget::StallDoor &&
                                  sn.hovered_stall_index == static_cast<int8_t>(s)) ? pulse_hl : 0.0f;
-            u.model = gp::Mat4::translate({2.25f, 0.0f, z1 - 0.03f}) * gp::Mat4::rotate_y(app.stall_door_angle_smooth[s]);
+            u.model = gp::Mat4::translate({2.25f, 0.0f, z0 + 0.03f}) * gp::Mat4::rotate_y(app.stall_door_angle_smooth[s]);
             app.rhi.draw_scene_mesh(app.mesh_stall_door, u);
 
             u.glossiness = 0.65f;
@@ -957,6 +957,8 @@ void render_scene(AppState& app, int w, int h, float dt) {
     u.highlight_boost = 0.0f;
 
     // 3. Modular Urinals (Patchwork Mixed Rows, Coherent Troughs, Porcelain Sizes, Malfunctions & Basin Props)
+    float drawn_neighbor_xs[6]{};
+    int drawn_neighbor_count = 0;
     for (uint8_t i = 0; i < rnd.urinal_count; ++i) {
         const float ux = app.session.urinal_world_x(i);
         const auto& slot = rnd.urinals[i];
@@ -1154,13 +1156,21 @@ void render_scene(AppState& app, int w, int h, float dt) {
         }
 
         if (slot.has_neighbor_left || slot.has_neighbor_right) {
-            // Stand neatly in the adjacent stall bay outside the privacy divider (never clipping into player's urinal!)
+            // Stand neatly in the adjacent stall bay outside the privacy divider (never clipping player or another neighbor!)
             const float nx = ux + (slot.has_neighbor_left ? -0.96f : 0.96f);
             const float sel_ux = app.session.urinal_world_x(sn.selected_urinal);
             const bool overlaps_player =
                 (sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::FinalDrop) &&
                 std::fabs(nx - sel_ux) < 0.65f;
-            if (!overlaps_player) {
+            bool overlaps_other_neighbor = false;
+            for (int k = 0; k < drawn_neighbor_count; ++k) {
+                if (std::fabs(nx - drawn_neighbor_xs[k]) < 0.55f) {
+                    overlaps_other_neighbor = true;
+                    break;
+                }
+            }
+            if (!overlaps_player && !overlaps_other_neighbor) {
+                if (drawn_neighbor_count < 6) drawn_neighbor_xs[drawn_neighbor_count++] = nx;
                 float head_turn = 0.0f;
                 if (gp::has_anomaly(slot.local_anomalies, gp::AnomalyBit::SideEyePeeker) && sn.side_eye_active) {
                     head_turn = slot.has_neighbor_left ? -0.75f : 0.75f;

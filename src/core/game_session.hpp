@@ -999,7 +999,7 @@ private:
             if (!snap_.stall_door_open[s]) {
                 test_box({2.23f, 0.20f, z0 + 0.03f}, {2.29f, 2.02f, z1 - 0.03f}); // Closed stall door
             } else {
-                test_box({1.46f, 0.20f, z1 - 0.07f}, {2.26f, 2.02f, z1 + 0.01f}); // Open stall door leaf
+                test_box({1.46f, 0.20f, z0 - 0.02f}, {2.26f, 2.02f, z0 + 0.12f}); // Open stall door leaf (swung on -Z hinge)
             }
             // Ceramic toilet tank & bowl inside stall
             test_box({2.72f, 0.00f, zc - 0.22f}, {3.36f, 0.92f, zc + 0.22f});
@@ -1072,7 +1072,7 @@ private:
                 test_box({2.18f, 0.16f, z0 + 0.02f}, {2.34f, 2.04f, z1 - 0.02f},
                          LobbyTarget::StallDoor, -1, static_cast<int8_t>(s));
             } else {
-                test_box({1.44f, 0.16f, z1 - 0.10f}, {2.30f, 2.04f, z1 + 0.06f},
+                test_box({1.44f, 0.16f, z0 - 0.02f}, {2.30f, 2.04f, z0 + 0.12f},
                          LobbyTarget::StallDoor, -1, static_cast<int8_t>(s));
                 test_box({2.64f, 0.00f, zc - 0.26f}, {3.38f, 1.02f, zc + 0.26f},
                          LobbyTarget::Toilet, -1, static_cast<int8_t>(s));

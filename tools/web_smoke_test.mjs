@@ -195,6 +195,20 @@ async function maybeCapture(page, filename) {
   console.log(`[smoke] Captured visual craft frame -> ${outPath}`);
 }
 
+// Drag-look inside Lobby and cleanly release any accidental canvas pointer lock so HUD buttons remain clickable
+async function dragLookLobby(page, dx, dy = 0, steps = 10) {
+  await page.mouse.move(640, 360);
+  await page.mouse.down({ button: 'left' });
+  await page.mouse.move(640 + dx, 360 + dy, { steps });
+  await page.mouse.up({ button: 'left' });
+  await page.evaluate(() => {
+    if (document.pointerLockElement && document.exitPointerLock) {
+      document.exitPointerLock();
+    }
+  });
+  await page.waitForTimeout(80);
+}
+
 let browser;
 try {
   const executablePath = findChrome();
@@ -798,21 +812,15 @@ try {
   await page.waitForFunction(() => window.__gpLastHud?.beat === 0, { timeout: 4000 });
   await page.waitForTimeout(250);
 
-  // 11b. Open stall #0 door and turn right to showcase enclosed toilet stall + ceramic toilet inside!
+  // 11b. Open stall #0 door and turn right to showcase enclosed toilet stall + white ceramic toilet inside!
   await page.evaluate(() => window.Module && window.Module._gp_web_interact_stall(0));
   await page.waitForFunction(() => window.__gpLastHud?.stall_door_open?.[0] === true, { timeout: 4000 });
-  await page.mouse.move(640, 360);
-  await page.mouse.down({ button: 'left' });
-  await page.mouse.move(1020, 360, { steps: 10 });
-  await page.mouse.up({ button: 'left' });
+  await dragLookLobby(page, 410, 45, 10);
   await page.waitForTimeout(420);
   await maybeCapture(page, '17_v016_stalls_toilet_open.png');
 
   // 11c. Turn toward Exit Door, open it via #btn-door (normal round toggles freely!), capture open hallway, then close it!
-  await page.mouse.move(640, 360);
-  await page.mouse.down({ button: 'left' });
-  await page.mouse.move(1520, 360, { steps: 12 });
-  await page.mouse.up({ button: 'left' });
+  await dragLookLobby(page, 850, -45, 12);
   await page.click('#btn-door');
   await page.waitForFunction(() => window.__gpLastHud?.lobby_door_open === true, { timeout: 4000 });
   await page.waitForTimeout(480);
@@ -822,17 +830,14 @@ try {
   await page.waitForTimeout(420);
   console.log('[smoke] 11a-c. Random theme, StallsAndWindow, Open Stall Toilet & Interactive Normal Door PASSED');
 
-  // 11d. Dry vs. Wet Tissue Decorating Sandbox: place 2 Dry tissues + 2 Wet tissues side-by-side on the closed door/wall!
+  // 11d. Dry vs. Wet Tissue Decorating Sandbox: place 1 Dry tissue + 2 Wet tissues side-by-side on the closed door/wall!
   await page.click('#btn-tissue');
   await page.waitForFunction(() => window.__gpLastHud?.held_tissue === 'dry', { timeout: 4000 });
   await page.click('#btn-stick-tissue');
   await page.waitForFunction(() => window.__gpLastHud?.placed_dry_tissues === 1 && window.__gpLastHud?.held_tissue === 'none', { timeout: 4000 });
 
   // Pan slightly right, grab dry tissue, wet at sink -> stick Wet tissue right next to the Dry tissue!
-  await page.mouse.move(640, 360);
-  await page.mouse.down({ button: 'left' });
-  await page.mouse.move(740, 360, { steps: 6 });
-  await page.mouse.up({ button: 'left' });
+  await dragLookLobby(page, 100, 0, 6);
   await page.click('#btn-tissue');
   await page.waitForFunction(() => window.__gpLastHud?.held_tissue === 'dry', { timeout: 4000 });
   await page.click('#btn-wet-tissue');
@@ -841,10 +846,7 @@ try {
   await page.waitForFunction(() => window.__gpLastHud?.placed_wet_tissues === 1 && window.__gpLastHud?.placed_tissues === 2, { timeout: 4000 });
 
   // Place one more wet tissue nearby for an ultra-clear Dry vs. Wet close-up comparison!
-  await page.mouse.move(640, 360);
-  await page.mouse.down({ button: 'left' });
-  await page.mouse.move(720, 330, { steps: 5 });
-  await page.mouse.up({ button: 'left' });
+  await dragLookLobby(page, 80, -35, 5);
   await page.click('#btn-tissue');
   await page.click('#btn-wet-tissue');
   await page.waitForFunction(() => window.__gpLastHud?.held_tissue === 'wet', { timeout: 4000 });
@@ -865,10 +867,7 @@ try {
   await page.keyboard.down('KeyW');
   await page.waitForTimeout(260);
   await page.keyboard.up('KeyW');
-  await page.mouse.move(640, 260);
-  await page.mouse.down({ button: 'left' });
-  await page.mouse.move(640, 520, { steps: 8 });
-  await page.mouse.up({ button: 'left' });
+  await dragLookLobby(page, 0, 220, 8);
   await page.waitForTimeout(220);
   await maybeCapture(page, '21_v016_wet_pants_lobby.png');
   console.log('[smoke] 11e2. Hold-It Stage 3 (Wet Pants free roam + cartoon puddle) PASSED!');

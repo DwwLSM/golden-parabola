@@ -135,6 +135,8 @@ struct SessionSnapshot {
     float style_gauge{0.0f};
     const char* latest_combo_key{""};
     uint32_t combo_event_seq{0};
+    const char* banter_loc_key{""};
+    uint32_t banter_event_seq{0};
     std::string ad_status_loc_key;
     uint8_t selected_urinal{0};
     LobbyTarget hovered_target{LobbyTarget::None};
@@ -161,7 +163,20 @@ public:
         save_ = std::move(save);
         ad_service_ = ad_service ? ad_service : &default_desktop_ads_;
         current_drink_id_ = "tap_water";
+        select_theme(save_.settings.equipped_theme_id);
         start_new_run(88421ULL, 1u, false, kCurrentRuleVersion);
+    }
+
+    void select_theme(std::string_view theme_id) {
+        const RestroomTheme* th = cfg_.find_theme(theme_id);
+        if (th) {
+            save_.settings.equipped_theme_id = th->id;
+        }
+    }
+
+    [[nodiscard]] const RestroomTheme& current_theme() const noexcept {
+        const RestroomTheme* th = cfg_.find_theme(save_.settings.equipped_theme_id);
+        return th ? *th : cfg_.themes.front();
     }
 
     void apply_share_link(const ShareLinkParams& params) {
@@ -217,6 +232,10 @@ public:
         exit_stealth_water_ = 0.0f;
         last_input_mode_ = InputMode::Desktop;
         pre_pause_beat_ = GameBeat::Lobby;
+        banter_cooldown_sec_ = 0.0f;
+        firehose_banter_count_ = 0;
+        fly_banter_cooldown_ = 2.0f;
+        fluid_.clear_splats();
 
         card_dots_.clear();
         card_db_wave_.clear();
@@ -808,13 +827,20 @@ private:
             snap_.sneeze_telegraphing = false;
         }
 
-        // 5. Chatty Boss Neighbor anomaly (2 harmless small-talk QTEs)
+        // 5. Chatty Boss Neighbor anomaly (2 harmless small-talk QTEs + deadpan banter)
+        if (banter_cooldown_sec_ > 0.0f) {
+            banter_cooldown_sec_ = std::fmax(0.0f, banter_cooldown_sec_ - dt);
+        }
+        if (fly_banter_cooldown_ > 0.0f) {
+            fly_banter_cooldown_ = std::fmax(0.0f, fly_banter_cooldown_ - dt);
+        }
         if (has_anomaly(snap_.active_anomalies, AnomalyBit::ChattyBossNeighbor)) {
             if (!snap_.boss_qte_active && boss_qte_done_count_ < 2) {
                 const float trigger_t = (boss_qte_done_count_ == 0) ? 5.2f : 12.6f;
                 if (aim_elapsed_sec_ >= trigger_t) {
                     snap_.boss_qte_active = true;
                     snap_.boss_qte_timer = 2.0f;
+                    emit_banter((boss_qte_done_count_ == 0) ? "banter.boss.0" : "banter.boss.1", true);
                 }
             }
             if (snap_.boss_qte_active) {
@@ -824,6 +850,7 @@ private:
                     ++boss_qte_done_count_;
                     score_float_ += 180.0;
                     cues.qte_success = true;
+                    emit_banter("banter.boss.2", false);
                 } else if (snap_.boss_qte_timer <= 0.0f) {
                     snap_.boss_qte_active = false;
                     ++boss_qte_done_count_;
@@ -839,6 +866,7 @@ private:
             if (!snap_.side_eye_active && side_eye_cooldown_ <= 0.0f) {
                 snap_.side_eye_active = true;
                 snap_.side_eye_timer = 2.1f;
+                emit_banter((rng_.next_bounded(2u) == 0u) ? "banter.peeker.0" : "banter.peeker.1", true);
             }
             if (snap_.side_eye_active) {
                 snap_.side_eye_timer -= dt;
@@ -855,9 +883,16 @@ private:
         // 7. Firehose Neighbor lateral splash pressure zone (forces angled aim away from neighbor)
         if (has_anomaly(snap_.active_anomalies, AnomalyBit::FirehoseNeighbor)) {
             const float danger_side = slot.has_neighbor_left ? -0.14f : 0.14f;
-            if ((danger_side < 0.0f && snap_.aim_yaw < -0.22f) ||
-                (danger_side > 0.0f && snap_.aim_yaw > 0.22f)) {
+            const bool near_danger = (danger_side < 0.0f && snap_.aim_yaw < -0.22f) ||
+                                     (danger_side > 0.0f && snap_.aim_yaw > 0.22f);
+            if (near_danger) {
                 snap_.embarrassment += dt * 11.0f;
+            }
+            if (firehose_banter_count_ < 2 && (aim_elapsed_sec_ >= 3.0f || near_danger)) {
+                const char* key = (firehose_banter_count_ == 0) ? "banter.firehose.0" : "banter.firehose.1";
+                if (emit_banter(key, false)) {
+                    ++firehose_banter_count_;
+                }
             }
         }
 
@@ -893,6 +928,18 @@ private:
             ((s_hit.zone == HitZone::SilentSide && s_hit.incidence_deg <= silent_max_deg + 4.0f) ||
              s_hit.zone == HitZone::TargetFly || s_hit.zone == HitZone::BonusRing);
         const bool secondary_floor = split_on && s_hit.hit && s_hit.zone == HitZone::FloorOut;
+
+        // Awakened Fly Sticker banter when the darting fly dodges near the impact point
+        if (has_anomaly(snap_.active_anomalies, AnomalyBit::AwakenedFlySticker) &&
+            fly_banter_cooldown_ <= 0.0f && p_hit.hit && !primary_fly) {
+            const float fly_dist = distance(p_hit.point, fout.fly_position);
+            if (fly_dist < 0.12f) {
+                const char* fkey = (rng_.next_bounded(2u) == 0u) ? "banter.fly.0" : "banter.fly.1";
+                if (emit_banter(fkey, false)) {
+                    fly_banter_cooldown_ = 7.5f;
+                }
+            }
+        }
 
         // Energy Drink: hitting fly triggers 0.4s micro bullet-time
         if (primary_fly && drink.fly_bullet_time_sec > 0.0f && bullet_time_timer_ <= 0.0f) {
@@ -1157,6 +1204,15 @@ private:
         save_.last_wipeout_ghost = GhostMark{true, snap_.player_pos.x, snap_.player_pos.z, round_.round_index};
     }
 
+    bool emit_banter(const char* loc_key, bool priority) noexcept {
+        if (!loc_key || loc_key[0] == '\0') return false;
+        if (!priority && banter_cooldown_sec_ > 0.0f) return false;
+        snap_.banter_loc_key = loc_key;
+        ++snap_.banter_event_seq;
+        banter_cooldown_sec_ = 3.6f;
+        return true;
+    }
+
     void discover_round_anomalies_in_codex(const std::vector<std::string>& ids) {
         for (const auto& id : ids) {
             if (id != "inverted_ceiling_urinal") { // Ceiling urinal discovered by looking up!
@@ -1203,6 +1259,9 @@ private:
     float exit_timer_{0.0f};
     int exit_faucet_waves_{0};
     float exit_stealth_water_{0.0f};
+    float banter_cooldown_sec_{0.0f};
+    int firehose_banter_count_{0};
+    float fly_banter_cooldown_{2.0f};
     InputMode last_input_mode_{InputMode::Desktop};
     GameBeat pre_pause_beat_{GameBeat::Lobby};
     GameBeat pre_modal_beat_{GameBeat::Lobby};

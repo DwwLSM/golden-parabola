@@ -159,7 +159,26 @@ inline T read_or(const nlohmann::json& j, const char* key, T def) {
         "[Touch]", 0.0032f, 22.0f, 1.28f, 0.16f, 0.45f, false, true, 4.2f, 0.22f
     };
 
-    cfg.themes = {RestroomTheme{}};
+    cfg.themes = {
+        RestroomTheme{
+            "institutional_office_v1", "theme.institutional_office_v1.name",
+            {0.76f, 0.84f, 0.78f}, {0.68f, 0.77f, 0.71f}, {0.58f, 0.62f, 0.60f},
+            {0.95f, 0.96f, 0.97f}, {0.78f, 0.82f, 0.86f}, {0.93f, 0.97f, 1.0f},
+            {0.26f, 0.30f, 0.28f}, {0.14f, 0.18f, 0.16f}, {0.12f, 0.92f, 0.36f}, {0.98f, 0.82f, 0.12f}
+        },
+        RestroomTheme{
+            "retro_school_90s_v1", "theme.retro_school_90s_v1.name",
+            {0.91f, 0.84f, 0.64f}, {0.64f, 0.77f, 0.66f}, {0.66f, 0.58f, 0.48f},
+            {0.96f, 0.94f, 0.88f}, {0.74f, 0.72f, 0.66f}, {1.0f, 0.92f, 0.74f},
+            {0.34f, 0.28f, 0.21f}, {0.19f, 0.15f, 0.11f}, {0.18f, 0.88f, 0.34f}, {0.98f, 0.76f, 0.10f}
+        },
+        RestroomTheme{
+            "cyber_nightclub_v1", "theme.cyber_nightclub_v1.name",
+            {0.24f, 0.27f, 0.44f}, {0.18f, 0.36f, 0.46f}, {0.15f, 0.17f, 0.26f},
+            {0.86f, 0.92f, 0.99f}, {0.64f, 0.78f, 0.94f}, {0.64f, 0.90f, 1.0f},
+            {0.28f, 0.15f, 0.38f}, {0.06f, 0.05f, 0.11f}, {0.98f, 0.22f, 0.72f}, {1.0f, 0.86f, 0.18f}
+        }
+    };
     cfg.ads.placements = {
         {"vending_machine_drink", "unlock_drink_for_run", false, true, true},
         {"cleaner_emergency_rescue", "rescue_from_cringe", false, true, true},
@@ -308,6 +327,8 @@ inline T read_or(const nlohmann::json& j, const char* key, T def) {
                 th.porcelain_rgb = detail::read_vec3(t, "porcelain_rgb", th.porcelain_rgb);
                 th.pipe_chrome_rgb = detail::read_vec3(t, "pipe_chrome_rgb", th.pipe_chrome_rgb);
                 th.fluorescent_light_rgb = detail::read_vec3(t, "fluorescent_light_rgb", th.fluorescent_light_rgb);
+                th.ambient_rgb = detail::read_vec3(t, "ambient_rgb", th.ambient_rgb);
+                th.bg_clear_rgb = detail::read_vec3(t, "bg_clear_rgb", th.bg_clear_rgb);
                 th.exit_emergency_rgb = detail::read_vec3(t, "exit_emergency_rgb", th.exit_emergency_rgb);
                 th.caution_sign_rgb = detail::read_vec3(t, "caution_sign_rgb", th.caution_sign_rgb);
                 cfg.themes.push_back(std::move(th));

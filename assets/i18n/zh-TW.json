@@ -49,7 +49,7 @@
     "hud.cringe_retry": "[Space] 冷靜推門重來",
     "hud.cringe_rescue": "呼叫清潔阿姨緊急擦地救場",
     "hud.close_hint": "[Esc / E] 返回男廁大廳",
-    "hud.lobby_controls": "WASD 移動 · 滑鼠瞄準 · 點擊/E 互動 · Space 衝刺 · F9 直立框 · F11 全螢幕",
+    "hud.lobby_controls": "WASD 移動 · 滑鼠瞄準 · 點擊/E 互動 · Space 衝刺 · F11 全螢幕",
     "hud.aim_controls": "滑鼠微操 · W/S 前傾/狙擊 · A/D 抗滑 · Q/E 雙叉 · 右鍵屏息 · Space 脈衝",
     "hover.urinal_safe": "安全位小便池 #%u（低風險 · %s）[左鍵 / E]",
     "hover.urinal_hazard": "小便池 #%u（%s · %s）[左鍵 / E]",
@@ -62,6 +62,7 @@
     "settings.sfx_vol": "水聲與特效",
     "settings.sensitivity": "滑鼠靈敏度",
     "settings.skin": "水流外觀",
+    "settings.theme": "男廁主題",
     "settings.fullscreen": "無邊框全螢幕",
     "settings.portrait": "9:16 直立安全框",
     "skin.skin_clear_water": "清水",
@@ -148,6 +149,17 @@
     "exit.stealth_wash": "虛空洗手潛行：趁路人移開視線按 Space 完成指尖沾水",
     "exit.door_push": "門牌寫著【推 PUSH】：按 Space 猛推開門",
     "exit.door_pull": "門牌寫著【拉 PULL】：按右鍵輕拉開門",
-    "theme.institutional_office_v1.name": "冷靜機構寫字樓男廁"
+    "theme.institutional_office_v1.name": "冷靜機構寫字樓",
+    "theme.retro_school_90s_v1.name": "90年代懷舊學校",
+    "theme.cyber_nightclub_v1.name": "賽博夜店霓虹",
+    "banter.boss.0": "老闆：「年輕人，Q3 的簡報週五前寄我一下，不急。」",
+    "banter.boss.1": "老闆：「站這麼近不介意吧？順便對齊一下 OKR。」",
+    "banter.boss.2": "老闆：「喲，挺穩嘛！年底考績給你加個印象分。」",
+    "banter.peeker.0": "餘光哥：「……你手腕上這支錶，是機械的嗎？」",
+    "banter.peeker.1": "餘光哥：「今天前方這條磁磚縫，格外的筆直啊。」",
+    "banter.firehose.0": "水槍哥：「兄弟別慌，我剛灌完兩公升大冰美。」",
+    "banter.firehose.1": "水槍哥：「這隔板品質不錯，水花應該穿不過去吧？」",
+    "banter.fly.0": "覺醒蒼蠅：「打不著~ 我可是貼紙界空軍一號！」",
+    "banter.fly.1": "覺醒蒼蠅：「請尊重瓷壁貼紙的領空主權！」"
   }
 }

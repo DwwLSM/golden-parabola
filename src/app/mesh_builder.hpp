@@ -119,9 +119,19 @@ struct MeshData {
     m.add_box({0.36f, 1.05f, 3.48f}, {0.03f, 0.14f, 0.04f}, chrome); // Door handle
     m.add_box({0.0f, 2.42f, 3.52f}, {0.36f, 0.12f, 0.05f}, exit_g);  // Emergency EXIT lamp
 
-    // Sink Counter & Sensor Faucet (Left wall, X = -3.10)
-    m.add_box({-3.10f, 0.82f, 1.35f}, {0.28f, 0.08f, 0.95f}, {0.88f, 0.90f, 0.89f, 1.0f});
-    m.add_box({-3.05f, 0.94f, 1.35f}, {0.04f, 0.08f, 0.04f}, chrome);
+    // Sink Counter, Recessed Ceramic Basin & Curved Sensor Faucet (Left wall, X = -3.10)
+    const Vec4 counter_c{th.porcelain_rgb.x * 0.90f, th.porcelain_rgb.y * 0.92f, th.porcelain_rgb.z * 0.93f, 1.0f};
+    const Vec4 basin_c{th.porcelain_rgb.x * 0.72f, th.porcelain_rgb.y * 0.80f, th.porcelain_rgb.z * 0.84f, 1.0f};
+    m.add_box({-3.10f, 0.82f, 1.35f}, {0.28f, 0.08f, 0.95f}, counter_c);
+    // Recessed oval/rect sink basin inlay + chrome drain ring
+    m.add_box({-3.07f, 0.902f, 1.35f}, {0.16f, 0.008f, 0.28f}, basin_c);
+    m.add_cylinder_y({-3.08f, 0.908f, 1.35f}, 0.032f, 0.032f, 0.005f, 12, chrome);
+    // Curved chrome sensor faucet riser + spout reaching out over basin to (-2.98, 1.055, 1.35)
+    m.add_box({-3.22f, 0.99f, 1.35f}, {0.025f, 0.10f, 0.025f}, chrome);
+    m.add_box({-3.10f, 1.075f, 1.35f}, {0.13f, 0.020f, 0.022f}, chrome);
+    m.add_box({-2.985f, 1.055f, 1.35f}, {0.018f, 0.024f, 0.020f}, chrome);
+    // Red/green IR sensor eye on faucet base
+    m.add_box({-3.192f, 0.955f, 1.35f}, {0.008f, 0.012f, 0.016f}, {0.92f, 0.16f, 0.18f, 1.0f});
 
     // Hand Dryer (Right wall, X = +3.24, Z = 0.95)
     m.add_box({3.24f, 1.28f, 0.95f}, {0.14f, 0.22f, 0.18f}, {0.92f, 0.94f, 0.95f, 1.0f});
@@ -433,5 +443,98 @@ private:
     std::size_t vertex_count_{0};
     std::size_t index_count_{0};
 };
+
+// Zero-Alloc Glossy Wet Splat Decal Quad Builder (maps FluidSimulator::splats() to GPU VBO/EBO)
+class WetSplatBuilder {
+public:
+    static constexpr std::size_t kMaxSplats = FluidSimulator::kMaxSplats;
+    static constexpr std::size_t kMaxVertices = kMaxSplats * 4u;
+    static constexpr std::size_t kMaxIndices = kMaxSplats * 6u;
+
+    void build(const std::array<SplatMark, kMaxSplats>& splats, Vec4 stream_tint) noexcept {
+        vertex_count_ = 0;
+        index_count_ = 0;
+
+        for (std::size_t idx = 0; idx < kMaxSplats; ++idx) {
+            const auto& s = splats[idx];
+            if (!s.active || s.radius <= 0.001f) continue;
+
+            const Vec3 n = normalize_safe(s.normal, {0.0f, 1.0f, 0.0f});
+            const Vec3 ref = (std::fabs(n.y) < 0.9f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+            const Vec3 b1 = normalize_safe(cross(n, ref), {1.0f, 0.0f, 0.0f});
+            const Vec3 b2 = cross(n, b1);
+
+            // Deterministic per-slot rotation so overlapping puddles never look identical
+            const float rot = static_cast<float>((idx * 73u) % 360u) * kDegToRad;
+            const float cr = std::cos(rot);
+            const float sr = std::sin(rot);
+            const Vec3 t1 = b1 * cr + b2 * sr;
+            const Vec3 t2 = b2 * cr - b1 * sr;
+
+            // Micro-lift along normal prevents both floor-vs-splat AND splat-vs-splat Z-fighting
+            const float lift = 0.003f + static_cast<float>(idx % 16u) * 0.00035f;
+            const Vec3 center = s.position + n * lift;
+            const float half_sz = s.radius * 2.15f;
+            const Vec4 col{stream_tint.x, stream_tint.y, stream_tint.z, clamp_val(s.alpha, 0.15f, 0.96f)};
+
+            const uint32_t base = static_cast<uint32_t>(vertex_count_);
+            vertices_[vertex_count_++] = {center - t1 * half_sz - t2 * half_sz, n, col, {0.0f, 0.0f}};
+            vertices_[vertex_count_++] = {center + t1 * half_sz - t2 * half_sz, n, col, {1.0f, 0.0f}};
+            vertices_[vertex_count_++] = {center + t1 * half_sz + t2 * half_sz, n, col, {1.0f, 1.0f}};
+            vertices_[vertex_count_++] = {center - t1 * half_sz + t2 * half_sz, n, col, {0.0f, 1.0f}};
+
+            indices_[index_count_++] = base + 0u;
+            indices_[index_count_++] = base + 1u;
+            indices_[index_count_++] = base + 2u;
+            indices_[index_count_++] = base + 0u;
+            indices_[index_count_++] = base + 2u;
+            indices_[index_count_++] = base + 3u;
+        }
+    }
+
+    [[nodiscard]] std::span<const rhi::Vertex3D> vertices() const noexcept {
+        return {vertices_.data(), vertex_count_};
+    }
+    [[nodiscard]] std::span<const uint32_t> indices() const noexcept {
+        return {indices_.data(), index_count_};
+    }
+
+private:
+    std::array<rhi::Vertex3D, kMaxVertices> vertices_{};
+    std::array<uint32_t, kMaxIndices> indices_{};
+    std::size_t vertex_count_{0};
+    std::size_t index_count_{0};
+};
+
+// Zero-Alloc Animated Faucet Water Stream Chain for ExitFaucet & ExitStealthWash beats
+[[nodiscard]] inline StreamChain build_faucet_stream_chain(float time_sec, float flow_strength) noexcept {
+    StreamChain chain{};
+    if (flow_strength <= 0.02f) return chain;
+
+    constexpr std::size_t kSegs = 14u;
+    const Vec3 spout{-2.985f, 1.040f, 1.35f};
+    const Vec3 basin{-3.065f, 0.905f, 1.35f};
+    const float base_r = 0.0065f * (0.55f + 0.55f * clamp_val(flow_strength, 0.0f, 1.0f));
+
+    for (std::size_t i = 0; i < kSegs; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSegs - 1u);
+        // Gentle forward-downward arc from spout into basin with subtle live flow wobble
+        const float wobble_z = 0.0022f * t * std::sin(time_sec * 18.0f - t * 6.5f);
+        const Vec3 pos{
+            lerp_f(spout.x, basin.x, t * t),
+            lerp_f(spout.y, basin.y, t) - 0.012f * t * (1.0f - t),
+            spout.z + wobble_z
+        };
+        const Vec3 vel{-0.35f * t, -1.65f - 1.2f * t, 0.0f};
+        chain.nodes[i] = StreamNode{pos, vel, base_r * (1.0f - 0.14f * t), true};
+    }
+    chain.active_count = kSegs;
+    chain.impact.hit = true;
+    chain.impact.point = basin;
+    chain.impact.normal = {0.0f, 1.0f, 0.0f};
+    chain.impact.zone = HitZone::WaterPit;
+    chain.flow_rate = flow_strength;
+    return chain;
+}
 
 } // namespace gp::app

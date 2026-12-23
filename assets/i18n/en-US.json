@@ -49,7 +49,7 @@
     "hud.cringe_retry": "[Space] Calmly Push Door & Retry",
     "hud.cringe_rescue": "Call Janitor Emergency Mop Rescue",
     "hud.close_hint": "[Esc / E] Return to Restroom Lobby",
-    "hud.lobby_controls": "WASD Walk · Mouse Look · Click/E Interact · Space Rush · F9 Safe-Frame · F11 Fullscreen",
+    "hud.lobby_controls": "WASD Walk · Mouse Look · Click/E Interact · Space Rush · F11 Fullscreen",
     "hud.aim_controls": "Mouse Aim · W/S Lean/Sniper · A/D Anti-Slip · Q/E Split · RMB Breath · Space Pulse",
     "hover.urinal_safe": "Safe Urinal #%u (Low Risk · %s) [Click / E]",
     "hover.urinal_hazard": "Urinal #%u (%s · %s) [Click / E]",
@@ -62,6 +62,7 @@
     "settings.sfx_vol": "Fluid & SFX",
     "settings.sensitivity": "Mouse Sensitivity",
     "settings.skin": "Stream Skin",
+    "settings.theme": "Restroom Theme",
     "settings.fullscreen": "Borderless Fullscreen",
     "settings.portrait": "9:16 Portrait Safe Frame",
     "skin.skin_clear_water": "Clear Water",
@@ -148,6 +149,17 @@
     "exit.stealth_wash": "Phantom Handwash: Press Space while passerby looks away",
     "exit.door_push": "Door sign reads [PUSH]: Press Space to push cleanly",
     "exit.door_pull": "Door sign reads [PULL]: Press Right-Click to pull cleanly",
-    "theme.institutional_office_v1.name": "Institutional Office Restroom"
+    "theme.institutional_office_v1.name": "Institutional Office",
+    "theme.retro_school_90s_v1.name": "90s Retro School",
+    "theme.cyber_nightclub_v1.name": "Cyber Nightclub",
+    "banter.boss.0": "Boss: \"Send over the Q3 deck by Friday — no rush.\"",
+    "banter.boss.1": "Boss: \"Mind if I stand here? Quick OKR alignment.\"",
+    "banter.boss.2": "Boss: \"Steady arc! I'll note that on your review.\"",
+    "banter.peeker.0": "Peeker: \"...Say, is that a mechanical wristwatch?\"",
+    "banter.peeker.1": "Peeker: \"That grout line ahead sure is extra straight.\"",
+    "banter.firehose.0": "Firehose: \"Relax, I just drank two liters of iced coffee.\"",
+    "banter.firehose.1": "Firehose: \"Sturdy divider — probably waterproof, right?\"",
+    "banter.fly.0": "Fly: \"Missed me! Certified porcelain Air Force One!\"",
+    "banter.fly.1": "Fly: \"Respect sticker airspace sovereignty!\""
   }
 }

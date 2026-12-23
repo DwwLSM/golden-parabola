@@ -105,6 +105,16 @@
       padding: 8px 16px; border-radius: 99px; font-size: 13px; font-weight: 600;
       display: none; z-index: 50; pointer-events: none;
     }
+    #banter-toast {
+      position: fixed; top: max(68px, calc(env(safe-area-inset-top) + 56px)); right: 16px;
+      max-width: 340px; padding: 10px 14px; border-radius: 11px;
+      background: rgba(16, 26, 23, 0.90); border: 1px solid rgba(82, 229, 245, 0.65);
+      color: #eaf6f2; font-size: 13px; line-height: 1.45; font-weight: 600;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42); backdrop-filter: blur(6px);
+      opacity: 0; transform: translateY(-6px); transition: opacity 0.22s ease, transform 0.22s ease;
+      pointer-events: none; z-index: 19;
+    }
+    #banter-toast.show { opacity: 1; transform: translateY(0); }
     #hud-actions {
       position: fixed; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
       display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; z-index: 20;
@@ -186,16 +196,16 @@
 
   <div id="hud-banner"></div>
   <div id="combo-popup"></div>
+  <div id="banter-toast"></div>
   <div id="hover-prompt"></div>
   <div id="toast"></div>
 
-  <!-- Context-Aware Bottom Action Bar (Lobby controls hide during Aiming/FinalDrop/Exit!) -->
+  <!-- Context-Aware Bottom Action Bar (Lobby-only controls hide completely during Aiming/FinalDrop/Exit!) -->
   <div id="hud-actions" style="display:none;">
     <button id="btn-rush" class="btn btn-gold lobby-only" onclick="gpCall('gp_web_request_rush')">憋不住了 (Rush)</button>
     <button id="btn-vending" class="btn lobby-only" onclick="gpCall('gp_web_interact_vending')">售货机饮料</button>
     <button id="btn-mirror" class="btn lobby-only" onclick="gpCall('gp_web_interact_mirror')">镜子设置</button>
     <button id="btn-board" class="btn lobby-only" onclick="gpCall('gp_web_interact_board')">评比表/图鉴</button>
-    <button id="btn-portrait" class="btn" onclick="togglePortraitSafeFrame()">9:16 安全框</button>
   </div>
 
   <!-- Pause / Pointer Lock Lost Modal (beat === 12 || beat === 13) -->
@@ -259,13 +269,15 @@
         <span id="val-sens" style="min-width:38px;text-align:right;">1.0x</span>
       </div>
       <div style="margin:12px 0 6px 0;font-size:13px;" id="lbl-skin">水流皮肤 / Stream Skin</div>
-      <div id="skin-buttons" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;">
+      <div id="skin-buttons" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">
         <button class="btn skin-btn" data-skin="skin_clear_water" onclick="setSkin('skin_clear_water')">清水</button>
         <button class="btn skin-btn" data-skin="skin_lemon_fizz" onclick="setSkin('skin_lemon_fizz')">柠檬汽水</button>
         <button class="btn skin-btn" data-skin="skin_amber_gold" onclick="setSkin('skin_amber_gold')">琥珀流金</button>
         <button class="btn skin-btn" data-skin="skin_rainbow_prism" onclick="setSkin('skin_rainbow_prism')">彩虹棱镜</button>
         <button class="btn skin-btn" data-skin="skin_bubble_soda" onclick="setSkin('skin_bubble_soda')">气泡苏打</button>
       </div>
+      <div style="margin:10px 0 6px 0;font-size:13px;" id="lbl-theme">男厕主题 / Restroom Theme</div>
+      <div id="theme-buttons" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;"></div>
       <div style="text-align:right;">
         <button id="btn-close-mirror" class="btn btn-gold" onclick="gpCall('gp_web_close_modal')">返回大厅 / Close</button>
       </div>
@@ -353,11 +365,14 @@
     let hudErrorCount = 0;
     let lastRank = 'D';
     let lastComboSeq = 0;
+    let lastBanterSeq = 0;
     let lastModalBeat = -1;
     let lastLocale = '';
     let lastCodexSignature = '';
     let lastVendingSignature = '';
+    let lastThemeSignature = '';
     let toastTimer = null;
+    let banterTimer = null;
 
     function showToast(msg) {
       const el = document.getElementById('toast');
@@ -456,9 +471,15 @@
       }
     });
 
-    // Ensure Esc closes open Web modals cleanly even when canvas doesn't have focus
+    // Keyboard shortcuts: Esc closes open Web modals cleanly; quiet F9 toggles 9:16 dev safe-frame
     window.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && engineReady && window.__gpLastHud) {
+      if (!engineReady) return;
+      if (e.key === 'F9') {
+        e.preventDefault();
+        gpCall('gp_web_toggle_portrait');
+        return;
+      }
+      if (e.key === 'Escape' && window.__gpLastHud) {
         const b = window.__gpLastHud.beat;
         if (b === 1 || b === 2 || b === 3) {
           gpCall('gp_web_close_modal');
@@ -489,6 +510,10 @@
       if (engineReady) Module.ccall('gp_web_set_stream_skin', null, ['string'], [skinId]);
     }
 
+    function setTheme(themeId) {
+      if (engineReady) Module.ccall('gp_web_set_theme', null, ['string'], [themeId]);
+    }
+
     function onVolumeInput() {
       if (!engineReady) return;
       const m = parseFloat(document.getElementById('sl-master').value);
@@ -510,13 +535,6 @@
     function startDailyToilet() {
       gpCall('gp_web_start_daily_toilet');
       showToast(lastLocale === 'en-US' ? 'Daily Toilet Challenge started!' : '已开启今日「每日一厕」纯技术挑战！');
-    }
-
-    function togglePortraitSafeFrame() {
-      if (window.innerWidth <= window.innerHeight * 0.62) {
-        showToast(lastLocale === 'en-US' ? 'Already in portrait viewport' : '当前已是竖屏视口');
-      }
-      gpCall('gp_web_toggle_portrait');
     }
 
     function nextRound() {
@@ -558,21 +576,21 @@
 
     const UI_STRINGS = {
       'zh-CN': {
-        rush: '憋不住了 (Rush)', vending: '售货机饮料', mirror: '镜子设置', board: '评比表/图鉴', portrait: '9:16 安全框',
+        rush: '憋不住了 (Rush)', vending: '售货机饮料', mirror: '镜子设置', board: '评比表/图鉴', themeLbl: '男厕主题 / Restroom Theme',
         vendingTitle: '门口自动售货机（饮料 Build）', mirrorTitle: '镜子设置态（憋意已暂停）',
         boardTitle: '卫生评比表 & 15 项异常图鉴（憋意已暂停）', daily: '开启每日一厕', close: '返回大厅',
         score: '分数', coins: '体面币', codex: '图鉴', raw: '原', bestD: '桌面最高', bestT: '触屏最高', rounds: '通关轮数', streak: '最佳连胜',
         free: '免费', owned: '已拥有', equipped: '已装备', pause: '游戏已暂停', ptrLost: '指针锁已松开 — 点击继续返回站位'
       },
       'zh-TW': {
-        rush: '憋不住了 (Rush)', vending: '售貨機飲料', mirror: '鏡子設定', board: '評比表/圖鑑', portrait: '9:16 安全框',
+        rush: '憋不住了 (Rush)', vending: '售貨機飲料', mirror: '鏡子設定', board: '評比表/圖鑑', themeLbl: '男廁主題 / Restroom Theme',
         vendingTitle: '門口自動售貨機（飲料 Build）', mirrorTitle: '鏡子設定態（憋意已暫停）',
         boardTitle: '衛生評比表 & 15 項異常圖鑑（憋意已暫停）', daily: '開啟每日一廁', close: '返回大廳',
         score: '分數', coins: '體面幣', codex: '圖鑑', raw: '原', bestD: '桌面最高', bestT: '觸控最高', rounds: '通關輪數', streak: '最佳連勝',
         free: '免費', owned: '已擁有', equipped: '已裝備', pause: '遊戲已暫停', ptrLost: '指標鎖已解除 — 點擊繼續返回站位'
       },
       'en-US': {
-        rush: 'Rush! (Space)', vending: 'Vending Drinks', mirror: 'Mirror Settings', board: 'Board & Codex', portrait: '9:16 Safe Frame',
+        rush: 'Rush! (Space)', vending: 'Vending Drinks', mirror: 'Mirror Settings', board: 'Board & Codex', themeLbl: 'Restroom Theme',
         vendingTitle: 'Vending Machine (Drink Builds)', mirrorTitle: 'Mirror Settings (Tension Paused)',
         boardTitle: 'Hygiene Board & 15-Anomaly Codex', daily: 'Daily Toilet', close: 'Return to Lobby',
         score: 'Score', coins: 'Coins', codex: 'Codex', raw: 'Raw', bestD: 'Desktop Best', bestT: 'Touch Best', rounds: 'Rounds', streak: 'Streak',
@@ -586,7 +604,7 @@
       document.getElementById('btn-vending').textContent = s.vending;
       document.getElementById('btn-mirror').textContent = s.mirror;
       document.getElementById('btn-board').textContent = s.board;
-      document.getElementById('btn-portrait').textContent = s.portrait;
+      document.getElementById('lbl-theme').textContent = s.themeLbl;
       document.getElementById('vending-heading').textContent = s.vendingTitle;
       document.getElementById('mirror-heading').textContent = s.mirrorTitle;
       document.getElementById('board-heading').textContent = s.boardTitle;
@@ -616,6 +634,22 @@
     function syncMirrorControls(data) {
       document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('active', b.dataset.locale === data.locale));
       document.querySelectorAll('.skin-btn').forEach(b => b.classList.toggle('active', b.dataset.skin === data.skin_id));
+      if (Array.isArray(data.themes)) {
+        const tsig = `${data.locale}|${data.theme_id}|${data.themes.map(t => t.id).join(',')}`;
+        if (tsig !== lastThemeSignature) {
+          lastThemeSignature = tsig;
+          const wrap = document.getElementById('theme-buttons');
+          wrap.innerHTML = '';
+          data.themes.forEach(t => {
+            const btn = document.createElement('button');
+            btn.className = 'btn theme-btn' + (t.active ? ' active' : '');
+            btn.dataset.theme = t.id;
+            btn.textContent = t.name;
+            btn.onclick = () => setTheme(t.id);
+            wrap.appendChild(btn);
+          });
+        }
+      }
       if (lastModalBeat !== 1) {
         document.getElementById('sl-master').value = data.master_vol;
         document.getElementById('val-master').textContent = Math.round(data.master_vol * 100) + '%';
@@ -689,6 +723,16 @@
             setTimeout(() => pop.classList.remove('show'), 1400);
           }
 
+          // Non-Intrusive Deadpan Neighbor / Anomaly Banter Bubble (upper-right margin)
+          if (data.banter_seq !== lastBanterSeq && data.banter_text) {
+            lastBanterSeq = data.banter_seq;
+            const bt = document.getElementById('banter-toast');
+            bt.textContent = data.banter_text;
+            bt.classList.add('show');
+            if (banterTimer) clearTimeout(banterTimer);
+            banterTimer = setTimeout(() => bt.classList.remove('show'), 3400);
+          }
+
           // Contextual Raycast Hover Prompt in Lobby
           const hp = document.getElementById('hover-prompt');
           if (data.beat === 0 && data.hover_prompt) {
@@ -698,12 +742,15 @@
             hp.style.display = 'none';
           }
 
-          // Context-Aware Bottom Bar: hide lobby-only actions during Aiming / FinalDrop / Exit!
+          // Context-Aware Bottom Bar: completely hidden during Aiming / FinalDrop / Exit!
           const inLobbyContext = (data.beat === 0 || data.beat === 1 || data.beat === 2 || data.beat === 3);
+          const actionsBar = document.getElementById('hud-actions');
+          if (document.getElementById('door-gate').style.display === 'none') {
+            actionsBar.style.display = inLobbyContext ? 'flex' : 'none';
+          }
           document.querySelectorAll('.lobby-only').forEach(btn => {
             btn.style.display = inLobbyContext ? 'inline-block' : 'none';
           });
-          document.getElementById('btn-portrait').classList.toggle('active', !!data.portrait);
 
           // Event Banner
           const banner = document.getElementById('hud-banner');

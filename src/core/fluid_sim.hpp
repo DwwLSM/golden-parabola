@@ -122,6 +122,7 @@ public:
         primary_volume_emitted_ = 0.0f;
         secondary_volume_emitted_ = 0.0f;
         splat_cursor_ = 0;
+        splat_cooldown_ticks_ = 0;
         for (auto& s : splats_) s.active = false;
         primary_.active_count = 0;
         secondary_.active_count = 0;
@@ -311,6 +312,12 @@ public:
         return out;
     }
 
+    void clear_splats() noexcept {
+        splat_cursor_ = 0;
+        splat_cooldown_ticks_ = 0;
+        for (auto& s : splats_) s.active = false;
+    }
+
     [[nodiscard]] const StreamChain& primary_chain() const noexcept { return primary_; }
     [[nodiscard]] const StreamChain& secondary_chain() const noexcept { return secondary_; }
     [[nodiscard]] const std::array<SplatMark, kMaxSplats>& splats() const noexcept { return splats_; }
@@ -390,15 +397,17 @@ private:
     }
 
     void record_splat_if_needed(const SdfHitResult& hit) noexcept {
+        if (splat_cooldown_ticks_ > 0u) --splat_cooldown_ticks_;
         if (!hit.hit) return;
         if (hit.zone != HitZone::FloorOut && hit.zone != HitZone::RimLip) return;
-        // Throttle splat placement to ~10 Hz
-        if (static_cast<uint32_t>(elapsed_sec_ * 120.0f) % 12u != 0u) return;
+        if (splat_cooldown_ticks_ > 0u) return;
+        // Immediate first splat, then ~12 Hz throttle so misses leave crisp organic puddle trails
+        splat_cooldown_ticks_ = 10u;
         SplatMark& m = splats_[splat_cursor_];
         m.position = hit.point + hit.normal * 0.004f;
         m.normal = hit.normal;
-        m.radius = (hit.zone == HitZone::FloorOut) ? 0.048f : 0.022f;
-        m.alpha = 0.72f;
+        m.radius = (hit.zone == HitZone::FloorOut) ? 0.056f : 0.026f;
+        m.alpha = (hit.zone == HitZone::FloorOut) ? 0.82f : 0.74f;
         m.active = true;
         splat_cursor_ = (splat_cursor_ + 1u) % kMaxSplats;
     }
@@ -421,6 +430,7 @@ private:
     StreamChain secondary_{};
     std::array<SplatMark, kMaxSplats> splats_{};
     std::size_t splat_cursor_{0};
+    uint32_t splat_cooldown_ticks_{0};
 };
 
 } // namespace gp

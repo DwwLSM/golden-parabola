@@ -10,8 +10,38 @@
       "porcelain_rgb": [0.95, 0.96, 0.97],
       "pipe_chrome_rgb": [0.78, 0.82, 0.86],
       "fluorescent_light_rgb": [0.93, 0.97, 1.0],
+      "ambient_rgb": [0.26, 0.30, 0.28],
+      "bg_clear_rgb": [0.14, 0.18, 0.16],
       "exit_emergency_rgb": [0.12, 0.92, 0.36],
       "caution_sign_rgb": [0.98, 0.82, 0.12]
+    },
+    {
+      "id": "retro_school_90s_v1",
+      "name_key": "theme.retro_school_90s_v1.name",
+      "tile_primary_rgb": [0.91, 0.84, 0.64],
+      "tile_secondary_rgb": [0.64, 0.77, 0.66],
+      "floor_tile_rgb": [0.66, 0.58, 0.48],
+      "porcelain_rgb": [0.96, 0.94, 0.88],
+      "pipe_chrome_rgb": [0.74, 0.72, 0.66],
+      "fluorescent_light_rgb": [1.0, 0.92, 0.74],
+      "ambient_rgb": [0.34, 0.28, 0.21],
+      "bg_clear_rgb": [0.19, 0.15, 0.11],
+      "exit_emergency_rgb": [0.18, 0.88, 0.34],
+      "caution_sign_rgb": [0.98, 0.76, 0.10]
+    },
+    {
+      "id": "cyber_nightclub_v1",
+      "name_key": "theme.cyber_nightclub_v1.name",
+      "tile_primary_rgb": [0.24, 0.27, 0.44],
+      "tile_secondary_rgb": [0.18, 0.36, 0.46],
+      "floor_tile_rgb": [0.15, 0.17, 0.26],
+      "porcelain_rgb": [0.86, 0.92, 0.99],
+      "pipe_chrome_rgb": [0.64, 0.78, 0.94],
+      "fluorescent_light_rgb": [0.64, 0.90, 1.0],
+      "ambient_rgb": [0.28, 0.15, 0.38],
+      "bg_clear_rgb": [0.06, 0.05, 0.11],
+      "exit_emergency_rgb": [0.98, 0.22, 0.72],
+      "caution_sign_rgb": [1.0, 0.86, 0.18]
     }
   ]
 }

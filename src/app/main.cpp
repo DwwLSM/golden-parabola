@@ -66,6 +66,7 @@ struct AppState {
     gp::app::DesktopUiOverlay desktop_ui{};
     gp::app::FluidRibbonBuilder ribbon_primary{};
     gp::app::FluidRibbonBuilder ribbon_secondary{};
+    gp::app::WetSplatBuilder splat_builder{};
     gp::app::FluidParticleSystem particles{};
 
     // Static & dynamic GPU meshes
@@ -87,6 +88,7 @@ struct AppState {
     gp::rhi::MeshHandle mesh_stream_primary{};
     gp::rhi::MeshHandle mesh_stream_secondary{};
     gp::rhi::MeshHandle mesh_particles{};
+    gp::rhi::MeshHandle mesh_splats{};
 
     bool running{true};
     bool ready{false};
@@ -113,7 +115,9 @@ struct AppState {
     float hitstop_timer{0.0f};
     float perfect_flash{0.0f};
     float particle_emit_accum{0.0f};
+    float faucet_flow_timer{0.0f};
     float masking_rumble_cooldown{0.0f};
+    std::string active_theme_id;
 
     // Desktop Mouse Pointer State for Interactive In-Viewport Menus
     gp::app::UiPointerState ui_ptr{};
@@ -226,6 +230,19 @@ void apply_audio_settings(AppState& app) {
     app.audio.set_volumes(st.master_volume, st.bgm_volume, st.sfx_volume);
 }
 
+void apply_active_theme(AppState& app) {
+    const auto& theme = app.session.current_theme();
+    if (app.active_theme_id == theme.id) return;
+    app.active_theme_id = theme.id;
+    auto replace = [&](gp::rhi::MeshHandle h, const gp::app::MeshData& md) {
+        if (h.valid()) app.rhi.replace_static_mesh(h, md.vertices, md.indices);
+    };
+    replace(app.mesh_room, gp::app::build_restroom_room_mesh(theme));
+    replace(app.mesh_mirror, gp::app::build_mirror_fixture_mesh(theme));
+    replace(app.mesh_urinal, gp::app::build_urinal_mesh(theme));
+    replace(app.mesh_wet_sign, gp::app::build_wet_floor_sign_mesh(theme));
+}
+
 void trigger_gamepad_haptics(AppState& app, const gp::SessionSnapshot& sn, const gp::AudioCueEvents& cues, float dt) {
     if (!app.gamepad) return;
     if (app.masking_rumble_cooldown > 0.0f) {
@@ -276,9 +293,10 @@ void poll_events(AppState& app) {
                 if (sc == SDL_SCANCODE_F11 || (alt_down && sc == SDL_SCANCODE_RETURN)) {
                     toggle_fullscreen(app);
                 } else if (sc == SDL_SCANCODE_F9) {
+#if !defined(__EMSCRIPTEN__)
+                    // Quiet developer 9:16 portrait safe-frame toggle on Desktop (Web handles F9 in window keydown)
                     app.portrait_preview = !app.portrait_preview;
-                    app.desktop_ui.push_toast(std::string(app.loc.get(
-                        app.portrait_preview ? "hud.portrait_on" : "hud.portrait_off")));
+#endif
                 } else if (sc == SDL_SCANCODE_ESCAPE) {
                     if (is_modal_or_pause_beat(cur_beat)) {
                         app.frame_input.pause_pressed = true;
@@ -550,11 +568,6 @@ void process_desktop_ui_actions(AppState& app, const gp::app::DesktopUiActions& 
     }
     if (act.open_mirror_clicked) app.session.toggle_mirror_settings();
     if (act.toggle_fullscreen_clicked) toggle_fullscreen(app);
-    if (act.toggle_portrait_clicked) {
-        app.portrait_preview = !app.portrait_preview;
-        app.desktop_ui.push_toast(std::string(app.loc.get(
-            app.portrait_preview ? "hud.portrait_on" : "hud.portrait_off")));
-    }
     if (act.quit_clicked) app.running = false;
     if (act.close_modal_clicked) app.session.close_active_modal();
     if (act.daily_toilet_clicked) {
@@ -587,6 +600,11 @@ void process_desktop_ui_actions(AppState& app, const gp::app::DesktopUiActions& 
         app.session.save_data_mut().settings.equipped_skin_id = act.select_skin_id;
         gp::app::save_progress_platform(app.session.save_data());
     }
+    if (!act.select_theme_id.empty()) {
+        app.session.select_theme(act.select_theme_id);
+        apply_active_theme(app);
+        gp::app::save_progress_platform(app.session.save_data());
+    }
     if (act.volumes_changed) {
         auto& st = app.session.save_data_mut().settings;
         st.master_volume = act.new_master_vol;
@@ -605,11 +623,11 @@ void process_desktop_ui_actions(AppState& app, const gp::app::DesktopUiActions& 
 void render_scene(AppState& app, int w, int h, float dt) {
     const auto& sn = app.session.snapshot();
     const auto& rnd = app.session.current_round();
-    const auto& theme = app.session.config().themes.front();
+    const auto& theme = app.session.current_theme();
 
     const gp::Vec4 bg_col = sn.sound_light_dark
-        ? gp::Vec4{0.03f, 0.06f, 0.04f, 1.0f}
-        : gp::Vec4{0.14f, 0.18f, 0.16f, 1.0f};
+        ? gp::Vec4{0.03f, 0.05f, 0.04f, 1.0f}
+        : gp::Vec4{theme.bg_clear_rgb, 1.0f};
     app.rhi.begin_frame(w, h, bg_col);
 
     // Compute target First-Person Camera + Smooth Diegetic Station Easing + FOV Kick
@@ -641,9 +659,9 @@ void render_scene(AppState& app, int w, int h, float dt) {
         };
         target_fov = sn.bullet_time_active ? 57.5f : 66.0f;
     } else if (sn.beat == gp::GameBeat::ExitFaucet || sn.beat == gp::GameBeat::ExitStealthWash) {
-        target_eye = {-2.25f, 1.55f, 1.35f};
-        target_look = {-3.15f, 1.15f, 1.35f};
-        target_fov = 64.0f;
+        target_eye = {-2.26f, 1.46f, 1.35f};
+        target_look = {-3.05f, 0.99f, 1.35f};
+        target_fov = 62.0f;
     } else if (sn.beat == gp::GameBeat::ExitDoor) {
         target_eye = {0.0f, 1.55f, 2.15f};
         target_look = {0.0f, 1.46f, 3.50f};
@@ -692,6 +710,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
     u.model = gp::Mat4::identity();
     u.cam_pos = app.cam_eye_smooth;
     u.light_color = theme.fluorescent_light_rgb;
+    u.ambient_color = theme.ambient_rgb;
     u.emergency_green = theme.exit_emergency_rgb;
     u.light_level = sn.light_level;
     u.time_sec = app.time_sec;
@@ -804,7 +823,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
         app.rhi.draw_scene_mesh(app.mesh_bonus_ring, u, true);
     }
 
-    // 5. Golden Parabola Fluid Ribbons + Soft Droplet/Mist/Spark Particles
+    // 5. Glossy Cartoon Wet Splats (persist across remainder of round on floor & urinal rim!)
     const gp::Vec4 drink_col = app.session.current_drink().stream_color_rgba;
     const gp::Vec4 skin_col = gp::stream_skin_color(app.equipped_skin, app.time_sec);
     const gp::Vec4 tint = (app.session.current_drink().id == "tap_water") ? skin_col : drink_col;
@@ -812,6 +831,21 @@ void render_scene(AppState& app, int w, int h, float dt) {
     if (sn.style_rank == gp::StyleRank::SSS) style_glow = 0.85f;
     else if (sn.style_rank == gp::StyleRank::S) style_glow = 0.35f;
 
+    const bool show_splats =
+        sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::FinalDrop ||
+        sn.beat == gp::GameBeat::ExitFaucet || sn.beat == gp::GameBeat::ExitStealthWash ||
+        sn.beat == gp::GameBeat::ExitDoor || sn.beat == gp::GameBeat::CringeEnding ||
+        sn.beat == gp::GameBeat::ExhibitionSummary;
+    if (show_splats) {
+        app.splat_builder.build(app.session.fluid().splats(), tint);
+        if (!app.splat_builder.indices().empty()) {
+            app.rhi.update_dynamic_mesh(app.mesh_splats, app.splat_builder.vertices(), app.splat_builder.indices());
+            u.model = gp::Mat4::translate({app.session.urinal_world_x(sn.selected_urinal), 0.0f, 0.0f});
+            app.rhi.draw_splat_mesh(app.mesh_splats, u);
+        }
+    }
+
+    // 5b. Golden Parabola Fluid Ribbons (Aiming) OR Animated Sink Faucet Stream (ExitFaucet / ExitStealthWash)
     if (sn.beat == gp::GameBeat::Aiming) {
         const float ux = app.session.urinal_world_x(sn.selected_urinal);
         u.model = gp::Mat4::translate({ux, 0.0f, 0.0f});
@@ -841,6 +875,29 @@ void render_scene(AppState& app, int w, int h, float dt) {
                 app.particles.emit_impact(s_imp.point + gp::Vec3{ux, 0.0f, 0.0f}, s_imp.normal, s_imp.zone, tint);
             }
         }
+    } else if (sn.beat == gp::GameBeat::ExitFaucet || sn.beat == gp::GameBeat::ExitStealthWash) {
+        // Animated tap water stream during washing beats: full surge on wave/dip + gentle sensor trickle
+        const float surge = gp::clamp_val(app.faucet_flow_timer / 0.28f, 0.0f, 1.0f);
+        const float sensor_trickle = (sn.beat == gp::GameBeat::ExitFaucet)
+            ? (0.48f + 0.25f * std::sin(app.time_sec * 5.2f))
+            : (sn.stealth_passerby_looking ? 0.0f : 0.35f);
+        const float flow_strength = std::fmax(surge, sensor_trickle);
+        if (flow_strength > 0.05f) {
+            const gp::StreamChain faucet_chain = gp::app::build_faucet_stream_chain(app.time_sec, flow_strength);
+            const gp::Vec4 tap_tint{0.70f, 0.92f, 1.0f, 0.90f};
+            app.ribbon_primary.build(faucet_chain, {1.0f, 1.0f, 1.0f, 1.0f}, app.time_sec, 1.0f);
+            app.rhi.update_dynamic_mesh(app.mesh_stream_primary, app.ribbon_primary.vertices(), app.ribbon_primary.indices());
+            u.model = gp::Mat4::identity();
+            app.rhi.draw_fluid_mesh(app.mesh_stream_primary, u, tap_tint, false, 0.0f);
+
+            app.particle_emit_accum += dt;
+            if (app.particle_emit_accum >= 0.032f) {
+                app.particle_emit_accum = 0.0f;
+                const gp::Vec3 splash_pos{-3.065f, 0.910f, 1.35f};
+                app.particles.emit_impact(splash_pos, {0.0f, 1.0f, 0.0f}, gp::HitZone::WaterPit, tap_tint);
+                app.particles.emit_impact(splash_pos, {0.0f, 1.0f, 0.0f}, gp::HitZone::SilentSide, tap_tint);
+            }
+        }
     }
 
     app.particles.update_and_build(dt, cam_right, cam_up, cam_fwd);
@@ -856,7 +913,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
     // 7. Flagship Desktop In-Viewport Typography, Menus, Exhibition Card & Cringe UI
 #if !defined(__EMSCRIPTEN__)
     const auto ui_actions = app.desktop_ui.render(
-        app.rhi, app.session, app.loc, app.ui_ptr, w, h, app.fullscreen, app.portrait_preview, app.time_sec);
+        app.rhi, app.session, app.loc, app.ui_ptr, w, h, app.fullscreen, app.time_sec);
     process_desktop_ui_actions(app, ui_actions);
 #endif
 
@@ -899,6 +956,9 @@ void tick_one_frame(void* arg) {
     if (app.perfect_flash > 0.0f) {
         app.perfect_flash = std::fmax(0.0f, app.perfect_flash - raw_dt * 2.6f);
     }
+    if (app.faucet_flow_timer > 0.0f) {
+        app.faucet_flow_timer = std::fmax(0.0f, app.faucet_flow_timer - raw_dt);
+    }
 
     poll_events(app);
 
@@ -915,6 +975,9 @@ void tick_one_frame(void* arg) {
         app.audio.sync_from_session(sn, cues);
         trigger_gamepad_haptics(app, sn, cues, raw_dt);
 
+        if (cues.faucet_burst) {
+            app.faucet_flow_timer = 0.78f;
+        }
         if (cues.final_drop_perfect_ding) {
             app.hitstop_timer = 0.050f;
             app.perfect_flash = 1.0f;
@@ -1092,6 +1155,13 @@ EMSCRIPTEN_KEEPALIVE void gp_web_set_stream_skin(const char* skin_id) {
     gp::app::save_progress_platform(g_app->session.save_data());
 }
 
+EMSCRIPTEN_KEEPALIVE void gp_web_set_theme(const char* theme_id) {
+    if (!g_app || !theme_id) return;
+    g_app->session.select_theme(theme_id);
+    apply_active_theme(*g_app);
+    gp::app::save_progress_platform(g_app->session.save_data());
+}
+
 EMSCRIPTEN_KEEPALIVE void gp_web_start_daily_toilet() {
     if (!g_app) return;
     const auto dt = gp::app::current_local_date();
@@ -1175,10 +1245,27 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         });
     }
 
+    const auto& cur_th = g_app->session.current_theme();
+    nlohmann::json themes_arr = nlohmann::json::array();
+    for (const auto& th : g_app->session.config().themes) {
+        themes_arr.push_back({
+            {"id", th.id},
+            {"name", std::string(loc.get(th.name_key))},
+            {"active", th.id == cur_th.id}
+        });
+    }
+
+    int active_splats = 0;
+    for (const auto& sp : g_app->session.fluid().splats()) {
+        if (sp.active) ++active_splats;
+    }
+
     const auto& meta = g_app->session.exhibition_art_meta();
     const std::string art_title = std::string(loc.get(meta.title_loc_key)) + " No." + std::to_string(meta.catalog_number);
     const std::string combo_label = (sn.latest_combo_key && sn.latest_combo_key[0] != '\0')
         ? std::string(loc.get(sn.latest_combo_key)) : "";
+    const std::string banter_text = (sn.banter_loc_key && sn.banter_loc_key[0] != '\0')
+        ? std::string(loc.get(sn.banter_loc_key)) : "";
 
     const auto& p_imp = g_app->session.fluid().primary_chain().impact;
     const int hit_zone_i = p_imp.hit ? static_cast<int>(p_imp.zone) : 0;
@@ -1195,6 +1282,7 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"aim_yaw", sn.aim_yaw},
         {"aim_pitch", sn.aim_pitch},
         {"hit_zone", hit_zone_i},
+        {"splat_count", active_splats},
         {"pointer_locked", auth_locked},
         {"raw_db", sn.acoustics.raw_db},
         {"pen_db", sn.acoustics.penalized_db},
@@ -1203,6 +1291,8 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"style_gauge", sn.style_gauge},
         {"combo_seq", sn.combo_event_seq},
         {"combo_label", combo_label},
+        {"banter_seq", sn.banter_event_seq},
+        {"banter_text", banter_text},
         {"drink", cur_d.id},
         {"drink_name", std::string(loc.get(cur_d.name_key))},
         {"dignity_coins", sv.dignity_coins},
@@ -1217,6 +1307,8 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"sfx_vol", sv.settings.sfx_volume},
         {"mouse_sens", sv.settings.mouse_sensitivity},
         {"skin_id", sv.settings.equipped_skin_id},
+        {"theme_id", cur_th.id},
+        {"themes", themes_arr},
         {"portrait", g_app->portrait_preview},
         {"daily", sn.daily_challenge},
         {"hover_prompt", g_app->desktop_ui.build_hover_prompt(g_app->session, loc)},
@@ -1323,6 +1415,7 @@ int main(int argc, char* argv[]) {
     app.assets_dir = resolve_assets_dir();
     gp::GameConfig cfg = gp::load_game_config_from_dir(app.assets_dir).value_or(gp::make_default_config());
     gp::SaveData save = gp::app::load_progress_platform();
+    app.portrait_preview = app.portrait_preview || save.settings.portrait_preview;
     app.equipped_skin = skin_from_id(save.settings.equipped_skin_id);
     if (auto lr = gp::load_localization(app.assets_dir, save.settings.locale)) {
         app.loc = std::move(lr.value());
@@ -1340,8 +1433,9 @@ int main(int argc, char* argv[]) {
     app.desktop_ui.init(app.rhi, app.assets_dir + "/fonts/gp_ui_subset.ttf");
 #endif
 
-    // Build modular procedural low-poly restroom meshes + 3D PUSH/PULL signage + dynamic ribbons/particles
-    const auto& theme = app.session.config().themes.front();
+    // Build modular procedural low-poly restroom meshes + 3D PUSH/PULL signage + dynamic ribbons/particles/splats
+    const auto& theme = app.session.current_theme();
+    app.active_theme_id = theme.id;
     auto upload = [&](const gp::app::MeshData& md) {
         return app.rhi.create_static_mesh(md.vertices, md.indices);
     };
@@ -1366,6 +1460,8 @@ int main(int argc, char* argv[]) {
         gp::app::FluidRibbonBuilder::kMaxVertices, gp::app::FluidRibbonBuilder::kMaxIndices);
     app.mesh_particles = app.rhi.create_dynamic_mesh(
         gp::app::FluidParticleSystem::kMaxVertices, gp::app::FluidParticleSystem::kMaxIndices);
+    app.mesh_splats = app.rhi.create_dynamic_mesh(
+        gp::app::WetSplatBuilder::kMaxVertices, gp::app::WetSplatBuilder::kMaxIndices);
 
 #if !defined(__EMSCRIPTEN__)
     (void)app.audio.init();

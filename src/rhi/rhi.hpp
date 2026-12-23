@@ -82,6 +82,8 @@ public:
 
     [[nodiscard]] virtual MeshHandle create_static_mesh(
         std::span<const Vertex3D> vertices, std::span<const uint32_t> indices) = 0;
+    virtual void replace_static_mesh(
+        MeshHandle handle, std::span<const Vertex3D> vertices, std::span<const uint32_t> indices) noexcept = 0;
 
     [[nodiscard]] virtual MeshHandle create_dynamic_mesh(std::size_t max_vertices, std::size_t max_indices) = 0;
     virtual void update_dynamic_mesh(
@@ -96,6 +98,7 @@ public:
     virtual void draw_fluid_mesh(
         MeshHandle handle, const SceneUniforms& u, Vec4 tint, bool bullet_time, float style_glow = 0.0f) noexcept = 0;
     virtual void draw_particle_mesh(MeshHandle handle, const SceneUniforms& u) noexcept = 0;
+    virtual void draw_splat_mesh(MeshHandle handle, const SceneUniforms& u) noexcept = 0;
 
     // 2D HUD / Safe-Frame & Textured Overlay (Font Atlas / Exhibition Art Card) passes
     virtual void draw_hud_triangles(std::span<const Vertex2D> vertices, int viewport_w, int viewport_h) noexcept = 0;

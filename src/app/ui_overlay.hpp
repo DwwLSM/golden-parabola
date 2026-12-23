@@ -47,7 +47,6 @@ struct DesktopUiActions {
     bool resume_clicked{false};
     bool open_mirror_clicked{false};
     bool toggle_fullscreen_clicked{false};
-    bool toggle_portrait_clicked{false};
     bool quit_clicked{false};
     bool close_modal_clicked{false};
     bool daily_toilet_clicked{false};
@@ -57,6 +56,7 @@ struct DesktopUiActions {
     std::string select_drink_id;
     std::string select_locale_id;
     std::string select_skin_id;
+    std::string select_theme_id;
     bool volumes_changed{false};
     float new_master_vol{0.85f};
     float new_bgm_vol{0.65f};
@@ -95,6 +95,7 @@ public:
 
     void tick_animations(float dt, const GameSession& session, const LocalizationCatalog& loc) {
         if (toast_timer_ > 0.0f) toast_timer_ = std::fmax(0.0f, toast_timer_ - dt);
+        if (banter_timer_ > 0.0f) banter_timer_ = std::fmax(0.0f, banter_timer_ - dt);
         if (rank_bounce_ > 0.0f) rank_bounce_ = std::fmax(0.0f, rank_bounce_ - dt * 2.8f);
 
         for (auto& p : popups_) {
@@ -111,6 +112,11 @@ public:
             last_combo_seq_ = sn.combo_event_seq;
             push_combo_popup(std::string(loc.get(sn.latest_combo_key)), {1.0f, 0.88f, 0.28f, 1.0f});
         }
+        if (sn.banter_event_seq != last_banter_seq_ && sn.banter_loc_key && sn.banter_loc_key[0] != '\0') {
+            last_banter_seq_ = sn.banter_event_seq;
+            banter_text_ = std::string(loc.get(sn.banter_loc_key));
+            banter_timer_ = 3.5f;
+        }
     }
 
     [[nodiscard]] DesktopUiActions render(
@@ -121,7 +127,6 @@ public:
         int vp_w,
         int vp_h,
         bool fullscreen,
-        bool portrait_preview,
         float time_sec)
     {
         DesktopUiActions act{};
@@ -283,6 +288,23 @@ public:
         }
 
         // =====================================================================
+        // 3b. Non-Intrusive Deadpan Neighbor / Anomaly Banter Bubble (Right Margin)
+        // =====================================================================
+        if (banter_timer_ > 0.0f && !banter_text_.empty() &&
+            (sn.beat == GameBeat::Aiming || sn.beat == GameBeat::FinalDrop || sn.beat == GameBeat::Lobby)) {
+            const float a = banter_timer_ < 0.45f ? (banter_timer_ / 0.45f) : 1.0f;
+            const float bw = clamp_val(w * 0.27f, 250.0f, 350.0f);
+            const float bx_b = w - pad - bw;
+            const float by_b = pad + 118.0f;
+            const float bh = 58.0f;
+            add_panel(bx_b, by_b, bw, bh,
+                      {0.07f, 0.11f, 0.10f, 0.86f * a},
+                      {0.46f, 0.86f, 0.94f, 0.75f * a}, 1.5f);
+            font_.draw_text_wrapped(bx_b + 12.0f, by_b + 10.0f, bw - 24.0f, 14.5f,
+                                    banter_text_, {0.92f, 0.97f, 0.95f, a});
+        }
+
+        // =====================================================================
         // 4. Contextual Diegetic Lobby Hover Reticle Prompt & Control Legend
         // =====================================================================
         if (sn.beat == GameBeat::Lobby) {
@@ -310,7 +332,7 @@ public:
         if (sn.beat == GameBeat::VendingMachine) {
             draw_vending_panel(session, loc, ptr, w, h, act);
         } else if (sn.beat == GameBeat::MirrorSettings) {
-            draw_mirror_settings_panel(session, loc, ptr, w, h, fullscreen, portrait_preview, act);
+            draw_mirror_settings_panel(session, loc, ptr, w, h, fullscreen, act);
         } else if (sn.beat == GameBeat::HygieneBoard) {
             draw_hygiene_board_panel(session, loc, ptr, w, h, act);
         } else if (sn.beat == GameBeat::ExhibitionSummary) {
@@ -519,16 +541,16 @@ private:
 
     void draw_mirror_settings_panel(const GameSession& session, const LocalizationCatalog& loc,
                                     const UiPointerState& ptr, float w, float h,
-                                    bool fullscreen, bool portrait_preview, DesktopUiActions& act) {
-        const float pw = clamp_val(w * 0.54f, 520.0f, 640.0f);
-        const float ph = 520.0f;
+                                    bool fullscreen, DesktopUiActions& act) {
+        const float pw = clamp_val(w * 0.54f, 540.0f, 660.0f);
+        const float ph = 580.0f;
         const float px = (w - pw) * 0.66f; // Offset slightly right while camera gazes at left-wall Mirror!
         const float py = (h - ph) * 0.5f;
         add_panel(px, py, pw, ph, {0.06f, 0.10f, 0.09f, 0.93f}, {0.58f, 0.86f, 0.94f, 0.85f});
         font_.draw_text(px + 22.0f, py + 18.0f, 21.0f, loc.get("hud.mirror_settings"), {0.72f, 0.92f, 0.98f, 1.0f});
 
         const auto& st = session.save_data().settings;
-        float cy = py + 58.0f;
+        float cy = py + 56.0f;
 
         // 1. Language Switcher
         font_.draw_text(px + 22.0f, cy + 6.0f, 16.0f, loc.get("settings.language"), {0.90f, 0.95f, 0.92f, 1.0f});
@@ -539,7 +561,7 @@ private:
                 act.select_locale_id = locs[i];
             }
         }
-        cy += 48.0f;
+        cy += 46.0f;
 
         // 2. Volume & Sensitivity Sliders
         act.new_master_vol = st.master_volume;
@@ -547,44 +569,58 @@ private:
         act.new_sfx_vol = st.sfx_volume;
         act.new_sensitivity = st.mouse_sensitivity;
 
-        if (draw_slider(px + 22.0f, cy, pw - 44.0f, 42.0f, loc.get("settings.master_vol"), st.master_volume, 0.0f, 1.0f, ptr, act.new_master_vol)) {
+        if (draw_slider(px + 22.0f, cy, pw - 44.0f, 40.0f, loc.get("settings.master_vol"), st.master_volume, 0.0f, 1.0f, ptr, act.new_master_vol)) {
             act.volumes_changed = true;
         }
-        cy += 50.0f;
-        if (draw_slider(px + 22.0f, cy, pw - 44.0f, 42.0f, loc.get("settings.bgm_vol"), st.bgm_volume, 0.0f, 1.0f, ptr, act.new_bgm_vol)) {
+        cy += 46.0f;
+        if (draw_slider(px + 22.0f, cy, pw - 44.0f, 40.0f, loc.get("settings.bgm_vol"), st.bgm_volume, 0.0f, 1.0f, ptr, act.new_bgm_vol)) {
             act.volumes_changed = true;
         }
-        cy += 50.0f;
-        if (draw_slider(px + 22.0f, cy, pw - 44.0f, 42.0f, loc.get("settings.sfx_vol"), st.sfx_volume, 0.0f, 1.0f, ptr, act.new_sfx_vol)) {
+        cy += 46.0f;
+        if (draw_slider(px + 22.0f, cy, pw - 44.0f, 40.0f, loc.get("settings.sfx_vol"), st.sfx_volume, 0.0f, 1.0f, ptr, act.new_sfx_vol)) {
             act.volumes_changed = true;
         }
-        cy += 50.0f;
-        if (draw_slider(px + 22.0f, cy, pw - 44.0f, 42.0f, loc.get("settings.sensitivity"), st.mouse_sensitivity, 0.25f, 2.50f, ptr, act.new_sensitivity)) {
+        cy += 46.0f;
+        if (draw_slider(px + 22.0f, cy, pw - 44.0f, 40.0f, loc.get("settings.sensitivity"), st.mouse_sensitivity, 0.25f, 2.50f, ptr, act.new_sensitivity)) {
             act.sensitivity_changed = true;
         }
-        cy += 56.0f;
+        cy += 50.0f;
 
         // 3. Stream Skin Selector (5 skins)
-        font_.draw_text(px + 22.0f, cy, 16.0f, loc.get("settings.skin"), {0.90f, 0.95f, 0.92f, 1.0f});
-        cy += 26.0f;
+        font_.draw_text(px + 22.0f, cy, 15.5f, loc.get("settings.skin"), {0.90f, 0.95f, 0.92f, 1.0f});
+        cy += 24.0f;
         const float sw = (pw - 44.0f - 24.0f) / 5.0f;
         for (uint8_t i = 0; i < static_cast<uint8_t>(StreamSkin::Count); ++i) {
             const auto sk = static_cast<StreamSkin>(i);
             const char* sid = stream_skin_id(sk);
             const std::string lkey = std::string("skin.") + sid;
-            if (draw_button(px + 22.0f + i * (sw + 6.0f), cy, sw, 34.0f, loc.get(lkey), ptr, st.equipped_skin_id == sid)) {
+            if (draw_button(px + 22.0f + i * (sw + 6.0f), cy, sw, 32.0f, loc.get(lkey), ptr, st.equipped_skin_id == sid)) {
                 act.select_skin_id = sid;
             }
         }
-        cy += 48.0f;
+        cy += 44.0f;
 
-        // 4. Display Toggles (Fullscreen F11 + Portrait 9:16 F9)
-        const float half_bw = (pw - 56.0f) * 0.5f;
-        if (draw_button(px + 22.0f, cy, half_bw, 36.0f, loc.get("settings.fullscreen"), ptr, fullscreen)) {
-            act.toggle_fullscreen_clicked = true;
+        // 4. Data-Driven Restroom Theme Selector
+        font_.draw_text(px + 22.0f, cy, 15.5f, loc.get("settings.theme"), {0.90f, 0.95f, 0.92f, 1.0f});
+        cy += 24.0f;
+        const auto& themes = session.config().themes;
+        if (!themes.empty()) {
+            const float gap = 8.0f;
+            const float tw = (pw - 44.0f - gap * static_cast<float>(themes.size() - 1u)) / static_cast<float>(themes.size());
+            const std::string_view active_tid = session.current_theme().id;
+            for (std::size_t i = 0; i < themes.size(); ++i) {
+                const auto& th = themes[i];
+                if (draw_button(px + 22.0f + static_cast<float>(i) * (tw + gap), cy, tw, 34.0f,
+                                loc.get(th.name_key), ptr, th.id == active_tid)) {
+                    act.select_theme_id = th.id;
+                }
+            }
         }
-        if (draw_button(px + 34.0f + half_bw, cy, half_bw, 36.0f, loc.get("settings.portrait"), ptr, portrait_preview)) {
-            act.toggle_portrait_clicked = true;
+        cy += 46.0f;
+
+        // 5. Full-width Borderless Fullscreen Toggle (9:16 Safe-Frame kept quietly on F9 only!)
+        if (draw_button(px + 22.0f, cy, pw - 44.0f, 36.0f, loc.get("settings.fullscreen"), ptr, fullscreen)) {
+            act.toggle_fullscreen_clicked = true;
         }
 
         if (draw_button(px + pw - 230.0f, py + ph - 48.0f, 210.0f, 36.0f, loc.get("hud.close_hint"), ptr)) {
@@ -760,6 +796,9 @@ private:
 
     std::string toast_text_;
     float toast_timer_{0.0f};
+    std::string banter_text_;
+    float banter_timer_{0.0f};
+    uint32_t last_banter_seq_{0};
     float rank_bounce_{0.0f};
     StyleRank prev_rank_{StyleRank::D};
     uint32_t last_combo_seq_{0};

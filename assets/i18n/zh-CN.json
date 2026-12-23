@@ -49,7 +49,7 @@
     "hud.cringe_retry": "[Space] 冷静推门重来",
     "hud.cringe_rescue": "呼叫保洁阿姨紧急擦地救场",
     "hud.close_hint": "[Esc / E] 返回男厕大厅",
-    "hud.lobby_controls": "WASD 移动 · 鼠标瞄准 · 点击/E 互动 · Space 冲刺 · F9 竖屏框 · F11 全屏",
+    "hud.lobby_controls": "WASD 移动 · 鼠标瞄准 · 点击/E 互动 · Space 冲刺 · F11 全屏",
     "hud.aim_controls": "鼠标微操 · W/S 前倾/狙击 · A/D 抗滑 · Q/E 双叉 · 右键屏息 · Space 脉冲",
     "hover.urinal_safe": "安全位小便池 #%u（低风险 · %s）[左键 / E]",
     "hover.urinal_hazard": "小便池 #%u（%s · %s）[左键 / E]",
@@ -62,6 +62,7 @@
     "settings.sfx_vol": "水声与特效",
     "settings.sensitivity": "鼠标灵敏度",
     "settings.skin": "水流皮肤",
+    "settings.theme": "男厕主题",
     "settings.fullscreen": "无边框全屏",
     "settings.portrait": "9:16 竖屏安全框",
     "skin.skin_clear_water": "清水",
@@ -148,6 +149,17 @@
     "exit.stealth_wash": "虚空洗手潜行：趁路人移开视线按 Space 完成指尖沾水",
     "exit.door_push": "门牌写着【推 PUSH】：按 Space 猛推开门",
     "exit.door_pull": "门牌写着【拉 PULL】：按右键轻拉开门",
-    "theme.institutional_office_v1.name": "冷静机构写字楼男厕"
+    "theme.institutional_office_v1.name": "冷静机构写字楼",
+    "theme.retro_school_90s_v1.name": "90年代怀旧学校",
+    "theme.cyber_nightclub_v1.name": "赛博夜店霓虹",
+    "banter.boss.0": "老板：“小伙子，Q3 的 PPT 周五前发我一下，不急。”",
+    "banter.boss.1": "老板：“站这么近不介意吧？顺便同步一下 OKR。”",
+    "banter.boss.2": "老板：“哟，挺稳嘛！年底绩效给你加个印象分。”",
+    "banter.peeker.0": "余光哥：“……你手腕上这块表，是机械的吗？”",
+    "banter.peeker.1": "余光哥：“今天前方这条瓷砖缝，格外的笔直啊。”",
+    "banter.firehose.0": "水枪哥：“兄弟别慌，我刚喝完两升超大杯冰美式。”",
+    "banter.firehose.1": "水枪哥：“这隔板质量不错，水花应该穿不过去吧？”",
+    "banter.fly.0": "觉醒苍蝇：“打不着~ 我可是贴纸界空军一号！”",
+    "banter.fly.1": "觉醒苍蝇：“请尊重瓷壁贴纸的领空主权！”"
   }
 }

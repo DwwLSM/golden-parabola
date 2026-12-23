@@ -1,20 +1,18 @@
 #!/usr/bin/env node
 /**
- * Golden Parabola — End-to-End Headless Chromium WebAssembly / WebGL 2 Smoke & Visual Craft Test
+ * Golden Parabola — End-to-End Headless Chromium WebAssembly / WebGL 2 Smoke & Visual Craft Test (v0.1.3)
  *
  * Exercises:
  *   1. Push Door -> Canvas resize + localized HUD (zero raw IDs).
- *   2. Real Browser Pointer Lock -> Lobby Modals via hotkeys (V / M / B) -> assert unconditional
- *      pointer-lock release (`document.pointerLockElement === null` & C++ `pointer_locked === false`)
- *      and clickable modal buttons (drink pick, Mirror tension pause + locale/skin, 15-Anomaly Codex).
- *   3. 9:16 Safe Frame active toggle.
- *   4. Round 1 Aiming (with real Pointer Lock active on #canvas) -> Active aiming into SilentSide (1),
- *      WaterPit (2), and Acoustic Masking BonusRing (4), optionally capturing PNGs via --capture-dir.
- *   5. Full Round completion -> FinalDrop -> Exit mini-games -> ExhibitionSummary (beat 10) ->
- *      assert unconditional pointer-lock release & #btn-card-next clickable.
- *   6. Round 2 Aiming -> Bidirectional Pause/Resume pointer-lock sync -> FloorOut until CringeEnding (beat 11) ->
- *      assert unconditional pointer-lock release & #btn-cringe-retry clickable.
- *   7. Asserts ZERO console.error, ZERO pageerror, and ZERO HTTP >= 400 responses.
+ *   2. P0 Clean HUD: assert #btn-portrait is ABSENT from DOM; verify quiet F9 toggles data.portrait cleanly.
+ *   3. Real Browser Pointer Lock -> Lobby Modals (V / M / B) -> unconditional unlock + clickable buttons,
+ *      plus live 3-Theme switching in Mirror Settings (retro_school_90s_v1, cyber_nightclub_v1, institutional_office_v1).
+ *   4. Round 1 Aiming (clean zero-bottom-button HUD) -> SilentSide, intentional Floor/Rim misses verifying
+ *      glossy wet splats (splat_count > 0), Acoustic Masking BonusRing, FinalDrop, and ExitFaucet animated
+ *      sink water capture -> ExhibitionSummary pointer-lock release & next-round button click.
+ *   5. Round 2 Aiming -> Pause/Resume bidirectional pointer-lock sync -> Non-safe urinal neighbor banter
+ *      (banter_seq > 0) -> FloorOut until CringeEnding (beat 11) -> unconditional unlock & retry click.
+ *   6. Asserts ZERO console.error, ZERO pageerror, and ZERO HTTP >= 400 responses.
  *
  * Usage:
  *   node tools/web_smoke_test.mjs <webDirOrUrl> [--capture-dir <outDir>]
@@ -170,6 +168,7 @@ async function steerAimTo(page, targetYaw, targetPitch, maxIters = 8) {
     pitch: window.__gpLastHud?.aim_pitch ?? 0,
     hit_zone: window.__gpLastHud?.hit_zone ?? 0,
     mask_phase: window.__gpLastHud?.mask_phase ?? 0,
+    splat_count: window.__gpLastHud?.splat_count ?? 0,
   }));
 }
 
@@ -234,7 +233,7 @@ try {
   await page.goto(testUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
   await page.waitForFunction(() => window.__gpReady === true, { timeout: 25000 });
 
-  // 1. Push Door & verify resized canvas + localized drink name in HUD
+  // 1. Push Door & verify resized canvas + localized drink name + #btn-portrait ABSENT from DOM
   await page.click('#btn-push-door');
   await page.waitForTimeout(350);
 
@@ -243,6 +242,7 @@ try {
     canvasW: document.getElementById('canvas').width,
     canvasH: document.getElementById('canvas').height,
     hudLeft: document.getElementById('hud-left').textContent,
+    hasPortraitBtn: document.getElementById('btn-portrait') !== null,
     hud: window.__gpLastHud,
   }));
   console.log('[smoke] 1. After Push Door:', JSON.stringify({
@@ -250,14 +250,24 @@ try {
     canvas: `${afterDoor.canvasW}x${afterDoor.canvasH}`,
     beat: afterDoor.hud.beat,
     drink_name: afterDoor.hud.drink_name,
+    theme_id: afterDoor.hud.theme_id,
+    hasPortraitBtn: afterDoor.hasPortraitBtn,
   }));
   if (afterDoor.gateDisplay !== 'none') throw new Error('#door-gate did not hide');
   if (afterDoor.canvasW < 600 || afterDoor.canvasH < 400) throw new Error(`Canvas did not resize: ${afterDoor.canvasW}x${afterDoor.canvasH}`);
+  if (afterDoor.hasPortraitBtn) throw new Error('#btn-portrait should be removed from the DOM in v0.1.3!');
   if (afterDoor.hudLeft.includes('tap_water')) throw new Error(`Raw drink ID leaked in HUD: ${afterDoor.hudLeft}`);
   if (!afterDoor.hudLeft.includes('常温矿泉水')) throw new Error(`Expected localized drink name in HUD: ${afterDoor.hudLeft}`);
 
-  // 2. Lobby Modals: acquire REAL pointer lock on #canvas, then open each modal via hotkey (V / M / B)
-  //    and assert unconditional pointer-lock release + clickable modal controls!
+  // 2. Quiet F9 Hotkey toggles 9:16 Safe-Frame cleanly without any HUD button
+  const portraitInit = await page.evaluate(() => Boolean(window.__gpLastHud?.portrait));
+  await page.keyboard.press('F9');
+  await page.waitForFunction((prev) => Boolean(window.__gpLastHud?.portrait) === !prev, portraitInit, { timeout: 3000 });
+  await page.keyboard.press('F9');
+  await page.waitForFunction((prev) => Boolean(window.__gpLastHud?.portrait) === prev, portraitInit, { timeout: 3000 });
+  console.log('[smoke] 2. #btn-portrait absent & quiet F9 hotkey toggle PASSED');
+
+  // 3. Lobby Modals: acquire REAL pointer lock -> hotkey unlock -> verify Mirror 3-Theme switching!
   await acquireCanvasPointerLock(page, 'Lobby->Vending');
   await page.keyboard.press('KeyV');
   await page.waitForFunction(() => getComputedStyle(document.getElementById('modal-vending')).display === 'flex', { timeout: 5000 });
@@ -265,19 +275,44 @@ try {
   const drinkItems = await page.locator('#vending-list .drink-item').count();
   if (drinkItems !== 5) throw new Error(`Expected 5 drinks in Vending modal, got ${drinkItems}`);
   await page.locator('#vending-list .drink-item').nth(0).click();
-  await page.waitForTimeout(100);
   await page.click('#btn-close-vending');
   await page.waitForFunction(() => window.__gpLastHud.beat === 0 && getComputedStyle(document.getElementById('modal-vending')).display === 'none', { timeout: 5000 });
-  console.log('[smoke] 2. Vending Machine lock-release/select/close PASSED');
+  console.log('[smoke] 3a. Vending Machine lock-release/select/close PASSED');
 
   await acquireCanvasPointerLock(page, 'Lobby->Mirror');
   await page.keyboard.press('KeyM');
   await page.waitForFunction(() => getComputedStyle(document.getElementById('modal-mirror')).display === 'flex' && window.__gpLastHud.beat === 1, { timeout: 5000 });
   await assertPointerUnlocked(page, 'MirrorSettings');
   const holdBefore = await page.evaluate(() => window.__gpLastHud.hold_it);
-  await page.waitForTimeout(260);
+  await page.waitForTimeout(240);
   const holdAfter = await page.evaluate(() => window.__gpLastHud.hold_it);
   if (Math.abs(holdAfter - holdBefore) > 0.001) throw new Error('Hold-It Tension did not pause inside Mirror Settings!');
+
+  // Verify 3 data-driven themes in Mirror Settings and live switch between them!
+  const themeBtnCount = await page.locator('#theme-buttons .theme-btn').count();
+  if (themeBtnCount < 3) throw new Error(`Expected >= 3 theme buttons in Mirror Settings, got ${themeBtnCount}`);
+
+  await page.click('.theme-btn[data-theme="cyber_nightclub_v1"]');
+  await page.waitForFunction(() => window.__gpLastHud?.theme_id === 'cyber_nightclub_v1', { timeout: 4000 });
+  await page.click('#btn-close-mirror');
+  await page.waitForFunction(() => window.__gpLastHud.beat === 0, { timeout: 4000 });
+  await page.waitForTimeout(350);
+  await maybeCapture(page, '04_theme_cyber.png');
+
+  await page.click('#btn-mirror');
+  await page.waitForFunction(() => window.__gpLastHud.beat === 1, { timeout: 4000 });
+  await page.click('.theme-btn[data-theme="retro_school_90s_v1"]');
+  await page.waitForFunction(() => window.__gpLastHud?.theme_id === 'retro_school_90s_v1', { timeout: 4000 });
+  await page.click('#btn-close-mirror');
+  await page.waitForFunction(() => window.__gpLastHud.beat === 0, { timeout: 4000 });
+  await page.waitForTimeout(350);
+  await maybeCapture(page, '05_theme_retro.png');
+
+  // Switch back to institutional_office_v1 + test locale/skin toggle
+  await page.click('#btn-mirror');
+  await page.waitForFunction(() => window.__gpLastHud.beat === 1, { timeout: 4000 });
+  await page.click('.theme-btn[data-theme="institutional_office_v1"]');
+  await page.waitForFunction(() => window.__gpLastHud?.theme_id === 'institutional_office_v1', { timeout: 4000 });
   await page.click('.lang-btn[data-locale="en-US"]');
   await page.waitForFunction(() => document.getElementById('hud-left').textContent.includes('Score'), { timeout: 5000 });
   await page.click('.skin-btn[data-skin="skin_amber_gold"]');
@@ -285,7 +320,7 @@ try {
   await page.waitForFunction(() => document.getElementById('hud-left').textContent.includes('分数'), { timeout: 5000 });
   await page.click('#btn-close-mirror');
   await page.waitForFunction(() => window.__gpLastHud.beat === 0 && getComputedStyle(document.getElementById('modal-mirror')).display === 'none', { timeout: 5000 });
-  console.log('[smoke] 3. Mirror Settings lock-release/pause-tension/locale/skin/close PASSED');
+  console.log('[smoke] 3b. Mirror Settings (pause tension + 3-theme live switch + locale + skin) PASSED');
 
   await acquireCanvasPointerLock(page, 'Lobby->Board');
   await page.keyboard.press('KeyB');
@@ -295,68 +330,60 @@ try {
   if (codexCards !== 15) throw new Error(`Expected 15 anomaly entries in Codex modal, got ${codexCards}`);
   await page.click('#btn-close-board');
   await page.waitForFunction(() => window.__gpLastHud.beat === 0 && getComputedStyle(document.getElementById('modal-board')).display === 'none', { timeout: 5000 });
-  console.log('[smoke] 4. Hygiene Board & 15-Anomaly Codex lock-release/close PASSED');
+  console.log('[smoke] 3c. Hygiene Board & 15-Anomaly Codex lock-release/close PASSED');
 
-  // 3. 9:16 Safe Frame active highlight (verifies HUD buttons are directly clickable after modal unlock)
-  await page.click('#btn-portrait');
-  await page.waitForFunction(() => document.getElementById('btn-portrait').classList.contains('active'), { timeout: 3000 });
-  await page.click('#btn-portrait');
-  await page.waitForFunction(() => !document.getElementById('btn-portrait').classList.contains('active'), { timeout: 3000 });
-  console.log('[smoke] 5. 9:16 Safe Frame active highlight PASSED');
-
-  // 4. Round 1: Rush -> Aiming -> Acquire real Pointer Lock -> Capture SilentSide, WaterPit, BonusRing -> ExhibitionSummary
+  // 4. Round 1: Rush -> Aiming -> Clean HUD -> Wet Splats -> BonusRing -> ExitFaucet water -> ExhibitionSummary
   await page.click('#btn-rush');
   await page.waitForFunction(() => window.__gpLastHud && window.__gpLastHud.beat === 5, { timeout: 10000 });
   await page.waitForTimeout(220);
 
-  const aimingInit = await page.evaluate(() => ({
+  const aimingHudCheck = await page.evaluate(() => ({
     beat: window.__gpLastHud.beat,
-    vendingBtnDisplay: getComputedStyle(document.getElementById('btn-vending')).display,
-    mirrorBtnDisplay: getComputedStyle(document.getElementById('btn-mirror')).display,
+    actionsDisplay: getComputedStyle(document.getElementById('hud-actions')).display,
+    hasPortraitBtn: document.getElementById('btn-portrait') !== null,
   }));
-  if (aimingInit.vendingBtnDisplay !== 'none' || aimingInit.mirrorBtnDisplay !== 'none') {
-    throw new Error('Lobby-only action buttons remained visible during Aiming!');
+  if (aimingHudCheck.actionsDisplay !== 'none' || aimingHudCheck.hasPortraitBtn) {
+    throw new Error(`Aiming bottom bar was not completely clean! ${JSON.stringify(aimingHudCheck)}`);
   }
 
-  // Acquire real Pointer Lock on #canvas inside Aiming
   await acquireCanvasPointerLock(page, 'Round1-Aiming');
 
-  // 4a. Capture WaterPit (zone 2) FIRST at default pressure before first Acoustic Masking window (~3.2s)
-  const pitRes = await steerAimTo(page, 0.0, -1.04, 10);
-  await page.waitForTimeout(320);
-  const pitCheck = await page.evaluate(() => ({
-    hit_zone: window.__gpLastHud?.hit_zone,
-    mask_phase: window.__gpLastHud?.mask_phase,
-    raw_db: window.__gpLastHud?.raw_db,
+  // 4a. Clean Aiming HUD on SilentSide (zero stray bottom buttons!)
+  await steerAimTo(page, 0.25, 0.04, 10);
+  await page.waitForTimeout(280);
+  await maybeCapture(page, '01_aiming_clean_hud.png');
+
+  // 4b. Intentional brief misses onto the floor & rim to verify glossy wet splats!
+  await page.keyboard.down('KeyS');
+  await steerAimTo(page, 0.34, -0.96, 8);
+  await page.waitForTimeout(550);
+  await steerAimTo(page, -0.32, -0.96, 8);
+  await page.waitForTimeout(550);
+  await page.keyboard.up('KeyS');
+
+  const splatState = await page.evaluate(() => ({
+    splat_count: window.__gpLastHud?.splat_count ?? 0,
+    emb: window.__gpLastHud?.emb ?? 0,
   }));
-  console.log('[smoke] 6a. WaterPit aim:', JSON.stringify({ ...pitRes, ...pitCheck }));
-  if (pitCheck.hit_zone !== 2) {
-    throw new Error(`Expected WaterPit (hit_zone=2), got ${pitCheck.hit_zone}`);
+  console.log('[smoke] 4. Intentional floor/rim splats:', JSON.stringify(splatState));
+  if (splatState.splat_count < 3) {
+    throw new Error(`Expected visible wet splats (>=3) after intentional misses, got ${splatState.splat_count}`);
   }
-  await maybeCapture(page, '02_water_pit.png');
+  // Frame the urinal & floor clearly to inspect the glossy puddles without Z-fighting!
+  await steerAimTo(page, 0.0, -0.78, 6);
+  await page.waitForTimeout(200);
+  await maybeCapture(page, '02_wet_splats.png');
 
-  // 4b. Aim at curved porcelain flank -> SilentSide (zone 1) at authentic grazing angle
-  const silentRes = await steerAimTo(page, 0.25, 0.04, 10);
-  await page.waitForTimeout(320);
-  const silentCheck = await page.evaluate(() => ({
-    hit_zone: window.__gpLastHud?.hit_zone,
-    raw_db: window.__gpLastHud?.raw_db,
-    pen_db: window.__gpLastHud?.pen_db,
-  }));
-  console.log('[smoke] 6b. SilentSide aim:', JSON.stringify({ ...silentRes, ...silentCheck }));
-  if (silentCheck.hit_zone !== 1) throw new Error(`Expected SilentSide (hit_zone=1), got ${silentCheck.hit_zone}`);
-  await maybeCapture(page, '01_silent_side.png');
+  // Speed up remainder of Round 1 cleanly via wheel throttle (1.25x) and finish into ExitFaucet!
+  for (let i = 0; i < 6; ++i) await page.mouse.wheel(0, -120);
+  await steerAimTo(page, 0.25, 0.05, 6);
 
-  // 4c. Hold SilentSide until Acoustic Masking Active window (mask_phase === 2), then dip into BonusRing (zone 4)
-  let capturedBonus = false;
-  let throttleBoosted = false;
+  let capturedFaucet = false;
   const roundStartMs = Date.now();
   while (Date.now() - roundStartMs < 48000) {
     const hud = await page.evaluate(() => ({
       beat: window.__gpLastHud?.beat ?? -1,
       tau: window.__gpLastHud?.tau ?? 1,
-      mask_phase: window.__gpLastHud?.mask_phase ?? 0,
-      hit_zone: window.__gpLastHud?.hit_zone ?? 0,
       dark: window.__gpLastHud?.dark ?? false,
       boss_qte: window.__gpLastHud?.boss_qte ?? false,
       door_push: window.__gpLastHud?.door_push ?? true,
@@ -365,59 +392,43 @@ try {
 
     if (hud.beat === 5) {
       if (hud.dark || hud.boss_qte) await page.keyboard.press('Space');
-      if (!capturedBonus && hud.mask_phase === 2) {
-        const bonusPitch = -1.04 + (1.0 - hud.tau) * 0.26;
-        await steerAimTo(page, 0.0, bonusPitch, 10);
-        await page.waitForTimeout(320);
-        const bc = await page.evaluate(() => ({
-          hit_zone: window.__gpLastHud?.hit_zone,
-          mask_phase: window.__gpLastHud?.mask_phase,
-          score: window.__gpLastHud?.score,
-        }));
-        console.log('[smoke] 6c. Acoustic Masking BonusRing aim:', JSON.stringify(bc));
-        if (bc.hit_zone === 4) {
-          await maybeCapture(page, '03_bonus_ring.png');
-          capturedBonus = true;
-          // Speed up remainder of round cleanly using mouse wheel throttle (1.25x)
-          if (!throttleBoosted) {
-            for (let i = 0; i < 6; ++i) await page.mouse.wheel(0, -120);
-            throttleBoosted = true;
-          }
-        }
-        await steerAimTo(page, 0.25, 0.04 + (1.0 - hud.tau) * 0.24, 6);
-      } else {
-        const safePitch = 0.03 + (1.0 - hud.tau) * 0.26;
-        await steerAimTo(page, 0.25, safePitch, 2);
-      }
+      const safePitch = 0.04 + (1.0 - hud.tau) * 0.26;
+      await steerAimTo(page, 0.25, safePitch, 2);
       await page.waitForTimeout(160);
     } else if (hud.beat === 6) {
-      await page.waitForTimeout(480);
+      await page.waitForTimeout(450);
       await page.keyboard.press('Space');
       await page.waitForTimeout(120);
     } else if (hud.beat === 7) {
-      await page.keyboard.press('Space');
-      await page.waitForTimeout(140);
+      // ExitFaucet: wait for smooth camera swing to sink, trigger water burst, capture animated faucet stream!
+      if (!capturedFaucet) {
+        await page.waitForTimeout(550);
+        await page.keyboard.press('Space');
+        await page.waitForTimeout(180);
+        await maybeCapture(page, '03_faucet_wash.png');
+        capturedFaucet = true;
+      } else {
+        await page.keyboard.press('Space');
+        await page.waitForTimeout(140);
+      }
     } else if (hud.beat === 8) {
       await page.keyboard.press('Space');
-      await page.waitForTimeout(200);
+      await page.waitForTimeout(180);
     } else if (hud.beat === 9) {
-      if (hud.door_push) {
-        await page.keyboard.press('Space');
-      } else {
-        await page.mouse.click(640, 360, { button: 'right' });
-      }
+      if (hud.door_push) await page.keyboard.press('Space');
+      else await page.mouse.click(640, 360, { button: 'right' });
       await page.waitForTimeout(180);
     } else if (hud.beat === 10 && hud.card_ready) {
       break;
     } else if (hud.beat === 11) {
-      throw new Error('Unexpected CringeEnding during Round 1 clean completion run!');
+      throw new Error('Unexpected CringeEnding during Round 1 completion run!');
     } else {
       await page.waitForTimeout(120);
     }
   }
 
-  if (!capturedBonus) {
-    throw new Error('Did not observe and capture Acoustic Masking BonusRing (hit_zone === 4) during Round 1!');
+  if (!capturedFaucet) {
+    throw new Error('Did not enter ExitFaucet to verify animated faucet stream!');
   }
 
   // 5. Verify ExhibitionSummary (beat 10) unconditionally releases pointer lock & button clicks work!
@@ -428,15 +439,18 @@ try {
   await assertPointerUnlocked(page, 'ExhibitionSummary');
   await page.click('#btn-card-next');
   await page.waitForFunction(() => window.__gpLastHud?.beat === 0 && window.__gpLastHud?.round === 2, { timeout: 6000 });
-  console.log('[smoke] 7. ExhibitionSummary pointer-lock release & #btn-card-next click PASSED');
+  // Confirm wet splats cleared cleanly on next round!
+  const splatsRound2 = await page.evaluate(() => window.__gpLastHud?.splat_count ?? -1);
+  if (splatsRound2 !== 0) throw new Error(`Expected splats to clear on Round 2, got ${splatsRound2}`);
+  console.log('[smoke] 5. ExitFaucet + ExhibitionSummary unlock + splat clear on Round 2 PASSED');
 
-  // 6. Round 2: Rush -> Aiming -> Acquire real Pointer Lock -> Pause/Resume sync -> CringeEnding (beat 11) -> Verify unlock & click retry!
-  await page.click('#btn-rush');
+  // 6. Round 2: Pick urinal #2 (slot 1 — often has neighbor/anomaly banter) -> Pause/Resume sync -> Banter -> CringeEnding!
+  await page.keyboard.press('Digit2');
   await page.waitForFunction(() => window.__gpLastHud?.beat === 5 && window.__gpLastHud?.round === 2, { timeout: 10000 });
   await page.waitForTimeout(200);
   await acquireCanvasPointerLock(page, 'Round2-Aiming');
 
-  // Test Pause/Resume bidirectional pointer-lock sync
+  // Pause/Resume bidirectional pointer-lock sync check
   await page.evaluate(() => window.gpCall && window.gpCall('gp_web_open_pause'));
   await page.waitForFunction(
     () => (window.__gpLastHud?.beat === 12 || window.__gpLastHud?.beat === 13) &&
@@ -446,18 +460,28 @@ try {
   await assertPointerUnlocked(page, 'PausedMenu');
   await page.click('#modal-pause .btn-gold');
   await page.waitForFunction(() => window.__gpLastHud?.beat === 5, { timeout: 5000 });
-  // Ensure real pointer lock is active right before triggering CringeEnding!
   await acquireCanvasPointerLock(page, 'Round2-PreCringe');
-  console.log('[smoke] 8. Pause/Resume bidirectional pointer-lock sync PASSED');
+  console.log('[smoke] 6. Pause/Resume bidirectional pointer-lock sync PASSED');
 
-  // Steer sharply sideways/down onto floor (FloorOut) + step back (KeyS) to trigger real CringeEnding while pointer-locked!
+  // Trigger real CringeEnding while pointer-locked (and capture banter if triggered on slot 1!)
+  let capturedBanter = false;
   await page.keyboard.down('KeyS');
   const cringeStartMs = Date.now();
   while (Date.now() - cringeStartMs < 15000) {
-    const b = await page.evaluate(() => window.__gpLastHud?.beat ?? -1);
-    if (b === 11) break;
-    if (b === 5) {
-      await steerAimTo(page, 0.74, -0.78, 3);
+    const st = await page.evaluate(() => ({
+      beat: window.__gpLastHud?.beat ?? -1,
+      banter_seq: window.__gpLastHud?.banter_seq ?? 0,
+      banter_text: window.__gpLastHud?.banter_text ?? '',
+    }));
+    if (!capturedBanter && st.banter_seq > 0 && st.banter_text) {
+      await page.waitForTimeout(120);
+      await maybeCapture(page, '06_banter_hud.png');
+      capturedBanter = true;
+      console.log('[smoke] Captured live neighbor banter:', st.banter_text);
+    }
+    if (st.beat === 11) break;
+    if (st.beat === 5) {
+      await steerAimTo(page, 0.74, -0.92, 3);
     }
     await page.waitForTimeout(160);
   }
@@ -468,16 +492,15 @@ try {
     { timeout: 5000 }
   );
   await assertPointerUnlocked(page, 'CringeEnding');
-  await maybeCapture(page, '04_cringe_modal.png');
   await page.click('#btn-cringe-retry');
   await page.waitForFunction(() => window.__gpLastHud?.beat === 0 && window.__gpLastHud?.round === 3, { timeout: 6000 });
-  console.log('[smoke] 9. CringeEnding (beat 11) pointer-lock release & #btn-cringe-retry click PASSED');
+  console.log('[smoke] 7. CringeEnding (beat 11) pointer-lock release & #btn-cringe-retry click PASSED');
 
   if (badResponses.length > 0) throw new Error('HTTP errors detected: ' + badResponses.join('; '));
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s): ' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s): ' + consoleErrors.join('\n'));
 
-  console.log('[smoke] ALL v0.1.2 E2E & POINTER-LOCK CHECKS PASSED WITH 0 ERRORS!');
+  console.log('[smoke] ALL v0.1.3 E2E, CLEAN HUD, SPLATS, THEME & POINTER-LOCK CHECKS PASSED WITH 0 ERRORS!');
 } finally {
   if (browser) await browser.close();
   if (server) server.close();

@@ -173,6 +173,8 @@ struct RestroomTheme {
     Vec3 porcelain_rgb{0.95f, 0.96f, 0.97f};
     Vec3 pipe_chrome_rgb{0.78f, 0.82f, 0.86f};
     Vec3 fluorescent_light_rgb{0.93f, 0.97f, 1.0f};
+    Vec3 ambient_rgb{0.26f, 0.30f, 0.28f};
+    Vec3 bg_clear_rgb{0.14f, 0.18f, 0.16f};
     Vec3 exit_emergency_rgb{0.12f, 0.92f, 0.36f};
     Vec3 caution_sign_rgb{0.98f, 0.82f, 0.12f};
 };
@@ -224,6 +226,13 @@ struct GameConfig {
             if (a.bit == bit) return &a;
         }
         return nullptr;
+    }
+
+    [[nodiscard]] const RestroomTheme* find_theme(std::string_view id) const noexcept {
+        for (const auto& t : themes) {
+            if (t.id == id) return &t;
+        }
+        return themes.empty() ? nullptr : &themes.front();
     }
 };
 

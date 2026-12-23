@@ -652,3 +652,127 @@ TEST_CASE("Stylized FluidRibbonBuilder UV seams, outward CCW winding, taper & So
     CHECK(sim_pit.primary_chain().impact.hit);
     CHECK(sim_pit.primary_chain().impact.zone == gp::HitZone::BonusRing);
 }
+
+TEST_CASE("v0.1.3 Themes persistence/fallback, portrait_preview save compat, WetSplatBuilder, faucet stream & banter") {
+    // 1. Load 3 distinct data-driven themes from assets/data/themes.json
+    auto cfg_res = gp::load_game_config_from_dir(GP_ASSETS_DIR);
+    REQUIRE(cfg_res.has_value());
+    const auto& cfg = cfg_res.value();
+    REQUIRE(cfg.themes.size() >= 3u);
+    CHECK(cfg.find_theme("institutional_office_v1") != nullptr);
+    CHECK(cfg.find_theme("retro_school_90s_v1") != nullptr);
+    CHECK(cfg.find_theme("cyber_nightclub_v1") != nullptr);
+    // Distinct palettes across themes
+    const auto* t_off = cfg.find_theme("institutional_office_v1");
+    const auto* t_ret = cfg.find_theme("retro_school_90s_v1");
+    const auto* t_cyb = cfg.find_theme("cyber_nightclub_v1");
+    CHECK(gp::distance(t_off->tile_primary_rgb, t_ret->tile_primary_rgb) > 0.10f);
+    CHECK(gp::distance(t_off->tile_primary_rgb, t_cyb->tile_primary_rgb) > 0.45f);
+    // Unknown theme ID safely falls back to themes.front()
+    const auto* t_fallback = cfg.find_theme("nonexistent_space_station_v9");
+    REQUIRE(t_fallback != nullptr);
+    CHECK(t_fallback->id == cfg.themes.front().id);
+
+    // 2. Backward-compatible save loading (existing portrait_preview + theme persistence + unknown theme fallback)
+    const std::string legacy_with_portrait =
+        R"({"save_version":1,"dignity_coins":88,"settings":{"locale":"en-US","portrait_preview":true,"equipped_theme_id":"cyber_nightclub_v1"}})";
+    auto loaded = gp::deserialize_save_json(legacy_with_portrait);
+    REQUIRE(loaded.has_value());
+    CHECK(loaded.value().settings.portrait_preview == true);
+    CHECK(loaded.value().settings.equipped_theme_id == "cyber_nightclub_v1");
+
+    gp::GameSession sess;
+    sess.init(cfg, loaded.value());
+    CHECK(sess.current_theme().id == "cyber_nightclub_v1");
+    sess.select_theme("retro_school_90s_v1");
+    CHECK(sess.current_theme().id == "retro_school_90s_v1");
+    CHECK(sess.save_data().settings.equipped_theme_id == "retro_school_90s_v1");
+    sess.select_theme("unknown_theme_id");
+    CHECK(sess.current_theme().id == "institutional_office_v1");
+    CHECK(sess.save_data().settings.equipped_theme_id == "institutional_office_v1");
+
+    // 3. WetSplatBuilder & FluidSimulator::splats() zero-Z-fighting offset + round reset clearing
+    gp::FluidSimulator sim;
+    const auto& water = *cfg.find_drink("tap_water");
+    sim.reset(cfg.urinal_sdf, water, cfg.desktop_feel, 0u, 0.0f, 88421ULL);
+    gp::AcousticParams ap{};
+    gp::AcousticMaskingScheduler::MaskingQuery no_mask{};
+    gp::FluidStepInput miss_in{};
+    miss_in.aim_yaw = 0.72f;
+    miss_in.aim_pitch = -0.82f;
+    miss_in.stance_z_offset = 0.22f;
+    for (int i = 0; i < 45; ++i) (void)sim.step(miss_in, ap, no_mask);
+
+    gp::app::WetSplatBuilder sb;
+    sb.build(sim.splats(), {0.96f, 0.85f, 0.28f, 0.92f});
+    REQUIRE(sb.vertices().size() >= 12u); // At least 3 floor splat quads
+    REQUIRE(sb.indices().size() == (sb.vertices().size() / 4u) * 6u);
+    for (const auto& v : sb.vertices()) {
+        // Every floor splat vertex must sit strictly above floor y=0 to avoid Z-fighting
+        CHECK(v.pos.y > 0.005f);
+        CHECK(v.uv.x >= 0.0f); CHECK(v.uv.x <= 1.0f);
+        CHECK(v.uv.y >= 0.0f); CHECK(v.uv.y <= 1.0f);
+    }
+    sim.clear_splats();
+    sb.build(sim.splats(), {0.96f, 0.85f, 0.28f, 0.92f});
+    CHECK(sb.indices().empty());
+
+    // 4. Animated Faucet Stream chain + shader sanity
+    const gp::StreamChain faucet = gp::app::build_faucet_stream_chain(1.25f, 0.85f);
+    CHECK(faucet.active_count >= 10u);
+    CHECK(faucet.impact.hit);
+    const std::string splat_fs(gp::rhi::shaders::kSplatFragBody);
+    CHECK(splat_fs.find("smoothstep") != std::string::npos);
+    CHECK(splat_fs.find("uCamPos") != std::string::npos);
+
+    // 5. All neighbor/anomaly banter keys & all 3 theme names resolve cleanly across all 3 locales
+    //    AND hud.lobby_controls no longer advertises the removed F9 safe-frame button!
+    static constexpr const char* kKeys[] = {
+        "theme.institutional_office_v1.name", "theme.retro_school_90s_v1.name", "theme.cyber_nightclub_v1.name",
+        "settings.theme",
+        "banter.boss.0", "banter.boss.1", "banter.boss.2",
+        "banter.peeker.0", "banter.peeker.1",
+        "banter.firehose.0", "banter.firehose.1",
+        "banter.fly.0", "banter.fly.1"
+    };
+    for (const char* loc_id : {"zh-CN", "zh-TW", "en-US"}) {
+        auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
+        REQUIRE(lr.has_value());
+        for (const char* k : kKeys) {
+            CHECK(lr.value().get(k) != k);
+        }
+        const std::string_view lobby_hint = lr.value().get("hud.lobby_controls");
+        CHECK(lobby_hint.find("F9") == std::string_view::npos);
+    }
+
+    // 6. Verify neighbor banter fires during aiming when a social anomaly is active
+    gp::GameSession banter_sess;
+    banter_sess.init(cfg, gp::SaveData{});
+    bool saw_banter = false;
+    for (uint32_t r = 1; r <= 12 && !saw_banter; ++r) {
+        banter_sess.start_new_run(88421ULL + r * 17ULL, 5u, false, 1u);
+        // Pick a non-safe urinal likely holding Boss / Peeker / Firehose / AwakenedFly
+        uint8_t risky = 0;
+        for (uint8_t i = 0; i < banter_sess.current_round().urinal_count; ++i) {
+            const auto m = banter_sess.current_round().global_anomalies | banter_sess.current_round().urinals[i].local_anomalies;
+            if (gp::has_anomaly(m, gp::AnomalyBit::ChattyBossNeighbor) ||
+                gp::has_anomaly(m, gp::AnomalyBit::SideEyePeeker) ||
+                gp::has_anomaly(m, gp::AnomalyBit::FirehoseNeighbor) ||
+                gp::has_anomaly(m, gp::AnomalyBit::AwakenedFlySticker)) {
+                risky = i;
+                break;
+            }
+        }
+        banter_sess.trigger_approach_urinal(risky, true);
+        for (int t = 0; t < 500; ++t) {
+            gp::SemanticInputFrame f{};
+            (void)banter_sess.update(1.0f / 60.0f, f);
+            if (banter_sess.snapshot().banter_event_seq > 0u) {
+                CHECK(banter_sess.snapshot().banter_loc_key[0] != '\0');
+                saw_banter = true;
+                break;
+            }
+        }
+    }
+    CHECK(saw_banter);
+}

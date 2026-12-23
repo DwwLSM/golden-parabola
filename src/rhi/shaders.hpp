@@ -304,6 +304,88 @@ void main() {
 )GLSL";
 
 // -----------------------------------------------------------------------------
+// 4. Glossy Cartoon Wet Splat Decal Shader (Analytic Organic Puddle, Zero Textures)
+// -----------------------------------------------------------------------------
+inline constexpr const char* kSplatVertBody = R"GLSL(
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 aColor;
+layout(location = 3) in vec2 aUv;
+
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+
+out vec3 vWorldPos;
+out vec3 vNormal;
+out vec4 vColor;
+out vec2 vUv;
+
+void main() {
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    vNormal = normalize(mat3(uModel) * aNormal);
+    vColor = aColor;
+    vUv = aUv;
+    gl_Position = uViewProj * wp;
+}
+)GLSL";
+
+inline constexpr const char* kSplatFragBody = R"GLSL(
+in vec3 vWorldPos;
+in vec3 vNormal;
+in vec4 vColor;
+in vec2 vUv;
+
+uniform vec3 uCamPos;
+uniform vec3 uLightDir;
+uniform float uLightLevel;
+
+out vec4 FragColor;
+
+void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = length(p);
+    if (r > 1.0) discard;
+
+    // Safe atan avoiding (0, 0) undefined behavior on strict WebGL 2 drivers
+    float ang = atan(p.y, p.x + 1e-6);
+
+    // Multi-lobe organic puddle silhouette + 2 comic splash satellite droplets
+    float lobe = 0.70
+        + 0.13 * sin(ang * 3.0 + 0.5)
+        + 0.09 * cos(ang * 5.0 - 1.1)
+        + 0.05 * sin(ang * 7.0 + 2.2);
+    float main_mask = 1.0 - smoothstep(lobe - 0.11, lobe, r);
+
+    float sat1 = 1.0 - smoothstep(0.07, 0.13, length(p - vec2(0.76, 0.34)));
+    float sat2 = 1.0 - smoothstep(0.05, 0.10, length(p - vec2(-0.68, -0.44)));
+    float mask = clamp(max(main_mask, max(sat1, sat2)), 0.0, 1.0);
+    if (mask < 0.02) discard;
+
+    // Glossy wet surface shading: Fresnel + overhead light reflection + meniscus highlight crescent
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 L = normalize(uLightDir);
+    vec3 H = normalize(L + V);
+    float ndv = clamp(dot(N, V), 0.0, 1.0);
+    float fresnel = pow(1.0 - ndv, 2.2);
+    float spec = pow(max(dot(N, H), 0.0), 48.0);
+
+    float rim_band = smoothstep(lobe - 0.22, lobe - 0.03, r) * main_mask;
+    float crescent = smoothstep(0.20, 0.88, dot(normalize(p + vec2(1e-4)), normalize(vec2(-0.55, 0.75)))) * rim_band;
+
+    float light_mod = 0.45 + 0.55 * clamp(uLightLevel, 0.22, 1.0);
+    vec3 body_col = vColor.rgb * vec3(0.92, 0.84, 0.52) * light_mod;
+    vec3 edge_col = vColor.rgb * vec3(0.74, 0.58, 0.24) * light_mod;
+    vec3 rgb = mix(body_col, edge_col, rim_band * 0.55)
+             + vec3(1.0, 0.99, 0.92) * (spec * 0.65 + crescent * 0.55 + fresnel * 0.24) * light_mod;
+
+    float alpha = clamp(vColor.a * mask * (0.72 + 0.24 * rim_band + 0.18 * fresnel), 0.0, 0.94);
+    FragColor = vec4(rgb, alpha);
+}
+)GLSL";
+
+// -----------------------------------------------------------------------------
 // 3. Minimal 2D Solid HUD / Safe-Frame Overlay Shader
 // -----------------------------------------------------------------------------
 inline constexpr const char* kHudVertBody = R"GLSL(

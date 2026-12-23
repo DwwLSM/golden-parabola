@@ -156,6 +156,10 @@ public:
         if (!p5) return Result<void>::err(p5.error());
         prog_particle_ = p5.value();
 
+        auto p6 = build_program("WetSplat", shaders::kSplatVertBody, shaders::kSplatFragBody);
+        if (!p6) return Result<void>::err(p6.error());
+        prog_splat_ = p6.value();
+
         u_scene_vp_ = get_loc(prog_scene_, "uViewProj");
         u_scene_model_ = get_loc(prog_scene_, "uModel");
         u_scene_ldir_ = get_loc(prog_scene_, "uLightDir");
@@ -179,6 +183,12 @@ public:
         u_part_vp_ = get_loc(prog_particle_, "uViewProj");
         u_part_model_ = get_loc(prog_particle_, "uModel");
         u_part_llvl_ = get_loc(prog_particle_, "uLightLevel");
+
+        u_splat_vp_ = get_loc(prog_splat_, "uViewProj");
+        u_splat_model_ = get_loc(prog_splat_, "uModel");
+        u_splat_cam_ = get_loc(prog_splat_, "uCamPos");
+        u_splat_ldir_ = get_loc(prog_splat_, "uLightDir");
+        u_splat_llvl_ = get_loc(prog_splat_, "uLightLevel");
 
         u_hud_vp_ = get_loc(prog_hud_, "uViewport");
         u_tex2d_vp_ = get_loc(prog_tex2d_, "uViewport");
@@ -232,6 +242,7 @@ public:
         if (prog_scene_) { gl_del_prog(prog_scene_); prog_scene_ = 0; }
         if (prog_fluid_) { gl_del_prog(prog_fluid_); prog_fluid_ = 0; }
         if (prog_particle_) { gl_del_prog(prog_particle_); prog_particle_ = 0; }
+        if (prog_splat_) { gl_del_prog(prog_splat_); prog_splat_ = 0; }
         if (prog_hud_) { gl_del_prog(prog_hud_); prog_hud_ = 0; }
         if (prog_tex2d_) { gl_del_prog(prog_tex2d_); prog_tex2d_ = 0; }
         initialized_ = false;
@@ -261,6 +272,22 @@ public:
         setup_mesh_buffers(gm, vertices.data(), vertices.size(), indices.data(), indices.size(), GL_STATIC_DRAW);
         meshes_.push_back(gm);
         return MeshHandle{static_cast<uint32_t>(meshes_.size())};
+    }
+
+    void replace_static_mesh(
+        MeshHandle handle, std::span<const Vertex3D> vertices, std::span<const uint32_t> indices) noexcept override
+    {
+        if (!handle.valid() || handle.id > meshes_.size()) return;
+        auto& gm = meshes_[handle.id - 1u];
+        gm.index_count = static_cast<GLsizei>(indices.size());
+        gm.max_vertices = vertices.size();
+        gm.max_indices = indices.size();
+        gl_bind_vao(gm.vao);
+        gl_bind_buf(GL_ARRAY_BUFFER, gm.vbo);
+        gl_buf_data(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(vertices.size() * sizeof(Vertex3D)), vertices.data(), GL_STATIC_DRAW);
+        gl_bind_buf(GL_ELEMENT_ARRAY_BUFFER, gm.ebo);
+        gl_buf_data(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(indices.size() * sizeof(uint32_t)), indices.data(), GL_STATIC_DRAW);
+        gl_bind_vao(0);
     }
 
     [[nodiscard]] MeshHandle create_dynamic_mesh(std::size_t max_vertices, std::size_t max_indices) override {
@@ -418,6 +445,31 @@ public:
         gl_uni_mat4(u_part_vp_, u.view_proj.m);
         gl_uni_mat4(u_part_model_, u.model.m);
         gl_uni_1f(u_part_llvl_, u.light_level);
+
+        gl_bind_vao(gm.vao);
+        glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
+        gl_bind_vao(0);
+
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+    }
+
+    void draw_splat_mesh(MeshHandle handle, const SceneUniforms& u) noexcept override {
+        if (!handle.valid() || handle.id > meshes_.size()) return;
+        const auto& gm = meshes_[handle.id - 1u];
+        if (gm.index_count <= 0) return;
+
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+
+        gl_use_prog(prog_splat_);
+        gl_uni_mat4(u_splat_vp_, u.view_proj.m);
+        gl_uni_mat4(u_splat_model_, u.model.m);
+        gl_uni_3f(u_splat_cam_, u.cam_pos.x, u.cam_pos.y, u.cam_pos.z);
+        gl_uni_3f(u_splat_ldir_, u.light_dir.x, u.light_dir.y, u.light_dir.z);
+        gl_uni_1f(u_splat_llvl_, u.light_level);
 
         gl_bind_vao(gm.vao);
         glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
@@ -640,6 +692,7 @@ private:
     GLuint prog_scene_{0};
     GLuint prog_fluid_{0};
     GLuint prog_particle_{0};
+    GLuint prog_splat_{0};
     GLuint prog_hud_{0};
     GLuint prog_tex2d_{0};
     GLuint hud_vao_{0}, hud_vbo_{0};
@@ -650,6 +703,7 @@ private:
     GLint u_fluid_vp_{-1}, u_fluid_model_{-1}, u_fluid_cam_{-1}, u_fluid_ldir_{-1};
     GLint u_fluid_tint_{-1}, u_fluid_time_{-1}, u_fluid_llvl_{-1}, u_fluid_bt_{-1}, u_fluid_style_{-1};
     GLint u_part_vp_{-1}, u_part_model_{-1}, u_part_llvl_{-1};
+    GLint u_splat_vp_{-1}, u_splat_model_{-1}, u_splat_cam_{-1}, u_splat_ldir_{-1}, u_splat_llvl_{-1};
     GLint u_hud_vp_{-1}, u_tex2d_vp_{-1}, u_tex2d_tex_{-1};
 
     std::vector<GpuMesh> meshes_;

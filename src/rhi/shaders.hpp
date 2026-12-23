@@ -190,10 +190,11 @@ void main() {
     float flow_streak = smoothstep(0.60, 0.92, streak_mix);
     float density_var = 0.92 + 0.14 * (s1 - 0.5);
 
-    // Beer-Lambert stylized liquid color: clear golden core, richer honey-tinted optical depth along edge
-    vec3 core_col = uTint.rgb * vec3(1.00, 0.95, 0.72);
-    vec3 edge_depth_col = uTint.rgb * vec3(0.86, 0.68, 0.26);
-    vec3 body_col = mix(core_col, edge_depth_col, inner_band * 0.85 + fresnel * 0.45);
+    // True Beer-Lambert spectral absorption (T^2 along thicker grazing optical path):
+    // Deepens amber gold into warm honey AND keeps clear tap water / rainbow hues crystal-pure!
+    vec3 core_col = mix(uTint.rgb, vec3(1.0), 0.08);
+    vec3 edge_depth_col = mix(uTint.rgb * 0.84, uTint.rgb * uTint.rgb, 0.78);
+    vec3 body_col = mix(core_col, edge_depth_col, inner_band * 0.85 + fresnel * 0.48);
     float light_factor = 0.48 + 0.52 * clamp(uLightLevel, 0.22, 1.0);
     vec3 base_lit = body_col * vColor.rgb * density_var * light_factor;
 

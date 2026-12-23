@@ -230,8 +230,24 @@ struct MeshData {
     m.add_box({0.0f, 1.15f, -0.48f}, {0.22f, 0.04f, 0.10f}, porc);
     m.add_cylinder_y({0.0f, 1.18f, -0.50f}, 0.025f, 0.025f, 0.34f, 8, chrome);
     m.add_box({0.0f, 1.48f, -0.50f}, {0.06f, 0.07f, 0.06f}, chrome);
-    // Standing water pit disk clearly visible in lower basin
+    // Standing water pit disk (rim wall + filled calm aqua top surface)
     m.add_cylinder_y({0.0f, 0.482f, -0.35f}, 0.115f, 0.115f, 0.012f, 16, water);
+    {
+        const Vec4 water_top{0.56f, 0.84f, 0.94f, 0.94f};
+        const uint32_t center_idx = static_cast<uint32_t>(m.vertices.size());
+        m.vertices.push_back({{0.0f, 0.494f, -0.35f}, {0.0f, 1.0f, 0.0f}, water_top, {}});
+        constexpr int kWaterSegs = 16;
+        for (int i = 0; i <= kWaterSegs; ++i) {
+            const float a = (static_cast<float>(i) / static_cast<float>(kWaterSegs)) * kTwoPi;
+            m.vertices.push_back({{std::cos(a) * 0.115f, 0.494f, -0.35f + std::sin(a) * 0.115f},
+                                  {0.0f, 1.0f, 0.0f}, water_top, {}});
+        }
+        for (int i = 0; i < kWaterSegs; ++i) {
+            m.indices.push_back(center_idx);
+            m.indices.push_back(center_idx + static_cast<uint32_t>(i + 1));
+            m.indices.push_back(center_idx + static_cast<uint32_t>(i + 2));
+        }
+    }
     // Privacy divider panel to right side
     m.add_box({0.52f, 1.08f, -0.32f}, {0.025f, 0.58f, 0.28f}, {0.82f, 0.86f, 0.84f, 1.0f});
     return m;

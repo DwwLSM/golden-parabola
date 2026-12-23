@@ -70,37 +70,55 @@ public:
         }
 
         // 2. Top-left: Hold-It Tension gauge (Lobby / Approach) or Remaining Flow tau (Aiming)
+        //    On Web, #hud-top sits at y=12..48px and #hud-hold-wrap renders the crisp Hold-It gauge cleanly below it.
         const float bar_w = clamp_val(w * 0.22f, 140.0f, 260.0f);
         const float bar_h = 14.0f;
         const float pad = 22.0f;
+#if defined(__EMSCRIPTEN__) || defined(GP_PLATFORM_WEB)
+        const float bar_top = 60.0f;
+#else
+        const float bar_top = pad;
+#endif
 
         if (snap.beat == GameBeat::Lobby || snap.beat == GameBeat::Approach ||
-            snap.beat == GameBeat::MirrorSettings || snap.beat == GameBeat::HygieneBoard) {
-            const Vec4 bg{0.10f, 0.14f, 0.12f, 0.72f};
-            const Vec4 fill = (snap.hold_it_tension > 0.75f)
-                ? Vec4{0.96f, 0.30f, 0.22f, 0.94f}
-                : Vec4{0.96f, 0.78f, 0.20f, 0.92f};
-            add_rect(pad, pad, bar_w, bar_h, bg);
-            add_rect(pad + 2, pad + 2, (bar_w - 4) * snap.hold_it_tension, bar_h - 4, fill);
+            snap.beat == GameBeat::MirrorSettings || snap.beat == GameBeat::HygieneBoard ||
+            snap.beat == GameBeat::VendingMachine) {
+#if !defined(__EMSCRIPTEN__) && !defined(GP_PLATFORM_WEB)
+            const Vec4 bg{0.10f, 0.14f, 0.12f, 0.78f};
+            const float pulse = 0.65f + 0.35f * std::sin(time_sec * 16.0f);
+            Vec4 fill{0.96f, 0.78f, 0.20f, 0.92f};
+            float frac = snap.hold_it_tension;
+            if (snap.hold_it_stage == HoldItStage::WetPants) {
+                fill = {0.32f, 0.84f, 0.96f, 0.94f};
+                frac = 1.0f;
+            } else if (snap.hold_it_stage == HoldItStage::Trembling) {
+                fill = {1.0f, 0.18f, 0.16f, 0.65f + 0.35f * pulse};
+                frac = clamp_val(snap.tremble_remaining_sec / 10.0f, 0.0f, 1.0f);
+            } else if (snap.hold_it_tension > 0.75f) {
+                fill = {0.98f, 0.24f * pulse, 0.18f, 0.96f};
+            }
+            add_rect(pad, bar_top, bar_w, bar_h, bg);
+            add_rect(pad + 2, bar_top + 2, (bar_w - 4) * frac, bar_h - 4, fill);
+#endif
         } else if (snap.beat == GameBeat::Aiming || snap.beat == GameBeat::FinalDrop) {
             // Remaining Volume (tau) + Breath Hold stamina strip
-            add_rect(pad, pad, bar_w, bar_h, {0.10f, 0.14f, 0.12f, 0.72f});
-            add_rect(pad + 2, pad + 2, (bar_w - 4) * snap.tau_remaining, bar_h - 4, {0.98f, 0.84f, 0.22f, 0.94f});
+            add_rect(pad, bar_top, bar_w, bar_h, {0.10f, 0.14f, 0.12f, 0.72f});
+            add_rect(pad + 2, bar_top + 2, (bar_w - 4) * snap.tau_remaining, bar_h - 4, {0.98f, 0.84f, 0.22f, 0.94f});
             // Breath stamina directly underneath
-            add_rect(pad, pad + 20.0f, bar_w * 0.72f, 7.0f, {0.10f, 0.14f, 0.12f, 0.65f});
-            add_rect(pad + 1, pad + 21.0f, (bar_w * 0.72f - 2) * snap.breath_remaining, 5.0f, {0.42f, 0.86f, 0.96f, 0.90f});
+            add_rect(pad, bar_top + 20.0f, bar_w * 0.72f, 7.0f, {0.10f, 0.14f, 0.12f, 0.65f});
+            add_rect(pad + 1, bar_top + 21.0f, (bar_w * 0.72f - 2) * snap.breath_remaining, 5.0f, {0.42f, 0.86f, 0.96f, 0.90f});
         }
 
         // 3. Top-right: Social Embarrassment gauge + Style Meter gauge
         const float rx = w - pad - bar_w;
-        add_rect(rx, pad, bar_w, bar_h, {0.10f, 0.14f, 0.12f, 0.72f});
+        add_rect(rx, bar_top, bar_w, bar_h, {0.10f, 0.14f, 0.12f, 0.72f});
         const float emb_n = clamp_val(snap.embarrassment / 100.0f, 0.0f, 1.0f);
-        add_rect(rx + 2, pad + 2, (bar_w - 4) * emb_n, bar_h - 4,
+        add_rect(rx + 2, bar_top + 2, (bar_w - 4) * emb_n, bar_h - 4,
                  emb_n > 0.70f ? Vec4{0.96f, 0.22f, 0.22f, 0.95f} : Vec4{0.92f, 0.56f, 0.26f, 0.90f});
 
         // Style Meter bar underneath
-        add_rect(rx, pad + 20.0f, bar_w, 9.0f, {0.10f, 0.14f, 0.12f, 0.65f});
-        add_rect(rx + 1, pad + 21.0f, (bar_w - 2) * (snap.style_gauge / 100.0f), 7.0f, {0.98f, 0.86f, 0.28f, 0.95f});
+        add_rect(rx, bar_top + 20.0f, bar_w, 9.0f, {0.10f, 0.14f, 0.12f, 0.65f});
+        add_rect(rx + 1, bar_top + 21.0f, (bar_w - 2) * (snap.style_gauge / 100.0f), 7.0f, {0.98f, 0.86f, 0.28f, 0.95f});
 
         // 4. Acoustic Masking Window Indicator (Center-top pulse bar)
         if (snap.beat == GameBeat::Aiming && snap.acoustics.masking_phase != MaskingPhase::Inactive) {
@@ -120,11 +138,17 @@ public:
         const float cx = w * 0.5f;
         const float cy = h * 0.5f;
         if (snap.beat == GameBeat::Lobby) {
+            const bool holding = (snap.held_tissue != HeldTissueState::None);
             const bool hovering = (snap.hovered_target != LobbyTarget::None);
-            const Vec4 dot_col = hovering ? Vec4{0.98f, 0.84f, 0.24f, 0.95f} : Vec4{0.88f, 0.94f, 0.90f, 0.55f};
-            const float r = hovering ? 4.5f : 2.5f;
+            Vec4 dot_col = hovering ? Vec4{0.98f, 0.84f, 0.24f, 0.95f} : Vec4{0.88f, 0.94f, 0.90f, 0.55f};
+            if (holding) {
+                dot_col = (snap.held_tissue == HeldTissueState::Wet)
+                    ? Vec4{0.46f, 0.92f, 0.98f, 0.96f}
+                    : Vec4{0.99f, 0.99f, 0.95f, 0.96f};
+            }
+            const float r = (hovering || holding) ? 4.5f : 2.5f;
             add_rect(cx - r, cy - r, r * 2.0f, r * 2.0f, dot_col);
-            if (hovering) {
+            if (hovering || holding) {
                 add_arc(cx, cy, 11.0f, 13.5f, 0.0f, kTwoPi, 20, dot_col);
             }
         } else if (snap.beat == GameBeat::Aiming) {

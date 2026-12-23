@@ -1,19 +1,19 @@
 #!/usr/bin/env node
 /**
- * Golden Parabola — End-to-End Headless Chromium WebAssembly / WebGL 2 Smoke & Visual Craft Test (v0.1.5)
+ * Golden Parabola — End-to-End Headless Chromium WebAssembly / WebGL 2 Smoke & Visual Craft Test (v0.1.6)
  *
  * Exercises:
- *   1-7. Full v0.1.3/v0.1.4 regressions: clean HUD (#btn-portrait absent, F9 toggle), modals & pointer-lock
- *        unlock, 3 themes, Round 1 ExitFaucet -> ExhibitionSummary, Round 2 wet splats & CringeEnding,
- *        seed=107 Office patchwork row + OutOfOrder rejection, seed=238 90s School ceiling +250 & trough/pen.
- *   8.   v0.1.5 Showcase & Verification:
- *        - seed=1446 (Office): OpenDoorPassersby (propped-open door + hallway woman passerby capture),
- *          MoppingAuntie (patrolling auntie + yellow bucket capture), and brimmed 0.73+ amber-yellow
- *          CloggedOverflow pool + exaggerated splash burst capture!
- *        - seed=38 (Office, Digit5): Crowded urinal "Are you Gay?" -> [Space] Yes -> secret WeddingEnding
- *          (beat 14), asserting UNCONDITIONAL pointer-lock release, hand-holding exit, low-poly Wedding
- *          Chapel with 50% Funeral-to-Wedding March "哎呀，弹错了！" caption, and Next Round button click!
- *   9.   Asserts ZERO console.error, ZERO pageerror, and ZERO HTTP >= 400 responses.
+ *   1-7. Full v0.1.3/v0.1.4 regressions: clean HUD (#btn-portrait absent, F9 toggle), unobstructed
+ *        #hud-hold-wrap below #hud-top, default "random" theme preference + 3 themes, modals &
+ *        pointer-lock unlock, Round 1 ExitFaucet -> ExhibitionSummary, Round 2 wet splats & CringeEnding.
+ *   8.   v0.1.4 Showcase: seed=107 Office patchwork row + OutOfOrder, seed=238 90s School ceiling +250 & trough/pen.
+ *   9.   v0.1.5 Showcase (seed=172 Office): OpenDoorPassersby + jammed door resistance + MoppingAuntie +
+ *        brimmed 0.77 amber-yellow CloggedOverflow splash, plus seed=38 Secret WeddingEnding (beat 14).
+ *   10.  v0.1.6 Showcase (seed=32): Weighted Random theme default, StallsAndWindow layout (2 enclosed
+ *        stalls with hinged doors & ceramic toilets + panoramic exterior scenic window across themes),
+ *        interactive normal Lobby door open/close, Dry vs. Wet tissue pickup/wetting/surface placement,
+ *        and full 3-Stage Hold-It Arc (27.8s Climb -> 10s Trembling -> Wet Pants free roam -> Sink Cover-Up!).
+ *   11.  Asserts ZERO console.error, ZERO pageerror, and ZERO HTTP >= 400 responses.
  *
  * Usage:
  *   node tools/web_smoke_test.mjs <webDirOrUrl> [--capture-dir <outDir>]
@@ -238,25 +238,41 @@ try {
   await page.click('#btn-push-door');
   await page.waitForTimeout(350);
 
-  const afterDoor = await page.evaluate(() => ({
-    gateDisplay: getComputedStyle(document.getElementById('door-gate')).display,
-    canvasW: document.getElementById('canvas').width,
-    canvasH: document.getElementById('canvas').height,
-    hudLeft: document.getElementById('hud-left').textContent,
-    hasPortraitBtn: document.getElementById('btn-portrait') !== null,
-    hud: window.__gpLastHud,
-  }));
+  const afterDoor = await page.evaluate(() => {
+    const topRect = document.getElementById('hud-left').getBoundingClientRect();
+    const holdEl = document.getElementById('hud-hold-wrap');
+    const holdRect = holdEl.getBoundingClientRect();
+    return {
+      gateDisplay: getComputedStyle(document.getElementById('door-gate')).display,
+      canvasW: document.getElementById('canvas').width,
+      canvasH: document.getElementById('canvas').height,
+      hudLeft: document.getElementById('hud-left').textContent,
+      hasPortraitBtn: document.getElementById('btn-portrait') !== null,
+      holdDisplay: getComputedStyle(holdEl).display,
+      holdUnobstructed: holdRect.height >= 20 && holdRect.top >= topRect.bottom - 1,
+      hud: window.__gpLastHud,
+    };
+  });
   console.log('[smoke] 1. After Push Door:', JSON.stringify({
     gateDisplay: afterDoor.gateDisplay,
     canvas: `${afterDoor.canvasW}x${afterDoor.canvasH}`,
     beat: afterDoor.hud.beat,
     drink_name: afterDoor.hud.drink_name,
+    theme_pref: afterDoor.hud.theme_pref,
     theme_id: afterDoor.hud.theme_id,
+    holdDisplay: afterDoor.holdDisplay,
+    holdUnobstructed: afterDoor.holdUnobstructed,
     hasPortraitBtn: afterDoor.hasPortraitBtn,
   }));
   if (afterDoor.gateDisplay !== 'none') throw new Error('#door-gate did not hide');
   if (afterDoor.canvasW < 600 || afterDoor.canvasH < 400) throw new Error(`Canvas did not resize: ${afterDoor.canvasW}x${afterDoor.canvasH}`);
-  if (afterDoor.hasPortraitBtn) throw new Error('#btn-portrait should be removed from the DOM in v0.1.3!');
+  if (afterDoor.hasPortraitBtn) throw new Error('#btn-portrait should be removed from the DOM!');
+  if (afterDoor.holdDisplay !== 'flex' || !afterDoor.holdUnobstructed) {
+    throw new Error(`Hold-It tension gauge must be visibly unobstructed below #hud-top! display=${afterDoor.holdDisplay}, unobstructed=${afterDoor.holdUnobstructed}`);
+  }
+  if (afterDoor.hud.theme_pref !== 'random') {
+    throw new Error(`Expected default theme_pref === 'random', got ${afterDoor.hud.theme_pref}`);
+  }
   if (afterDoor.hudLeft.includes('tap_water')) throw new Error(`Raw drink ID leaked in HUD: ${afterDoor.hudLeft}`);
   if (!afterDoor.hudLeft.includes('常温矿泉水')) throw new Error(`Expected localized drink name in HUD: ${afterDoor.hudLeft}`);
 
@@ -289,9 +305,9 @@ try {
   const holdAfter = await page.evaluate(() => window.__gpLastHud.hold_it);
   if (Math.abs(holdAfter - holdBefore) > 0.001) throw new Error('Hold-It Tension did not pause inside Mirror Settings!');
 
-  // Verify 3 data-driven themes in Mirror Settings and live switch between them!
+  // Verify Random + 3 data-driven themes (4 buttons total) in Mirror Settings and live switch between them!
   const themeBtnCount = await page.locator('#theme-buttons .theme-btn').count();
-  if (themeBtnCount < 3) throw new Error(`Expected >= 3 theme buttons in Mirror Settings, got ${themeBtnCount}`);
+  if (themeBtnCount < 4) throw new Error(`Expected >= 4 theme buttons (Random + 3 themes) in Mirror Settings, got ${themeBtnCount}`);
 
   await page.click('.theme-btn[data-theme="cyber_nightclub_v1"]');
   await page.waitForFunction(() => window.__gpLastHud?.theme_id === 'cyber_nightclub_v1', { timeout: 4000 });
@@ -636,8 +652,8 @@ try {
   }
   await maybeCapture(page, '08_v014_pen_clogged_aiming.png');
 
-  // 9. v0.1.5 Showcase: OpenDoorPassersby, MoppingAuntie & Brimming Yellow Clogged Splash (seed=1446, Office)
-  const v015Url = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'v=1&seed=1446&drink=tap_water';
+  // 9. v0.1.5 Showcase: OpenDoorPassersby + Jammed Door, MoppingAuntie & Brimming Yellow Clogged Splash (seed=172, Office)
+  const v015Url = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'v=1&seed=172&drink=tap_water';
   await page.goto(v015Url, { waitUntil: 'domcontentloaded', timeout: 30000 });
   await page.waitForFunction(() => window.__gpReady === true, { timeout: 25000 });
   await page.click('#btn-push-door');
@@ -652,13 +668,26 @@ try {
 
   const v015Lobby = await page.evaluate(() => ({
     open_door: window.__gpLastHud?.open_door,
+    lobby_door_open: window.__gpLastHud?.lobby_door_open,
     auntie_active: window.__gpLastHud?.auntie_active,
     urinals: window.__gpLastHud?.urinals || [],
   }));
-  if (!v015Lobby.open_door || !v015Lobby.auntie_active) {
-    throw new Error(`Expected OpenDoorPassersby + MoppingAuntie on seed=1446, got ${JSON.stringify(v015Lobby)}`);
+  if (!v015Lobby.open_door || !v015Lobby.lobby_door_open || !v015Lobby.auntie_active) {
+    throw new Error(`Expected OpenDoorPassersby + MoppingAuntie on seed=172, got ${JSON.stringify(v015Lobby)}`);
   }
-  // 9a. Capture Mopping Auntie with mop & yellow bucket + brimming amber-yellow clogged urinal (slot 3) in Lobby!
+  // Verify propped-open anomaly door resists closing (jammed wiggle + banter!)
+  await page.click('#btn-door');
+  await page.waitForTimeout(220);
+  const jammedCheck = await page.evaluate(() => ({
+    lobby_door_open: window.__gpLastHud?.lobby_door_open,
+    banter: window.__gpLastHud?.banter_text || '',
+  }));
+  if (!jammedCheck.lobby_door_open || !jammedCheck.banter) {
+    throw new Error(`Expected propped-open door to stay jammed open with banter, got ${JSON.stringify(jammedCheck)}`);
+  }
+  console.log('[smoke] 9a0. Jammed OpenDoorPassersby door resistance PASSED:', jammedCheck.banter);
+
+  // 9a. Capture Mopping Auntie with mop & yellow bucket + brimming amber-yellow clogged urinal (slot 1) in Lobby!
   await maybeCapture(page, '13_v015_mopping_auntie.png');
 
   // 9b. Turn around 180 deg in Lobby to face the propped-open Exit Door & wait for hallway woman passerby!
@@ -671,13 +700,13 @@ try {
   await maybeCapture(page, '12_v015_open_door_passerby.png');
   console.log('[smoke] 9a/9b. OpenDoorPassersby + MoppingAuntie verified & captured');
 
-  // 9c. Enter slot #4 (Digit4, brimming 0.73 amber-yellow clogged StandardPorcelain) and blast for exaggerated splash!
-  await page.keyboard.press('Digit4');
+  // 9c. Enter slot #2 (Digit2, brimming 0.77 amber-yellow clogged StandardPorcelain) and blast for exaggerated splash!
+  await page.keyboard.press('Digit2');
   await page.waitForFunction(() => window.__gpLastHud?.beat === 5, { timeout: 10000 });
   await page.waitForTimeout(220);
   await acquireCanvasPointerLock(page, 'v015-Brimmed-Clogged');
   await steerAimTo(page, 0.0, -0.96, 8);
-  await page.waitForTimeout(850);
+  await page.waitForTimeout(600);
   await maybeCapture(page, '11_v015_clogged_yellow_splash.png');
   console.log('[smoke] 9c. Brimming amber-yellow clogged pool & splash captured');
 
@@ -720,11 +749,149 @@ try {
   await page.waitForFunction(() => window.__gpLastHud?.beat === 0 && window.__gpLastHud?.round === 2, { timeout: 6000 });
   console.log('[smoke] 10. Secret WeddingEnding (cursor unlock, hand-holding exit, Chapel + Funeral-to-Wedding Oops gag & Next Round) PASSED!');
 
+  // 11. v0.1.6 Showcase (seed=32): Random Theme Default, StallsAndWindow Layout (Open Stall + Scenic Window Vista),
+  //     Interactive Normal Door, Dry vs. Wet Tissue Sandbox, and 3-Stage Hold-It Arc (Trembling -> Wet Pants -> Sink Cover-Up)!
+  const v016Url = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'v=1&seed=32&drink=tap_water';
+  await page.goto(v016Url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForFunction(() => window.__gpReady === true, { timeout: 25000 });
+  await page.click('#btn-push-door');
+  await page.waitForTimeout(300);
+
+  // Switch Mirror Settings back to "random" mode -> seed=32 deterministically rolls Office + StallsAndWindow (2 stalls + scenic window)!
+  await page.click('#btn-mirror');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 1, { timeout: 4000 });
+  await page.click('.theme-btn[data-theme="random"]');
+  await page.waitForFunction(() => window.__gpLastHud?.theme_pref === 'random' && window.__gpLastHud?.theme_id === 'institutional_office_v1', { timeout: 4000 });
+  await page.click('#btn-close-mirror');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 0, { timeout: 4000 });
+  await page.waitForTimeout(350);
+
+  const v016Info = await page.evaluate(() => ({
+    theme_pref: window.__gpLastHud?.theme_pref,
+    theme_id: window.__gpLastHud?.theme_id,
+    layout: window.__gpLastHud?.layout,
+    stall_count: window.__gpLastHud?.stall_count,
+    has_window: window.__gpLastHud?.has_window,
+    lobby_door_open: window.__gpLastHud?.lobby_door_open,
+  }));
+  if (v016Info.layout !== 'stalls_and_window' || v016Info.stall_count !== 2 || !v016Info.has_window || v016Info.lobby_door_open) {
+    throw new Error(`Unexpected v0.1.6 seed=32 layout state: ${JSON.stringify(v016Info)}`);
+  }
+
+  // 11a. Capture panoramic Office exterior skyline window + unobstructed Hold-It HUD gauge!
+  await maybeCapture(page, '16_v016_window_and_hold_hud.png');
+
+  // Quick live check: switch to Cyber Nightclub to verify neon-rain exterior window vista, then back to Random!
+  await page.click('#btn-mirror');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 1, { timeout: 4000 });
+  await page.click('.theme-btn[data-theme="cyber_nightclub_v1"]');
+  await page.waitForFunction(() => window.__gpLastHud?.theme_id === 'cyber_nightclub_v1', { timeout: 4000 });
+  await page.click('#btn-close-mirror');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 0, { timeout: 4000 });
+  await page.waitForTimeout(300);
+  await maybeCapture(page, '16b_v016_window_cyber.png');
+  await page.click('#btn-mirror');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 1, { timeout: 4000 });
+  await page.click('.theme-btn[data-theme="random"]');
+  await page.waitForFunction(() => window.__gpLastHud?.theme_pref === 'random' && window.__gpLastHud?.theme_id === 'institutional_office_v1', { timeout: 4000 });
+  await page.click('#btn-close-mirror');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 0, { timeout: 4000 });
+  await page.waitForTimeout(250);
+
+  // 11b. Open stall #0 door and turn right to showcase enclosed toilet stall + ceramic toilet inside!
+  await page.evaluate(() => window.Module && window.Module._gp_web_interact_stall(0));
+  await page.waitForFunction(() => window.__gpLastHud?.stall_door_open?.[0] === true, { timeout: 4000 });
+  await page.mouse.move(640, 360);
+  await page.mouse.down({ button: 'left' });
+  await page.mouse.move(1020, 360, { steps: 10 });
+  await page.mouse.up({ button: 'left' });
+  await page.waitForTimeout(420);
+  await maybeCapture(page, '17_v016_stalls_toilet_open.png');
+
+  // 11c. Turn toward Exit Door, open it via #btn-door (normal round toggles freely!), capture open hallway, then close it!
+  await page.mouse.move(640, 360);
+  await page.mouse.down({ button: 'left' });
+  await page.mouse.move(1520, 360, { steps: 12 });
+  await page.mouse.up({ button: 'left' });
+  await page.click('#btn-door');
+  await page.waitForFunction(() => window.__gpLastHud?.lobby_door_open === true, { timeout: 4000 });
+  await page.waitForTimeout(480);
+  await maybeCapture(page, '18_v016_interactive_door_open.png');
+  await page.click('#btn-door');
+  await page.waitForFunction(() => window.__gpLastHud?.lobby_door_open === false, { timeout: 4000 });
+  await page.waitForTimeout(420);
+  console.log('[smoke] 11a-c. Random theme, StallsAndWindow, Open Stall Toilet & Interactive Normal Door PASSED');
+
+  // 11d. Dry vs. Wet Tissue Decorating Sandbox: place 2 Dry tissues + 2 Wet tissues side-by-side on the closed door/wall!
+  await page.click('#btn-tissue');
+  await page.waitForFunction(() => window.__gpLastHud?.held_tissue === 'dry', { timeout: 4000 });
+  await page.click('#btn-stick-tissue');
+  await page.waitForFunction(() => window.__gpLastHud?.placed_dry_tissues === 1 && window.__gpLastHud?.held_tissue === 'none', { timeout: 4000 });
+
+  // Pan slightly right, grab dry tissue, wet at sink -> stick Wet tissue right next to the Dry tissue!
+  await page.mouse.move(640, 360);
+  await page.mouse.down({ button: 'left' });
+  await page.mouse.move(740, 360, { steps: 6 });
+  await page.mouse.up({ button: 'left' });
+  await page.click('#btn-tissue');
+  await page.waitForFunction(() => window.__gpLastHud?.held_tissue === 'dry', { timeout: 4000 });
+  await page.click('#btn-wet-tissue');
+  await page.waitForFunction(() => window.__gpLastHud?.held_tissue === 'wet', { timeout: 4000 });
+  await page.click('#btn-stick-tissue');
+  await page.waitForFunction(() => window.__gpLastHud?.placed_wet_tissues === 1 && window.__gpLastHud?.placed_tissues === 2, { timeout: 4000 });
+
+  // Place one more wet tissue nearby for an ultra-clear Dry vs. Wet close-up comparison!
+  await page.mouse.move(640, 360);
+  await page.mouse.down({ button: 'left' });
+  await page.mouse.move(720, 330, { steps: 5 });
+  await page.mouse.up({ button: 'left' });
+  await page.click('#btn-tissue');
+  await page.click('#btn-wet-tissue');
+  await page.waitForFunction(() => window.__gpLastHud?.held_tissue === 'wet', { timeout: 4000 });
+  await page.click('#btn-stick-tissue');
+  await page.waitForFunction(() => window.__gpLastHud?.placed_wet_tissues === 2, { timeout: 4000 });
+  await page.waitForTimeout(250);
+  await maybeCapture(page, '19_v016_dry_vs_wet_tissues.png');
+  console.log('[smoke] 11d. Dry vs. Wet Tissue pickup, sink wetting & surface placement PASSED');
+
+  // 11e. 3-Stage Hold-It Comedy Arc: Climb -> Stage 2 Trembling (10s grace) -> Stage 3 Wet Pants (free roam!) -> Sink Cover-Up!
+  await page.waitForFunction(() => window.__gpLastHud?.hold_it_stage === 1 && window.__gpLastHud?.beat === 0, { timeout: 35000 });
+  await page.waitForTimeout(260);
+  await maybeCapture(page, '20_v016_hold_it_trembling.png');
+  console.log('[smoke] 11e1. Hold-It Stage 2 (10s Trembling) reached cleanly without abrupt freeze!');
+
+  await page.waitForFunction(() => window.__gpLastHud?.hold_it_stage === 2 && window.__gpLastHud?.wet_pants === true && window.__gpLastHud?.beat === 0, { timeout: 15000 });
+  // Look slightly down toward feet & verify player is STILL free to walk around Lobby!
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(260);
+  await page.keyboard.up('KeyW');
+  await page.mouse.move(640, 260);
+  await page.mouse.down({ button: 'left' });
+  await page.mouse.move(640, 520, { steps: 8 });
+  await page.mouse.up({ button: 'left' });
+  await page.waitForTimeout(220);
+  await maybeCapture(page, '21_v016_wet_pants_lobby.png');
+  console.log('[smoke] 11e2. Hold-It Stage 3 (Wet Pants free roam + cartoon puddle) PASSED!');
+
+  // Click Sink Cover-Up button -> cleanly ends round into SinkCoverUp (beat 11, cringe_type 4) with cursor unlocked!
+  await page.click('#btn-sink-cover');
+  await page.waitForFunction(
+    () => window.__gpLastHud?.beat === 11 && window.__gpLastHud?.cringe_type === 4 &&
+          getComputedStyle(document.getElementById('modal-cringe')).display === 'flex',
+    { timeout: 5000 }
+  );
+  await assertPointerUnlocked(page, 'SinkCoverUpEnding');
+  await page.waitForTimeout(180);
+  await maybeCapture(page, '22_v016_sink_cover_up.png');
+  await page.click('#btn-cringe-retry');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 0 && window.__gpLastHud?.round === 2, { timeout: 6000 });
+  console.log('[smoke] 11e3. Sink Cover-Up Ending + cursor unlock + Next Round PASSED!');
+
   if (badResponses.length > 0) throw new Error('HTTP errors detected: ' + badResponses.join('; '));
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s): ' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s): ' + consoleErrors.join('\n'));
 
-  console.log('[smoke] ALL v0.1.5 E2E, BRIMMING CLOGGED, OPEN DOOR, AUNTIE & SECRET WEDDING CHECKS PASSED WITH 0 ERRORS!');
+  console.log('[smoke] ALL v0.1.6 E2E, 3-STAGE HOLD-IT, RANDOM THEMES, LAYOUTS, DOORS & TISSUE CHECKS PASSED WITH 0 ERRORS!');
 } finally {
   if (browser) await browser.close();
   if (server) server.close();

@@ -67,10 +67,17 @@ struct AppState {
     gp::app::FluidRibbonBuilder ribbon_primary{};
     gp::app::FluidRibbonBuilder ribbon_secondary{};
     gp::app::WetSplatBuilder splat_builder{};
+    gp::app::PlacedTissueBuilder placed_tissue_builder{};
     gp::app::FluidParticleSystem particles{};
 
     // Static & dynamic GPU meshes
     gp::rhi::MeshHandle mesh_room{};
+    gp::rhi::MeshHandle mesh_stall_enclosure{};
+    gp::rhi::MeshHandle mesh_stall_door{};
+    gp::rhi::MeshHandle mesh_toilet{};
+    gp::rhi::MeshHandle mesh_tissue_dispenser{};
+    gp::rhi::MeshHandle mesh_held_tissue_dry{};
+    gp::rhi::MeshHandle mesh_held_tissue_wet{};
     gp::rhi::MeshHandle mesh_mirror{};
     gp::rhi::MeshHandle mesh_board{};
     gp::rhi::MeshHandle mesh_vending{};
@@ -111,6 +118,8 @@ struct AppState {
     gp::rhi::MeshHandle mesh_stream_secondary{};
     gp::rhi::MeshHandle mesh_particles{};
     gp::rhi::MeshHandle mesh_splats{};
+    gp::rhi::MeshHandle mesh_placed_tissues_dry{};
+    gp::rhi::MeshHandle mesh_placed_tissues_wet{};
 
     bool running{true};
     bool ready{false};
@@ -140,6 +149,10 @@ struct AppState {
     float faucet_flow_timer{0.0f};
     float masking_rumble_cooldown{0.0f};
     std::string active_theme_id;
+    bool active_has_window{false};
+    uint8_t active_stall_count{0};
+    float lobby_door_angle_smooth{0.0f};
+    std::array<float, 2> stall_door_angle_smooth{0.0f, 0.0f};
 
     // Desktop Mouse Pointer State for Interactive In-Viewport Menus
     gp::app::UiPointerState ui_ptr{};
@@ -255,25 +268,41 @@ void apply_audio_settings(AppState& app) {
 
 void apply_active_theme(AppState& app) {
     const auto& theme = app.session.current_theme();
-    if (app.active_theme_id == theme.id) return;
+    const auto& rnd = app.session.current_round();
+    if (app.active_theme_id == theme.id &&
+        app.active_has_window == rnd.has_window &&
+        app.active_stall_count == rnd.stall_count) {
+        return;
+    }
+    const bool theme_changed = (app.active_theme_id != theme.id);
     app.active_theme_id = theme.id;
+    app.active_has_window = rnd.has_window;
+    app.active_stall_count = rnd.stall_count;
     auto replace = [&](gp::rhi::MeshHandle h, const gp::app::MeshData& md) {
         if (h.valid()) app.rhi.replace_static_mesh(h, md.vertices, md.indices);
     };
-    replace(app.mesh_room, gp::app::build_restroom_room_mesh(theme));
-    replace(app.mesh_mirror, gp::app::build_mirror_fixture_mesh(theme));
-    replace(app.mesh_exit_door, gp::app::build_exit_door_mesh(theme));
-    replace(app.mesh_urinal, gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Classic));
-    replace(app.mesh_urinal_compact, gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Compact));
-    replace(app.mesh_urinal_oversized, gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Oversized));
-    replace(app.mesh_urinal_trough, gp::app::build_urinal_trough_mesh(theme));
-    replace(app.mesh_trough_bridge, gp::app::build_trough_bridge_mesh(theme));
-    replace(app.mesh_trough_endcap, gp::app::build_trough_endcap_mesh(theme));
-    replace(app.mesh_urinal_steel, gp::app::build_urinal_steel_mesh(theme));
-    replace(app.mesh_privacy_divider, gp::app::build_privacy_divider_mesh(theme));
-    replace(app.mesh_pipe_riser, gp::app::build_pipe_riser_mesh(theme));
-    replace(app.mesh_out_of_order, gp::app::build_out_of_order_mesh(theme));
-    replace(app.mesh_wet_sign, gp::app::build_wet_floor_sign_mesh(theme));
+    replace(app.mesh_room, gp::app::build_restroom_room_mesh(theme, rnd.has_window, rnd.stall_count > 0u));
+    if (rnd.stall_count > 0u) {
+        replace(app.mesh_stall_enclosure, gp::app::build_stall_enclosure_mesh(theme, rnd.stall_count));
+    }
+    if (theme_changed) {
+        replace(app.mesh_stall_door, gp::app::build_stall_door_mesh(theme));
+        replace(app.mesh_toilet, gp::app::build_toilet_mesh(theme));
+        replace(app.mesh_tissue_dispenser, gp::app::build_tissue_dispenser_mesh(theme));
+        replace(app.mesh_mirror, gp::app::build_mirror_fixture_mesh(theme));
+        replace(app.mesh_exit_door, gp::app::build_exit_door_mesh(theme));
+        replace(app.mesh_urinal, gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Classic));
+        replace(app.mesh_urinal_compact, gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Compact));
+        replace(app.mesh_urinal_oversized, gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Oversized));
+        replace(app.mesh_urinal_trough, gp::app::build_urinal_trough_mesh(theme));
+        replace(app.mesh_trough_bridge, gp::app::build_trough_bridge_mesh(theme));
+        replace(app.mesh_trough_endcap, gp::app::build_trough_endcap_mesh(theme));
+        replace(app.mesh_urinal_steel, gp::app::build_urinal_steel_mesh(theme));
+        replace(app.mesh_privacy_divider, gp::app::build_privacy_divider_mesh(theme));
+        replace(app.mesh_pipe_riser, gp::app::build_pipe_riser_mesh(theme));
+        replace(app.mesh_out_of_order, gp::app::build_out_of_order_mesh(theme));
+        replace(app.mesh_wet_sign, gp::app::build_wet_floor_sign_mesh(theme));
+    }
 }
 
 void trigger_gamepad_haptics(AppState& app, const gp::SessionSnapshot& sn, const gp::AudioCueEvents& cues, float dt) {
@@ -373,6 +402,10 @@ void poll_events(AppState& app) {
                         app.session.toggle_vending_machine();
                         if (is_modal_or_pause_beat(app.session.snapshot().beat)) set_pointer_lock(app, false);
                     }
+                } else if (sc == SDL_SCANCODE_G) {
+                    if (cur_beat == gp::GameBeat::Lobby) {
+                        app.session.interact_tissue_dispenser();
+                    }
                 } else if (sc == SDL_SCANCODE_T) {
                     if (cur_beat == gp::GameBeat::Lobby || cur_beat == gp::GameBeat::HygieneBoard) {
                         const auto dt = gp::app::current_local_date();
@@ -448,7 +481,8 @@ void poll_events(AppState& app) {
                         set_pointer_lock(app, true);
                     } else if (cur_beat == gp::GameBeat::Lobby) {
                         const auto& sn = app.session.snapshot();
-                        if (sn.hovered_target != gp::LobbyTarget::None) {
+                        if (sn.hovered_target != gp::LobbyTarget::None ||
+                            sn.held_tissue != gp::HeldTissueState::None) {
                             app.frame_input.interact_pressed = true;
                         } else if (!is_pointer_locked_authoritative(app)) {
                             set_pointer_lock(app, true);
@@ -657,6 +691,7 @@ void process_desktop_ui_actions(AppState& app, const gp::app::DesktopUiActions& 
 #endif
 
 void render_scene(AppState& app, int w, int h, float dt) {
+    apply_active_theme(app);
     const auto& sn = app.session.snapshot();
     const auto& rnd = app.session.current_round();
     const auto& theme = app.session.current_theme();
@@ -723,9 +758,14 @@ void render_scene(AppState& app, int w, int h, float dt) {
         : gp::Vec4{theme.bg_clear_rgb, 1.0f};
     app.rhi.begin_frame(w, h, bg_col);
 
-    // Compute target First-Person Camera + Smooth Diegetic Station Easing + FOV Kick
-    const float shake_x = sn.screen_shake * 0.025f * std::sin(app.time_sec * 52.0f);
-    const float shake_y = sn.screen_shake * 0.025f * std::cos(app.time_sec * 47.0f);
+    // Compute target First-Person Camera + Smooth Diegetic Station Easing + FOV Kick + Trembling Micro-Shiver
+    const bool trembling_shiver =
+        (sn.hold_it_stage == gp::HoldItStage::Trembling) &&
+        (sn.beat == gp::GameBeat::Lobby || sn.beat == gp::GameBeat::Approach);
+    const float shiv_x = trembling_shiver ? (0.0085f * std::sin(app.time_sec * 46.0f)) : 0.0f;
+    const float shiv_y = trembling_shiver ? (0.0065f * std::cos(app.time_sec * 53.0f)) : 0.0f;
+    const float shake_x = sn.screen_shake * 0.025f * std::sin(app.time_sec * 52.0f) + shiv_x;
+    const float shake_y = sn.screen_shake * 0.025f * std::cos(app.time_sec * 47.0f) + shiv_y;
     gp::Vec3 target_eye = sn.player_pos + gp::Vec3{shake_x, shake_y, 0.0f};
     gp::Vec3 target_look{};
     float target_fov = 66.0f;
@@ -816,21 +856,54 @@ void render_scene(AppState& app, int w, int h, float dt) {
     u.glossiness = wet_floor ? 0.92f : 0.22f;
     u.highlight_boost = 0.0f;
 
-    // 1. Institutional Restroom Architecture + Hinged Exit Door (Swings Wide Open for OpenDoorPassersby / Wedding!)
+    // 1. Institutional Restroom Architecture + Interactive Hinged Exit Door (Normal Toggle OR Jammed OpenDoorPassersby!)
     app.rhi.draw_scene_mesh(app.mesh_room, u);
-    const bool door_propped_open = sn.open_door_active || sn.beat == gp::GameBeat::WeddingEnding;
+    const float pulse_hl = 0.72f + 0.28f * std::sin(app.time_sec * 6.0f);
+    const bool door_target_open = sn.lobby_door_open || sn.beat == gp::GameBeat::WeddingEnding;
+    const float door_target_ang = door_target_open ? 1.68f : 0.0f;
+    app.lobby_door_angle_smooth = gp::lerp_f(app.lobby_door_angle_smooth, door_target_ang, gp::clamp_val(dt * 9.0f, 0.0f, 1.0f));
+    const float jam_rattle = sn.lobby_door_jam_wiggle > 0.01f
+        ? (0.10f * std::sin(app.time_sec * 48.0f) * sn.lobby_door_jam_wiggle) : 0.0f;
+    const gp::Mat4 door_mat = gp::Mat4::translate({-0.55f, 0.0f, 3.56f}) *
+                              gp::Mat4::rotate_y(app.lobby_door_angle_smooth + jam_rattle);
     u.glossiness = 0.18f;
-    if (door_propped_open) {
-        // Swung ~96 degrees outward into the lit hallway around left hinge at (-0.55, 0, 3.56)
-        u.model = gp::Mat4::translate({-0.55f, 0.0f, 3.56f}) * gp::Mat4::rotate_y(1.68f);
-        app.rhi.draw_scene_mesh(app.mesh_exit_door, u);
-    } else {
-        u.model = gp::Mat4::translate({-0.55f, 0.0f, 3.56f});
-        app.rhi.draw_scene_mesh(app.mesh_exit_door, u);
-        u.model = gp::Mat4::identity();
-        app.rhi.draw_scene_mesh(sn.door_is_push ? app.mesh_door_sign_push : app.mesh_door_sign_pull, u);
-    }
+    u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::ExitDoor) ? pulse_hl : 0.0f;
+    u.model = door_mat;
+    app.rhi.draw_scene_mesh(app.mesh_exit_door, u);
+    // 3D PUSH / PULL sign mounted directly on the interior face of the door leaf (rotates cleanly WITH door!)
+    u.highlight_boost = 0.0f;
+    app.rhi.draw_scene_mesh(sn.door_is_push ? app.mesh_door_sign_push : app.mesh_door_sign_pull, u);
     u.model = gp::Mat4::identity();
+
+    // 1a. Enclosed Restroom Toilet Stalls (StallsOnly / StallsAndWindow layouts)
+    if (rnd.stall_count > 0u) {
+        u.glossiness = 0.26f;
+        u.model = gp::Mat4::identity();
+        app.rhi.draw_scene_mesh(app.mesh_stall_enclosure, u);
+        for (uint8_t s = 0; s < rnd.stall_count && s < 2u; ++s) {
+            const float z0 = 0.14f + static_cast<float>(s) * 0.84f;
+            const float z1 = z0 + 0.84f;
+            const float zc = 0.5f * (z0 + z1);
+            const float target_sa = sn.stall_door_open[s] ? 1.42f : 0.0f;
+            app.stall_door_angle_smooth[s] = gp::lerp_f(
+                app.stall_door_angle_smooth[s], target_sa, gp::clamp_val(dt * 10.0f, 0.0f, 1.0f));
+            u.glossiness = 0.28f;
+            u.highlight_boost = (sn.beat == gp::GameBeat::Lobby &&
+                                 sn.hovered_target == gp::LobbyTarget::StallDoor &&
+                                 sn.hovered_stall_index == static_cast<int8_t>(s)) ? pulse_hl : 0.0f;
+            u.model = gp::Mat4::translate({2.25f, 0.0f, z1 - 0.03f}) * gp::Mat4::rotate_y(app.stall_door_angle_smooth[s]);
+            app.rhi.draw_scene_mesh(app.mesh_stall_door, u);
+
+            u.glossiness = 0.65f;
+            u.highlight_boost = (sn.beat == gp::GameBeat::Lobby &&
+                                 sn.hovered_target == gp::LobbyTarget::Toilet &&
+                                 sn.hovered_stall_index == static_cast<int8_t>(s)) ? pulse_hl : 0.0f;
+            u.model = gp::Mat4::translate({3.06f, 0.0f, zc});
+            app.rhi.draw_scene_mesh(app.mesh_toilet, u);
+        }
+        u.highlight_boost = 0.0f;
+        u.model = gp::Mat4::identity();
+    }
 
     // 1b. OpenDoorPassersby Hallway Woman Silhouette walking past the open doorway!
     if (sn.open_door_active && std::fabs(sn.passerby_x) < 3.15f) {
@@ -865,8 +938,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
         u.model = gp::Mat4::identity();
     }
 
-    // 2. Highlightable Diegetic Lobby Fixtures (Mirror, Hygiene Board, Vending Machine)
-    const float pulse_hl = 0.72f + 0.28f * std::sin(app.time_sec * 6.0f);
+    // 2. Highlightable Diegetic Lobby Fixtures (Mirror, Hygiene Board, Vending Machine, Tissue Dispenser)
     u.glossiness = 0.55f;
     u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::Mirror) ? pulse_hl : 0.0f;
     app.rhi.draw_scene_mesh(app.mesh_mirror, u);
@@ -878,6 +950,10 @@ void render_scene(AppState& app, int w, int h, float dt) {
     u.glossiness = 0.42f;
     u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::VendingMachine) ? pulse_hl : 0.0f;
     app.rhi.draw_scene_mesh(app.mesh_vending, u);
+
+    u.glossiness = 0.20f;
+    u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::TissueDispenser) ? pulse_hl : 0.0f;
+    app.rhi.draw_scene_mesh(app.mesh_tissue_dispenser, u);
     u.highlight_boost = 0.0f;
 
     // 3. Modular Urinals (Patchwork Mixed Rows, Coherent Troughs, Porcelain Sizes, Malfunctions & Basin Props)
@@ -1115,12 +1191,13 @@ void render_scene(AppState& app, int w, int h, float dt) {
             ? (0.055f * std::sin(app.time_sec * 3.8f) +
                sn.ceiling_urinal_flash * 0.15f * std::sin(app.time_sec * 18.0f))
             : 0.0f;
+        const gp::Vec3 cu_pos = rnd.ceiling_urinal_pos;
         u.glossiness = 0.68f;
         u.highlight_boost = sn.ceiling_urinal_flash * 1.6f;
-        u.model = gp::Mat4::translate({0.0f, 3.05f, 1.45f}) * gp::Mat4::rotate_z(gp::kPi + sway);
+        u.model = gp::Mat4::translate(cu_pos) * gp::Mat4::rotate_z(gp::kPi + sway);
         app.rhi.draw_scene_mesh(app.mesh_urinal, u);
         u.highlight_boost = 0.0f;
-        u.model = gp::Mat4::translate({0.0f, 0.0f, 1.45f});
+        u.model = gp::Mat4::translate({cu_pos.x, 0.0f, cu_pos.z});
         app.rhi.draw_scene_mesh(app.mesh_wet_sign, u);
     }
     // 4b. Theme-Weighted Stray Floor Tissues (strictly decorative environmental storytelling)
@@ -1158,12 +1235,40 @@ void render_scene(AppState& app, int w, int h, float dt) {
         sn.beat == gp::GameBeat::ExitFaucet || sn.beat == gp::GameBeat::ExitStealthWash ||
         sn.beat == gp::GameBeat::ExitDoor || sn.beat == gp::GameBeat::CringeEnding ||
         sn.beat == gp::GameBeat::ExhibitionSummary;
-    if (show_splats) {
+    if (sn.wet_pants && (sn.beat == gp::GameBeat::Lobby || sn.beat == gp::GameBeat::CringeEnding)) {
+        // Cartoon Wet-Pants puddle beneath the player's feet while roaming the Lobby!
+        app.splat_builder.build_lobby_puddle(sn.wet_pants_puddle_pos, sn.player_pos, tint);
+        if (!app.splat_builder.indices().empty()) {
+            app.rhi.update_dynamic_mesh(app.mesh_splats, app.splat_builder.vertices(), app.splat_builder.indices());
+            u.model = gp::Mat4::identity();
+            app.rhi.draw_splat_mesh(app.mesh_splats, u);
+        }
+    } else if (show_splats) {
         app.splat_builder.build(app.session.fluid().splats(), tint);
         if (!app.splat_builder.indices().empty()) {
             app.rhi.update_dynamic_mesh(app.mesh_splats, app.splat_builder.vertices(), app.splat_builder.indices());
             u.model = gp::Mat4::translate({app.session.urinal_world_x(sn.selected_urinal), 0.0f, 0.0f});
             app.rhi.draw_splat_mesh(app.mesh_splats, u);
+        }
+    }
+
+    // 5a. Placed Dry & Wet Tissues stuck onto restroom surfaces ("Decorate Everything" Sandbox)
+    if (sn.placed_tissue_count > 0u) {
+        app.placed_tissue_builder.build(app.session.placed_tissues());
+        u.model = gp::Mat4::identity();
+        if (!app.placed_tissue_builder.dry_indices().empty()) {
+            app.rhi.update_dynamic_mesh(app.mesh_placed_tissues_dry,
+                                        app.placed_tissue_builder.dry_vertices(),
+                                        app.placed_tissue_builder.dry_indices());
+            u.glossiness = 0.04f;
+            u.highlight_boost = 0.0f;
+            app.rhi.draw_scene_mesh(app.mesh_placed_tissues_dry, u);
+        }
+        if (!app.placed_tissue_builder.wet_indices().empty()) {
+            app.rhi.update_dynamic_mesh(app.mesh_placed_tissues_wet,
+                                        app.placed_tissue_builder.wet_vertices(),
+                                        app.placed_tissue_builder.wet_indices());
+            app.rhi.draw_wet_tissue_mesh(app.mesh_placed_tissues_wet, u);
         }
     }
 
@@ -1209,12 +1314,14 @@ void render_scene(AppState& app, int w, int h, float dt) {
                 }
             }
         }
-    } else if (sn.beat == gp::GameBeat::ExitFaucet || sn.beat == gp::GameBeat::ExitStealthWash) {
-        // Animated tap water stream during washing beats: full surge on wave/dip + gentle sensor trickle
-        const float surge = gp::clamp_val(app.faucet_flow_timer / 0.28f, 0.0f, 1.0f);
+    } else if (sn.beat == gp::GameBeat::ExitFaucet || sn.beat == gp::GameBeat::ExitStealthWash ||
+               (sn.beat == gp::GameBeat::Lobby && sn.sink_wetting_flash > 0.02f)) {
+        // Animated tap water stream during washing beats OR Lobby tissue-wetting / rinsing!
+        const float surge = gp::clamp_val(
+            std::fmax(app.faucet_flow_timer / 0.28f, sn.sink_wetting_flash / 0.35f), 0.0f, 1.0f);
         const float sensor_trickle = (sn.beat == gp::GameBeat::ExitFaucet)
             ? (0.48f + 0.25f * std::sin(app.time_sec * 5.2f))
-            : (sn.stealth_passerby_looking ? 0.0f : 0.35f);
+            : ((sn.beat == gp::GameBeat::ExitStealthWash && !sn.stealth_passerby_looking) ? 0.35f : 0.0f);
         const float flow_strength = std::fmax(surge, sensor_trickle);
         if (flow_strength > 0.05f) {
             const gp::StreamChain faucet_chain = gp::app::build_faucet_stream_chain(app.time_sec, flow_strength);
@@ -1232,6 +1339,27 @@ void render_scene(AppState& app, int w, int h, float dt) {
                 app.particles.emit_impact(splash_pos, {0.0f, 1.0f, 0.0f}, gp::HitZone::SilentSide, tap_tint);
             }
         }
+    }
+
+    // 5c. First-Person 3D Held Dry/Wet Tissue in Lower-Right View Space!
+    if (sn.beat == gp::GameBeat::Lobby && sn.held_tissue != gp::HeldTissueState::None) {
+        const float bob = std::sin(app.time_sec * 3.8f) * 0.007f;
+        const gp::Vec3 hand_pos = app.cam_eye_smooth +
+                                  cam_fwd * 0.42f +
+                                  cam_right * 0.21f -
+                                  cam_up * (0.16f + bob);
+        // Orient held tissue directly facing the player camera using orthonormal basis
+        gp::Mat4 hand_m = gp::Mat4::identity();
+        hand_m.m[0] = cam_right.x; hand_m.m[1] = cam_right.y; hand_m.m[2] = cam_right.z;
+        hand_m.m[4] = cam_up.x;    hand_m.m[5] = cam_up.y;    hand_m.m[6] = cam_up.z;
+        hand_m.m[8] = -cam_fwd.x;  hand_m.m[9] = -cam_fwd.y;  hand_m.m[10] = -cam_fwd.z;
+        hand_m.m[12] = hand_pos.x; hand_m.m[13] = hand_pos.y; hand_m.m[14] = hand_pos.z;
+        u.model = hand_m;
+        u.glossiness = (sn.held_tissue == gp::HeldTissueState::Wet) ? 0.85f : 0.05f;
+        u.highlight_boost = 0.0f;
+        app.rhi.draw_scene_mesh(
+            (sn.held_tissue == gp::HeldTissueState::Wet) ? app.mesh_held_tissue_wet : app.mesh_held_tissue_dry, u);
+        u.model = gp::Mat4::identity();
     }
 
     app.particles.update_and_build(dt, cam_right, cam_up, cam_fwd);
@@ -1314,7 +1442,8 @@ void tick_one_frame(void* arg) {
         }
         if (cues.ceiling_anomaly_discovered) {
             app.desktop_ui.trigger_rank_bounce();
-            app.particles.emit_impact({0.0f, 2.52f, 1.45f}, {0.0f, -1.0f, 0.0f},
+            const gp::Vec3 cp = app.session.current_round().ceiling_urinal_pos;
+            app.particles.emit_impact({cp.x, cp.y - 0.53f, cp.z}, {0.0f, -1.0f, 0.0f},
                                       gp::HitZone::WaterPit, {0.72f, 0.92f, 1.0f, 0.90f});
         }
         if (cues.prop_pen_clack && sn.beat == gp::GameBeat::Aiming) {
@@ -1478,6 +1607,37 @@ EMSCRIPTEN_KEEPALIVE void gp_web_interact_board() {
     if (is_modal_or_pause_beat(g_app->session.snapshot().beat)) set_pointer_lock(*g_app, false);
 }
 
+EMSCRIPTEN_KEEPALIVE void gp_web_interact_door() {
+    if (!g_app) return;
+    g_app->audio.resume_from_user_gesture();
+    (void)g_app->session.interact_lobby_door();
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_interact_sink() {
+    if (!g_app) return;
+    g_app->audio.resume_from_user_gesture();
+    g_app->session.interact_sink();
+    if (is_modal_or_pause_beat(g_app->session.snapshot().beat)) set_pointer_lock(*g_app, false);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_grab_tissue() {
+    if (!g_app) return;
+    g_app->audio.resume_from_user_gesture();
+    g_app->session.interact_tissue_dispenser();
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_stick_tissue() {
+    if (!g_app) return;
+    g_app->audio.resume_from_user_gesture();
+    (void)g_app->session.try_stick_held_tissue_along_view();
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_interact_stall(int idx) {
+    if (!g_app || idx < 0) return;
+    g_app->audio.resume_from_user_gesture();
+    (void)g_app->session.interact_stall_door(static_cast<uint8_t>(idx));
+}
+
 EMSCRIPTEN_KEEPALIVE void gp_web_select_drink(const char* drink_id) {
     if (!g_app || !drink_id) return;
     g_app->session.select_drink(drink_id);
@@ -1598,12 +1758,18 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
     }
 
     const auto& cur_th = g_app->session.current_theme();
+    const std::string_view theme_pref = g_app->session.theme_preference();
     nlohmann::json themes_arr = nlohmann::json::array();
+    themes_arr.push_back({
+        {"id", gp::kRandomThemeId},
+        {"name", std::string(loc.get("theme.random.name"))},
+        {"active", theme_pref == gp::kRandomThemeId}
+    });
     for (const auto& th : g_app->session.config().themes) {
         themes_arr.push_back({
             {"id", th.id},
             {"name", std::string(loc.get(th.name_key))},
-            {"active", th.id == cur_th.id}
+            {"active", theme_pref == th.id}
         });
     }
 
@@ -1679,7 +1845,23 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"mouse_sens", sv.settings.mouse_sensitivity},
         {"skin_id", sv.settings.equipped_skin_id},
         {"theme_id", cur_th.id},
+        {"theme_pref", std::string(theme_pref)},
         {"themes", themes_arr},
+        {"hold_it_stage", static_cast<int>(sn.hold_it_stage)},
+        {"hold_it_stage_id", gp::hold_it_stage_id(sn.hold_it_stage)},
+        {"tremble_sec", sn.tremble_remaining_sec},
+        {"wet_pants", sn.wet_pants},
+        {"layout", gp::restroom_layout_id(sn.layout)},
+        {"stall_count", sn.stall_count},
+        {"has_window", sn.has_window},
+        {"ceiling_pos", {sn.ceiling_urinal_pos.x, sn.ceiling_urinal_pos.y, sn.ceiling_urinal_pos.z}},
+        {"lobby_door_open", sn.lobby_door_open},
+        {"stall_door_open", {sn.stall_door_open[0], sn.stall_door_open[1]}},
+        {"held_tissue", gp::held_tissue_id(sn.held_tissue)},
+        {"placed_tissues", sn.placed_tissue_count},
+        {"placed_dry_tissues", sn.placed_dry_tissue_count},
+        {"placed_wet_tissues", sn.placed_wet_tissue_count},
+        {"cringe_type", static_cast<int>(sn.cringe_type)},
         {"urinals", urinals_arr},
         {"floor_tissue_count", g_app->session.current_round().floor_tissues.size()},
         {"ceiling_spotted", sn.ceiling_urinal_spotted},
@@ -1829,13 +2011,23 @@ int main(int argc, char* argv[]) {
     app.desktop_ui.init(app.rhi, app.assets_dir + "/fonts/gp_ui_subset.ttf");
 #endif
 
-    // Build modular procedural low-poly restroom meshes + 3D PUSH/PULL signage + dynamic ribbons/particles/splats
+    // Build modular procedural low-poly restroom meshes + 3D PUSH/PULL signage + dynamic ribbons/particles/splats/tissues
     const auto& theme = app.session.current_theme();
+    const auto& init_rnd = app.session.current_round();
     app.active_theme_id = theme.id;
+    app.active_has_window = init_rnd.has_window;
+    app.active_stall_count = init_rnd.stall_count;
+    app.lobby_door_angle_smooth = init_rnd.open_door_event ? 1.68f : 0.0f;
     auto upload = [&](const gp::app::MeshData& md) {
         return app.rhi.create_static_mesh(md.vertices, md.indices);
     };
-    app.mesh_room = upload(gp::app::build_restroom_room_mesh(theme));
+    app.mesh_room = upload(gp::app::build_restroom_room_mesh(theme, init_rnd.has_window, init_rnd.stall_count > 0u));
+    app.mesh_stall_enclosure = upload(gp::app::build_stall_enclosure_mesh(theme, init_rnd.stall_count > 0u ? init_rnd.stall_count : 1u));
+    app.mesh_stall_door = upload(gp::app::build_stall_door_mesh(theme));
+    app.mesh_toilet = upload(gp::app::build_toilet_mesh(theme));
+    app.mesh_tissue_dispenser = upload(gp::app::build_tissue_dispenser_mesh(theme));
+    app.mesh_held_tissue_dry = upload(gp::app::build_held_tissue_mesh(false));
+    app.mesh_held_tissue_wet = upload(gp::app::build_held_tissue_mesh(true));
     app.mesh_mirror = upload(gp::app::build_mirror_fixture_mesh(theme));
     app.mesh_board = upload(gp::app::build_hygiene_board_mesh());
     app.mesh_vending = upload(gp::app::build_vending_machine_mesh());
@@ -1880,6 +2072,10 @@ int main(int argc, char* argv[]) {
         gp::app::FluidParticleSystem::kMaxVertices, gp::app::FluidParticleSystem::kMaxIndices);
     app.mesh_splats = app.rhi.create_dynamic_mesh(
         gp::app::WetSplatBuilder::kMaxVertices, gp::app::WetSplatBuilder::kMaxIndices);
+    app.mesh_placed_tissues_dry = app.rhi.create_dynamic_mesh(
+        gp::app::PlacedTissueBuilder::kMaxDryVertices, gp::app::PlacedTissueBuilder::kMaxDryIndices);
+    app.mesh_placed_tissues_wet = app.rhi.create_dynamic_mesh(
+        gp::app::PlacedTissueBuilder::kMaxWetVertices, gp::app::PlacedTissueBuilder::kMaxWetIndices);
 
 #if !defined(__EMSCRIPTEN__)
     (void)app.audio.init();

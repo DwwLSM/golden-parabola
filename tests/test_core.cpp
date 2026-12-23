@@ -814,9 +814,14 @@ TEST_CASE("v0.1.4 P0 InvertedCeilingUrinal immediate score sync, chime, flash & 
     REQUIRE(!sess.snapshot().ceiling_urinal_spotted);
     const int64_t score_before = sess.snapshot().score;
 
-    // Look straight upward (> 0.65 rad) in a single frame
+    // Aim camera directly toward the actual rolled ceiling urinal position!
+    const gp::Vec3 delta = sess.current_round().ceiling_urinal_pos - sess.snapshot().player_pos;
+    const float target_yaw = std::atan2(delta.x, -delta.z);
+    const float horiz = std::sqrt(delta.x * delta.x + delta.z * delta.z);
+    const float target_pitch = std::atan2(delta.y, std::fmax(0.05f, horiz));
     gp::SemanticInputFrame look_up{};
-    look_up.look_delta_y = 0.85f / 0.0025f;
+    look_up.look_delta_x = target_yaw / 0.0025f;
+    look_up.look_delta_y = target_pitch / 0.0025f;
     const gp::AudioCueEvents cues = sess.update(1.0f / 60.0f, look_up);
 
     CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
@@ -1217,9 +1222,9 @@ TEST_CASE("v0.1.5 Reduced OutOfOrder rate, randomized brimming clogged pool & sp
     CHECK(min_clog < 0.44f);
     CHECK(max_clog > 0.74f);
 
-    // Both low-probability dynamic events appear occasionally (not 0%, not 100%)
-    CHECK(open_door_rounds >= 30);
-    CHECK(open_door_rounds <= 130);
+    // Both low-probability dynamic events appear occasionally (v0.1.6 lowered Office open_door_prob to 0.06)
+    CHECK(open_door_rounds >= 12);
+    CHECK(open_door_rounds <= 60);
     CHECK(auntie_rounds >= 20);
     CHECK(auntie_rounds <= 110);
 
@@ -1480,6 +1485,300 @@ TEST_CASE("v0.1.5 Crowded-stall 'Are you Gay?' prompt, WeddingEnding & 50/50 Fun
         auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
         REQUIRE(lr.has_value());
         for (const char* k : kV015Keys) {
+            CHECK(lr.value().get(k) != k);
+        }
+    }
+}
+
+TEST_CASE("v0.1.6 P0 3-Stage Hold-It Arc (27.8s Climb -> 10s Trembling -> Wet Pants -> Sink Cover-Up)") {
+    const gp::GameConfig cfg = gp::make_default_config();
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+    REQUIRE(sess.snapshot().beat == gp::GameBeat::Lobby);
+    REQUIRE(sess.snapshot().hold_it_stage == gp::HoldItStage::Climbing);
+
+    // 1. Advance 27.0s -> still Climbing (< 1.0), NOT CringeEnding!
+    for (int i = 0; i < 27 * 60; ++i) {
+        (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+    CHECK(sess.snapshot().hold_it_stage == gp::HoldItStage::Climbing);
+    CHECK(sess.snapshot().hold_it_tension > 0.94f);
+
+    // 2. Advance 1.2s more (~28.2s total) -> crosses 1.0 and enters Stage 2: Trembling (NOT CringeEnding!)
+    bool got_tremble_cue = false;
+    for (int i = 0; i < 72; ++i) {
+        const auto c = sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+        if (c.tremble_started) got_tremble_cue = true;
+    }
+    CHECK(got_tremble_cue);
+    CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+    CHECK(sess.snapshot().hold_it_stage == gp::HoldItStage::Trembling);
+    CHECK(sess.snapshot().tremble_remaining_sec > 8.5f);
+    CHECK(sess.snapshot().tremble_remaining_sec <= 10.0f);
+
+    // 2b. Verify reaching a working urinal DURING Trembling still launches normal Aiming with full 1.0 tension!
+    {
+        gp::GameSession sess_save = sess;
+        REQUIRE(sess_save.trigger_approach_urinal(sess_save.current_round().safe_urinal_index, true));
+        for (int i = 0; i < 180 && sess_save.snapshot().beat != gp::GameBeat::Aiming; ++i) {
+            (void)sess_save.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+        }
+        CHECK(sess_save.snapshot().beat == gp::GameBeat::Aiming);
+        CHECK(sess_save.snapshot().hold_it_tension == doctest::Approx(1.0f));
+    }
+
+    // 3. Let remaining 10s trembling expire in Lobby -> Stage 3: WetPants while STILL free to roam Lobby!
+    bool got_wet_splash = false;
+    for (int i = 0; i < 10 * 60 + 20; ++i) {
+        const auto c = sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+        if (c.wet_pants_splash) got_wet_splash = true;
+    }
+    CHECK(got_wet_splash);
+    CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+    CHECK(sess.snapshot().hold_it_stage == gp::HoldItStage::WetPants);
+    CHECK(sess.snapshot().wet_pants);
+
+    // Player remains freely walkable in Lobby!
+    const float z0 = sess.snapshot().player_pos.z;
+    for (int i = 0; i < 15; ++i) {
+        gp::SemanticInputFrame walk{};
+        walk.move_forward = 1.0f;
+        (void)sess.update(1.0f / 60.0f, walk);
+    }
+    CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+    CHECK(sess.snapshot().player_pos.z < z0 - 0.30f);
+
+    // Urinals can no longer be used (bladder is already empty!)
+    CHECK(!sess.trigger_approach_urinal(sess.current_round().safe_urinal_index, false));
+    CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.wet_pants_urinal.0");
+
+    // 4. Interact with Sink during WetPants -> cleanly concludes round with SinkCoverUp ending!
+    gp::AudioCueEvents cover_cues{};
+    sess.interact_sink(&cover_cues);
+    CHECK(cover_cues.faucet_burst);
+    CHECK(cover_cues.cringe_triggered);
+    CHECK(sess.snapshot().beat == gp::GameBeat::CringeEnding);
+    CHECK(sess.snapshot().cringe_type == gp::CringeEndingType::SinkCoverUp);
+    CHECK(!sess.snapshot().rescue_button_ready);
+}
+
+TEST_CASE("v0.1.6 Weighted Random Theme Default, Layouts & Randomized Ceiling Urinal Distributions") {
+    auto cfg_res = gp::load_game_config_from_dir(GP_ASSETS_DIR);
+    REQUIRE(cfg_res.has_value());
+    const auto& cfg = cfg_res.value();
+
+    // Default SaveData uses "random" theme preference
+    gp::SaveData def_save{};
+    CHECK(def_save.settings.equipped_theme_id == gp::kRandomThemeId);
+
+    gp::GameSession sess;
+    sess.init(cfg, def_save);
+    CHECK(sess.theme_preference() == gp::kRandomThemeId);
+
+    int office_c = 0, school_c = 0, cyber_c = 0;
+    int lay_classic = 0, lay_stalls = 0, lay_window = 0, lay_both = 0;
+    int ceil_spots[5]{};
+
+    for (uint32_t i = 0; i < 500u; ++i) {
+        const auto rnd = gp::generate_round(cfg, 90000ULL + i * 2657ULL, (i % 5u) + 1u, false, 1u, gp::kRandomThemeId);
+        if (rnd.theme_id == "institutional_office_v1") ++office_c;
+        else if (rnd.theme_id == "retro_school_90s_v1") ++school_c;
+        else if (rnd.theme_id == "cyber_nightclub_v1") ++cyber_c;
+
+        switch (rnd.layout) {
+            case gp::RestroomLayout::Classic:          ++lay_classic; break;
+            case gp::RestroomLayout::StallsOnly:       ++lay_stalls;  CHECK(rnd.stall_count >= 1u); CHECK(!rnd.has_window); break;
+            case gp::RestroomLayout::ScenicWindowOnly: ++lay_window;  CHECK(rnd.stall_count == 0u); CHECK(rnd.has_window); break;
+            case gp::RestroomLayout::StallsAndWindow:  ++lay_both;    CHECK(rnd.stall_count >= 1u); CHECK(rnd.has_window); break;
+        }
+        REQUIRE(rnd.ceiling_urinal_spot_index < 5u);
+        ++ceil_spots[rnd.ceiling_urinal_spot_index];
+    }
+
+    // Weighted random theme favors Office (50%) > 90s School (32%) > Nightclub (18%)
+    CHECK(office_c > school_c);
+    CHECK(school_c > cyber_c);
+    CHECK(office_c >= 200);
+    CHECK(cyber_c >= 55);
+
+    // Classic layout holds the highest probability (~55%), while all alternate layouts spawn
+    CHECK(lay_classic > lay_stalls);
+    CHECK(lay_classic > lay_window);
+    CHECK(lay_classic >= 225);
+    CHECK(lay_stalls >= 50);
+    CHECK(lay_window >= 45);
+    CHECK(lay_both >= 20);
+
+    // Default center ceiling position (spot 0) holds highest probability (~55%), while all 4 alternate spots spawn
+    CHECK(ceil_spots[0] >= 225);
+    for (int s = 1; s < 5; ++s) {
+        CHECK(ceil_spots[0] > ceil_spots[s] * 2);
+        CHECK(ceil_spots[s] >= 25);
+    }
+
+    // Off-center ceiling urinal spotting requires view-ray alignment toward actual rolled position!
+    bool verified_offcenter = false;
+    for (uint64_t s = 1ULL; s < 500ULL; ++s) {
+        sess.start_new_run(s, 3u, false, 1u);
+        if (gp::has_anomaly(sess.current_round().global_anomalies, gp::AnomalyBit::InvertedCeilingUrinal) &&
+            sess.current_round().ceiling_urinal_spot_index == 4u) { // Near Doorway (0, 3.05, 2.65)
+            // Looking forward (-Z) up at pitch 0.75 should NOT spot a ceiling urinal behind us at z=2.65!
+            gp::SemanticInputFrame wrong_dir{};
+            wrong_dir.look_delta_y = 0.75f / 0.0025f;
+            (void)sess.update(1.0f / 60.0f, wrong_dir);
+            CHECK(!sess.snapshot().ceiling_urinal_spotted);
+
+            // Turning toward the doorway (+Z, yaw=pi) and looking up DOES spot it and awards +250!
+            const gp::Vec3 d = sess.current_round().ceiling_urinal_pos - sess.snapshot().player_pos;
+            const float tyaw = std::atan2(d.x, -d.z);
+            const float tpitch = std::atan2(d.y, std::fmax(0.05f, std::sqrt(d.x * d.x + d.z * d.z)));
+            gp::SemanticInputFrame right_dir{};
+            right_dir.look_delta_x = (tyaw - sess.snapshot().player_yaw) / 0.0025f;
+            right_dir.look_delta_y = (tpitch - sess.snapshot().player_pitch) / 0.0025f;
+            (void)sess.update(1.0f / 60.0f, right_dir);
+            CHECK(sess.snapshot().ceiling_urinal_spotted);
+            CHECK(sess.snapshot().score == 250);
+            verified_offcenter = true;
+            break;
+        }
+    }
+    CHECK(verified_offcenter);
+}
+
+TEST_CASE("v0.1.6 Interactive Doors (Normal vs Jammed), Toilet Stalls & Dry/Wet Tissue Decorating Sandbox") {
+    const gp::GameConfig cfg = gp::make_default_config();
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+
+    // 1. Normal round door toggles open <-> closed cleanly
+    bool tested_normal_door = false;
+    bool tested_jammed_door = false;
+    bool tested_stall_toilet = false;
+
+    for (uint64_t s = 1ULL; s < 500ULL && !(tested_normal_door && tested_jammed_door && tested_stall_toilet); ++s) {
+        sess.start_new_run(s, 1u, false, 1u);
+        if (!tested_normal_door && !sess.current_round().open_door_event) {
+            CHECK(!sess.snapshot().lobby_door_open);
+            gp::AudioCueEvents c1{};
+            CHECK(sess.interact_lobby_door(&c1));
+            CHECK(sess.snapshot().lobby_door_open);
+            CHECK(c1.door_clean_open);
+            gp::AudioCueEvents c2{};
+            CHECK(sess.interact_lobby_door(&c2));
+            CHECK(!sess.snapshot().lobby_door_open);
+            CHECK(c2.door_clean_open);
+            tested_normal_door = true;
+        }
+        if (!tested_jammed_door && sess.current_round().open_door_event) {
+            CHECK(sess.snapshot().lobby_door_open);
+            gp::AudioCueEvents cj{};
+            CHECK(!sess.interact_lobby_door(&cj));
+            CHECK(sess.snapshot().lobby_door_open); // Stays wedged open!
+            CHECK(sess.snapshot().lobby_door_jam_wiggle > 0.9f);
+            CHECK(cj.door_jammed);
+            CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.door_jammed.0");
+            tested_jammed_door = true;
+        }
+        if (!tested_stall_toilet && sess.current_round().stall_count >= 1u) {
+            CHECK(!sess.snapshot().stall_door_open[0]);
+            gp::AudioCueEvents cs{};
+            CHECK(sess.interact_stall_door(0u, &cs));
+            CHECK(sess.snapshot().stall_door_open[0]);
+            CHECK(cs.door_clean_open);
+            CHECK(sess.interact_stall_door(0u, &cs));
+            CHECK(!sess.snapshot().stall_door_open[0]);
+            tested_stall_toilet = true;
+        }
+    }
+    CHECK(tested_normal_door);
+    CHECK(tested_jammed_door);
+    CHECK(tested_stall_toilet);
+
+    // 2. Dry Tissue Pickup -> Direct Dry Stick -> Pickup -> Wet at Sink -> Wet Stick -> Fixed 64 Pool Wrap & Next-Round Clear!
+    sess.start_new_run(88421ULL, 1u, false, 1u);
+    CHECK(sess.snapshot().held_tissue == gp::HeldTissueState::None);
+    CHECK(sess.snapshot().placed_tissue_count == 0u);
+
+    gp::AudioCueEvents tc{};
+    sess.interact_tissue_dispenser(&tc);
+    CHECK(sess.snapshot().held_tissue == gp::HeldTissueState::Dry);
+    CHECK(tc.tissue_grab);
+
+    // Stick Dry tissue straight onto back wall (-Z)
+    gp::AudioCueEvents sd{};
+    CHECK(sess.try_stick_held_tissue_along_view(&sd));
+    CHECK(sd.tissue_stick_dry);
+    CHECK(sess.snapshot().held_tissue == gp::HeldTissueState::None);
+    CHECK(sess.snapshot().placed_dry_tissue_count == 1u);
+    CHECK(sess.snapshot().placed_wet_tissue_count == 0u);
+
+    // Grab another Dry tissue -> wet it at Sink -> stick Wet tissue!
+    sess.interact_tissue_dispenser(&tc);
+    CHECK(sess.snapshot().held_tissue == gp::HeldTissueState::Dry);
+    gp::AudioCueEvents wt{};
+    sess.interact_sink(&wt);
+    CHECK(wt.faucet_burst);
+    CHECK(sess.snapshot().held_tissue == gp::HeldTissueState::Wet);
+    CHECK(sess.snapshot().sink_wetting_flash > 0.5f);
+
+    gp::AudioCueEvents sw{};
+    CHECK(sess.try_stick_held_tissue_along_view(&sw));
+    CHECK(sw.tissue_stick_wet);
+    CHECK(sess.snapshot().held_tissue == gp::HeldTissueState::None);
+    CHECK(sess.snapshot().placed_wet_tissue_count == 1u);
+    CHECK(sess.snapshot().placed_tissue_count == 2u);
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.tissue_stick_wet.0");
+
+    // Verify PlacedTissueBuilder emits distinct dry & wet geometry with zero allocations
+    gp::app::PlacedTissueBuilder tb;
+    tb.build(sess.placed_tissues());
+    CHECK(tb.dry_indices().size() == 9u);
+    CHECK(tb.wet_indices().size() == 6u);
+
+    // Fill past 64-slot ring buffer capacity (70 tissues) -> strictly capped at 64, zero crash/alloc
+    for (int i = 0; i < 70; ++i) {
+        sess.interact_tissue_dispenser();
+        if (i % 2 == 0) sess.interact_sink();
+        CHECK(sess.try_stick_held_tissue_along_view());
+    }
+    CHECK(sess.snapshot().placed_tissue_count == gp::GameSession::kMaxPlacedTissues);
+
+    // Advancing to next round clears placed tissues cleanly
+    sess.advance_to_next_round();
+    CHECK(sess.snapshot().placed_tissue_count == 0u);
+    CHECK(sess.snapshot().held_tissue == gp::HeldTissueState::None);
+
+    // 3. Verify all new v0.1.6 procedural meshes (3 theme scenic windows, stalls, toilets, tissue box, held tissues) & shader + i18n!
+    for (const auto& th : cfg.themes) {
+        CHECK(!gp::app::build_restroom_room_mesh(th, true, true).indices.empty());
+        CHECK(!gp::app::build_stall_enclosure_mesh(th, 2u).indices.empty());
+        CHECK(!gp::app::build_stall_door_mesh(th).indices.empty());
+        CHECK(!gp::app::build_toilet_mesh(th).indices.empty());
+        CHECK(!gp::app::build_tissue_dispenser_mesh(th).indices.empty());
+    }
+    CHECK(!gp::app::build_held_tissue_mesh(false).indices.empty());
+    CHECK(!gp::app::build_held_tissue_mesh(true).indices.empty());
+    const std::string wt_fs(gp::rhi::shaders::kWetTissueFragBody);
+    CHECK(wt_fs.find("damp_halo") != std::string::npos);
+
+    static constexpr const char* kV016Keys[] = {
+        "theme.random.name", "cringe.sink_cover_up", "hud.sink_cover_up_heading",
+        "hud.trembling_short", "hud.wet_pants_short", "hud.trembling_banner", "hud.wet_pants_banner",
+        "hud.holding_dry_tissue", "hud.holding_wet_tissue",
+        "hover.sink_cover_up", "hover.sink_wet_tissue", "hover.sink_rinse",
+        "hover.tissue_grab", "hover.tissue_drop", "hover.tissue_stick_dry", "hover.tissue_stick_wet",
+        "hover.door_open", "hover.door_close", "hover.door_jammed",
+        "hover.stall_open", "hover.stall_close", "hover.toilet",
+        "banter.tremble.0", "banter.tremble.1", "banter.wet_pants.0", "banter.wet_pants_urinal.0",
+        "banter.door_jammed.0", "banter.toilet_quip.0", "banter.toilet_quip.1",
+        "banter.tissue_grab.0", "banter.tissue_wet.0", "banter.tissue_stick_wet.0"
+    };
+    for (const char* loc_id : {"zh-CN", "zh-TW", "en-US"}) {
+        auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
+        REQUIRE(lr.has_value());
+        for (const char* k : kV016Keys) {
             CHECK(lr.value().get(k) != k);
         }
     }

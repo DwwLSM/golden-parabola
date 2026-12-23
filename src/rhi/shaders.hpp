@@ -387,6 +387,58 @@ void main() {
 )GLSL";
 
 // -----------------------------------------------------------------------------
+// 4b. Clinging Soggy Wet-Tissue Decal Shader (Damp Translucent Edges + Wet Sheen)
+// -----------------------------------------------------------------------------
+inline constexpr const char* kWetTissueFragBody = R"GLSL(
+in vec3 vWorldPos;
+in vec3 vNormal;
+in vec4 vColor;
+in vec2 vUv;
+
+uniform vec3 uCamPos;
+uniform vec3 uLightDir;
+uniform float uLightLevel;
+
+out vec4 FragColor;
+
+void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    // Slight soggy gravity droop along -p.y + gentle organic crumpled wet paper border
+    vec2 q = p;
+    q.x *= mix(1.06, 0.88, smoothstep(-1.0, 1.0, p.y));
+    float edge_warp = 0.06 * sin(p.x * 7.5 + 0.6) * cos(p.y * 6.5 - 0.4)
+                    + 0.04 * sin((p.x + p.y) * 9.0);
+    float box_d = max(abs(q.x), abs(q.y)) + edge_warp;
+    if (box_d > 0.96) discard;
+
+    // Soft clinging wet border + subtle damp moisture ring bleeding just beyond the fibers
+    float paper_mask = 1.0 - smoothstep(0.76, 0.90, box_d);
+    float damp_halo  = (1.0 - smoothstep(0.84, 0.96, box_d)) * (1.0 - paper_mask);
+    float mask = clamp(paper_mask + damp_halo * 0.62, 0.0, 1.0);
+    if (mask < 0.02) discard;
+
+    // Clinging fiber creases + glossy wet specular sheen
+    float crease = 0.5 + 0.5 * sin(p.x * 11.0 + sin(p.y * 5.0) * 1.6) * cos(p.y * 9.0 - 0.8);
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 L = normalize(uLightDir);
+    vec3 H = normalize(L + V);
+    float spec = pow(max(dot(N, H), 0.0), 38.0);
+    float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.4);
+
+    float light_mod = 0.44 + 0.56 * clamp(uLightLevel, 0.22, 1.0);
+    // Noticeably darker translucent damp gray-white vs bright dry white paper!
+    vec3 core_col = vec3(0.76, 0.80, 0.79) * (0.90 + 0.14 * crease) * light_mod;
+    vec3 damp_col = vec3(0.42, 0.50, 0.48) * light_mod;
+    vec3 rgb = mix(damp_col, core_col, paper_mask)
+             + vec3(0.95, 0.99, 1.0) * (spec * 0.52 + fresnel * 0.26) * light_mod;
+
+    float alpha = clamp(mix(0.46, 0.80, paper_mask) * mask * vColor.a, 0.0, 0.86);
+    FragColor = vec4(rgb, alpha);
+}
+)GLSL";
+
+// -----------------------------------------------------------------------------
 // 3. Minimal 2D Solid HUD / Safe-Frame Overlay Shader
 // -----------------------------------------------------------------------------
 inline constexpr const char* kHudVertBody = R"GLSL(

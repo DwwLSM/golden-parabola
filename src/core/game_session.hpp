@@ -69,14 +69,20 @@ enum class LobbyTarget : uint8_t {
     Urinal,
     VendingMachine,
     Mirror,
-    HygieneBoard
+    HygieneBoard,
+    ExitDoor,
+    StallDoor,
+    Toilet,
+    Sink,
+    TissueDispenser
 };
 
 enum class CringeEndingType : uint8_t {
     VanishSmoke = 0,
     FuriousMop,
     EternalWash,
-    WetFloorAvalanche
+    WetFloorAvalanche,
+    SinkCoverUp
 };
 
 [[nodiscard]] constexpr const char* cringe_ending_loc_key(CringeEndingType t) noexcept {
@@ -85,6 +91,7 @@ enum class CringeEndingType : uint8_t {
         case CringeEndingType::FuriousMop:        return "cringe.furious_mop";
         case CringeEndingType::EternalWash:       return "cringe.eternal_wash";
         case CringeEndingType::WetFloorAvalanche: return "cringe.wet_floor_avalanche";
+        case CringeEndingType::SinkCoverUp:       return "cringe.sink_cover_up";
         default:                                  return "cringe.vanish_smoke";
     }
 }
@@ -110,6 +117,12 @@ struct AudioCueEvents {
     bool ice_hiss{false};
     bool hallway_passerby{false};
     bool wedding_organ_oops{false};
+    bool tremble_started{false};
+    bool wet_pants_splash{false};
+    bool door_jammed{false};
+    bool tissue_grab{false};
+    bool tissue_stick_dry{false};
+    bool tissue_stick_wet{false};
 };
 
 struct SessionSnapshot {
@@ -197,37 +210,75 @@ struct SessionSnapshot {
     bool wedding_in_chapel{false};
     WeddingMusicState wedding_music{WeddingMusicState::Off};
     bool wedding_oops_caption{false};
+
+    // v0.1.6 3-Stage Hold-It Comedy, Layouts, Interactive Doors & Wet-Tissue Sandbox State
+    HoldItStage hold_it_stage{HoldItStage::Climbing};
+    float tremble_remaining_sec{0.0f};
+    bool wet_pants{false};
+    Vec3 wet_pants_puddle_pos{0.0f, 0.005f, 2.35f};
+    RestroomLayout layout{RestroomLayout::Classic};
+    uint8_t stall_count{0};
+    bool has_window{false};
+    Vec3 ceiling_urinal_pos{0.0f, 3.05f, 1.45f};
+    bool lobby_door_open{false};
+    float lobby_door_jam_wiggle{0.0f};
+    std::array<bool, 2> stall_door_open{false, false};
+    int8_t hovered_stall_index{-1};
+    HeldTissueState held_tissue{HeldTissueState::None};
+    uint32_t placed_tissue_count{0};
+    uint32_t placed_dry_tissue_count{0};
+    uint32_t placed_wet_tissue_count{0};
+    float sink_wetting_flash{0.0f};
 };
 
 class GameSession {
 public:
+    static constexpr std::size_t kMaxPlacedTissues = 64;
+
     void init(GameConfig cfg, SaveData save, IAdService* ad_service = nullptr) {
         cfg_ = std::move(cfg);
         save_ = std::move(save);
         ad_service_ = ad_service ? ad_service : &default_desktop_ads_;
         current_drink_id_ = "tap_water";
-        select_theme(save_.settings.equipped_theme_id);
+        if (save_.settings.equipped_theme_id.empty()) {
+            save_.settings.equipped_theme_id = kRandomThemeId;
+        } else if (save_.settings.equipped_theme_id != kRandomThemeId &&
+                   cfg_.find_theme(save_.settings.equipped_theme_id) == nullptr) {
+            save_.settings.equipped_theme_id = cfg_.themes.empty() ? std::string(kRandomThemeId) : cfg_.themes.front().id;
+        }
         start_new_run(88421ULL, 1u, false, kCurrentRuleVersion);
     }
 
     void select_theme(std::string_view theme_id) {
-        const RestroomTheme* th = cfg_.find_theme(theme_id);
-        if (th) {
+        if (theme_id == kRandomThemeId || theme_id.empty()) {
+            save_.settings.equipped_theme_id = kRandomThemeId;
+        } else if (const RestroomTheme* th = cfg_.find_theme(theme_id)) {
             save_.settings.equipped_theme_id = th->id;
-            // Refresh lobby urinal styles, malfunctions & props deterministically when switching theme before Aiming
-            if (!round_.urinals.empty() &&
-                (snap_.beat == GameBeat::Lobby || snap_.beat == GameBeat::MirrorSettings ||
-                 snap_.beat == GameBeat::HygieneBoard || snap_.beat == GameBeat::VendingMachine)) {
-                populate_round_environment(round_, cfg_, th->id);
-                snap_.open_door_active = round_.open_door_event;
-                snap_.auntie_active = round_.mopping_auntie_event;
-            }
+        } else {
+            return;
+        }
+        // Refresh lobby urinal styles, malfunctions & props deterministically when switching theme before Aiming
+        if (!round_.urinals.empty() &&
+            (snap_.beat == GameBeat::Lobby || snap_.beat == GameBeat::MirrorSettings ||
+             snap_.beat == GameBeat::HygieneBoard || snap_.beat == GameBeat::VendingMachine)) {
+            populate_round_environment(round_, cfg_, save_.settings.equipped_theme_id);
+            snap_.open_door_active = round_.open_door_event;
+            snap_.lobby_door_open = round_.open_door_event;
+            snap_.auntie_active = round_.mopping_auntie_event;
+            snap_.layout = round_.layout;
+            snap_.stall_count = round_.stall_count;
+            snap_.has_window = round_.has_window;
+            snap_.ceiling_urinal_pos = round_.ceiling_urinal_pos;
         }
     }
 
     [[nodiscard]] const RestroomTheme& current_theme() const noexcept {
-        const RestroomTheme* th = cfg_.find_theme(save_.settings.equipped_theme_id);
+        const RestroomTheme* th = cfg_.find_theme(round_.theme_id);
         return th ? *th : cfg_.themes.front();
+    }
+
+    [[nodiscard]] std::string_view theme_preference() const noexcept {
+        return save_.settings.equipped_theme_id;
     }
 
     void apply_share_link(const ShareLinkParams& params) {
@@ -247,7 +298,7 @@ public:
         base_seed_ = seed;
         rule_version_ = rule_ver;
         daily_challenge_ = daily;
-        round_ = generate_round(cfg_, base_seed_, round_index, daily_challenge_, rule_version_, current_theme().id);
+        round_ = generate_round(cfg_, base_seed_, round_index, daily_challenge_, rule_version_, save_.settings.equipped_theme_id);
         rng_.reseed(seed ^ (static_cast<uint64_t>(round_index) * 0x517CC1B727220A95ULL), 0x100B1E55ULL);
 
         snap_ = SessionSnapshot{};
@@ -257,7 +308,13 @@ public:
         snap_.daily_challenge = daily_challenge_;
         snap_.door_is_push = round_.door_is_push;
         snap_.open_door_active = round_.open_door_event;
+        snap_.lobby_door_open = round_.open_door_event;
         snap_.auntie_active = round_.mopping_auntie_event;
+        snap_.layout = round_.layout;
+        snap_.stall_count = round_.stall_count;
+        snap_.has_window = round_.has_window;
+        snap_.ceiling_urinal_pos = round_.ceiling_urinal_pos;
+        snap_.stall_door_open = {false, false};
         snap_.passerby_x = 3.4f;
         snap_.auntie_x = -0.85f;
         snap_.auntie_dir = 1.0f;
@@ -267,6 +324,18 @@ public:
         snap_.player_pos = {0.0f, 1.62f, 2.35f};
         snap_.player_yaw = 0.0f;
         snap_.player_pitch = 0.0f;
+
+        placed_tissues_ = {};
+        placed_tissue_cursor_ = 0u;
+        wet_tissue_banter_done_ = false;
+        tissue_grab_banter_done_ = false;
+        tremble_half_banter_done_ = false;
+        pending_door_jammed_cue_ = false;
+        pending_door_toggle_cue_ = false;
+        pending_faucet_cue_ = false;
+        pending_tissue_grab_cue_ = false;
+        pending_tissue_stick_dry_cue_ = false;
+        pending_tissue_stick_wet_cue_ = false;
 
         physics_accum_ = 0.0f;
         aim_elapsed_sec_ = 0.0f;
@@ -439,9 +508,21 @@ public:
     }
 
     bool trigger_approach_urinal(uint8_t slot_index, bool rush = false) {
+        if (snap_.hold_it_stage == HoldItStage::WetPants) {
+            out_of_order_cooldown_ = 0.85f;
+            emit_banter("banter.wet_pants_urinal.0", true);
+            if (snap_.player_pos.z < 0.56f) {
+                snap_.player_pos.z = 0.58f;
+            }
+            return false;
+        }
         if (slot_index >= round_.urinal_count) slot_index = round_.safe_urinal_index;
         if (round_.urinals[slot_index].condition == UrinalCondition::OutOfOrder) {
-            snap_.hold_it_tension = clamp_val(snap_.hold_it_tension + 0.055f, 0.0f, 1.0f);
+            if (snap_.hold_it_stage == HoldItStage::Climbing) {
+                snap_.hold_it_tension = clamp_val(snap_.hold_it_tension + 0.055f, 0.0f, 1.0f);
+            } else if (snap_.hold_it_stage == HoldItStage::Trembling) {
+                snap_.tremble_remaining_sec = std::fmax(0.05f, snap_.tremble_remaining_sec - 0.75f);
+            }
             snap_.screen_shake = std::fmax(snap_.screen_shake, 0.22f);
             pending_out_of_order_cue_ = true;
             out_of_order_cooldown_ = 0.90f;
@@ -456,6 +537,129 @@ public:
         approach_rushing_ = rush;
         snap_.approach_rushing = rush;
         return true;
+    }
+
+    // Interactive Lobby Exit Door (normal rounds toggle open/closed; OpenDoorPassersby stays jammed open!)
+    bool interact_lobby_door(AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby) return false;
+        if (round_.open_door_event) {
+            snap_.lobby_door_open = true;
+            snap_.lobby_door_jam_wiggle = 1.0f;
+            snap_.screen_shake = std::fmax(snap_.screen_shake, 0.16f);
+            if (out_cues) out_cues->door_jammed = true;
+            else pending_door_jammed_cue_ = true;
+            emit_banter("banter.door_jammed.0", true);
+            return false;
+        }
+        snap_.lobby_door_open = !snap_.lobby_door_open;
+        if (out_cues) out_cues->door_clean_open = true;
+        else pending_door_toggle_cue_ = true;
+        return true;
+    }
+
+    // Interactive Enclosed Stall Door toggle
+    bool interact_stall_door(uint8_t idx, AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby || idx >= round_.stall_count || idx >= 2u) return false;
+        snap_.stall_door_open[idx] = !snap_.stall_door_open[idx];
+        if (out_cues) out_cues->door_clean_open = true;
+        else pending_door_toggle_cue_ = true;
+        return true;
+    }
+
+    // Interactive Sink: triggers Sink Cover-Up Ending if WetPants, wets Dry tissue, or runs faucet briefly
+    void interact_sink(AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby) return;
+        if (snap_.hold_it_stage == HoldItStage::WetPants) {
+            AudioCueEvents local_cues{};
+            trigger_sink_cover_up_ending(out_cues ? *out_cues : local_cues);
+            if (!out_cues) pending_faucet_cue_ = true;
+            return;
+        }
+        if (snap_.held_tissue == HeldTissueState::Dry) {
+            snap_.held_tissue = HeldTissueState::Wet;
+            snap_.sink_wetting_flash = 0.85f;
+            if (out_cues) out_cues->faucet_burst = true;
+            else pending_faucet_cue_ = true;
+            emit_banter("banter.tissue_wet.0", false);
+            return;
+        }
+        snap_.sink_wetting_flash = 0.65f;
+        if (out_cues) out_cues->faucet_burst = true;
+        else pending_faucet_cue_ = true;
+    }
+
+    // Tissue Dispenser: grabs a Dry tissue (unlimited refills) or puts back currently held tissue
+    void interact_tissue_dispenser(AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby) return;
+        if (snap_.held_tissue == HeldTissueState::None) {
+            snap_.held_tissue = HeldTissueState::Dry;
+            if (out_cues) out_cues->tissue_grab = true;
+            else pending_tissue_grab_cue_ = true;
+            if (!tissue_grab_banter_done_) {
+                tissue_grab_banter_done_ = true;
+                emit_banter("banter.tissue_grab.0", false);
+            }
+        } else {
+            snap_.held_tissue = HeldTissueState::None;
+            if (out_cues) out_cues->tissue_grab = true;
+            else pending_tissue_grab_cue_ = true;
+        }
+    }
+
+    // Stick held Dry or Wet tissue onto ANY solid surface along current camera look ray (zero-alloc fixed 64 pool)
+    bool try_stick_held_tissue_along_view(AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby || snap_.held_tissue == HeldTissueState::None) return false;
+        const float cp = std::cos(snap_.player_pitch);
+        const Vec3 dir = normalize_safe({
+            std::sin(snap_.player_yaw) * cp,
+            std::sin(snap_.player_pitch),
+            -std::cos(snap_.player_yaw) * cp
+        }, {0.0f, 0.0f, -1.0f});
+
+        Vec3 hit_pos{};
+        Vec3 hit_norm{0.0f, 0.0f, 1.0f};
+        if (!raycast_room_surface(snap_.player_pos, dir, hit_pos, hit_norm)) {
+            return false;
+        }
+
+        const bool is_wet = (snap_.held_tissue == HeldTissueState::Wet);
+        auto& slot = placed_tissues_[placed_tissue_cursor_];
+        placed_tissue_cursor_ = (placed_tissue_cursor_ + 1u) % kMaxPlacedTissues;
+        slot.active = true;
+        slot.is_wet = is_wet;
+        slot.position = hit_pos;
+        slot.normal = hit_norm;
+        slot.yaw_twist = rng_.next_range_f(-0.45f, 0.45f);
+        slot.scale = rng_.next_range_f(0.88f, 1.15f);
+
+        uint32_t total_c = 0u, dry_c = 0u, wet_c = 0u;
+        for (const auto& t : placed_tissues_) {
+            if (!t.active) continue;
+            ++total_c;
+            if (t.is_wet) ++wet_c;
+            else ++dry_c;
+        }
+        snap_.placed_tissue_count = total_c;
+        snap_.placed_dry_tissue_count = dry_c;
+        snap_.placed_wet_tissue_count = wet_c;
+        snap_.held_tissue = HeldTissueState::None;
+
+        if (is_wet) {
+            if (out_cues) out_cues->tissue_stick_wet = true;
+            else pending_tissue_stick_wet_cue_ = true;
+            if (!wet_tissue_banter_done_) {
+                wet_tissue_banter_done_ = true;
+                emit_banter("banter.tissue_stick_wet.0", true);
+            }
+        } else {
+            if (out_cues) out_cues->tissue_stick_dry = true;
+            else pending_tissue_stick_dry_cue_ = true;
+        }
+        return true;
+    }
+
+    [[nodiscard]] const std::array<PlacedTissueDecal, kMaxPlacedTissues>& placed_tissues() const noexcept {
+        return placed_tissues_;
     }
 
     // Main per-frame entry point (accumulates fixed 1/120s simulation ticks)
@@ -559,14 +763,44 @@ private:
         if (snap_.ceiling_urinal_flash > 0.0f) {
             snap_.ceiling_urinal_flash = std::fmax(0.0f, snap_.ceiling_urinal_flash - dt * 0.85f);
         }
+        if (snap_.lobby_door_jam_wiggle > 0.0f) {
+            snap_.lobby_door_jam_wiggle = std::fmax(0.0f, snap_.lobby_door_jam_wiggle - dt * 2.2f);
+        }
+        if (snap_.sink_wetting_flash > 0.0f) {
+            snap_.sink_wetting_flash = std::fmax(0.0f, snap_.sink_wetting_flash - dt);
+        }
         if (pending_out_of_order_cue_) {
             cues.out_of_order_buzz = true;
             pending_out_of_order_cue_ = false;
         }
+        if (pending_door_jammed_cue_) {
+            cues.door_jammed = true;
+            pending_door_jammed_cue_ = false;
+        }
+        if (pending_door_toggle_cue_) {
+            cues.door_clean_open = true;
+            pending_door_toggle_cue_ = false;
+        }
+        if (pending_faucet_cue_) {
+            cues.faucet_burst = true;
+            pending_faucet_cue_ = false;
+        }
+        if (pending_tissue_grab_cue_) {
+            cues.tissue_grab = true;
+            pending_tissue_grab_cue_ = false;
+        }
+        if (pending_tissue_stick_dry_cue_) {
+            cues.tissue_stick_dry = true;
+            pending_tissue_stick_dry_cue_ = false;
+        }
+        if (pending_tissue_stick_wet_cue_) {
+            cues.tissue_stick_wet = true;
+            pending_tissue_stick_wet_cue_ = false;
+        }
 
         switch (snap_.beat) {
             case GameBeat::Lobby:
-                step_lobby(dt, in, pulse, interact, first_substep, cues);
+                step_lobby(dt, in, pulse, secondary, interact, first_substep, cues);
                 break;
             case GameBeat::MirrorSettings:
                 // Tension PAUSED strictly inside explicit Mirror Settings state
@@ -608,7 +842,8 @@ private:
                 break;
             case GameBeat::CringeEnding:
                 cringe_lock_timer_ += dt;
-                snap_.rescue_button_ready = (cringe_lock_timer_ >= cfg_.ads.anti_misclick_lock_sec) &&
+                snap_.rescue_button_ready = (snap_.cringe_type != CringeEndingType::SinkCoverUp) &&
+                                            (cringe_lock_timer_ >= cfg_.ads.anti_misclick_lock_sec) &&
                                             !snap_.rescue_used_this_run &&
                                             !daily_challenge_ &&
                                             ad_service_ &&
@@ -626,9 +861,13 @@ private:
         }
     }
 
-    static bool ray_hits_aabb(Vec3 origin, Vec3 dir, Vec3 bmin, Vec3 bmax, float& out_t) noexcept {
+    static bool ray_hits_aabb_with_normal(
+        Vec3 origin, Vec3 dir, Vec3 bmin, Vec3 bmax, float& out_t, Vec3& out_normal) noexcept
+    {
         float tmin = 0.0f;
         float tmax = 9.0f;
+        int hit_axis = -1;
+        float hit_sign = 1.0f;
         const float o[3] = {origin.x, origin.y, origin.z};
         const float d[3] = {dir.x, dir.y, dir.z};
         const float mn[3] = {bmin.x, bmin.y, bmin.z};
@@ -640,13 +879,135 @@ private:
                 const float inv = 1.0f / d[i];
                 float t1 = (mn[i] - o[i]) * inv;
                 float t2 = (mx[i] - o[i]) * inv;
-                if (t1 > t2) std::swap(t1, t2);
-                if (t1 > tmin) tmin = t1;
+                float s1 = -1.0f;
+                if (t1 > t2) {
+                    std::swap(t1, t2);
+                    s1 = 1.0f;
+                }
+                if (t1 > tmin) {
+                    tmin = t1;
+                    hit_axis = i;
+                    hit_sign = s1;
+                }
                 if (t2 < tmax) tmax = t2;
                 if (tmin > tmax) return false;
             }
         }
+        if (tmin < 0.08f) return false;
         out_t = tmin;
+        out_normal = {0.0f, 0.0f, 1.0f};
+        if (hit_axis == 0) out_normal = {hit_sign, 0.0f, 0.0f};
+        else if (hit_axis == 1) out_normal = {0.0f, hit_sign, 0.0f};
+        else if (hit_axis == 2) out_normal = {0.0f, 0.0f, hit_sign};
+        return true;
+    }
+
+    static bool ray_hits_aabb(Vec3 origin, Vec3 dir, Vec3 bmin, Vec3 bmax, float& out_t) noexcept {
+        Vec3 unused_n{};
+        return ray_hits_aabb_with_normal(origin, dir, bmin, bmax, out_t, unused_n);
+    }
+
+    // Exact surface raycast against EVERY solid fixture, wall, mirror, door, urinal, stall, toilet, floor & ceiling
+    bool raycast_room_surface(Vec3 origin, Vec3 dir, Vec3& out_pos, Vec3& out_normal) const noexcept {
+        float best_t = 8.5f;
+        Vec3 best_n{0.0f, 0.0f, 1.0f};
+        bool found = false;
+
+        auto test_box = [&](Vec3 bmin, Vec3 bmax) noexcept {
+            float t = 0.0f;
+            Vec3 n{};
+            if (ray_hits_aabb_with_normal(origin, dir, bmin, bmax, t, n) && t < best_t) {
+                best_t = t;
+                best_n = n;
+                found = true;
+            }
+        };
+
+        auto test_plane = [&](int axis, float coord, float sign_n,
+                              float u_min, float u_max, float v_min, float v_max) noexcept {
+            const float o[3] = {origin.x, origin.y, origin.z};
+            const float d[3] = {dir.x, dir.y, dir.z};
+            if (std::fabs(d[axis]) < 1e-6f) return;
+            const float t = (coord - o[axis]) / d[axis];
+            if (t < 0.12f || t >= best_t) return;
+            const Vec3 p = origin + dir * t;
+            const float pu = (axis == 0) ? p.y : p.x;
+            const float pv = (axis == 2) ? p.y : p.z;
+            if (pu < u_min || pu > u_max || pv < v_min || pv > v_max) return;
+            best_t = t;
+            best_n = {axis == 0 ? sign_n : 0.0f, axis == 1 ? sign_n : 0.0f, axis == 2 ? sign_n : 0.0f};
+            found = true;
+        };
+
+        // 1. Room architectural planes (floor, ceiling, 4 walls; open doorway excluded so tissues can hit door/hall)
+        test_plane(1, 0.0f,  1.0f, -3.40f, 3.40f, -0.62f, 3.60f); // Floor
+        test_plane(1, 3.0f, -1.0f, -3.40f, 3.40f, -0.62f, 3.60f); // Ceiling
+        test_plane(2, -0.60f, 1.0f, -3.40f, 3.40f, 0.0f, 3.00f);  // Back wall (incl. window glass pane!)
+        test_plane(0, -3.40f, 1.0f, 0.0f, 3.00f, -0.62f, 3.60f);  // Left wall
+        test_plane(0,  3.40f, -1.0f, 0.0f, 3.00f, -0.62f, 3.60f); // Right wall
+        // Entrance wall (+Z = 3.60) in 3 panels around doorway cutout X in [-0.55, 0.55], Y in [0, 2.20]
+        test_plane(2, 3.60f, -1.0f, -3.40f, -0.55f, 0.0f, 3.00f);
+        test_plane(2, 3.60f, -1.0f,  0.55f,  3.40f, 0.0f, 3.00f);
+        test_plane(2, 3.60f, -1.0f, -0.55f,  0.55f, 2.20f, 3.00f);
+        // Hallway far wall if door is open
+        if (snap_.lobby_door_open) {
+            test_plane(2, 5.45f, -1.0f, -3.40f, 3.40f, 0.0f, 3.00f);
+            test_box({-0.64f, 0.0f, 3.56f}, {-0.48f, 2.20f, 4.66f}); // Swung open exit door leaf
+        } else {
+            test_box({-0.55f, 0.0f, 3.52f}, {0.55f, 2.20f, 3.60f});  // Closed exit door leaf
+        }
+
+        // 2. Left-wall fixtures (Sink Counter, Mirror, Hygiene Board) & Right-wall fixtures (Vending, Hand Dryer)
+        test_box({-3.38f, 0.74f, 0.40f}, {-2.82f, 0.90f, 2.30f}); // Sink counter
+        test_box({-3.37f, 1.06f, 0.47f}, {-3.31f, 2.18f, 2.23f}); // Mirror glass
+        test_box({-3.38f, 1.11f, 2.33f}, {-3.32f, 2.01f, 3.17f}); // Hygiene board
+        test_box({ 2.67f, 0.00f, 1.93f}, { 3.37f, 2.10f, 2.97f}); // Vending machine
+        if (round_.stall_count == 0u) {
+            test_box({3.10f, 1.06f, 0.77f}, {3.38f, 1.50f, 1.13f}); // Hand dryer on right wall
+        }
+
+        // 3. Modular Urinals & Privacy Dividers
+        for (uint8_t i = 0; i < round_.urinal_count; ++i) {
+            const float ux = urinal_world_x(i);
+            const auto& slot = round_.urinals[i];
+            float hw = 0.22f;
+            if (slot.style == UrinalStyle::VintageTrough) hw = 0.38f;
+            else if (slot.style == UrinalStyle::StandardPorcelain && slot.porcelain_size == PorcelainSizeVariant::Compact) hw = 0.155f;
+            else if (slot.style == UrinalStyle::StandardPorcelain && slot.porcelain_size == PorcelainSizeVariant::Oversized) hw = 0.285f;
+            const float yo = slot.mount_y_offset;
+            test_box({ux - hw, std::fmax(0.20f, 0.38f + yo), -0.59f}, {ux + hw, 1.19f + yo, -0.15f});
+            if (i + 1u < round_.urinal_count) {
+                const bool both_trough = (slot.style == UrinalStyle::VintageTrough &&
+                                          round_.urinals[i + 1u].style == UrinalStyle::VintageTrough);
+                if (!both_trough) {
+                    const float mx = 0.5f * (ux + urinal_world_x(static_cast<uint8_t>(i + 1u)));
+                    test_box({mx - 0.026f, 0.50f, -0.60f}, {mx + 0.026f, 1.66f, -0.04f});
+                }
+            } else if (slot.style != UrinalStyle::VintageTrough) {
+                test_box({ux + 0.495f, 0.50f, -0.60f}, {ux + 0.545f, 1.66f, -0.04f});
+            }
+        }
+
+        // 4. Enclosed Toilet Stalls (partitions, stall doors & ceramic toilets inside!)
+        for (uint8_t s = 0; s < round_.stall_count && s < 2u; ++s) {
+            const float z0 = 0.14f + static_cast<float>(s) * 0.84f;
+            const float z1 = z0 + 0.84f;
+            const float zc = 0.5f * (z0 + z1);
+            // Side partition walls & front pilasters
+            test_box({2.24f, 0.18f, z0 - 0.022f}, {3.40f, 2.12f, z0 + 0.022f});
+            test_box({2.24f, 0.18f, z1 - 0.022f}, {3.40f, 2.12f, z1 + 0.022f});
+            if (!snap_.stall_door_open[s]) {
+                test_box({2.23f, 0.20f, z0 + 0.03f}, {2.29f, 2.02f, z1 - 0.03f}); // Closed stall door
+            } else {
+                test_box({1.46f, 0.20f, z1 - 0.07f}, {2.26f, 2.02f, z1 + 0.01f}); // Open stall door leaf
+            }
+            // Ceramic toilet tank & bowl inside stall
+            test_box({2.72f, 0.00f, zc - 0.22f}, {3.36f, 0.92f, zc + 0.22f});
+        }
+
+        if (!found) return false;
+        out_pos = origin + dir * best_t;
+        out_normal = best_n;
         return true;
     }
 
@@ -661,13 +1022,15 @@ private:
         float best_t = 9.0f;
         LobbyTarget best = LobbyTarget::None;
         int8_t best_urinal = -1;
+        int8_t best_stall = -1;
 
-        auto test_box = [&](Vec3 bmin, Vec3 bmax, LobbyTarget kind, int8_t u_idx) {
+        auto test_box = [&](Vec3 bmin, Vec3 bmax, LobbyTarget kind, int8_t u_idx, int8_t s_idx = -1) {
             float t = 0.0f;
             if (ray_hits_aabb(snap_.player_pos, dir, bmin, bmax, t) && t < best_t) {
                 best_t = t;
                 best = kind;
                 best_urinal = u_idx;
+                best_stall = s_idx;
             }
         };
 
@@ -685,14 +1048,70 @@ private:
                      LobbyTarget::Urinal, static_cast<int8_t>(i));
         }
         // 2. Vending Machine on right wall (+X)
-        test_box({2.55f, 0.0f, 1.85f}, {3.42f, 2.15f, 3.05f}, LobbyTarget::VendingMachine, -1);
+        test_box({2.55f, 0.0f, 1.88f}, {3.42f, 2.15f, 3.05f}, LobbyTarget::VendingMachine, -1);
         // 3. Restroom Mirror on left wall (-X)
-        test_box({-3.42f, 0.95f, 0.42f}, {-2.92f, 2.28f, 2.28f}, LobbyTarget::Mirror, -1);
-        // 4. Hygiene Rating Board on left wall (-X, near entrance)
+        test_box({-3.42f, 1.06f, 0.42f}, {-2.92f, 2.28f, 2.28f}, LobbyTarget::Mirror, -1);
+        // 4. Sink / Washbasin & Tissue Dispenser on left counter (-X)
+        test_box({-3.42f, 0.70f, 0.96f}, {-2.76f, 1.12f, 1.82f}, LobbyTarget::Sink, -1);
+        test_box({-3.32f, 0.86f, 0.46f}, {-2.88f, 1.12f, 0.90f}, LobbyTarget::TissueDispenser, -1);
+        // 5. Hygiene Rating Board on left wall (-X, near entrance)
         test_box({-3.42f, 1.05f, 2.28f}, {-3.12f, 2.08f, 3.22f}, LobbyTarget::HygieneBoard, -1);
+        // 6. Interactive Restroom Exit Door (+Z)
+        if (snap_.lobby_door_open) {
+            test_box({-0.78f, 0.0f, 3.46f}, {-0.34f, 2.24f, 4.72f}, LobbyTarget::ExitDoor, -1);
+            test_box({-0.58f, 0.0f, 3.44f}, { 0.58f, 2.24f, 3.72f}, LobbyTarget::ExitDoor, -1);
+        } else {
+            test_box({-0.58f, 0.0f, 3.42f}, { 0.58f, 2.24f, 3.70f}, LobbyTarget::ExitDoor, -1);
+        }
+        // 7. Enclosed Toilet Stalls (hinged stall doors & decorative ceramic toilets inside!)
+        for (uint8_t s = 0; s < round_.stall_count && s < 2u; ++s) {
+            const float z0 = 0.14f + static_cast<float>(s) * 0.84f;
+            const float z1 = z0 + 0.84f;
+            const float zc = 0.5f * (z0 + z1);
+            if (!snap_.stall_door_open[s]) {
+                test_box({2.18f, 0.16f, z0 + 0.02f}, {2.34f, 2.04f, z1 - 0.02f},
+                         LobbyTarget::StallDoor, -1, static_cast<int8_t>(s));
+            } else {
+                test_box({1.44f, 0.16f, z1 - 0.10f}, {2.30f, 2.04f, z1 + 0.06f},
+                         LobbyTarget::StallDoor, -1, static_cast<int8_t>(s));
+                test_box({2.64f, 0.00f, zc - 0.26f}, {3.38f, 1.02f, zc + 0.26f},
+                         LobbyTarget::Toilet, -1, static_cast<int8_t>(s));
+            }
+        }
 
         snap_.hovered_target = best;
         snap_.hovered_urinal_index = best_urinal;
+        snap_.hovered_stall_index = best_stall;
+    }
+
+    void advance_hold_it_tension(float dt, float rate, AudioCueEvents& cues) noexcept {
+        if (snap_.hold_it_stage == HoldItStage::Climbing) {
+            snap_.hold_it_tension = clamp_val(snap_.hold_it_tension + dt * rate, 0.0f, 1.0f);
+            if (snap_.hold_it_tension >= 1.0f) {
+                snap_.hold_it_stage = HoldItStage::Trembling;
+                snap_.tremble_remaining_sec = 10.0f;
+                cues.tremble_started = true;
+                emit_banter("banter.tremble.0", true);
+            }
+        } else if (snap_.hold_it_stage == HoldItStage::Trembling) {
+            snap_.tremble_remaining_sec = std::fmax(0.0f, snap_.tremble_remaining_sec - dt);
+            if (!tremble_half_banter_done_ && snap_.tremble_remaining_sec <= 5.0f && snap_.tremble_remaining_sec > 0.1f) {
+                tremble_half_banter_done_ = true;
+                emit_banter("banter.tremble.1", true);
+            }
+            if (snap_.tremble_remaining_sec <= 0.0f) {
+                snap_.hold_it_stage = HoldItStage::WetPants;
+                snap_.wet_pants = true;
+                snap_.wet_pants_puddle_pos = {snap_.player_pos.x, 0.005f, snap_.player_pos.z};
+                snap_.screen_shake = std::fmax(snap_.screen_shake, 0.42f);
+                cues.wet_pants_splash = true;
+                emit_banter("banter.wet_pants.0", true);
+                if (snap_.beat == GameBeat::Approach) {
+                    snap_.beat = GameBeat::Lobby;
+                    snap_.approach_rushing = false;
+                }
+            }
+        }
     }
 
     void step_dynamic_room_events(float dt, AudioCueEvents& cues) noexcept {
@@ -729,9 +1148,10 @@ private:
 
         // 2. MoppingAuntie: unfazed cleaning auntie casually patrolling across z=1.05 with mop & bucket
         if (snap_.auntie_active) {
+            const float auntie_max_x = (round_.stall_count > 0u) ? 1.52f : 2.15f;
             snap_.auntie_x += snap_.auntie_dir * 0.56f * dt;
-            if (snap_.auntie_x > 2.15f) {
-                snap_.auntie_x = 2.15f;
+            if (snap_.auntie_x > auntie_max_x) {
+                snap_.auntie_x = auntie_max_x;
                 snap_.auntie_dir = -1.0f;
             } else if (snap_.auntie_x < -2.15f) {
                 snap_.auntie_x = -2.15f;
@@ -753,17 +1173,13 @@ private:
         }
     }
 
-    void step_lobby(float dt, const SemanticInputFrame& in, bool pulse, bool interact, bool first_substep, AudioCueEvents& cues) {
+    void step_lobby(float dt, const SemanticInputFrame& in, bool pulse, bool secondary, bool interact, bool first_substep, AudioCueEvents& cues) {
         step_dynamic_room_events(dt, cues);
         if (snap_.open_door_active && !open_door_banter_done_ && snap_.passerby_in_doorway) {
             if (emit_banter("banter.open_door.1", false)) open_door_banter_done_ = true;
         }
-        // Hold-It Tension climbs continuously in Lobby (INCLUDING while casually looking at mirror!)
-        snap_.hold_it_tension = clamp_val(snap_.hold_it_tension + dt * 0.036f, 0.0f, 1.0f);
-        if (snap_.hold_it_tension >= 1.0f) {
-            trigger_cringe(cues);
-            return;
-        }
+        // 3-Stage Hold-It Progression: Climbing (~27.8s) -> 10s Trembling -> Wet Pants (free to roam!)
+        advance_hold_it_tension(dt, 0.036f, cues);
 
         // Apply per-frame relative mouse/touch look delta exactly once per rendered frame
         if (first_substep) {
@@ -775,21 +1191,29 @@ private:
             out_of_order_cooldown_ = std::fmax(0.0f, out_of_order_cooldown_ - dt);
         }
 
-        // Spot Inverted Ceiling Urinal anomaly by looking upward (> 0.65 rad)
-        if (has_anomaly(round_.global_anomalies, AnomalyBit::InvertedCeilingUrinal) &&
-            snap_.player_pitch > 0.65f && !snap_.ceiling_urinal_spotted) {
-            snap_.ceiling_urinal_spotted = true;
-            snap_.ceiling_urinal_flash = 1.0f;
-            save_.discover_anomaly("inverted_ceiling_urinal");
-            score_float_ += 250.0;
-            snap_.score = static_cast<int64_t>(score_float_);
-            cues.ceiling_anomaly_discovered = true;
-            style_.on_prop_bonus(8.0f, "style.ceiling_spotted");
-            snap_.style_rank = style_.rank();
-            snap_.style_gauge = style_.gauge();
-            snap_.latest_combo_key = style_.latest_combo_key();
-            snap_.combo_event_seq = style_.combo_event_seq();
-            emit_banter("banter.ceiling_urinal.0", true);
+        // Spot Inverted Ceiling Urinal anomaly using upward pitch + view-ray alignment toward actual rolled position!
+        if (has_anomaly(round_.global_anomalies, AnomalyBit::InvertedCeilingUrinal) && !snap_.ceiling_urinal_spotted) {
+            const float cp = std::cos(snap_.player_pitch);
+            const Vec3 view_dir = normalize_safe({
+                std::sin(snap_.player_yaw) * cp,
+                std::sin(snap_.player_pitch),
+                -std::cos(snap_.player_yaw) * cp
+            }, {0.0f, 0.0f, -1.0f});
+            const Vec3 to_cu = normalize_safe(round_.ceiling_urinal_pos - snap_.player_pos, {0.0f, 1.0f, 0.0f});
+            if (snap_.player_pitch > 0.42f && dot(view_dir, to_cu) > 0.74f) {
+                snap_.ceiling_urinal_spotted = true;
+                snap_.ceiling_urinal_flash = 1.0f;
+                save_.discover_anomaly("inverted_ceiling_urinal");
+                score_float_ += 250.0;
+                snap_.score = static_cast<int64_t>(score_float_);
+                cues.ceiling_anomaly_discovered = true;
+                style_.on_prop_bonus(8.0f, "style.ceiling_spotted");
+                snap_.style_rank = style_.rank();
+                snap_.style_gauge = style_.gauge();
+                snap_.latest_combo_key = style_.latest_combo_key();
+                snap_.combo_event_seq = style_.combo_event_seq();
+                emit_banter("banter.ceiling_urinal.0", true);
+            }
         }
 
         const float walk_speed = 2.6f;
@@ -798,11 +1222,22 @@ private:
         const Vec3 fwd{sy, 0.0f, -cy};
         const Vec3 right{cy, 0.0f, sy};
         snap_.player_pos += (fwd * in.move_forward + right * in.move_strafe) * (walk_speed * dt);
-        snap_.player_pos.x = clamp_val(snap_.player_pos.x, -2.8f, 2.8f);
+        float max_walk_x = 2.65f;
+        if (round_.stall_count > 0u && snap_.player_pos.z >= 0.06f && snap_.player_pos.z <= 1.92f) {
+            max_walk_x = 2.02f;
+        }
+        snap_.player_pos.x = clamp_val(snap_.player_pos.x, -2.65f, max_walk_x);
         snap_.player_pos.z = clamp_val(snap_.player_pos.z, -0.6f, 3.0f);
 
         // Update contextual diegetic raycast hover target
         update_lobby_raycast();
+
+        // Right-click in Lobby drops currently held tissue cleanly
+        if (secondary && snap_.held_tissue != HeldTissueState::None) {
+            snap_.held_tissue = HeldTissueState::None;
+            cues.tissue_grab = true;
+            return;
+        }
 
         // Diegetic lobby shortcuts
         if (in.clicked_mirror_settings) {
@@ -820,15 +1255,55 @@ private:
 
         if (in.clicked_urinal_index >= 0 && in.clicked_urinal_index < static_cast<int8_t>(round_.urinal_count)) {
             if (!trigger_approach_urinal(static_cast<uint8_t>(in.clicked_urinal_index), in.rush_pressed)) {
-                cues.out_of_order_buzz = true;
-                pending_out_of_order_cue_ = false;
-                if (snap_.hold_it_tension >= 1.0f) trigger_cringe(cues);
+                if (pending_out_of_order_cue_) {
+                    cues.out_of_order_buzz = true;
+                    pending_out_of_order_cue_ = false;
+                }
             }
             return;
         }
 
-        // Contextual [E / Click] interact with hovered diegetic station
+        // Contextual [E / Click] interact with hovered diegetic station OR stick held Dry/Wet tissue onto any surface!
         if (interact) {
+            if (snap_.held_tissue != HeldTissueState::None) {
+                if (snap_.hovered_target == LobbyTarget::Sink) {
+                    if (snap_.hold_it_stage == HoldItStage::WetPants || snap_.held_tissue == HeldTissueState::Dry) {
+                        interact_sink(&cues);
+                        return;
+                    }
+                    // Already holding Wet tissue: let player stick it onto the sink if they want!
+                    (void)try_stick_held_tissue_along_view(&cues);
+                    return;
+                }
+                if (snap_.hovered_target == LobbyTarget::TissueDispenser) {
+                    interact_tissue_dispenser(&cues);
+                    return;
+                }
+                if (try_stick_held_tissue_along_view(&cues)) {
+                    return;
+                }
+            }
+
+            if (snap_.hovered_target == LobbyTarget::Sink) {
+                interact_sink(&cues);
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::TissueDispenser) {
+                interact_tissue_dispenser(&cues);
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::ExitDoor) {
+                (void)interact_lobby_door(&cues);
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::StallDoor && snap_.hovered_stall_index >= 0) {
+                (void)interact_stall_door(static_cast<uint8_t>(snap_.hovered_stall_index), &cues);
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::Toilet) {
+                emit_banter((rng_.next_bounded(2u) == 0u) ? "banter.toilet_quip.0" : "banter.toilet_quip.1", true);
+                return;
+            }
             if (snap_.hovered_target == LobbyTarget::VendingMachine) {
                 toggle_vending_machine();
                 return;
@@ -843,15 +1318,20 @@ private:
             }
             if (snap_.hovered_target == LobbyTarget::Urinal && snap_.hovered_urinal_index >= 0) {
                 if (!trigger_approach_urinal(static_cast<uint8_t>(snap_.hovered_urinal_index), false)) {
-                    cues.out_of_order_buzz = true;
-                    pending_out_of_order_cue_ = false;
-                    if (snap_.hold_it_tension >= 1.0f) trigger_cringe(cues);
+                    if (pending_out_of_order_cue_) {
+                        cues.out_of_order_buzz = true;
+                        pending_out_of_order_cue_ = false;
+                    }
                 }
                 return;
             }
         }
 
         if (in.rush_pressed || pulse) {
+            if (snap_.hold_it_stage == HoldItStage::WetPants) {
+                emit_banter("banter.wet_pants_urinal.0", true);
+                return;
+            }
             // Rush straight to hovered urinal if aiming at one, else nearest WORKING urinal
             uint8_t best = round_.safe_urinal_index;
             if (snap_.hovered_target == LobbyTarget::Urinal && snap_.hovered_urinal_index >= 0) {
@@ -865,15 +1345,24 @@ private:
                 }
             }
             if (!trigger_approach_urinal(best, true)) {
-                cues.out_of_order_buzz = true;
-                pending_out_of_order_cue_ = false;
-                if (snap_.hold_it_tension >= 1.0f) trigger_cringe(cues);
+                if (pending_out_of_order_cue_) {
+                    cues.out_of_order_buzz = true;
+                    pending_out_of_order_cue_ = false;
+                }
             }
             return;
         }
 
-        // Entering trigger zone in front of a urinal smoothly locks into Approach (or rejects if Out of Order!)
+        // Entering trigger zone in front of a urinal smoothly locks into Approach (or rejects if Out of Order / WetPants!)
         if (snap_.player_pos.z < 0.35f) {
+            if (snap_.hold_it_stage == HoldItStage::WetPants) {
+                if (out_of_order_cooldown_ <= 0.0f) {
+                    (void)trigger_approach_urinal(round_.safe_urinal_index, false);
+                } else {
+                    snap_.player_pos.z = 0.56f;
+                }
+                return;
+            }
             uint8_t nearest = round_.safe_urinal_index;
             float best_d = 999.0f;
             for (uint8_t i = 0; i < round_.urinal_count; ++i) {
@@ -885,7 +1374,6 @@ private:
                     (void)trigger_approach_urinal(nearest, false);
                     cues.out_of_order_buzz = true;
                     pending_out_of_order_cue_ = false;
-                    if (snap_.hold_it_tension >= 1.0f) trigger_cringe(cues);
                 } else {
                     snap_.player_pos.z = 0.56f;
                 }
@@ -898,11 +1386,8 @@ private:
     void step_approach(float dt, const SemanticInputFrame& in, bool pulse, AudioCueEvents& cues) {
         step_dynamic_room_events(dt, cues);
         if (pulse || in.rush_pressed) approach_rushing_ = true;
-        snap_.hold_it_tension = clamp_val(snap_.hold_it_tension + dt * 0.024f, 0.0f, 1.0f);
-        if (snap_.hold_it_tension >= 1.0f) {
-            trigger_cringe(cues);
-            return;
-        }
+        advance_hold_it_tension(dt, 0.024f, cues);
+        if (snap_.beat != GameBeat::Approach) return; // WetPants gracefully returns player to Lobby!
 
         const Vec3 target{urinal_world_x(snap_.selected_urinal), 1.62f, 0.28f};
         const Vec3 delta = target - snap_.player_pos;
@@ -1714,6 +2199,19 @@ private:
         }
     }
 
+    void trigger_sink_cover_up_ending(AudioCueEvents& cues) {
+        pre_cringe_beat_ = GameBeat::Lobby;
+        snap_.beat = GameBeat::CringeEnding;
+        snap_.cringe_type = CringeEndingType::SinkCoverUp;
+        snap_.sink_wetting_flash = 0.85f;
+        snap_.held_tissue = HeldTissueState::None;
+        cringe_lock_timer_ = 0.0f;
+        snap_.rescue_button_ready = false;
+        cues.faucet_burst = true;
+        cues.cringe_triggered = true;
+        save_.last_wipeout_ghost = GhostMark{true, snap_.wet_pants_puddle_pos.x, snap_.wet_pants_puddle_pos.z, round_.round_index};
+    }
+
     void trigger_cringe(AudioCueEvents& cues) {
         pre_cringe_beat_ = snap_.beat;
         snap_.beat = GameBeat::CringeEnding;
@@ -1802,6 +2300,17 @@ private:
     bool gay_prompt_shown_{false};
     float gay_prompt_trigger_sec_{-1.0f};
     bool wedding_oops_fired_{false};
+    std::array<PlacedTissueDecal, kMaxPlacedTissues> placed_tissues_{};
+    std::size_t placed_tissue_cursor_{0};
+    bool wet_tissue_banter_done_{false};
+    bool tissue_grab_banter_done_{false};
+    bool tremble_half_banter_done_{false};
+    bool pending_door_jammed_cue_{false};
+    bool pending_door_toggle_cue_{false};
+    bool pending_faucet_cue_{false};
+    bool pending_tissue_grab_cue_{false};
+    bool pending_tissue_stick_dry_cue_{false};
+    bool pending_tissue_stick_wet_cue_{false};
     UrinalSdfParams active_sdf_{};
     InputMode last_input_mode_{InputMode::Desktop};
     GameBeat pre_pause_beat_{GameBeat::Lobby};

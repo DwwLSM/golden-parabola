@@ -183,6 +183,64 @@ struct PropDef {
     bool interactive{true};
 };
 
+inline constexpr const char* kRandomThemeId = "random";
+
+enum class RestroomLayout : uint8_t {
+    Classic = 0,          // ~55% baseline: clean restroom without stalls or window
+    StallsOnly,           // ~18%: 1-2 enclosed toilet stalls on right wall
+    ScenicWindowOnly,     // ~17%: framed panoramic exterior window above back wall
+    StallsAndWindow       // ~10%: both enclosed stalls and scenic exterior window
+};
+
+[[nodiscard]] constexpr const char* restroom_layout_id(RestroomLayout layout) noexcept {
+    switch (layout) {
+        case RestroomLayout::StallsOnly:       return "stalls_only";
+        case RestroomLayout::ScenicWindowOnly: return "scenic_window_only";
+        case RestroomLayout::StallsAndWindow:  return "stalls_and_window";
+        case RestroomLayout::Classic:
+        default:                               return "classic";
+    }
+}
+
+enum class HoldItStage : uint8_t {
+    Climbing = 0, // Stage 1: 0% -> 100% (~27.8s at 0.036/s)
+    Trembling,    // Stage 2: 10.0s trembling grace window (still able to reach a working urinal)
+    WetPants      // Stage 3: cartoon puddle at feet, free to roam Lobby, interact with Sink to cover up
+};
+
+[[nodiscard]] constexpr const char* hold_it_stage_id(HoldItStage st) noexcept {
+    switch (st) {
+        case HoldItStage::Trembling: return "trembling";
+        case HoldItStage::WetPants:  return "wet_pants";
+        case HoldItStage::Climbing:
+        default:                     return "climbing";
+    }
+}
+
+enum class HeldTissueState : uint8_t {
+    None = 0,
+    Dry,
+    Wet
+};
+
+[[nodiscard]] constexpr const char* held_tissue_id(HeldTissueState st) noexcept {
+    switch (st) {
+        case HeldTissueState::Dry:  return "dry";
+        case HeldTissueState::Wet:  return "wet";
+        case HeldTissueState::None:
+        default:                    return "none";
+    }
+}
+
+struct PlacedTissueDecal {
+    bool active{false};
+    bool is_wet{false};
+    Vec3 position{};
+    Vec3 normal{0.0f, 0.0f, 1.0f};
+    float yaw_twist{0.0f};
+    float scale{1.0f};
+};
+
 enum class WeddingMusicState : uint8_t {
     Off = 0,
     WeddingMarch,
@@ -200,7 +258,7 @@ struct ThemeEnvironmentWeights {
     float porcelain_oversized_weight{0.14f};
     float out_of_order_prob{0.06f};
     float clogged_prob{0.16f};
-    float open_door_prob{0.14f};
+    float open_door_prob{0.06f};
     float mopping_auntie_prob{0.10f};
     float prop_ballpoint_pen{0.14f};
     float prop_urinal_sticker{0.15f};
@@ -286,6 +344,7 @@ struct FeelProfile {
 struct RestroomTheme {
     std::string id{"institutional_office_v1"};
     std::string name_key{"theme.institutional_office_v1.name"};
+    float random_weight{0.33f};
     Vec3 tile_primary_rgb{0.76f, 0.84f, 0.78f};
     Vec3 tile_secondary_rgb{0.68f, 0.77f, 0.71f};
     Vec3 floor_tile_rgb{0.58f, 0.62f, 0.60f};

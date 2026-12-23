@@ -68,6 +68,47 @@
       display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;
       pointer-events: none; z-index: 15; font-size: 13px;
     }
+    @keyframes holdPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(232, 72, 64, 0.55); border-color: rgba(255, 92, 84, 0.95); }
+      50% { box-shadow: 0 0 16px 2px rgba(232, 72, 64, 0.85); border-color: #ff9c96; }
+    }
+    #hud-hold-wrap {
+      position: fixed; top: max(58px, calc(env(safe-area-inset-top) + 48px)); left: 16px;
+      width: clamp(200px, 23vw, 270px);
+      background: var(--panel); border: 1px solid rgba(194, 214, 199, 0.30);
+      border-radius: 10px; padding: 7px 11px; backdrop-filter: blur(6px);
+      display: none; flex-direction: column; gap: 5px; z-index: 15; pointer-events: none;
+    }
+    #hud-hold-wrap.danger { animation: holdPulse 0.72s ease-in-out infinite; }
+    #hud-hold-wrap.wet { border-color: var(--cyan); }
+    #hud-hold-label {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 12px; font-weight: 700; color: #f6e7a8;
+    }
+    #hud-hold-wrap.danger #hud-hold-label { color: #ff8c86; }
+    #hud-hold-wrap.wet #hud-hold-label { color: var(--cyan); }
+    #hud-hold-track {
+      width: 100%; height: 8px; border-radius: 99px;
+      background: rgba(255, 255, 255, 0.12); overflow: hidden;
+    }
+    #hud-hold-fill {
+      height: 100%; width: 0%; border-radius: 99px;
+      background: linear-gradient(90deg, #f5c838 0%, #f59838 100%);
+      transition: width 0.08s linear;
+    }
+    #hud-hold-wrap.danger #hud-hold-fill {
+      background: linear-gradient(90deg, #ff584d 0%, #e02020 100%);
+    }
+    #hud-hold-wrap.wet #hud-hold-fill {
+      background: linear-gradient(90deg, #4ae2f5 0%, #38b8e0 100%);
+    }
+    #hud-tissue-pill {
+      position: fixed; bottom: max(70px, calc(env(safe-area-inset-bottom) + 56px)); right: 16px;
+      background: var(--panel); border: 1px solid rgba(250, 250, 245, 0.75);
+      border-radius: 10px; padding: 7px 12px; font-size: 12px; font-weight: 700;
+      color: #fafaf5; display: none; z-index: 19; pointer-events: none; backdrop-filter: blur(6px);
+    }
+    #hud-tissue-pill.wet { border-color: var(--cyan); color: #bff6ff; }
     .pill {
       background: var(--panel); border: 1px solid rgba(194, 214, 199, 0.28);
       border-radius: 10px; padding: 8px 13px; backdrop-filter: blur(6px);
@@ -195,18 +236,30 @@
     </div>
   </div>
 
+  <!-- Dedicated Unobstructed Hold-It Tension Gauge (Cleanly positioned below #hud-top!) -->
+  <div id="hud-hold-wrap">
+    <div id="hud-hold-label"><span id="hud-hold-text">憋意张力</span><span id="hud-hold-pct">0%</span></div>
+    <div id="hud-hold-track"><div id="hud-hold-fill"></div></div>
+  </div>
+
   <div id="hud-banner"></div>
   <div id="combo-popup"></div>
   <div id="banter-toast"></div>
   <div id="hover-prompt"></div>
+  <div id="hud-tissue-pill"></div>
   <div id="toast"></div>
 
   <!-- Context-Aware Bottom Action Bar (Lobby-only controls hide completely during Aiming/FinalDrop/Exit!) -->
   <div id="hud-actions" style="display:none;">
     <button id="btn-rush" class="btn btn-gold lobby-only" onclick="gpCall('gp_web_request_rush')">憋不住了 (Rush)</button>
+    <button id="btn-sink-cover" class="btn btn-gold lobby-only" style="display:none;background:#52e5f5;border-color:#52e5f5;" onclick="gpCall('gp_web_interact_sink')">洗手盆假装溅湿</button>
     <button id="btn-vending" class="btn lobby-only" onclick="gpCall('gp_web_interact_vending')">售货机饮料</button>
     <button id="btn-mirror" class="btn lobby-only" onclick="gpCall('gp_web_interact_mirror')">镜子设置</button>
     <button id="btn-board" class="btn lobby-only" onclick="gpCall('gp_web_interact_board')">评比表/图鉴</button>
+    <button id="btn-door" class="btn lobby-only" onclick="gpCall('gp_web_interact_door')">开关大门</button>
+    <button id="btn-tissue" class="btn lobby-only" onclick="gpCall('gp_web_grab_tissue')">抽纸巾</button>
+    <button id="btn-wet-tissue" class="btn lobby-only" style="display:none;border-color:#52e5f5;color:#bff6ff;" onclick="gpCall('gp_web_interact_sink')">去洗手盆浸湿</button>
+    <button id="btn-stick-tissue" class="btn lobby-only" style="display:none;border-color:#f5c838;color:#fff2b2;" onclick="gpCall('gp_web_stick_tissue')">贴纸巾</button>
   </div>
 
   <!-- Pause / Pointer Lock Lost Modal (beat === 12 || beat === 13) -->
@@ -314,10 +367,10 @@
     </div>
   </div>
 
-  <!-- Cringe Ending Modal (beat === 11) -->
+  <!-- Cringe / Sink Cover-Up Ending Modal (beat === 11) -->
   <div id="modal-cringe" class="modal">
     <div class="card-box" style="text-align:center;max-width:440px;">
-      <h3 style="color:var(--crimson);justify-content:center;">社死定格</h3>
+      <h3 id="cringe-heading" style="color:var(--crimson);justify-content:center;">社死定格</h3>
       <p id="cringe-text" style="font-size:14px;line-height:1.6;color:#e0ece4;"></p>
       <div style="display:flex;gap:10px;justify-content:center;margin-top:12px;">
         <button id="btn-rescue" class="btn" style="display:none;" onclick="gpCall('gp_web_request_rescue')">呼叫保洁阿姨救场</button>
@@ -587,21 +640,36 @@
 
     const UI_STRINGS = {
       'zh-CN': {
-        rush: '憋不住了 (Rush)', vending: '售货机饮料', mirror: '镜子设置', board: '评比表/图鉴', themeLbl: '男厕主题 / Restroom Theme',
+        rush: '憋不住了 (Rush)', sinkCover: '洗手盆假装溅湿', vending: '售货机饮料', mirror: '镜子设置', board: '评比表/图鉴', themeLbl: '男厕主题 / Restroom Theme',
+        doorOpen: '推开大门', doorClose: '关上大门', doorJammed: '试着关门',
+        grabTissue: '抽干纸巾', dropTissue: '放下纸巾', wetTissue: '浸湿纸巾', stickDry: '贴干纸巾', stickWet: '啪叽贴湿纸巾',
+        holdLbl: '憋意张力', tremblingLbl: '发抖硬撑', wetPantsLbl: '尿裤子了！去洗手盆',
+        holdDry: '手持：干纸巾（点洗手盆浸湿 / 点表面贴上）', holdWet: '手持：湿纸巾（点任意表面啪叽贴上！）',
+        cringeHead: '社死定格', coverUpHead: '洗手台紧急善后',
         vendingTitle: '门口自动售货机（饮料 Build）', mirrorTitle: '镜子设置态（憋意已暂停）',
         boardTitle: '卫生评比表 & 15 项异常图鉴（憋意已暂停）', daily: '开启每日一厕', close: '返回大厅',
         score: '分数', coins: '体面币', codex: '图鉴', raw: '原', bestD: '桌面最高', bestT: '触屏最高', rounds: '通关轮数', streak: '最佳连胜',
         free: '免费', owned: '已拥有', equipped: '已装备', pause: '游戏已暂停', ptrLost: '指针锁已松开 — 点击继续返回站位'
       },
       'zh-TW': {
-        rush: '憋不住了 (Rush)', vending: '售貨機飲料', mirror: '鏡子設定', board: '評比表/圖鑑', themeLbl: '男廁主題 / Restroom Theme',
+        rush: '憋不住了 (Rush)', sinkCover: '洗手盆假裝濺濕', vending: '售貨機飲料', mirror: '鏡子設定', board: '評比表/圖鑑', themeLbl: '男廁主題 / Restroom Theme',
+        doorOpen: '推開大門', doorClose: '關上大門', doorJammed: '試著關門',
+        grabTissue: '抽乾紙巾', dropTissue: '放下紙巾', wetTissue: '浸濕紙巾', stickDry: '貼乾紙巾', stickWet: '啪嘰貼濕紙巾',
+        holdLbl: '憋意張力', tremblingLbl: '發抖硬撐', wetPantsLbl: '尿褲子了！去洗手盆',
+        holdDry: '手持：乾紙巾（點洗手盆浸濕 / 點表面貼上）', holdWet: '手持：濕紙巾（點任意表面啪嘰貼上！）',
+        cringeHead: '社死定格', coverUpHead: '洗手台緊急善後',
         vendingTitle: '門口自動售貨機（飲料 Build）', mirrorTitle: '鏡子設定態（憋意已暫停）',
         boardTitle: '衛生評比表 & 15 項異常圖鑑（憋意已暫停）', daily: '開啟每日一廁', close: '返回大廳',
         score: '分數', coins: '體面幣', codex: '圖鑑', raw: '原', bestD: '桌面最高', bestT: '觸控最高', rounds: '通關輪數', streak: '最佳連勝',
         free: '免費', owned: '已擁有', equipped: '已裝備', pause: '遊戲已暫停', ptrLost: '指標鎖已解除 — 點擊繼續返回站位'
       },
       'en-US': {
-        rush: 'Rush! (Space)', vending: 'Vending Drinks', mirror: 'Mirror Settings', board: 'Board & Codex', themeLbl: 'Restroom Theme',
+        rush: 'Rush! (Space)', sinkCover: 'Cover Up at Sink', vending: 'Vending Drinks', mirror: 'Mirror Settings', board: 'Board & Codex', themeLbl: 'Restroom Theme',
+        doorOpen: 'Open Door', doorClose: 'Close Door', doorJammed: 'Try Close Door',
+        grabTissue: 'Grab Tissue', dropTissue: 'Drop Tissue', wetTissue: 'Wet at Sink', stickDry: 'Stick Dry', stickWet: 'Slap Wet Tissue',
+        holdLbl: 'HOLD-IT', tremblingLbl: 'TREMBLING', wetPantsLbl: 'WET PANTS · SINK!',
+        holdDry: 'Holding: DRY TISSUE (Wet at sink / Click surface)', holdWet: 'Holding: WET TISSUE (Click any surface to stick!)',
+        cringeHead: 'SOCIAL CRINGE FREEZE-FRAME', coverUpHead: 'SINK SPLASH COVER-UP',
         vendingTitle: 'Vending Machine (Drink Builds)', mirrorTitle: 'Mirror Settings (Tension Paused)',
         boardTitle: 'Hygiene Board & 15-Anomaly Codex', daily: 'Daily Toilet', close: 'Return to Lobby',
         score: 'Score', coins: 'Coins', codex: 'Codex', raw: 'Raw', bestD: 'Desktop Best', bestT: 'Touch Best', rounds: 'Rounds', streak: 'Streak',
@@ -612,9 +680,11 @@
     function syncLocaleLabels(locale) {
       const s = UI_STRINGS[locale] || UI_STRINGS['zh-CN'];
       document.getElementById('btn-rush').textContent = s.rush;
+      document.getElementById('btn-sink-cover').textContent = s.sinkCover;
       document.getElementById('btn-vending').textContent = s.vending;
       document.getElementById('btn-mirror').textContent = s.mirror;
       document.getElementById('btn-board').textContent = s.board;
+      document.getElementById('btn-wet-tissue').textContent = s.wetTissue;
       document.getElementById('lbl-theme').textContent = s.themeLbl;
       document.getElementById('vending-heading').textContent = s.vendingTitle;
       document.getElementById('mirror-heading').textContent = s.mirrorTitle;
@@ -646,7 +716,7 @@
       document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('active', b.dataset.locale === data.locale));
       document.querySelectorAll('.skin-btn').forEach(b => b.classList.toggle('active', b.dataset.skin === data.skin_id));
       if (Array.isArray(data.themes)) {
-        const tsig = `${data.locale}|${data.theme_id}|${data.themes.map(t => t.id).join(',')}`;
+        const tsig = `${data.locale}|${data.theme_pref || data.theme_id}|${data.themes.map(t => t.id + (t.active ? '1' : '0')).join(',')}`;
         if (tsig !== lastThemeSignature) {
           lastThemeSignature = tsig;
           const wrap = document.getElementById('theme-buttons');
@@ -753,20 +823,87 @@
             hp.style.display = 'none';
           }
 
+          // Dedicated Unobstructed Hold-It Tension Gauge (visible in Lobby, Approach & Lobby Modals!)
+          const holdWrap = document.getElementById('hud-hold-wrap');
+          const doorOpen = (document.getElementById('door-gate').style.display === 'none');
+          const showHoldGauge = doorOpen && (data.beat >= 0 && data.beat <= 4);
+          if (showHoldGauge) {
+            holdWrap.style.display = 'flex';
+            const stage = data.hold_it_stage || 0;
+            const holdPct = Math.round((data.hold_it || 0) * 100);
+            const isDanger = (stage === 1) || (stage === 0 && (data.hold_it || 0) > 0.75);
+            const isWet = (stage === 2);
+            holdWrap.classList.toggle('danger', isDanger);
+            holdWrap.classList.toggle('wet', isWet);
+            const fill = document.getElementById('hud-hold-fill');
+            if (isWet) {
+              document.getElementById('hud-hold-text').textContent = s.wetPantsLbl;
+              document.getElementById('hud-hold-pct').textContent = '100%';
+              fill.style.width = '100%';
+            } else if (stage === 1) {
+              document.getElementById('hud-hold-text').textContent = s.tremblingLbl;
+              document.getElementById('hud-hold-pct').textContent = (data.tremble_sec || 0).toFixed(1) + 's';
+              fill.style.width = Math.max(0, Math.min(100, ((data.tremble_sec || 0) / 10.0) * 100)).toFixed(1) + '%';
+            } else {
+              document.getElementById('hud-hold-text').textContent = s.holdLbl;
+              document.getElementById('hud-hold-pct').textContent = holdPct + '%';
+              fill.style.width = Math.max(0, Math.min(100, (data.hold_it || 0) * 100)).toFixed(1) + '%';
+            }
+          } else {
+            holdWrap.style.display = 'none';
+          }
+
+          // Held Dry / Wet Tissue HUD Pill (Lobby)
+          const tisPill = document.getElementById('hud-tissue-pill');
+          if (doorOpen && data.beat === 0 && data.held_tissue && data.held_tissue !== 'none') {
+            tisPill.style.display = 'block';
+            const isWetTis = (data.held_tissue === 'wet');
+            tisPill.classList.toggle('wet', isWetTis);
+            tisPill.textContent = isWetTis ? s.holdWet : s.holdDry;
+          } else {
+            tisPill.style.display = 'none';
+          }
+
           // Context-Aware Bottom Bar: completely hidden during Aiming / FinalDrop / Exit!
           const inLobbyContext = (data.beat === 0 || data.beat === 1 || data.beat === 2 || data.beat === 3);
           const actionsBar = document.getElementById('hud-actions');
-          if (document.getElementById('door-gate').style.display === 'none') {
+          if (doorOpen) {
             actionsBar.style.display = inLobbyContext ? 'flex' : 'none';
           }
-          document.querySelectorAll('.lobby-only').forEach(btn => {
-            btn.style.display = inLobbyContext ? 'inline-block' : 'none';
-          });
+          const inActiveLobby = (data.beat === 0);
+          document.getElementById('btn-rush').style.display = (inLobbyContext && !data.wet_pants) ? 'inline-block' : 'none';
+          document.getElementById('btn-sink-cover').style.display = (inActiveLobby && data.wet_pants) ? 'inline-block' : 'none';
+          document.getElementById('btn-vending').style.display = inLobbyContext ? 'inline-block' : 'none';
+          document.getElementById('btn-mirror').style.display = inLobbyContext ? 'inline-block' : 'none';
+          document.getElementById('btn-board').style.display = inLobbyContext ? 'inline-block' : 'none';
+
+          const btnDoor = document.getElementById('btn-door');
+          btnDoor.style.display = inActiveLobby ? 'inline-block' : 'none';
+          btnDoor.textContent = data.open_door ? s.doorJammed : (data.lobby_door_open ? s.doorClose : s.doorOpen);
+
+          const btnTis = document.getElementById('btn-tissue');
+          const btnWetTis = document.getElementById('btn-wet-tissue');
+          const btnStickTis = document.getElementById('btn-stick-tissue');
+          const holding = (data.held_tissue && data.held_tissue !== 'none');
+          btnTis.style.display = inActiveLobby ? 'inline-block' : 'none';
+          btnTis.textContent = holding ? s.dropTissue : s.grabTissue;
+          btnWetTis.style.display = (inActiveLobby && data.held_tissue === 'dry' && !data.wet_pants) ? 'inline-block' : 'none';
+          btnStickTis.style.display = (inActiveLobby && holding) ? 'inline-block' : 'none';
+          btnStickTis.textContent = (data.held_tissue === 'wet') ? s.stickWet : s.stickDry;
 
           // Event Banner
           const banner = document.getElementById('hud-banner');
           let msg = '';
-          if (data.beat === 5 && data.gay_prompt) {
+          if ((data.beat === 0 || data.beat === 4) && data.hold_it_stage === 1) {
+            const ts = (data.tremble_sec || 0).toFixed(1);
+            msg = data.locale === 'en-US' ? `LEGS SHAKING! ${ts}s LEFT — GET TO A URINAL!`
+                : (data.locale === 'zh-TW' ? `腿開始發抖了！還能硬撐 ${ts} 秒，快衝小便池！` : `腿开始发抖了！还能硬撑 ${ts} 秒，快冲小便池！`);
+          }
+          else if (data.beat === 0 && data.hold_it_stage === 2) {
+            msg = data.locale === 'en-US' ? 'WET PANTS! Walk to the sink and pretend it\'s sink water!'
+                : (data.locale === 'zh-TW' ? '尿褲子了！去洗手盆假裝是洗手濺濕的吧！' : '尿裤子了！去洗手盆假装是洗手溅湿的吧！');
+          }
+          else if (data.beat === 5 && data.gay_prompt) {
             msg = data.locale === 'en-US' ? 'Neighbor: "Are you Gay?"   [Space] Yes'
                 : '隔壁大哥：“Are you Gay?”   [Space] Yes（是的）';
           }
@@ -833,6 +970,10 @@
 
           const cringeModal = document.getElementById('modal-cringe');
           if (data.beat === 11) {
+            const isCoverUp = (data.cringe_type === 4);
+            const cHead = document.getElementById('cringe-heading');
+            cHead.textContent = isCoverUp ? s.coverUpHead : s.cringeHead;
+            cHead.style.color = isCoverUp ? 'var(--cyan)' : 'var(--crimson)';
             document.getElementById('cringe-text').textContent = data.cringe_text || data.cringe_key;
             document.getElementById('btn-rescue').style.display = data.rescue_ready ? 'inline-block' : 'none';
             cringeModal.style.display = 'flex';

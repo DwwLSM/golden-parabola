@@ -183,11 +183,18 @@ public:
                           static_cast<int>(vol_lbl.size()), vol_lbl.data(), static_cast<int>(sn.tau_remaining * 100.0f),
                           static_cast<int>(br_lbl.size()), br_lbl.data(), static_cast<int>(sn.breath_remaining * 100.0f));
             font_.draw_text(pad + 12.0f, pad + 84.0f, 14.0f, buf, {0.98f, 0.86f, 0.34f, 0.95f});
+        } else if (sn.hold_it_stage == HoldItStage::WetPants) {
+            font_.draw_text(pad + 12.0f, pad + 84.0f, 14.0f, loc.get("hud.wet_pants_short"), {0.42f, 0.92f, 0.98f, 1.0f});
+        } else if (sn.hold_it_stage == HoldItStage::Trembling) {
+            const std::string fmt(loc.get("hud.trembling_short"));
+            std::snprintf(buf, sizeof(buf), fmt.c_str(), sn.tremble_remaining_sec);
+            const float p = 0.65f + 0.35f * std::sin(time_sec * 16.0f);
+            font_.draw_text(pad + 12.0f, pad + 84.0f, 14.0f, buf, {1.0f, 0.28f * p, 0.24f, 1.0f});
         } else {
             const std::string_view hold_lbl = loc.get("hud.hold_it");
             std::snprintf(buf, sizeof(buf), "%.*s: %d%%",
                           static_cast<int>(hold_lbl.size()), hold_lbl.data(), static_cast<int>(sn.hold_it_tension * 100.0f));
-            const Vec4 hc = sn.hold_it_tension > 0.72f ? Vec4{0.98f, 0.38f, 0.30f, 1.0f} : Vec4{0.98f, 0.84f, 0.30f, 0.95f};
+            const Vec4 hc = sn.hold_it_tension > 0.75f ? Vec4{0.98f, 0.32f, 0.26f, 1.0f} : Vec4{0.98f, 0.84f, 0.30f, 0.95f};
             font_.draw_text(pad + 12.0f, pad + 84.0f, 14.0f, buf, hc);
         }
 
@@ -230,8 +237,20 @@ public:
         // 2. Comedic Top-Center Event Banner
         // =====================================================================
         std::string_view banner_text;
+        std::string dyn_banner;
         Vec4 banner_border{0.98f, 0.82f, 0.22f, 0.92f};
-        if (sn.beat == GameBeat::Aiming && sn.gay_prompt_active) {
+        if ((sn.beat == GameBeat::Lobby || sn.beat == GameBeat::Approach) &&
+            sn.hold_it_stage == HoldItStage::Trembling) {
+            char tbuf[192];
+            const std::string fmt(loc.get("hud.trembling_banner"));
+            std::snprintf(tbuf, sizeof(tbuf), fmt.c_str(), sn.tremble_remaining_sec);
+            dyn_banner = tbuf;
+            banner_text = dyn_banner;
+            banner_border = {1.0f, 0.26f, 0.22f, 1.0f};
+        } else if (sn.beat == GameBeat::Lobby && sn.hold_it_stage == HoldItStage::WetPants) {
+            banner_text = loc.get("hud.wet_pants_banner");
+            banner_border = {0.38f, 0.90f, 0.98f, 1.0f};
+        } else if (sn.beat == GameBeat::Aiming && sn.gay_prompt_active) {
             banner_text = loc.get("hud.gay_prompt");
             banner_border = {1.0f, 0.48f, 0.74f, 1.0f};
         } else if (sn.sneeze_telegraphing) {
@@ -330,6 +349,16 @@ public:
             const float hw = font_.measure_width(hint, 14.0f) + 28.0f;
             add_panel((w - hw) * 0.5f, h - 38.0f, hw, 26.0f, {0.05f, 0.08f, 0.07f, 0.72f}, {0.65f, 0.76f, 0.70f, 0.25f});
             font_.draw_text_centered(w * 0.5f, h - 33.0f, 14.0f, hint, {0.82f, 0.90f, 0.85f, 0.90f});
+
+            // Held Dry / Wet Tissue Visual Indicator Badge (bottom-right)
+            if (sn.held_tissue != HeldTissueState::None) {
+                const bool wet = (sn.held_tissue == HeldTissueState::Wet);
+                const std::string_view tlbl = loc.get(wet ? "hud.holding_wet_tissue" : "hud.holding_dry_tissue");
+                const float tw = std::fmax(240.0f, font_.measure_width(tlbl, 15.0f) + 32.0f);
+                const Vec4 bd = wet ? Vec4{0.40f, 0.90f, 0.98f, 0.92f} : Vec4{0.98f, 0.98f, 0.94f, 0.92f};
+                add_panel(w - pad - tw, h - 82.0f, tw, 34.0f, {0.07f, 0.11f, 0.10f, 0.88f}, bd);
+                font_.draw_text_centered(w - pad - tw * 0.5f, h - 74.0f, 15.0f, tlbl, bd);
+            }
         } else if (sn.beat == GameBeat::Aiming) {
             const std::string_view hint = loc.get("hud.aim_controls");
             const float hw = font_.measure_width(hint, 14.0f) + 28.0f;
@@ -386,6 +415,32 @@ public:
 
     [[nodiscard]] std::string build_hover_prompt(const GameSession& session, const LocalizationCatalog& loc) const {
         const auto& sn = session.snapshot();
+        if (sn.held_tissue != HeldTissueState::None) {
+            if (sn.hovered_target == LobbyTarget::Sink) {
+                if (sn.hold_it_stage == HoldItStage::WetPants) return std::string(loc.get("hover.sink_cover_up"));
+                if (sn.held_tissue == HeldTissueState::Dry) return std::string(loc.get("hover.sink_wet_tissue"));
+            }
+            if (sn.hovered_target == LobbyTarget::TissueDispenser) {
+                return std::string(loc.get("hover.tissue_drop"));
+            }
+            return std::string(loc.get(
+                (sn.held_tissue == HeldTissueState::Wet) ? "hover.tissue_stick_wet" : "hover.tissue_stick_dry"));
+        }
+
+        if (sn.hovered_target == LobbyTarget::Sink) {
+            return std::string(loc.get(
+                (sn.hold_it_stage == HoldItStage::WetPants) ? "hover.sink_cover_up" : "hover.sink_rinse"));
+        }
+        if (sn.hovered_target == LobbyTarget::TissueDispenser) return std::string(loc.get("hover.tissue_grab"));
+        if (sn.hovered_target == LobbyTarget::ExitDoor) {
+            if (sn.open_door_active) return std::string(loc.get("hover.door_jammed"));
+            return std::string(loc.get(sn.lobby_door_open ? "hover.door_close" : "hover.door_open"));
+        }
+        if (sn.hovered_target == LobbyTarget::StallDoor && sn.hovered_stall_index >= 0 && sn.hovered_stall_index < 2) {
+            return std::string(loc.get(
+                sn.stall_door_open[static_cast<std::size_t>(sn.hovered_stall_index)] ? "hover.stall_close" : "hover.stall_open"));
+        }
+        if (sn.hovered_target == LobbyTarget::Toilet) return std::string(loc.get("hover.toilet"));
         if (sn.hovered_target == LobbyTarget::VendingMachine) return std::string(loc.get("hover.vending"));
         if (sn.hovered_target == LobbyTarget::Mirror) return std::string(loc.get("hover.mirror"));
         if (sn.hovered_target == LobbyTarget::HygieneBoard) return std::string(loc.get("hover.board"));
@@ -646,18 +701,22 @@ private:
         }
         cy += 44.0f;
 
-        // 4. Data-Driven Restroom Theme Selector
+        // 4. Data-Driven Restroom Theme Selector (Weighted Random default + 3 explicit themes)
         font_.draw_text(px + 22.0f, cy, 15.5f, loc.get("settings.theme"), {0.90f, 0.95f, 0.92f, 1.0f});
         cy += 24.0f;
         const auto& themes = session.config().themes;
         if (!themes.empty()) {
-            const float gap = 8.0f;
-            const float tw = (pw - 44.0f - gap * static_cast<float>(themes.size() - 1u)) / static_cast<float>(themes.size());
-            const std::string_view active_tid = session.current_theme().id;
+            const std::size_t total_btns = themes.size() + 1u;
+            const float gap = 6.0f;
+            const float tw = (pw - 44.0f - gap * static_cast<float>(total_btns - 1u)) / static_cast<float>(total_btns);
+            const std::string_view pref_tid = session.theme_preference();
+            if (draw_button(px + 22.0f, cy, tw, 34.0f, loc.get("theme.random.name"), ptr, pref_tid == kRandomThemeId)) {
+                act.select_theme_id = kRandomThemeId;
+            }
             for (std::size_t i = 0; i < themes.size(); ++i) {
                 const auto& th = themes[i];
-                if (draw_button(px + 22.0f + static_cast<float>(i) * (tw + gap), cy, tw, 34.0f,
-                                loc.get(th.name_key), ptr, th.id == active_tid)) {
+                if (draw_button(px + 22.0f + static_cast<float>(i + 1u) * (tw + gap), cy, tw, 34.0f,
+                                loc.get(th.name_key), ptr, th.id == pref_tid)) {
                     act.select_theme_id = th.id;
                 }
             }
@@ -782,15 +841,18 @@ private:
 
     void draw_cringe_panel(const GameSession& session, const LocalizationCatalog& loc,
                            const UiPointerState& ptr, float w, float h, DesktopUiActions& act) {
-        add_rect(0, 0, w, h, {0.16f, 0.03f, 0.04f, 0.42f});
+        const auto& sn = session.snapshot();
+        const bool is_coverup = (sn.cringe_type == CringeEndingType::SinkCoverUp);
+        add_rect(0, 0, w, h, is_coverup ? Vec4{0.04f, 0.12f, 0.15f, 0.42f} : Vec4{0.16f, 0.03f, 0.04f, 0.42f});
         const float pw = clamp_val(w * 0.50f, 460.0f, 580.0f);
         const float ph = 290.0f;
         const float px = (w - pw) * 0.5f;
         const float py = (h - ph) * 0.5f;
-        add_panel(px, py, pw, ph, {0.09f, 0.06f, 0.07f, 0.95f}, {0.94f, 0.28f, 0.26f, 0.95f});
-        font_.draw_text_centered(w * 0.5f, py + 24.0f, 25.0f, loc.get("hud.cringe_heading"), {0.98f, 0.36f, 0.32f, 1.0f});
+        const Vec4 bd = is_coverup ? Vec4{0.34f, 0.88f, 0.96f, 0.95f} : Vec4{0.94f, 0.28f, 0.26f, 0.95f};
+        add_panel(px, py, pw, ph, {0.09f, 0.06f, 0.07f, 0.95f}, bd);
+        font_.draw_text_centered(w * 0.5f, py + 24.0f, 25.0f,
+                                 loc.get(is_coverup ? "hud.sink_cover_up_heading" : "hud.cringe_heading"), bd);
 
-        const auto& sn = session.snapshot();
         font_.draw_text_wrapped(px + 28.0f, py + 76.0f, pw - 56.0f, 18.0f,
                                 loc.get(cringe_ending_loc_key(sn.cringe_type)), {0.94f, 0.96f, 0.94f, 1.0f});
 

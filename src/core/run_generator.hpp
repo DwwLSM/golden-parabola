@@ -88,6 +88,13 @@ struct GeneratedRound {
     bool daily_challenge{false};
     bool open_door_event{false};
     bool mopping_auntie_event{false};
+
+    // v0.1.6 Architectural Layouts & Weighted Randomized Ceiling Urinal Placement
+    RestroomLayout layout{RestroomLayout::Classic};
+    uint8_t stall_count{0};
+    bool has_window{false};
+    Vec3 ceiling_urinal_pos{0.0f, 3.05f, 1.45f};
+    uint8_t ceiling_urinal_spot_index{0};
 };
 
 [[nodiscard]] constexpr int32_t compute_round_budget(uint32_t round_index) noexcept {
@@ -201,17 +208,102 @@ namespace detail {
     return h;
 }
 
-// Deterministically rolls urinal styles, malfunctions, basin props & floor litter weighted by theme
+// Deterministically resolves "random" (weighted: Office 50% > 90s School 32% > Nightclub 18%) or explicit theme ID
+[[nodiscard]] inline std::string resolve_round_theme_id(
+    const GameConfig& cfg,
+    std::string_view preferred_theme_id,
+    uint64_t seed,
+    uint32_t round_index,
+    uint32_t rule_version = kCurrentRuleVersion)
+{
+    if (cfg.themes.empty()) return "institutional_office_v1";
+    if (!preferred_theme_id.empty() && preferred_theme_id != kRandomThemeId) {
+        const RestroomTheme* exact = cfg.find_theme(preferred_theme_id);
+        return exact ? exact->id : cfg.themes.front().id;
+    }
+
+    const uint64_t th_seed = splitmix64(
+        seed ^
+        (static_cast<uint64_t>(round_index) * 0xA0761D6478BD642FULL) ^
+        (static_cast<uint64_t>(rule_version) << 40U) ^
+        0x74E3E001ULL);
+    Pcg32 trng(th_seed, 0x74E3E5E1ULL);
+
+    float total_w = 0.0f;
+    for (const auto& t : cfg.themes) {
+        total_w += std::fmax(0.0f, t.random_weight);
+    }
+    if (total_w <= 1e-6f) return cfg.themes.front().id;
+
+    float pick = trng.next_float01() * total_w;
+    for (const auto& t : cfg.themes) {
+        const float wt = std::fmax(0.0f, t.random_weight);
+        if (pick < wt) return t.id;
+        pick -= wt;
+    }
+    return cfg.themes.back().id;
+}
+
+// Deterministically rolls urinal styles, malfunctions, basin props, layouts & ceiling placement weighted by theme
 inline void populate_round_environment(
     GeneratedRound& round,
     const GameConfig& cfg,
     std::string_view theme_id = "")
 {
-    const RestroomTheme* th = theme_id.empty()
-        ? (cfg.themes.empty() ? nullptr : &cfg.themes.front())
-        : cfg.find_theme(theme_id);
+    const std::string resolved_id = resolve_round_theme_id(
+        cfg, theme_id, round.seed, round.round_index, round.rule_version);
+    const RestroomTheme* th = cfg.find_theme(resolved_id);
     const ThemeEnvironmentWeights w = th ? th->env_weights : ThemeEnvironmentWeights{};
     round.theme_id = th ? th->id : std::string("institutional_office_v1");
+
+    // Independent deterministic architectural layout & ceiling anomaly placement roll
+    // (kept separate from env_rng so theme switching preserves architectural layout cleanly)
+    {
+        const uint64_t arch_seed = splitmix64(
+            round.seed ^
+            (static_cast<uint64_t>(round.round_index) * 0x517CC1B727220A95ULL) ^
+            (static_cast<uint64_t>(round.rule_version) << 44U) ^
+            0xA7C01601ULL);
+        Pcg32 arch_rng(arch_seed, 0x601D0160ULL);
+
+        // Restroom Layout Variants: Classic (55%, highest baseline), StallsOnly (18%), ScenicWindowOnly (17%), StallsAndWindow (10%)
+        const float lr = arch_rng.next_float01();
+        if (lr < 0.55f) {
+            round.layout = RestroomLayout::Classic;
+            round.stall_count = 0u;
+            round.has_window = false;
+        } else if (lr < 0.73f) {
+            round.layout = RestroomLayout::StallsOnly;
+            round.stall_count = arch_rng.next_bool(0.58f) ? 2u : 1u;
+            round.has_window = false;
+        } else if (lr < 0.90f) {
+            round.layout = RestroomLayout::ScenicWindowOnly;
+            round.stall_count = 0u;
+            round.has_window = true;
+        } else {
+            round.layout = RestroomLayout::StallsAndWindow;
+            round.stall_count = arch_rng.next_bool(0.58f) ? 2u : 1u;
+            round.has_window = true;
+        }
+
+        // Randomized InvertedCeilingUrinal placement: default center (55%) highest prob + 4 alternate ceiling spots
+        static constexpr Vec3 kCeilingSpots[5] = {
+            { 0.00f, 3.05f, 1.45f}, // 0: Center Default (55%)
+            {-1.35f, 3.05f, 0.55f}, // 1: Left over urinals (12%)
+            { 1.35f, 3.05f, 0.55f}, // 2: Right over urinals (12%)
+            {-1.75f, 3.05f, 1.65f}, // 3: Near sink side (11%)
+            { 0.00f, 3.05f, 2.65f}  // 4: Near doorway (10%)
+        };
+        const float cr = arch_rng.next_float01();
+        uint8_t spot = 0u;
+        if (cr < 0.55f)      spot = 0u;
+        else if (cr < 0.67f) spot = 1u;
+        else if (cr < 0.79f) spot = 2u;
+        else if (cr < 0.90f) spot = 3u;
+        else                 spot = 4u;
+        round.ceiling_urinal_spot_index = spot;
+        round.ceiling_urinal_pos = kCeilingSpots[spot];
+    }
 
     const uint64_t env_seed = splitmix64(
         round.seed ^

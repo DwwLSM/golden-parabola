@@ -47,7 +47,7 @@ struct SaveSettings {
     bool gyro_anti_slip{false};
     bool portrait_preview{false};
     std::string equipped_skin_id{"skin_amber_gold"};
-    std::string equipped_theme_id{"institutional_office_v1"};
+    std::string equipped_theme_id{kRandomThemeId};
 };
 
 struct GhostMark {

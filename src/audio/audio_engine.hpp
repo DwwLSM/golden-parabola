@@ -63,7 +63,13 @@ enum class OneShotKind : uint8_t {
     PenClack,
     IceHiss,
     HallwayPasserby,
-    OrganOops
+    OrganOops,
+    TrembleTick,
+    WetPantsSplash,
+    DoorJammed,
+    TissueGrab,
+    TissueStickDry,
+    TissueStickWet
 };
 
 class ProceduralAudioEngine {
@@ -151,6 +157,12 @@ public:
         if (cues.ice_hiss)                 trigger(OneShotKind::IceHiss);
         if (cues.hallway_passerby)         trigger(OneShotKind::HallwayPasserby);
         if (cues.wedding_organ_oops)       trigger(OneShotKind::OrganOops);
+        if (cues.tremble_started)          trigger(OneShotKind::TrembleTick);
+        if (cues.wet_pants_splash)         trigger(OneShotKind::WetPantsSplash);
+        if (cues.door_jammed)              trigger(OneShotKind::DoorJammed);
+        if (cues.tissue_grab)              trigger(OneShotKind::TissueGrab);
+        if (cues.tissue_stick_dry)         trigger(OneShotKind::TissueStickDry);
+        if (cues.tissue_stick_wet)         trigger(OneShotKind::TissueStickWet);
     }
 
     void trigger(OneShotKind kind) noexcept {
@@ -219,6 +231,12 @@ private:
                     case OneShotKind::IceHiss:         v.duration = 0.22f; break;
                     case OneShotKind::HallwayPasserby: v.duration = 1.15f; break;
                     case OneShotKind::OrganOops:       v.duration = 0.52f; break;
+                    case OneShotKind::TrembleTick:     v.duration = 0.42f; break;
+                    case OneShotKind::WetPantsSplash:  v.duration = 0.65f; break;
+                    case OneShotKind::DoorJammed:      v.duration = 0.28f; break;
+                    case OneShotKind::TissueGrab:      v.duration = 0.14f; break;
+                    case OneShotKind::TissueStickDry:  v.duration = 0.10f; break;
+                    case OneShotKind::TissueStickWet:  v.duration = 0.18f; break;
                     default:                           v.duration = 0.24f; break;
                 }
             }
@@ -415,6 +433,39 @@ private:
                         const float clunk = std::sin(v.time * std::fmax(65.0f, glide) * kTwoPi) +
                                             0.7f * std::sin(v.time * std::fmax(72.0f, glide * 1.07f) * kTwoPi);
                         sample = (clunk * 0.24f + n * 0.18f) * env * env;
+                        break;
+                    }
+                    case OneShotKind::TrembleTick: {
+                        // Rapid nervous shiver warble!
+                        const float warble = 210.0f + 55.0f * std::sin(v.time * 42.0f * kTwoPi);
+                        sample = std::sin(v.time * warble * kTwoPi) * env * 0.22f;
+                        break;
+                    }
+                    case OneShotKind::WetPantsSplash: {
+                        // Watery cartoon splash + comical sad downward slide
+                        const float slide_f = 340.0f - v.time * 260.0f;
+                        sample = (lp_splash_ * 0.65f + std::sin(v.time * std::fmax(90.0f, slide_f) * kTwoPi) * 0.20f) * env;
+                        break;
+                    }
+                    case OneShotKind::DoorJammed: {
+                        // Stiff double metallic doorstop rattle!
+                        const float hit1 = (v.time < 0.08f) ? 1.0f : 0.0f;
+                        const float hit2 = (v.time > 0.12f && v.time < 0.21f) ? 0.85f : 0.0f;
+                        sample = (std::sin(v.time * 165.0f * kTwoPi) * 0.30f + n * 0.25f) * (hit1 + hit2) * env;
+                        break;
+                    }
+                    case OneShotKind::TissueGrab:
+                        // Crisp short dry paper rustle
+                        sample = hp_hiss * std::sin((v.time / v.duration) * kPi) * 0.34f;
+                        break;
+                    case OneShotKind::TissueStickDry:
+                        // Light dry paper pat
+                        sample = (hp_hiss * 0.25f + std::sin(v.time * 380.0f * kTwoPi) * 0.14f) * env * env;
+                        break;
+                    case OneShotKind::TissueStickWet: {
+                        // Classic soggy wet-tissue "SCHLUP / SPLAT" against tile!
+                        const float thump = std::sin(v.time * (260.0f - v.time * 700.0f) * kTwoPi) * 0.34f;
+                        sample = (thump + lp_splash_ * 0.55f + n * 0.24f * (v.time < 0.04f ? 1.0f : 0.25f)) * env;
                         break;
                     }
                     default:

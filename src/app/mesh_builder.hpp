@@ -82,8 +82,13 @@ struct MeshData {
     }
 };
 
-// Static Institutional Restroom Architecture (warm-green vintage square tiles, stainless pipes, exit sign, sink, vending, mirror, hygiene board)
-[[nodiscard]] inline MeshData build_restroom_room_mesh(const RestroomTheme& th) {
+// Static Institutional Restroom Architecture (warm-green vintage square tiles, stainless pipes, exit sign, sink,
+// optional panoramic exterior scenic window diorama matched to theme, and clean stall clearance!)
+[[nodiscard]] inline MeshData build_restroom_room_mesh(
+    const RestroomTheme& th,
+    bool has_window = false,
+    bool has_stalls = false)
+{
     MeshData m;
     const Vec4 wall_a{th.tile_primary_rgb, 1.0f};
     const Vec4 wall_b{th.tile_secondary_rgb, 1.0f};
@@ -98,8 +103,123 @@ struct MeshData {
     m.add_quad({-3.4f, 0.0f, 3.6f}, {3.4f, 0.0f, 3.6f}, {3.4f, 0.0f, -0.62f}, {-3.4f, 0.0f, -0.62f}, floor_c, 2.2f);
     // Ceiling
     m.add_quad({-3.4f, 3.0f, -0.62f}, {3.4f, 3.0f, -0.62f}, {3.4f, 3.0f, 3.6f}, {-3.4f, 3.0f, 3.6f}, ceil_c, 0.6f);
-    // Back urinal wall (-Z)
-    m.add_quad({-3.4f, 0.0f, -0.60f}, {3.4f, 0.0f, -0.60f}, {3.4f, 3.0f, -0.60f}, {-3.4f, 3.0f, -0.60f}, wall_a, 2.8f);
+    // Back urinal wall (-Z) — solid OR with framed Panoramic Scenic Exterior Window (X in [-1.65, 1.65], Y in [1.95, 2.82])
+    if (!has_window) {
+        m.add_quad({-3.4f, 0.0f, -0.60f}, {3.4f, 0.0f, -0.60f}, {3.4f, 3.0f, -0.60f}, {-3.4f, 3.0f, -0.60f}, wall_a, 2.8f);
+    } else {
+        // 4 tiled wall panels framing the window opening
+        m.add_quad({-3.4f, 0.0f, -0.60f}, { 3.4f, 0.0f, -0.60f}, { 3.4f, 1.95f, -0.60f}, {-3.4f, 1.95f, -0.60f}, wall_a, 2.8f);
+        m.add_quad({-3.4f, 2.82f, -0.60f}, { 3.4f, 2.82f, -0.60f}, { 3.4f, 3.00f, -0.60f}, {-3.4f, 3.00f, -0.60f}, wall_a, 2.8f);
+        m.add_quad({-3.4f, 1.95f, -0.60f}, {-1.65f, 1.95f, -0.60f}, {-1.65f, 2.82f, -0.60f}, {-3.4f, 2.82f, -0.60f}, wall_a, 2.8f);
+        m.add_quad({ 1.65f, 1.95f, -0.60f}, { 3.4f, 1.95f, -0.60f}, { 3.4f, 2.82f, -0.60f}, { 1.65f, 2.82f, -0.60f}, wall_a, 2.8f);
+
+        // Sturdy recessed aluminum window frame, sill & twin vertical mullions
+        const Vec4 wframe{0.24f, 0.28f, 0.30f, 1.0f};
+        const Vec4 wsill{th.porcelain_rgb.x * 0.90f, th.porcelain_rgb.y * 0.92f, th.porcelain_rgb.z * 0.92f, 1.0f};
+        m.add_box({ 0.00f, 1.94f, -0.62f}, {1.70f, 0.035f, 0.09f}, wsill);
+        m.add_box({ 0.00f, 2.83f, -0.63f}, {1.70f, 0.035f, 0.07f}, wframe);
+        m.add_box({-1.66f, 2.385f, -0.63f}, {0.04f, 0.45f, 0.07f}, wframe);
+        m.add_box({ 1.66f, 2.385f, -0.63f}, {0.04f, 0.45f, 0.07f}, wframe);
+        m.add_box({-0.55f, 2.385f, -0.63f}, {0.025f, 0.44f, 0.04f}, wframe);
+        m.add_box({ 0.55f, 2.385f, -0.63f}, {0.025f, 0.44f, 0.04f}, wframe);
+
+        // Stylized Theme-Matched 3D Exterior Scenic Diorama Box extending out behind Z = -0.68..-5.40!
+        const bool is_school = (th.id == "retro_school_90s_v1");
+        const bool is_cyber  = (th.id == "cyber_nightclub_v1");
+
+        if (is_cyber) {
+            // Cyber Nightclub: Deep neon midnight skyline, magenta moon, glowing cyan/pink towers & diagonal rain!
+            const Vec4 sky_lo{0.18f, 0.08f, 0.34f, 1.0f};
+            const Vec4 sky_hi{0.07f, 0.06f, 0.20f, 1.0f};
+            m.add_quad({-4.6f, 0.8f, -5.2f}, {4.6f, 0.8f, -5.2f}, {4.6f, 3.0f, -5.2f}, {-4.6f, 3.0f, -5.2f}, sky_lo);
+            m.add_quad({-4.6f, 3.0f, -5.2f}, {4.6f, 3.0f, -5.2f}, {4.6f, 5.2f, -5.2f}, {-4.6f, 5.2f, -5.2f}, sky_hi);
+            m.add_quad({-4.6f, 5.2f, -5.2f}, {4.6f, 5.2f, -5.2f}, {4.6f, 5.2f, -0.65f}, {-4.6f, 5.2f, -0.65f}, sky_hi);
+            m.add_quad({-4.6f, 0.8f, -0.65f}, {4.6f, 0.8f, -0.65f}, {4.6f, 0.8f, -5.2f}, {-4.6f, 0.8f, -5.2f}, {0.08f, 0.07f, 0.16f, 1.0f});
+            // Glowing synthwave magenta moon
+            m.add_box({1.25f, 3.10f, -4.85f}, {0.36f, 0.36f, 0.04f}, {1.0f, 0.26f, 0.72f, 1.0f});
+            // Towering cyberpunk buildings + neon window strips
+            const Vec4 bld{0.10f, 0.12f, 0.24f, 1.0f};
+            const Vec4 cyan{0.18f, 0.96f, 1.0f, 1.0f};
+            const Vec4 pink{1.0f, 0.24f, 0.74f, 1.0f};
+            const float bx[6] = {-2.2f, -1.25f, -0.35f, 0.55f, 1.45f, 2.35f};
+            const float bh[6] = {2.1f, 2.6f, 1.9f, 2.5f, 2.0f, 2.4f};
+            for (int i = 0; i < 6; ++i) {
+                const float bz = -3.2f - static_cast<float>(i % 2) * 0.85f;
+                m.add_box({bx[i], 0.8f + bh[i] * 0.5f, bz}, {0.38f, bh[i] * 0.5f, 0.36f}, bld);
+                const Vec4 neon = (i % 2 == 0) ? cyan : pink;
+                m.add_box({bx[i], 0.8f + bh[i] - 0.14f, bz + 0.37f}, {0.34f, 0.045f, 0.02f}, neon);
+                m.add_box({bx[i], 0.8f + bh[i] * 0.72f, bz + 0.37f}, {0.28f, 0.035f, 0.02f}, neon);
+                m.add_box({bx[i], 0.8f + bh[i] * 0.52f, bz + 0.37f}, {0.28f, 0.035f, 0.02f}, (i % 2 == 0) ? pink : cyan);
+            }
+            // Stylized diagonal neon rain streaks right outside the glass
+            for (int r = -5; r <= 5; ++r) {
+                const float rx = static_cast<float>(r) * 0.32f;
+                const float ry = 2.15f + static_cast<float>((r * 3) & 3) * 0.16f;
+                m.add_box({rx, ry, -1.25f - static_cast<float>(r & 1) * 0.45f}, {0.008f, 0.16f, 0.008f}, {0.42f, 0.92f, 1.0f, 1.0f});
+            }
+        } else if (is_school) {
+            // 90s Retro School: Bright azure sky, warm sun, green courtyard trees & brick schoolhouse wing!
+            const Vec4 sky{0.48f, 0.78f, 0.98f, 1.0f};
+            const Vec4 grass{0.34f, 0.72f, 0.32f, 1.0f};
+            const Vec4 brick{0.82f, 0.44f, 0.32f, 1.0f};
+            const Vec4 trunk{0.46f, 0.30f, 0.16f, 1.0f};
+            const Vec4 leaf_a{0.22f, 0.64f, 0.28f, 1.0f};
+            const Vec4 leaf_b{0.34f, 0.76f, 0.36f, 1.0f};
+            const Vec4 cloud{0.98f, 0.99f, 1.0f, 1.0f};
+            m.add_quad({-4.6f, 1.0f, -5.2f}, {4.6f, 1.0f, -5.2f}, {4.6f, 5.2f, -5.2f}, {-4.6f, 5.2f, -5.2f}, sky);
+            m.add_quad({-4.6f, 5.2f, -5.2f}, {4.6f, 5.2f, -5.2f}, {4.6f, 5.2f, -0.65f}, {-4.6f, 5.2f, -0.65f}, sky);
+            m.add_quad({-4.6f, 1.0f, -0.65f}, {4.6f, 1.0f, -0.65f}, {4.6f, 1.0f, -5.2f}, {-4.6f, 1.0f, -5.2f}, grass);
+            // Warm sun & fluffy clouds
+            m.add_box({ 1.45f, 3.20f, -4.85f}, {0.32f, 0.32f, 0.04f}, {1.0f, 0.92f, 0.42f, 1.0f});
+            m.add_box({-1.15f, 3.08f, -4.30f}, {0.55f, 0.16f, 0.12f}, cloud);
+            m.add_box({-0.95f, 3.22f, -4.25f}, {0.32f, 0.14f, 0.12f}, cloud);
+            m.add_box({ 0.35f, 3.14f, -4.45f}, {0.48f, 0.14f, 0.12f}, cloud);
+            // Distant brick classroom wing with chalk-white window sills
+            m.add_box({0.0f, 1.85f, -4.55f}, {2.90f, 0.85f, 0.35f}, brick);
+            m.add_box({0.0f, 2.74f, -4.55f}, {2.96f, 0.08f, 0.40f}, {0.86f, 0.84f, 0.78f, 1.0f});
+            for (int w = -3; w <= 3; ++w) {
+                m.add_box({static_cast<float>(w) * 0.72f, 2.20f, -4.18f}, {0.22f, 0.24f, 0.03f}, {0.80f, 0.92f, 0.98f, 1.0f});
+            }
+            // Lush green courtyard trees closer to the window!
+            const float tx[4] = {-1.75f, -0.65f, 0.75f, 1.70f};
+            for (int i = 0; i < 4; ++i) {
+                const float tz = -2.45f - static_cast<float>(i % 2) * 0.65f;
+                m.add_cylinder_y({tx[i], 1.0f, tz}, 0.09f, 0.08f, 1.15f, 8, trunk);
+                m.add_box({tx[i], 2.30f, tz}, {0.44f, 0.36f, 0.38f}, leaf_a);
+                m.add_box({tx[i] + 0.10f, 2.62f, tz + 0.05f}, {0.30f, 0.26f, 0.28f}, leaf_b);
+            }
+        } else {
+            // Institutional Office: Crisp daylight blue sky, white clouds & serene corporate glass skyline!
+            const Vec4 sky_lo{0.68f, 0.86f, 0.98f, 1.0f};
+            const Vec4 sky_hi{0.38f, 0.68f, 0.94f, 1.0f};
+            const Vec4 cloud{0.98f, 0.99f, 1.0f, 1.0f};
+            const Vec4 tower_a{0.46f, 0.58f, 0.66f, 1.0f};
+            const Vec4 tower_b{0.58f, 0.68f, 0.74f, 1.0f};
+            const Vec4 win_gl{0.82f, 0.94f, 0.99f, 1.0f};
+            m.add_quad({-4.6f, 1.0f, -5.2f}, {4.6f, 1.0f, -5.2f}, {4.6f, 2.8f, -5.2f}, {-4.6f, 2.8f, -5.2f}, sky_lo);
+            m.add_quad({-4.6f, 2.8f, -5.2f}, {4.6f, 2.8f, -5.2f}, {4.6f, 5.2f, -5.2f}, {-4.6f, 5.2f, -5.2f}, sky_hi);
+            m.add_quad({-4.6f, 5.2f, -5.2f}, {4.6f, 5.2f, -5.2f}, {4.6f, 5.2f, -0.65f}, {-4.6f, 5.2f, -0.65f}, sky_hi);
+            m.add_quad({-4.6f, 1.0f, -0.65f}, {4.6f, 1.0f, -0.65f}, {4.6f, 1.0f, -5.2f}, {-4.6f, 1.0f, -5.2f}, {0.42f, 0.48f, 0.52f, 1.0f});
+            // Fluffy stylized clouds
+            m.add_box({-1.35f, 3.05f, -4.40f}, {0.62f, 0.16f, 0.14f}, cloud);
+            m.add_box({-1.10f, 3.20f, -4.35f}, {0.36f, 0.15f, 0.14f}, cloud);
+            m.add_box({ 0.95f, 3.12f, -4.55f}, {0.58f, 0.15f, 0.14f}, cloud);
+            m.add_box({ 1.15f, 3.25f, -4.50f}, {0.34f, 0.13f, 0.14f}, cloud);
+            // Corporate skyline towers with horizontal glass curtain-wall bands
+            const float sx[5] = {-2.05f, -0.95f, 0.08f, 1.05f, 2.08f};
+            const float sh[5] = {1.95f, 2.35f, 1.75f, 2.48f, 2.05f};
+            for (int i = 0; i < 5; ++i) {
+                const float sz = -3.35f - static_cast<float>(i % 2) * 0.75f;
+                m.add_box({sx[i], 1.0f + sh[i] * 0.5f, sz}, {0.42f, sh[i] * 0.5f, 0.36f}, (i % 2 == 0) ? tower_a : tower_b);
+                for (int fl = 0; fl < 4; ++fl) {
+                    const float fy = 1.65f + static_cast<float>(fl) * 0.36f;
+                    if (fy < 1.0f + sh[i] - 0.12f) {
+                        m.add_box({sx[i], fy, sz + 0.37f}, {0.34f, 0.08f, 0.02f}, win_gl);
+                    }
+                }
+            }
+        }
+    }
     // Entrance/Exit wall (+Z) with real doorway cutout at X in [-0.55, 0.55], Y in [0.0, 2.20]
     m.add_quad({3.4f, 0.0f, 3.6f}, {0.55f, 0.0f, 3.6f}, {0.55f, 3.0f, 3.6f}, {3.4f, 3.0f, 3.6f}, wall_b, 2.8f);
     m.add_quad({-0.55f, 0.0f, 3.6f}, {-3.4f, 0.0f, 3.6f}, {-3.4f, 3.0f, 3.6f}, {-0.55f, 3.0f, 3.6f}, wall_b, 2.8f);
@@ -146,8 +266,12 @@ struct MeshData {
     // Red/green IR sensor eye on faucet base
     m.add_box({-3.192f, 0.955f, 1.35f}, {0.008f, 0.012f, 0.016f}, {0.92f, 0.16f, 0.18f, 1.0f});
 
-    // Hand Dryer (Right wall, X = +3.24, Z = 0.95)
-    m.add_box({3.24f, 1.28f, 0.95f}, {0.14f, 0.22f, 0.18f}, {0.92f, 0.94f, 0.95f, 1.0f});
+    // Hand Dryer (Right wall normally, OR shifted cleanly onto entrance wall when enclosed stalls occupy right wall!)
+    if (!has_stalls) {
+        m.add_box({3.24f, 1.28f, 0.95f}, {0.14f, 0.22f, 0.18f}, {0.92f, 0.94f, 0.95f, 1.0f});
+    } else {
+        m.add_box({1.45f, 1.28f, 3.44f}, {0.18f, 0.22f, 0.14f}, {0.92f, 0.94f, 0.95f, 1.0f});
+    }
 
     return m;
 }
@@ -197,16 +321,16 @@ struct MeshData {
     return m;
 }
 
-// High-contrast 3D world PUSH / PULL signage mounted directly on the interior Exit Door face
+// High-contrast 3D world PUSH / PULL signage mounted in Exit-Door-Leaf local coordinates (swings WITH the door!)
 [[nodiscard]] inline MeshData build_door_sign_mesh(bool is_push) {
     MeshData m;
     const Vec4 plate = is_push ? Vec4{0.10f, 0.58f, 0.36f, 1.0f} : Vec4{0.82f, 0.30f, 0.16f, 1.0f};
     const Vec4 border{0.96f, 0.96f, 0.94f, 1.0f};
     const Vec4 letter{1.0f, 0.99f, 0.95f, 1.0f};
 
-    // Placard centered on door at (0, 1.50, 3.495) facing -Z into restroom
-    m.add_box({0.0f, 1.50f, 3.498f}, {0.34f, 0.14f, 0.012f}, border);
-    m.add_box({0.0f, 1.50f, 3.488f}, {0.32f, 0.12f, 0.010f}, plate);
+    // Placard centered on door leaf at local (0.55, 1.50, -0.052) facing -Z into restroom
+    m.add_box({0.55f, 1.50f, -0.048f}, {0.34f, 0.14f, 0.012f}, border);
+    m.add_box({0.55f, 1.50f, -0.058f}, {0.32f, 0.12f, 0.010f}, plate);
 
     // 5x7 voxel-block letter bitmaps (readable from anywhere in the room!)
     auto glyph = [](char c) -> std::array<uint8_t, 7> {
@@ -224,7 +348,7 @@ struct MeshData {
     const float px = 0.022f;
     // Facing -Z means left-to-right from viewer looking toward +Z goes from +X toward -X!
     const float total_w = 4.0f * 6.0f * px - px;
-    const float start_x = total_w * 0.5f;
+    const float start_x = 0.55f + total_w * 0.5f;
     const float top_y = 1.50f + 3.5f * px;
 
     for (int ci = 0; ci < 4; ++ci) {
@@ -234,10 +358,126 @@ struct MeshData {
                 if ((rows[static_cast<std::size_t>(r)] & (1u << (4 - c))) != 0u) {
                     const float x = start_x - (static_cast<float>(ci * 6 + c) + 0.5f) * px;
                     const float y = top_y - (static_cast<float>(r) + 0.5f) * px;
-                    m.add_box({x, y, 3.474f}, {px * 0.48f, px * 0.48f, 0.008f}, letter);
+                    m.add_box({x, y, -0.072f}, {px * 0.48f, px * 0.48f, 0.008f}, letter);
                 }
             }
         }
+    }
+    return m;
+}
+
+// Enclosed Restroom Toilet Stall Partitions (1-2 stalls along right wall X in [2.25, 3.40])
+[[nodiscard]] inline MeshData build_stall_enclosure_mesh(const RestroomTheme& th, uint8_t stall_count) {
+    MeshData m;
+    if (stall_count == 0u) return m;
+    const Vec4 panel{
+        lerp_f(th.tile_secondary_rgb.x, 0.30f, 0.35f),
+        lerp_f(th.tile_secondary_rgb.y, 0.36f, 0.35f),
+        lerp_f(th.tile_secondary_rgb.z, 0.35f, 0.35f),
+        1.0f
+    };
+    const Vec4 pilaster{panel.x * 0.86f, panel.y * 0.88f, panel.z * 0.88f, 1.0f};
+    const Vec4 chrome{th.pipe_chrome_rgb, 1.0f};
+
+    const uint8_t n = (stall_count > 2u) ? 2u : stall_count;
+    // Side partition walls & front pilasters for each stall
+    for (uint8_t s = 0; s <= n; ++s) {
+        const float pz = 0.14f + static_cast<float>(s) * 0.84f;
+        // Partition panel from X=2.26 to X=3.40, Y=0.18..2.12 (classic public restroom floor gap!)
+        m.add_box({2.83f, 1.15f, pz}, {0.57f, 0.97f, 0.020f}, panel);
+        // Front vertical pilaster + stainless pedestal leg down to floor
+        m.add_box({2.25f, 1.15f, pz}, {0.032f, 0.97f, 0.036f}, pilaster);
+        m.add_cylinder_y({2.25f, 0.0f, pz}, 0.022f, 0.022f, 0.18f, 8, chrome);
+    }
+    // Overhead brushed aluminum headrail bar linking all stalls
+    const float z_end = 0.14f + static_cast<float>(n) * 0.84f;
+    m.add_box({2.25f, 2.14f, 0.5f * (0.14f + z_end)}, {0.038f, 0.030f, 0.5f * (z_end - 0.14f) + 0.03f}, chrome);
+    return m;
+}
+
+// Hinged Stall Door Leaf (local origin at hinge (0,0,0), extends along -Z [0..-0.76], Y [0.20..2.02])
+[[nodiscard]] inline MeshData build_stall_door_mesh(const RestroomTheme& th) {
+    MeshData m;
+    const Vec4 door_c{
+        lerp_f(th.tile_primary_rgb.x, 0.34f, 0.38f),
+        lerp_f(th.tile_primary_rgb.y, 0.42f, 0.38f),
+        lerp_f(th.tile_primary_rgb.z, 0.40f, 0.38f),
+        1.0f
+    };
+    const Vec4 chrome{th.pipe_chrome_rgb, 1.0f};
+    const Vec4 vacant_g{0.20f, 0.86f, 0.42f, 1.0f};
+    // Door panel
+    m.add_box({0.0f, 1.11f, -0.38f}, {0.020f, 0.91f, 0.38f}, door_c);
+    // Outer & inner chrome pulls + latch + green vacant indicator dot
+    m.add_box({-0.034f, 1.04f, -0.66f}, {0.016f, 0.09f, 0.016f}, chrome);
+    m.add_box({ 0.034f, 1.04f, -0.66f}, {0.016f, 0.09f, 0.016f}, chrome);
+    m.add_box({-0.026f, 1.16f, -0.66f}, {0.012f, 0.022f, 0.022f}, vacant_g);
+    return m;
+}
+
+// Low-Poly White Ceramic Toilet + Wall Toilet-Paper Roll (decorative stall interior, centered at origin facing -X)
+[[nodiscard]] inline MeshData build_toilet_mesh(const RestroomTheme& th) {
+    MeshData m;
+    const Vec4 porc{th.porcelain_rgb.x * 0.96f, th.porcelain_rgb.y * 0.97f, th.porcelain_rgb.z * 0.98f, 1.0f};
+    const Vec4 porc_s{th.porcelain_rgb.x * 0.86f, th.porcelain_rgb.y * 0.88f, th.porcelain_rgb.z * 0.90f, 1.0f};
+    const Vec4 chrome{th.pipe_chrome_rgb, 1.0f};
+    const Vec4 water{0.44f, 0.80f, 0.92f, 0.94f};
+    const Vec4 paper{0.98f, 0.98f, 0.96f, 1.0f};
+
+    // Pedestal base & sculpted ceramic bowl
+    m.add_box({ 0.02f, 0.16f, 0.0f}, {0.17f, 0.16f, 0.14f}, porc_s);
+    m.add_box({-0.04f, 0.36f, 0.0f}, {0.22f, 0.10f, 0.18f}, porc);
+    // Rim & calm blue bowl water
+    m.add_box({-0.04f, 0.46f, -0.155f}, {0.20f, 0.022f, 0.026f}, porc);
+    m.add_box({-0.04f, 0.46f,  0.155f}, {0.20f, 0.022f, 0.026f}, porc);
+    m.add_box({-0.23f, 0.46f,  0.000f}, {0.026f, 0.022f, 0.18f}, porc);
+    m.add_box({-0.04f, 0.435f, 0.000f}, {0.14f, 0.012f, 0.11f}, water);
+    // Rear cistern tank + lid + chrome flush handle
+    m.add_box({ 0.21f, 0.62f, 0.0f}, {0.10f, 0.24f, 0.19f}, porc);
+    m.add_box({ 0.21f, 0.87f, 0.0f}, {0.11f, 0.022f, 0.20f}, porc_s);
+    m.add_box({ 0.12f, 0.78f, -0.19f}, {0.02f, 0.016f, 0.045f}, chrome);
+    // Side wall toilet-paper roll
+    m.add_cylinder_y({0.02f, 0.58f, -0.34f}, 0.055f, 0.055f, 0.11f, 10, paper);
+    m.add_box({0.02f, 0.64f, -0.38f}, {0.06f, 0.02f, 0.02f}, chrome);
+    return m;
+}
+
+// Countertop Tissue Dispenser Box (left sink counter beside basin, with folded white tissue peeking out!)
+[[nodiscard]] inline MeshData build_tissue_dispenser_mesh(const RestroomTheme& th) {
+    MeshData m;
+    const Vec4 box_c{0.92f, 0.95f, 0.93f, 1.0f};
+    const Vec4 trim_c{th.tile_secondary_rgb.x * 0.75f, th.tile_secondary_rgb.y * 0.88f, th.tile_secondary_rgb.z * 0.82f, 1.0f};
+    const Vec4 slot_c{0.16f, 0.20f, 0.18f, 1.0f};
+    const Vec4 paper{0.99f, 0.99f, 0.97f, 1.0f};
+
+    // Centered on sink counter at (-3.10, 0.90, 0.68)
+    m.add_box({-3.10f, 0.948f, 0.68f}, {0.095f, 0.048f, 0.145f}, box_c);
+    m.add_box({-3.10f, 0.995f, 0.68f}, {0.098f, 0.008f, 0.148f}, trim_c);
+    m.add_box({-3.10f, 1.004f, 0.68f}, {0.024f, 0.005f, 0.075f}, slot_c);
+    // Crisp white folded tissue peeking vertically out of the top slot!
+    m.add_quad({-3.10f, 1.005f, 0.63f}, {-3.10f, 1.005f, 0.73f},
+               {-3.06f, 1.088f, 0.70f}, {-3.13f, 1.072f, 0.65f}, paper);
+    m.add_quad({-3.10f, 1.005f, 0.73f}, {-3.10f, 1.005f, 0.63f},
+               {-3.13f, 1.072f, 0.65f}, {-3.06f, 1.088f, 0.70f}, paper);
+    return m;
+}
+
+// First-Person View-Space Held Tissue Prop (Dry = bright crisp folded white; Wet = darker damp soggy sheet!)
+[[nodiscard]] inline MeshData build_held_tissue_mesh(bool is_wet) {
+    MeshData m;
+    if (!is_wet) {
+        const Vec4 p1{0.99f, 0.99f, 0.97f, 1.0f};
+        const Vec4 p2{0.91f, 0.92f, 0.89f, 1.0f};
+        // Crisp folded square dry paper sheet with lifted corner fold
+        m.add_box({0.0f, 0.0f, 0.0f}, {0.052f, 0.052f, 0.004f}, p1);
+        m.add_quad({-0.050f, 0.050f, 0.005f}, {0.050f, 0.050f, 0.005f},
+                   { 0.036f, 0.005f, 0.022f}, {-0.036f, 0.015f, 0.016f}, p2);
+    } else {
+        const Vec4 wet_core{0.76f, 0.82f, 0.82f, 0.94f};
+        const Vec4 wet_edge{0.58f, 0.68f, 0.69f, 0.92f};
+        // Slightly slumped, damp gray-cyan soggy tissue hanging down
+        m.add_box({ 0.000f, -0.008f, 0.000f}, {0.044f, 0.058f, 0.003f}, wet_core);
+        m.add_box({ 0.006f, -0.024f, 0.004f}, {0.036f, 0.038f, 0.003f}, wet_edge);
     }
     return m;
 }
@@ -985,6 +1225,35 @@ public:
         }
     }
 
+    // Cartoon Wet-Pants Lobby puddle beneath the player's feet + trailing wet droplet steps!
+    void build_lobby_puddle(Vec3 puddle_pos, Vec3 player_pos, Vec4 tint) noexcept {
+        vertex_count_ = 0;
+        index_count_ = 0;
+
+        auto push_floor_puddle = [&](Vec3 center, float half_sz, float alpha, float lift, float rot) noexcept {
+            if (vertex_count_ + 4u > kMaxVertices || index_count_ + 6u > kMaxIndices) return;
+            const Vec3 n{0.0f, 1.0f, 0.0f};
+            const float cr = std::cos(rot), sr = std::sin(rot);
+            const Vec3 t1{cr, 0.0f, sr};
+            const Vec3 t2{-sr, 0.0f, cr};
+            const Vec3 c{center.x, lift, center.z};
+            const Vec4 col{tint.x, tint.y, tint.z, alpha};
+            const uint32_t base = static_cast<uint32_t>(vertex_count_);
+            vertices_[vertex_count_++] = {c - t1 * half_sz - t2 * half_sz, n, col, {0.0f, 0.0f}};
+            vertices_[vertex_count_++] = {c + t1 * half_sz - t2 * half_sz, n, col, {1.0f, 0.0f}};
+            vertices_[vertex_count_++] = {c + t1 * half_sz + t2 * half_sz, n, col, {1.0f, 1.0f}};
+            vertices_[vertex_count_++] = {c - t1 * half_sz + t2 * half_sz, n, col, {0.0f, 1.0f}};
+            indices_[index_count_++] = base + 0u; indices_[index_count_++] = base + 1u; indices_[index_count_++] = base + 2u;
+            indices_[index_count_++] = base + 0u; indices_[index_count_++] = base + 2u; indices_[index_count_++] = base + 3u;
+        };
+
+        // Prominent main cartoon puddle where the accident happened
+        push_floor_puddle(puddle_pos, 0.44f, 0.92f, 0.005f, 0.42f);
+        push_floor_puddle({puddle_pos.x + 0.22f, 0.0f, puddle_pos.z - 0.16f}, 0.22f, 0.85f, 0.006f, 1.55f);
+        // Live small drip puddle following beneath the player's shoes as they roam to the sink!
+        push_floor_puddle(player_pos, 0.26f, 0.78f, 0.007f, 2.30f);
+    }
+
     [[nodiscard]] std::span<const rhi::Vertex3D> vertices() const noexcept {
         return {vertices_.data(), vertex_count_};
     }
@@ -997,6 +1266,111 @@ private:
     std::array<uint32_t, kMaxIndices> indices_{};
     std::size_t vertex_count_{0};
     std::size_t index_count_{0};
+};
+
+// Zero-Alloc Placed Dry & Wet Tissue Builder ("Decorate Everything" Sandbox)
+// - Dry tissues: crisp bright-white crinkled 3D folded paper meshes lifted slightly off the surface
+// - Wet tissues: flat, gravity-drooped clinging quads drawn via dedicated WetTissue damp-edge shader!
+class PlacedTissueBuilder {
+public:
+    static constexpr std::size_t kMaxTissues = 64u;
+    static constexpr std::size_t kDryVertsPerTissue = 12u; // 3 crinkled layered triangles/quads
+    static constexpr std::size_t kDryIndsPerTissue = 18u;
+    static constexpr std::size_t kMaxDryVertices = kMaxTissues * kDryVertsPerTissue;
+    static constexpr std::size_t kMaxDryIndices = kMaxTissues * kDryIndsPerTissue;
+    static constexpr std::size_t kMaxWetVertices = kMaxTissues * 4u;
+    static constexpr std::size_t kMaxWetIndices = kMaxTissues * 6u;
+
+    void build(const std::array<PlacedTissueDecal, kMaxTissues>& tissues) noexcept {
+        dry_vcount_ = 0;
+        dry_icount_ = 0;
+        wet_vcount_ = 0;
+        wet_icount_ = 0;
+
+        for (std::size_t idx = 0; idx < kMaxTissues; ++idx) {
+            const auto& t = tissues[idx];
+            if (!t.active) continue;
+
+            const Vec3 n = normalize_safe(t.normal, {0.0f, 0.0f, 1.0f});
+            // Align local "up" (+b2) with world +Y on vertical surfaces so wet tissues droop downward with gravity!
+            Vec3 b1{}, b2{};
+            if (std::fabs(n.y) < 0.85f) {
+                b1 = normalize_safe(cross({0.0f, 1.0f, 0.0f}, n), {1.0f, 0.0f, 0.0f});
+                b2 = normalize_safe(cross(n, b1), {0.0f, 1.0f, 0.0f});
+            } else {
+                b1 = normalize_safe(cross({0.0f, 0.0f, 1.0f}, n), {1.0f, 0.0f, 0.0f});
+                b2 = normalize_safe(cross(n, b1), {0.0f, 0.0f, 1.0f});
+            }
+
+            const float rot = t.is_wet ? (t.yaw_twist * 0.28f) : t.yaw_twist;
+            const float cr = std::cos(rot), sr = std::sin(rot);
+            const Vec3 right = b1 * cr + b2 * sr;
+            const Vec3 up    = b2 * cr - b1 * sr;
+            const float lift = 0.0045f + static_cast<float>(idx % 16u) * 0.0004f;
+
+            if (!t.is_wet) {
+                // Dry Tissue: bright crisp white, slightly lifted & crinkled 3D paper folds!
+                const float h = 0.074f * t.scale;
+                const Vec3 c = t.position + n * (lift + 0.005f);
+                const Vec4 white_a{0.99f, 0.99f, 0.97f, 1.0f};
+                const Vec4 white_b{0.91f, 0.92f, 0.89f, 1.0f};
+
+                // Base crinkled square (two opposite corners lifted slightly off the wall)
+                const Vec3 p0 = c - right * h - up * h + n * 0.008f;
+                const Vec3 p1 = c + right * h - up * h + n * 0.002f;
+                const Vec3 p2 = c + right * h + up * h + n * 0.015f;
+                const Vec3 p3 = c - right * h + up * h + n * 0.003f;
+                const Vec3 n_a = normalize_safe(n + right * 0.14f + up * 0.10f, n);
+                const uint32_t b = static_cast<uint32_t>(dry_vcount_);
+                dry_verts_[dry_vcount_++] = {p0, n_a, white_a, {0.0f, 0.0f}};
+                dry_verts_[dry_vcount_++] = {p1, n_a, white_a, {0.0f, 0.0f}};
+                dry_verts_[dry_vcount_++] = {p2, n_a, white_a, {0.0f, 0.0f}};
+                dry_verts_[dry_vcount_++] = {p3, n_a, white_a, {0.0f, 0.0f}};
+                dry_inds_[dry_icount_++] = b + 0; dry_inds_[dry_icount_++] = b + 1; dry_inds_[dry_icount_++] = b + 2;
+                dry_inds_[dry_icount_++] = b + 0; dry_inds_[dry_icount_++] = b + 2; dry_inds_[dry_icount_++] = b + 3;
+
+                // Crisp lifted corner-flap triangle proud of the wall (casts visible cel-shaded fold contrast!)
+                const Vec3 f0 = c - right * (h * 0.65f) + up * (h * 0.72f) + n * 0.007f;
+                const Vec3 f1 = c + right * (h * 0.78f) + up * (h * 0.65f) + n * 0.014f;
+                const Vec3 f2 = c + right * (h * 0.20f) - up * (h * 0.18f) + n * 0.026f;
+                const Vec3 n_b = normalize_safe(n - up * 0.35f + right * 0.18f, n);
+                const uint32_t b2i = static_cast<uint32_t>(dry_vcount_);
+                dry_verts_[dry_vcount_++] = {f0, n_b, white_b, {0.0f, 0.0f}};
+                dry_verts_[dry_vcount_++] = {f1, n_b, white_b, {0.0f, 0.0f}};
+                dry_verts_[dry_vcount_++] = {f2, n_b, white_b, {0.0f, 0.0f}};
+                dry_inds_[dry_icount_++] = b2i + 0; dry_inds_[dry_icount_++] = b2i + 1; dry_inds_[dry_icount_++] = b2i + 2;
+            } else {
+                // Wet Tissue: clings flat against the wall with elongated vertical soggy droop & damp-edge shader!
+                const float hw = 0.072f * t.scale;
+                const float hh = 0.088f * t.scale;
+                const Vec3 c = t.position + n * lift;
+                const Vec4 col{1.0f, 1.0f, 1.0f, 0.94f};
+                const uint32_t b = static_cast<uint32_t>(wet_vcount_);
+                wet_verts_[wet_vcount_++] = {c - right * hw - up * hh, n, col, {0.0f, 0.0f}};
+                wet_verts_[wet_vcount_++] = {c + right * hw - up * hh, n, col, {1.0f, 0.0f}};
+                wet_verts_[wet_vcount_++] = {c + right * hw + up * hh, n, col, {1.0f, 1.0f}};
+                wet_verts_[wet_vcount_++] = {c - right * hw + up * hh, n, col, {0.0f, 1.0f}};
+                wet_inds_[wet_icount_++] = b + 0; wet_inds_[wet_icount_++] = b + 1; wet_inds_[wet_icount_++] = b + 2;
+                wet_inds_[wet_icount_++] = b + 0; wet_inds_[wet_icount_++] = b + 2; wet_inds_[wet_icount_++] = b + 3;
+            }
+        }
+    }
+
+    [[nodiscard]] std::span<const rhi::Vertex3D> dry_vertices() const noexcept { return {dry_verts_.data(), dry_vcount_}; }
+    [[nodiscard]] std::span<const uint32_t> dry_indices() const noexcept { return {dry_inds_.data(), dry_icount_}; }
+    [[nodiscard]] std::span<const rhi::Vertex3D> wet_vertices() const noexcept { return {wet_verts_.data(), wet_vcount_}; }
+    [[nodiscard]] std::span<const uint32_t> wet_indices() const noexcept { return {wet_inds_.data(), wet_icount_}; }
+
+private:
+    std::array<rhi::Vertex3D, kMaxDryVertices> dry_verts_{};
+    std::array<uint32_t, kMaxDryIndices> dry_inds_{};
+    std::size_t dry_vcount_{0};
+    std::size_t dry_icount_{0};
+
+    std::array<rhi::Vertex3D, kMaxWetVertices> wet_verts_{};
+    std::array<uint32_t, kMaxWetIndices> wet_inds_{};
+    std::size_t wet_vcount_{0};
+    std::size_t wet_icount_{0};
 };
 
 // Zero-Alloc Animated Faucet Water Stream Chain for ExitFaucet & ExitStealthWash beats

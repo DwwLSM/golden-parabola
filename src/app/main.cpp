@@ -1262,17 +1262,27 @@ void render_scene(AppState& app, int w, int h, float dt) {
         }
     }
 
-    // 5a. Placed Dry & Wet Tissues stuck onto restroom surfaces ("Decorate Everything" Sandbox)
+    // 5a. Placed Dry & Wet Tissues stuck onto restroom surfaces (swing WITH hinged doors!)
     if (sn.placed_tissue_count > 0u) {
-        app.placed_tissue_builder.build(app.session.placed_tissues());
+        app.placed_tissue_builder.build(
+            app.session.placed_tissues(),
+            app.lobby_door_angle_smooth + jam_rattle,
+            app.stall_door_angle_smooth);
         u.model = gp::Mat4::identity();
         if (!app.placed_tissue_builder.dry_indices().empty()) {
             app.rhi.update_dynamic_mesh(app.mesh_placed_tissues_dry,
                                         app.placed_tissue_builder.dry_vertices(),
                                         app.placed_tissue_builder.dry_indices());
-            u.glossiness = 0.04f;
+            // Keep dry folded paper reading crisp bright-white on ALL walls (including -Z door facing away from key light!)
+            const gp::Vec3 saved_amb = u.ambient_color;
+            const gp::Vec3 saved_lcol = u.light_color;
+            u.ambient_color = {0.78f, 0.80f, 0.78f};
+            u.light_color = {0.96f, 0.97f, 0.95f};
+            u.glossiness = 0.03f;
             u.highlight_boost = 0.0f;
             app.rhi.draw_scene_mesh(app.mesh_placed_tissues_dry, u);
+            u.ambient_color = saved_amb;
+            u.light_color = saved_lcol;
         }
         if (!app.placed_tissue_builder.wet_indices().empty()) {
             app.rhi.update_dynamic_mesh(app.mesh_placed_tissues_wet,

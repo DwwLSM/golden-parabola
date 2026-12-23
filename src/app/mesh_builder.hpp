@@ -1281,17 +1281,40 @@ public:
     static constexpr std::size_t kMaxWetVertices = kMaxTissues * 4u;
     static constexpr std::size_t kMaxWetIndices = kMaxTissues * 6u;
 
-    void build(const std::array<PlacedTissueDecal, kMaxTissues>& tissues) noexcept {
+    void build(
+        const std::array<PlacedTissueDecal, kMaxTissues>& tissues,
+        float exit_door_angle = 0.0f,
+        std::array<float, 2> stall_door_angles = {0.0f, 0.0f}) noexcept
+    {
         dry_vcount_ = 0;
         dry_icount_ = 0;
         wet_vcount_ = 0;
         wet_icount_ = 0;
 
+        auto rot_y = [](Vec3 v, float rad) noexcept -> Vec3 {
+            const float c = std::cos(rad), s = std::sin(rad);
+            return {v.x * c + v.z * s, v.y, -v.x * s + v.z * c};
+        };
+
         for (std::size_t idx = 0; idx < kMaxTissues; ++idx) {
             const auto& t = tissues[idx];
             if (!t.active) continue;
 
-            const Vec3 n = normalize_safe(t.normal, {0.0f, 0.0f, 1.0f});
+            Vec3 wpos = t.position;
+            Vec3 wnorm = t.normal;
+            if (t.attached_door == 0) {
+                const Vec3 hinge{-0.55f, 0.0f, 3.56f};
+                wpos = hinge + rot_y(t.position, exit_door_angle);
+                wnorm = rot_y(t.normal, exit_door_angle);
+            } else if (t.attached_door == 1 || t.attached_door == 2) {
+                const uint8_t s = static_cast<uint8_t>(t.attached_door - 1);
+                const float z0 = 0.14f + static_cast<float>(s) * 0.84f;
+                const Vec3 hinge{2.25f, 0.0f, z0 + 0.03f};
+                wpos = hinge + rot_y(t.position, stall_door_angles[s]);
+                wnorm = rot_y(t.normal, stall_door_angles[s]);
+            }
+
+            const Vec3 n = normalize_safe(wnorm, {0.0f, 0.0f, 1.0f});
             // Align local "up" (+b2) with world +Y on vertical surfaces so wet tissues droop downward with gravity!
             Vec3 b1{}, b2{};
             if (std::fabs(n.y) < 0.85f) {
@@ -1311,9 +1334,9 @@ public:
             if (!t.is_wet) {
                 // Dry Tissue: bright crisp white, slightly lifted & crinkled 3D paper folds!
                 const float h = 0.074f * t.scale;
-                const Vec3 c = t.position + n * (lift + 0.005f);
-                const Vec4 white_a{0.99f, 0.99f, 0.97f, 1.0f};
-                const Vec4 white_b{0.91f, 0.92f, 0.89f, 1.0f};
+                const Vec3 c = wpos + n * (lift + 0.005f);
+                const Vec4 white_a{1.00f, 1.00f, 0.98f, 1.0f};
+                const Vec4 white_b{0.89f, 0.90f, 0.86f, 1.0f};
 
                 // Base crinkled square (two opposite corners lifted slightly off the wall)
                 const Vec3 p0 = c - right * h - up * h + n * 0.008f;
@@ -1343,7 +1366,7 @@ public:
                 // Wet Tissue: clings flat against the wall with elongated vertical soggy droop & damp-edge shader!
                 const float hw = 0.072f * t.scale;
                 const float hh = 0.088f * t.scale;
-                const Vec3 c = t.position + n * lift;
+                const Vec3 c = wpos + n * lift;
                 const Vec4 col{1.0f, 1.0f, 1.0f, 0.94f};
                 const uint32_t b = static_cast<uint32_t>(wet_vcount_);
                 wet_verts_[wet_vcount_++] = {c - right * hw - up * hh, n, col, {0.0f, 0.0f}};

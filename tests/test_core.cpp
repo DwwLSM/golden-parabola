@@ -1737,6 +1737,27 @@ TEST_CASE("v0.1.6 Interactive Doors (Normal vs Jammed), Toilet Stalls & Dry/Wet 
     CHECK(tb.dry_indices().size() == 9u);
     CHECK(tb.wet_indices().size() == 6u);
 
+    // Stick a wet tissue onto the closed Exit Door (+Z, yaw=pi) and confirm it attaches to door 0 & swings with it!
+    gp::SemanticInputFrame turn_door{};
+    turn_door.look_delta_x = gp::kPi / 0.0025f;
+    (void)sess.update(1.0f / 60.0f, turn_door);
+    sess.interact_tissue_dispenser();
+    sess.interact_sink();
+    CHECK(sess.try_stick_held_tissue_along_view());
+    bool found_door_attached = false;
+    for (const auto& pt : sess.placed_tissues()) {
+        if (pt.active && pt.attached_door == 0) {
+            found_door_attached = true;
+            break;
+        }
+    }
+    CHECK(found_door_attached);
+    gp::app::PlacedTissueBuilder tb_closed, tb_open;
+    tb_closed.build(sess.placed_tissues(), 0.0f);
+    tb_open.build(sess.placed_tissues(), 1.68f);
+    REQUIRE(tb_closed.wet_vertices().size() == tb_open.wet_vertices().size());
+    CHECK(gp::distance(tb_closed.wet_vertices().back().pos, tb_open.wet_vertices().back().pos) > 0.35f);
+
     // Fill past 64-slot ring buffer capacity (70 tissues) -> strictly capped at 64, zero crash/alloc
     for (int i = 0; i < 70; ++i) {
         sess.interact_tissue_dispenser();

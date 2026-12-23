@@ -618,8 +618,28 @@ public:
 
         Vec3 hit_pos{};
         Vec3 hit_norm{0.0f, 0.0f, 1.0f};
-        if (!raycast_room_surface(snap_.player_pos, dir, hit_pos, hit_norm)) {
+        int8_t attached_door = -1;
+        if (!raycast_room_surface(snap_.player_pos, dir, hit_pos, hit_norm, attached_door)) {
             return false;
+        }
+
+        // Convert door-attached hits into hinge-local coordinates so tissues swing seamlessly WITH the door!
+        auto rot_y_vec = [](Vec3 v, float rad) noexcept -> Vec3 {
+            const float c = std::cos(rad), s = std::sin(rad);
+            return {v.x * c + v.z * s, v.y, -v.x * s + v.z * c};
+        };
+        if (attached_door == 0) {
+            const Vec3 hinge{-0.55f, 0.0f, 3.56f};
+            const float ang = snap_.lobby_door_open ? 1.68f : 0.0f;
+            hit_pos = rot_y_vec(hit_pos - hinge, -ang);
+            hit_norm = normalize_safe(rot_y_vec(hit_norm, -ang), {0.0f, 0.0f, -1.0f});
+        } else if (attached_door == 1 || attached_door == 2) {
+            const uint8_t s = static_cast<uint8_t>(attached_door - 1);
+            const float z0 = 0.14f + static_cast<float>(s) * 0.84f;
+            const Vec3 hinge{2.25f, 0.0f, z0 + 0.03f};
+            const float ang = snap_.stall_door_open[s] ? -1.48f : 0.0f;
+            hit_pos = rot_y_vec(hit_pos - hinge, -ang);
+            hit_norm = normalize_safe(rot_y_vec(hit_norm, -ang), {-1.0f, 0.0f, 0.0f});
         }
 
         const bool is_wet = (snap_.held_tissue == HeldTissueState::Wet);
@@ -627,6 +647,7 @@ public:
         placed_tissue_cursor_ = (placed_tissue_cursor_ + 1u) % kMaxPlacedTissues;
         slot.active = true;
         slot.is_wet = is_wet;
+        slot.attached_door = attached_door;
         slot.position = hit_pos;
         slot.normal = hit_norm;
         slot.yaw_twist = rng_.next_range_f(-0.45f, 0.45f);
@@ -908,17 +929,21 @@ private:
     }
 
     // Exact surface raycast against EVERY solid fixture, wall, mirror, door, urinal, stall, toilet, floor & ceiling
-    bool raycast_room_surface(Vec3 origin, Vec3 dir, Vec3& out_pos, Vec3& out_normal) const noexcept {
+    bool raycast_room_surface(
+        Vec3 origin, Vec3 dir, Vec3& out_pos, Vec3& out_normal, int8_t& out_attached_door) const noexcept
+    {
         float best_t = 8.5f;
         Vec3 best_n{0.0f, 0.0f, 1.0f};
+        int8_t best_door = -1;
         bool found = false;
 
-        auto test_box = [&](Vec3 bmin, Vec3 bmax) noexcept {
+        auto test_box = [&](Vec3 bmin, Vec3 bmax, int8_t door_id = -1) noexcept {
             float t = 0.0f;
             Vec3 n{};
             if (ray_hits_aabb_with_normal(origin, dir, bmin, bmax, t, n) && t < best_t) {
                 best_t = t;
                 best_n = n;
+                best_door = door_id;
                 found = true;
             }
         };
@@ -936,6 +961,7 @@ private:
             if (pu < u_min || pu > u_max || pv < v_min || pv > v_max) return;
             best_t = t;
             best_n = {axis == 0 ? sign_n : 0.0f, axis == 1 ? sign_n : 0.0f, axis == 2 ? sign_n : 0.0f};
+            best_door = -1;
             found = true;
         };
 
@@ -952,9 +978,9 @@ private:
         // Hallway far wall if door is open
         if (snap_.lobby_door_open) {
             test_plane(2, 5.45f, -1.0f, -3.40f, 3.40f, 0.0f, 3.00f);
-            test_box({-0.64f, 0.0f, 3.56f}, {-0.48f, 2.20f, 4.66f}); // Swung open exit door leaf
+            test_box({-0.64f, 0.0f, 3.56f}, {-0.48f, 2.20f, 4.66f}, 0); // Swung open exit door leaf
         } else {
-            test_box({-0.55f, 0.0f, 3.52f}, {0.55f, 2.20f, 3.60f});  // Closed exit door leaf
+            test_box({-0.55f, 0.0f, 3.52f}, {0.55f, 2.20f, 3.60f}, 0);  // Closed exit door leaf
         }
 
         // 2. Left-wall fixtures (Sink Counter, Mirror, Hygiene Board) & Right-wall fixtures (Vending, Hand Dryer)
@@ -997,9 +1023,9 @@ private:
             test_box({2.24f, 0.18f, z0 - 0.022f}, {3.40f, 2.12f, z0 + 0.022f});
             test_box({2.24f, 0.18f, z1 - 0.022f}, {3.40f, 2.12f, z1 + 0.022f});
             if (!snap_.stall_door_open[s]) {
-                test_box({2.23f, 0.20f, z0 + 0.03f}, {2.29f, 2.02f, z1 - 0.03f}); // Closed stall door
+                test_box({2.23f, 0.20f, z0 + 0.03f}, {2.29f, 2.02f, z1 - 0.03f}, static_cast<int8_t>(1 + s));
             } else {
-                test_box({1.46f, 0.20f, z0 - 0.02f}, {2.26f, 2.02f, z0 + 0.12f}); // Open stall door leaf (swung on -Z hinge)
+                test_box({1.46f, 0.20f, z0 - 0.02f}, {2.26f, 2.02f, z0 + 0.12f}, static_cast<int8_t>(1 + s));
             }
             // Ceramic toilet tank & bowl inside stall
             test_box({2.72f, 0.00f, zc - 0.22f}, {3.36f, 0.92f, zc + 0.22f});
@@ -1008,6 +1034,7 @@ private:
         if (!found) return false;
         out_pos = origin + dir * best_t;
         out_normal = best_n;
+        out_attached_door = best_door;
         return true;
     }
 

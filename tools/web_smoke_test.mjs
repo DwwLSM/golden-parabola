@@ -863,12 +863,12 @@ try {
   console.log('[smoke] 11e1. Hold-It Stage 2 (10s Trembling) reached cleanly without abrupt freeze!');
 
   await page.waitForFunction(() => window.__gpLastHud?.hold_it_stage === 2 && window.__gpLastHud?.wet_pants === true && window.__gpLastHud?.beat === 0, { timeout: 15000 });
-  // Look slightly down toward feet & verify player is STILL free to walk around Lobby!
-  await page.keyboard.down('KeyW');
-  await page.waitForTimeout(260);
-  await page.keyboard.up('KeyW');
-  await dragLookLobby(page, 0, 220, 8);
-  await page.waitForTimeout(220);
+  // Step backward slightly (proving player is freely walkable in Lobby!) and tilt down to frame the cartoon floor puddle!
+  await page.keyboard.down('KeyS');
+  await page.waitForTimeout(450);
+  await page.keyboard.up('KeyS');
+  await dragLookLobby(page, 0, 290, 10);
+  await page.waitForTimeout(240);
   await maybeCapture(page, '21_v016_wet_pants_lobby.png');
   console.log('[smoke] 11e2. Hold-It Stage 3 (Wet Pants free roam + cartoon puddle) PASSED!');
 

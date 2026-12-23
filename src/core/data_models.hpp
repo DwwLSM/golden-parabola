@@ -235,6 +235,7 @@ enum class HeldTissueState : uint8_t {
 struct PlacedTissueDecal {
     bool active{false};
     bool is_wet{false};
+    int8_t attached_door{-1}; // -1 = static room/fixture, 0 = ExitDoor, 1 = StallDoor 0, 2 = StallDoor 1
     Vec3 position{};
     Vec3 normal{0.0f, 0.0f, 1.0f};
     float yaw_twist{0.0f};

@@ -344,6 +344,23 @@ inline void populate_round_environment(
         slot.sticker_side_sign = env_rng.next_bool(0.5f) ? 1.0f : -1.0f;
     }
 
+    // Keep social neighbors from standing directly in front of a plastic-bagged OutOfOrder urinal!
+    for (uint8_t idx = 0u; idx < n_slots; ++idx) {
+        auto& slot = round.urinals[idx];
+        if (slot.has_neighbor_left && idx > 0u && round.urinals[idx - 1u].condition == UrinalCondition::OutOfOrder) {
+            slot.has_neighbor_left = false;
+            if (idx + 1u < n_slots && round.urinals[idx + 1u].condition != UrinalCondition::OutOfOrder) {
+                slot.has_neighbor_right = true;
+            }
+        }
+        if (slot.has_neighbor_right && idx + 1u < n_slots && round.urinals[idx + 1u].condition == UrinalCondition::OutOfOrder) {
+            slot.has_neighbor_right = false;
+            if (idx > 0u && round.urinals[idx - 1u].condition != UrinalCondition::OutOfOrder) {
+                slot.has_neighbor_left = true;
+            }
+        }
+    }
+
     // Room-wide stray floor tissues (higher density in 90s School; never obstructs movement)
     round.floor_tissues.clear();
     const float tissue_p = clamp_val(w.prop_floor_tissues, 0.0f, 1.0f);

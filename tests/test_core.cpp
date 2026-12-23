@@ -1130,6 +1130,7 @@ TEST_CASE("v0.1.4 SDF size/style sync, OutOfOrder rejection, Clogged water rise 
     CHECK(!gp::app::build_privacy_divider_mesh(th).indices.empty());
     CHECK(!gp::app::build_out_of_order_mesh(th).indices.empty());
     CHECK(!gp::app::build_clogged_water_mesh().indices.empty());
+    CHECK(!gp::app::build_clogged_trough_water_mesh().indices.empty());
     CHECK(!gp::app::build_ballpoint_pen_mesh().indices.empty());
     CHECK(!gp::app::build_urinal_sticker_mesh().indices.empty());
     CHECK(!gp::app::build_ice_cubes_mesh().indices.empty());

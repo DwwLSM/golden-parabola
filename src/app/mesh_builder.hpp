@@ -434,41 +434,57 @@ struct MeshData {
     return m;
 }
 
-// Out-of-Order Shroud: Dark plastic trash-bag wrap + bold yellow/black caution tape X + warning placard
+// Out-of-Order Shroud: Dark plastic trash-bag wrap + crisp tilted yellow/black caution tape X + warning placard
 [[nodiscard]] inline MeshData build_out_of_order_mesh(const RestroomTheme& th) {
     MeshData m;
-    const Vec4 bag{0.18f, 0.20f, 0.22f, 0.95f};
-    const Vec4 bag_fold{0.25f, 0.28f, 0.31f, 0.95f};
+    const Vec4 bag{0.17f, 0.19f, 0.22f, 0.96f};
+    const Vec4 bag_fold{0.23f, 0.26f, 0.30f, 0.96f};
     const Vec4 yel{th.caution_sign_rgb, 1.0f};
     const Vec4 blk{0.10f, 0.10f, 0.12f, 1.0f};
-    const Vec4 red{0.88f, 0.22f, 0.18f, 1.0f};
+    const Vec4 red{0.92f, 0.20f, 0.16f, 1.0f};
 
-    // Bagged shroud covering the bowl cavity
-    m.add_box({0.0f, 0.76f, -0.31f}, {0.235f, 0.34f, 0.18f}, bag);
-    m.add_box({0.0f, 0.52f, -0.26f}, {0.21f, 0.12f, 0.14f}, bag_fold);
+    // Bagged shroud covering the bowl cavity (front face strictly at z <= -0.135m)
+    m.add_box({0.0f, 0.76f, -0.32f}, {0.235f, 0.34f, 0.175f}, bag);
+    m.add_box({0.0f, 0.52f, -0.27f}, {0.215f, 0.12f, 0.132f}, bag_fold);
 
-    // Bold diagonal yellow/black caution tape strips (X pattern across front of urinal)
-    auto add_diag_strip = [&](float sign_x, float z_off) {
-        const int segs = 7;
-        for (int i = 0; i < segs; ++i) {
-            const float t = (static_cast<float>(i) / static_cast<float>(segs - 1)) * 2.0f - 1.0f;
-            const float x = t * 0.22f * sign_x;
-            const float y = 0.78f + t * 0.28f;
-            m.add_box({x, y, z_off}, {0.044f, 0.048f, 0.008f}, (i % 2 == 0) ? yel : blk);
+    // Crisp continuous tilted yellow/black diagonal caution tape ribbons (X pattern cleanly in front of bag!)
+    auto add_tape_ribbon = [&](Vec3 p0, Vec3 p1, float half_w) {
+        const Vec3 d = p1 - p0;
+        const Vec3 fwd = normalize_safe(d, {1.0f, 0.0f, 0.0f});
+        const Vec3 perp{-fwd.y * half_w, fwd.x * half_w, 0.0f};
+        constexpr int kStripes = 9;
+        for (int i = 0; i < kStripes; ++i) {
+            const float t0 = static_cast<float>(i) / static_cast<float>(kStripes);
+            const float t1 = static_cast<float>(i + 1) / static_cast<float>(kStripes);
+            const Vec3 a0 = lerp_v3(p0, p1, t0);
+            const Vec3 a1 = lerp_v3(p0, p1, t1);
+            const Vec4 col = (i % 2 == 0) ? yel : blk;
+            m.add_quad(a0 - perp, a1 - perp, a1 + perp, a0 + perp, col);
         }
     };
-    add_diag_strip( 1.0f, -0.122f);
-    add_diag_strip(-1.0f, -0.114f);
+    add_tape_ribbon({-0.235f, 0.45f, -0.124f}, { 0.235f, 1.08f, -0.124f}, 0.030f);
+    add_tape_ribbon({ 0.235f, 0.45f, -0.116f}, {-0.235f, 1.08f, -0.116f}, 0.030f);
 
-    // Crisp "OUT OF ORDER" warning placard pinned to the front center
-    m.add_box({0.0f, 0.80f, -0.102f}, {0.16f, 0.10f, 0.008f}, yel);
-    m.add_box({0.0f, 0.80f, -0.095f}, {0.14f, 0.08f, 0.006f}, blk);
-    // Bold red X symbol on placard
+    // Crisp "OUT OF ORDER" warning placard pinned cleanly on top of the X tape center
+    m.add_box({0.0f, 0.79f, -0.104f}, {0.155f, 0.095f, 0.008f}, yel);
+    m.add_box({0.0f, 0.79f, -0.096f}, {0.135f, 0.075f, 0.006f}, blk);
     for (int i = -2; i <= 2; ++i) {
         const float d = static_cast<float>(i) * 0.022f;
-        m.add_box({ d, 0.80f + d * 0.8f, -0.088f}, {0.014f, 0.014f, 0.005f}, red);
-        m.add_box({-d, 0.80f + d * 0.8f, -0.088f}, {0.014f, 0.014f, 0.005f}, red);
+        m.add_box({ d, 0.79f + d * 0.8f, -0.089f}, {0.014f, 0.014f, 0.005f}, red);
+        m.add_box({-d, 0.79f + d * 0.8f, -0.089f}, {0.014f, 0.014f, 0.005f}, red);
     }
+    return m;
+}
+
+// Murky Rising Clogged Water Slab for VintageTrough (fills communal trough wall-to-wall without oval gaps!)
+[[nodiscard]] inline MeshData build_clogged_trough_water_mesh() {
+    MeshData m;
+    const Vec4 murky{0.56f, 0.62f, 0.22f, 0.94f};
+    const Vec4 foam{0.86f, 0.89f, 0.68f, 0.92f};
+    m.add_box({0.0f, -0.009f, 0.0f}, {0.365f, 0.009f, 0.165f}, murky);
+    m.add_box({-0.18f, 0.003f,  0.045f}, {0.032f, 0.004f, 0.020f}, foam);
+    m.add_box({ 0.14f, 0.003f, -0.038f}, {0.028f, 0.004f, 0.018f}, foam);
+    m.add_box({-0.02f, 0.003f,  0.070f}, {0.024f, 0.004f, 0.015f}, foam);
     return m;
 }
 

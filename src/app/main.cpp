@@ -87,6 +87,7 @@ struct AppState {
     gp::rhi::MeshHandle mesh_pipe_riser{};
     gp::rhi::MeshHandle mesh_out_of_order{};
     gp::rhi::MeshHandle mesh_clogged_water{};
+    gp::rhi::MeshHandle mesh_clogged_trough_water{};
     gp::rhi::MeshHandle mesh_prop_pen{};
     gp::rhi::MeshHandle mesh_prop_sticker{};
     gp::rhi::MeshHandle mesh_prop_ice{};
@@ -865,13 +866,26 @@ void render_scene(AppState& app, int w, int h, float dt) {
             app.rhi.draw_scene_mesh(app.mesh_out_of_order, u);
             u.highlight_boost = 0.0f;
         } else if (slot.condition == gp::UrinalCondition::CloggedOverflow) {
-            const float pool_sx = gp::clamp_val(slot_sdf.water_pit_radius / 0.14f, 0.55f, 1.95f);
-            const float pool_sz = (slot.style == gp::UrinalStyle::VintageTrough)
-                ? 0.85f : gp::clamp_val(pool_sx * 0.92f, 0.52f, 1.25f);
             u.glossiness = 0.88f;
-            u.model = gp::Mat4::translate({ux, slot_sdf.water_pit_y + 0.004f, slot_sdf.water_pit_center.z}) *
-                      gp::Mat4::scale({pool_sx, 1.0f, pool_sz});
-            app.rhi.draw_scene_mesh(app.mesh_clogged_water, u);
+            if (slot.style == gp::UrinalStyle::VintageTrough) {
+                // Wall-to-wall murky trough channel fill (plus seamless bridge fill when adjacent trough bay is clogged!)
+                u.model = gp::Mat4::translate({ux, slot_sdf.water_pit_y + 0.004f, slot_sdf.water_pit_center.z});
+                app.rhi.draw_scene_mesh(app.mesh_clogged_trough_water, u);
+                if (i + 1u < rnd.urinal_count &&
+                    rnd.urinals[i + 1u].style == gp::UrinalStyle::VintageTrough &&
+                    rnd.urinals[i + 1u].condition == gp::UrinalCondition::CloggedOverflow) {
+                    const float mid_x = 0.5f * (ux + app.session.urinal_world_x(static_cast<uint8_t>(i + 1u)));
+                    u.model = gp::Mat4::translate({mid_x, slot_sdf.water_pit_y + 0.003f, slot_sdf.water_pit_center.z}) *
+                              gp::Mat4::scale({0.56f, 1.0f, 1.0f});
+                    app.rhi.draw_scene_mesh(app.mesh_clogged_trough_water, u);
+                }
+            } else {
+                const float pool_sx = gp::clamp_val(slot_sdf.water_pit_radius / 0.14f, 0.55f, 1.35f);
+                const float pool_sz = gp::clamp_val(pool_sx * 0.92f, 0.52f, 1.18f);
+                u.model = gp::Mat4::translate({ux, slot_sdf.water_pit_y + 0.004f, slot_sdf.water_pit_center.z}) *
+                          gp::Mat4::scale({pool_sx, 1.0f, pool_sz});
+                app.rhi.draw_scene_mesh(app.mesh_clogged_water, u);
+            }
         }
 
         // 3c. Interactive Basin Props (visible in BOTH Lobby & Aiming!)
@@ -1690,6 +1704,7 @@ int main(int argc, char* argv[]) {
     app.mesh_pipe_riser = upload(gp::app::build_pipe_riser_mesh(theme));
     app.mesh_out_of_order = upload(gp::app::build_out_of_order_mesh(theme));
     app.mesh_clogged_water = upload(gp::app::build_clogged_water_mesh());
+    app.mesh_clogged_trough_water = upload(gp::app::build_clogged_trough_water_mesh());
     app.mesh_prop_pen = upload(gp::app::build_ballpoint_pen_mesh());
     app.mesh_prop_sticker = upload(gp::app::build_urinal_sticker_mesh());
     app.mesh_prop_ice = upload(gp::app::build_ice_cubes_mesh());

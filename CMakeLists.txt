@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(GoldenParabola VERSION 0.1.6 LANGUAGES C CXX)
+project(GoldenParabola VERSION 0.1.7 LANGUAGES C CXX)
 
 # ==============================================================================
 # Build Options
@@ -117,7 +117,7 @@ if(GP_BUILD_APP)
             -sSTACK_SIZE=1048576
             -sSTACK_OVERFLOW_CHECK=2
             -sENVIRONMENT=web
-            "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_gp_web_is_ready','_gp_web_trigger_door_open','_gp_web_set_url_params','_gp_web_on_pointer_lock_changed','_gp_web_on_pointer_lock_lost','_gp_web_resume_from_pause','_gp_web_open_pause','_gp_web_set_touch_mode','_gp_web_get_card_rgba','_gp_web_get_card_width','_gp_web_get_card_height','_gp_web_get_share_query','_gp_web_get_hud_json','_gp_web_set_locale','_gp_web_set_audio_volumes','_gp_web_set_mouse_sensitivity','_gp_web_set_stream_skin','_gp_web_set_theme','_gp_web_start_daily_toilet','_gp_web_close_modal','_gp_web_select_drink','_gp_web_trigger_ad_result','_gp_web_toggle_portrait','_gp_web_request_rush','_gp_web_interact_vending','_gp_web_interact_mirror','_gp_web_interact_board','_gp_web_interact_door','_gp_web_interact_sink','_gp_web_grab_tissue','_gp_web_stick_tissue','_gp_web_interact_stall','_gp_web_request_rescue','_gp_web_restart_next_round']"
+            "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_gp_web_is_ready','_gp_web_trigger_door_open','_gp_web_set_url_params','_gp_web_on_pointer_lock_changed','_gp_web_on_pointer_lock_lost','_gp_web_resume_from_pause','_gp_web_open_pause','_gp_web_set_touch_mode','_gp_web_get_card_rgba','_gp_web_get_card_width','_gp_web_get_card_height','_gp_web_get_share_query','_gp_web_get_hud_json','_gp_web_set_locale','_gp_web_set_audio_volumes','_gp_web_set_mouse_sensitivity','_gp_web_set_stream_skin','_gp_web_set_theme','_gp_web_start_daily_toilet','_gp_web_close_modal','_gp_web_select_drink','_gp_web_trigger_ad_result','_gp_web_toggle_portrait','_gp_web_request_rush','_gp_web_interact_vending','_gp_web_interact_mirror','_gp_web_interact_board','_gp_web_interact_door','_gp_web_interact_sink','_gp_web_grab_tissue','_gp_web_stick_tissue','_gp_web_interact_stall','_gp_web_click_piano_key','_gp_web_open_piano_rhythm','_gp_web_piano_lane_hit','_gp_web_piano_select_song','_gp_web_request_rescue','_gp_web_restart_next_round']"
             "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','UTF8ToString','stringToUTF8','HEAPU8']"
             --preload-file "${CMAKE_CURRENT_SOURCE_DIR}/assets@/assets"
         )

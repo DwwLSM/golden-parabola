@@ -38,7 +38,8 @@ enum class MaskingSource : uint8_t {
     StreetDrill,
     SquareDanceDryer,
     RunawaySensor,
-    FirehoseNeighbor
+    FirehoseNeighbor,
+    SpeakerMusic
 };
 
 enum class MaskingPhase : uint8_t {

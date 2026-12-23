@@ -388,8 +388,11 @@ try {
   for (let i = 0; i < 6; ++i) await page.mouse.wheel(0, -120);
 
   let capturedFaucet = false;
+  let capturedFinalDropVerdict = false;
+  let triggeredPostAimWash = false;
+  let triggeredPostAimExit = false;
   const roundStartMs = Date.now();
-  while (Date.now() - roundStartMs < 48000) {
+  while (Date.now() - roundStartMs < 55000) {
     const hud = await page.evaluate(() => ({
       beat: window.__gpLastHud?.beat ?? -1,
       tau: window.__gpLastHud?.tau ?? 1,
@@ -397,19 +400,49 @@ try {
       boss_qte: window.__gpLastHud?.boss_qte ?? false,
       door_push: window.__gpLastHud?.door_push ?? true,
       card_ready: window.__gpLastHud?.card_ready ?? false,
+      fd_phase: window.__gpLastHud?.final_drop_ring_phase ?? 0,
+      fd_verdict: window.__gpLastHud?.final_drop_verdict ?? 0,
+      post_aim: window.__gpLastHud?.post_aim_phase ?? false,
+      washed: window.__gpLastHud?.hands_washed ?? false,
     }));
 
     if (hud.beat === 5) {
       if (hud.dark || hud.boss_qte) await page.keyboard.press('Space');
       const safePitch = 0.04 + (1.0 - hud.tau) * 0.26;
       await steerAimTo(page, 0.25, safePitch, 2);
-      await page.waitForTimeout(160);
+      await page.waitForTimeout(140);
     } else if (hud.beat === 6) {
-      await page.waitForTimeout(450);
-      await page.keyboard.press('Space');
-      await page.waitForTimeout(120);
+      if (hud.fd_verdict === 0 && hud.fd_phase >= 0.90) {
+        await page.keyboard.press('Space');
+        await page.waitForTimeout(140);
+      } else if (hud.fd_verdict !== 0 && !capturedFinalDropVerdict) {
+        const verdictVis = await page.evaluate(() => getComputedStyle(document.getElementById('final-drop-verdict')).display);
+        if (verdictVis !== 'block') throw new Error('Expected #final-drop-verdict banner visible during FinalDrop verdict hold!');
+        await maybeCapture(page, '23_v017_final_drop_verdict.png');
+        capturedFinalDropVerdict = true;
+        console.log(`[smoke] 4b. Synced Final Drop 0.5s result banner verified (verdict=${hud.fd_verdict})`);
+        await page.waitForTimeout(120);
+      } else {
+        await page.waitForTimeout(60);
+      }
+    } else if (hud.beat === 0 && hud.post_aim) {
+      // Free-walk post-aiming Lobby: release pointer lock so Web action buttons can be clicked cleanly!
+      await page.evaluate(() => {
+        if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
+      });
+      if (!hud.washed && !triggeredPostAimWash) {
+        triggeredPostAimWash = true;
+        await page.click('#btn-wash-hands');
+        await page.waitForTimeout(180);
+      } else if (hud.washed && !triggeredPostAimExit) {
+        triggeredPostAimExit = true;
+        await page.click('#btn-exit-door');
+        await page.waitForTimeout(180);
+      } else {
+        await page.waitForTimeout(120);
+      }
     } else if (hud.beat === 7) {
-      // ExitFaucet: wait for smooth camera swing to sink, trigger water burst, capture animated faucet stream!
+      // Voluntary ExitFaucet wash: wait for smooth camera swing to sink, trigger water burst, capture animated faucet stream!
       if (!capturedFaucet) {
         await page.waitForTimeout(550);
         await page.keyboard.press('Space');
@@ -436,13 +469,17 @@ try {
     }
   }
 
+  if (!capturedFinalDropVerdict) {
+    throw new Error('Did not observe Final Drop 0.5s result verdict callout!');
+  }
   if (!capturedFaucet) {
-    throw new Error('Did not enter ExitFaucet to verify animated faucet stream!');
+    throw new Error('Did not enter voluntary ExitFaucet from post-aiming free-walk Lobby!');
   }
 
-  // 5. Verify ExhibitionSummary (beat 10) unconditionally releases pointer lock & button clicks work!
+  // 5. Verify ExhibitionSummary (beat 10) unconditionally releases pointer lock & shows clean_wash_exit!
   await page.waitForFunction(
-    () => window.__gpLastHud?.beat === 10 && getComputedStyle(document.getElementById('modal-card')).display === 'flex',
+    () => window.__gpLastHud?.beat === 10 && window.__gpLastHud?.clean_wash_exit === true &&
+          getComputedStyle(document.getElementById('modal-card')).display === 'flex',
     { timeout: 6000 }
   );
   await assertPointerUnlocked(page, 'ExhibitionSummary');
@@ -763,15 +800,15 @@ try {
   await page.waitForFunction(() => window.__gpLastHud?.beat === 0 && window.__gpLastHud?.round === 2, { timeout: 6000 });
   console.log('[smoke] 10. Secret WeddingEnding (cursor unlock, hand-holding exit, Chapel + Funeral-to-Wedding Oops gag & Next Round) PASSED!');
 
-  // 11. v0.1.6 Showcase (seed=32): Random Theme Default, StallsAndWindow Layout (Open Stall + Scenic Window Vista),
+  // 11. v0.1.6 Showcase (seed=31): Random Theme Default, StallsAndWindow Layout (Open Stall + Scenic Window Vista),
   //     Interactive Normal Door, Dry vs. Wet Tissue Sandbox, and 3-Stage Hold-It Arc (Trembling -> Wet Pants -> Sink Cover-Up)!
-  const v016Url = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'v=1&seed=32&drink=tap_water';
+  const v016Url = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'v=1&seed=31&drink=tap_water';
   await page.goto(v016Url, { waitUntil: 'domcontentloaded', timeout: 30000 });
   await page.waitForFunction(() => window.__gpReady === true, { timeout: 25000 });
   await page.click('#btn-push-door');
   await page.waitForTimeout(300);
 
-  // Switch Mirror Settings back to "random" mode -> seed=32 deterministically rolls Office + StallsAndWindow (2 stalls + scenic window)!
+  // Switch Mirror Settings back to "random" mode -> seed=31 deterministically rolls Office + StallsAndWindow (2 stalls + scenic window)!
   await page.click('#btn-mirror');
   await page.waitForFunction(() => window.__gpLastHud?.beat === 1, { timeout: 4000 });
   await page.click('.theme-btn[data-theme="random"]');
@@ -789,7 +826,7 @@ try {
     lobby_door_open: window.__gpLastHud?.lobby_door_open,
   }));
   if (v016Info.layout !== 'stalls_and_window' || v016Info.stall_count !== 2 || !v016Info.has_window || v016Info.lobby_door_open) {
-    throw new Error(`Unexpected v0.1.6 seed=32 layout state: ${JSON.stringify(v016Info)}`);
+    throw new Error(`Unexpected v0.1.6 seed=31 layout state: ${JSON.stringify(v016Info)}`);
   }
 
   // 11a. Capture panoramic Office exterior skyline window + unobstructed Hold-It HUD gauge!
@@ -886,11 +923,107 @@ try {
   await page.waitForFunction(() => window.__gpLastHud?.beat === 0 && window.__gpLastHud?.round === 2, { timeout: 6000 });
   console.log('[smoke] 11e3. Sink Cover-Up Ending + cursor unlock + Next Round PASSED!');
 
+  // 12. v0.1.7 Showcase: Grand Piano Salon Layout, Upright Piano 88-Key Free-Play vs 4-Lane PianoRhythm,
+  //     Speaker Music Top Gesture Rhythm Track (←↑↓→ V ∧ O) & Unwashed Escape Comedy Badge!
+  // 12a. Grand Piano Salon (seed=19: GrandHallWindow + PianoStyle::Grand + SpeakerMusic FromStart!)
+  const grandUrl = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'v=1&seed=19&drink=tap_water';
+  await page.goto(grandUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForFunction(() => window.__gpReady === true, { timeout: 25000 });
+  await page.click('#btn-push-door');
+  await page.waitForTimeout(300);
+
+  const grandInfo = await page.evaluate(() => ({
+    layout: window.__gpLastHud?.layout,
+    piano_style: window.__gpLastHud?.piano_style,
+    speaker_active: window.__gpLastHud?.speaker_active,
+    has_window: window.__gpLastHud?.has_window,
+  }));
+  if (grandInfo.piano_style !== 'grand' || !grandInfo.speaker_active || !grandInfo.has_window) {
+    throw new Error(`Expected Grand Piano + SpeakerMusic + Window on seed=19, got ${JSON.stringify(grandInfo)}`);
+  }
+
+  // Walk slightly forward/left and turn toward the gleaming Concert Grand Piano & 88 white/black keys!
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(550);
+  await page.keyboard.up('KeyW');
+  await page.keyboard.down('KeyA');
+  await page.waitForTimeout(650);
+  await page.keyboard.up('KeyA');
+  await dragLookLobby(page, -950, 95, 14);
+  await page.waitForTimeout(260);
+  // Click individual piano key C4 (key_idx=39 -> MIDI 60 = 261.63 Hz) -> plays note & stays in Lobby (NOT PianoRhythm!)
+  await page.evaluate(() => window.Module && window.Module._gp_web_click_piano_key(39));
+  await page.waitForTimeout(100);
+  const keyClickCheck = await page.evaluate(() => ({
+    beat: window.__gpLastHud?.beat,
+    midi: window.__gpLastHud?.last_piano_midi,
+    freq: window.__gpLastHud?.last_piano_freq,
+  }));
+  if (keyClickCheck.beat !== 0 || keyClickCheck.midi !== 60 || Math.abs(keyClickCheck.freq - 261.63) > 0.5) {
+    throw new Error(`Expected direct piano key click to play MIDI 60 in Lobby, got ${JSON.stringify(keyClickCheck)}`);
+  }
+  await maybeCapture(page, '26_v017_grand_piano_88keys.png');
+  console.log('[smoke] 12a. Concert Grand Piano + direct 88-key free-play click PASSED:', JSON.stringify(keyClickCheck));
+
+  // Enter 4-Lane PianoRhythm (beat 15) -> verify cursor unlocked, scrolling notes, clickable lane hit & Esc return!
+  await page.click('#btn-piano');
+  await page.waitForFunction(
+    () => window.__gpLastHud?.beat === 15 && getComputedStyle(document.getElementById('modal-piano')).display === 'flex',
+    { timeout: 5000 }
+  );
+  await assertPointerUnlocked(page, 'PianoRhythm');
+  await page.waitForTimeout(1050);
+  await page.click('#piano-btn-3');
+  await page.waitForTimeout(120);
+  await maybeCapture(page, '27_v017_piano_rhythm_4lane.png');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 0 && getComputedStyle(document.getElementById('modal-piano')).display === 'none', { timeout: 5000 });
+  console.log('[smoke] 12b. 4-Lane PianoRhythm (unlock, scrolling notes, lane hit, Esc exit) PASSED');
+
+  // Rush to urinal on seed=19 (SpeakerMusic FromStart) -> capture live Top Stream-Gesture Rhythm Track (←↑↓→ V ∧ O)!
+  await page.click('#btn-rush');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 5 && window.__gpLastHud?.speaker_active === true, { timeout: 10000 });
+  await page.waitForFunction(() => (window.__gpLastHud?.gesture_notes || []).length >= 2, { timeout: 6000 });
+  await page.waitForTimeout(450);
+  await maybeCapture(page, '24_v017_gesture_rhythm_track.png');
+  console.log('[smoke] 12c. Speaker Music Top Stream-Gesture Rhythm Track (←↑↓→ V ∧ O) verified & captured!');
+
+  // 12d. Compact Upright Piano (seed=2: Retro School + Classic + PianoStyle::Upright) + direct A4 (440 Hz) key click!
+  const uprightUrl = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'v=1&seed=2&drink=tap_water';
+  await page.goto(uprightUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForFunction(() => window.__gpReady === true, { timeout: 25000 });
+  await page.click('#btn-push-door');
+  await page.waitForTimeout(300);
+
+  const upInfo = await page.evaluate(() => ({
+    layout: window.__gpLastHud?.layout,
+    piano_style: window.__gpLastHud?.piano_style,
+  }));
+  if (upInfo.piano_style !== 'upright') {
+    throw new Error(`Expected Upright Piano on seed=2, got ${JSON.stringify(upInfo)}`);
+  }
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(420);
+  await page.keyboard.up('KeyW');
+  await dragLookLobby(page, -920, 105, 14);
+  await page.evaluate(() => window.Module && window.Module._gp_web_click_piano_key(48)); // A4 = MIDI 69 = 440.0 Hz
+  await page.waitForTimeout(120);
+  const upKey = await page.evaluate(() => ({
+    beat: window.__gpLastHud?.beat,
+    midi: window.__gpLastHud?.last_piano_midi,
+    freq: window.__gpLastHud?.last_piano_freq,
+  }));
+  if (upKey.beat !== 0 || upKey.midi !== 69 || Math.abs(upKey.freq - 440.0) > 0.5) {
+    throw new Error(`Expected Upright key 48 to play A4 (440 Hz) in Lobby, got ${JSON.stringify(upKey)}`);
+  }
+  await maybeCapture(page, '25_v017_upright_piano_88keys.png');
+  console.log('[smoke] 12d. Upright Piano 88-key layout & A4 440Hz click PASSED!');
+
   if (badResponses.length > 0) throw new Error('HTTP errors detected: ' + badResponses.join('; '));
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s): ' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s): ' + consoleErrors.join('\n'));
 
-  console.log('[smoke] ALL v0.1.6 E2E, 3-STAGE HOLD-IT, RANDOM THEMES, LAYOUTS, DOORS & TISSUE CHECKS PASSED WITH 0 ERRORS!');
+  console.log('[smoke] ALL v0.1.7 E2E, FINAL DROP, FREE-WALK, GESTURE RHYTHM & 88-KEY PIANO CHECKS PASSED WITH 0 ERRORS!');
 } finally {
   if (browser) await browser.close();
   if (server) server.close();

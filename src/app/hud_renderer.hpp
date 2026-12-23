@@ -171,16 +171,76 @@ public:
                 add_rect(cx - 65.0f, cy - 58.0f, 130.0f, 8.0f, {0.98f, 0.24f, 0.24f, 0.90f});
             }
         } else if (snap.beat == GameBeat::FinalDrop) {
-            // Expanding/contracting Final Drop rhythm ring
-            const float r = 24.0f + (1.0f - snap.final_drop_ring_phase) * 58.0f;
-            add_arc(cx, cy, r, r + 5.0f, 0.0f, kTwoPi, 32, {0.98f, 0.84f, 0.24f, 0.92f});
-            add_arc(cx, cy, 34.0f, 37.0f, 0.0f, kTwoPi, 24, {0.32f, 0.96f, 0.56f, 0.80f});
+            // 1:1 Synced Final Drop Ring: outer shrinking yellow ring touches fixed green ring at exact phase == 1.0!
+            if (snap.final_drop_verdict == FinalDropVerdict::Pending) {
+                const float p = snap.final_drop_ring_phase;
+                float r_out_ring = 36.0f;
+                Vec4 ring_col{0.98f, 0.84f, 0.24f, 0.95f};
+                if (p <= 1.0f) {
+                    r_out_ring = lerp_f(92.0f, 36.0f, p);
+                    if (p >= 0.84f) ring_col = {0.72f, 1.0f, 0.34f, 0.98f};
+                } else {
+                    const float over = clamp_val((p - 1.0f) / 0.35f, 0.0f, 1.0f);
+                    r_out_ring = lerp_f(36.0f, 20.0f, over);
+                    ring_col = {0.98f, 0.36f, 0.22f, 0.94f};
+                }
+                // Fixed green target ring (exact match radius = 36.0f)
+                add_arc(cx, cy, 33.5f, 38.5f, 0.0f, kTwoPi, 32, {0.28f, 0.96f, 0.52f, 0.90f});
+                // Shrinking synced timing ring
+                add_arc(cx, cy, r_out_ring - 2.5f, r_out_ring + 2.5f, 0.0f, kTwoPi, 36, ring_col);
+            } else if (snap.final_drop_verdict == FinalDropVerdict::Perfect) {
+                const float pop = 1.0f + 0.18f * std::sin(time_sec * 24.0f);
+                add_arc(cx, cy, 34.0f * pop, 44.0f * pop, 0.0f, kTwoPi, 32, {1.0f, 0.88f, 0.22f, 0.98f});
+            } else {
+                add_arc(cx, cy, 30.0f, 39.0f, 0.0f, kTwoPi, 28, {0.98f, 0.24f, 0.20f, 0.95f});
+            }
         } else if (snap.beat == GameBeat::ExitFaucet || snap.beat == GameBeat::ExitStealthWash || snap.beat == GameBeat::ExitDoor) {
             // Beat 4 micro-game progress strip
             const float pw = 220.0f;
             add_rect(cx - pw * 0.5f, h - 72.0f, pw, 14.0f, {0.10f, 0.14f, 0.12f, 0.78f});
             const Vec4 col = snap.stealth_passerby_looking ? Vec4{0.96f, 0.26f, 0.24f, 0.94f} : Vec4{0.34f, 0.94f, 0.54f, 0.94f};
             add_rect(cx - pw * 0.5f + 2, h - 70.0f, (pw - 4) * snap.exit_progress, 10.0f, col);
+        }
+
+        // 5b. Top-of-Screen Stream-Gesture Rhythm Track (← ↑ ↓ → V ∧ O) during Speaker Music Aiming!
+        if (snap.beat == GameBeat::Aiming && snap.speaker_music_active) {
+            const float lane_w = clamp_val(w * 0.38f, 320.0f, 480.0f);
+            const float lane_h = 46.0f;
+            const float lx = (w - lane_w) * 0.5f;
+            const float ly = 86.0f;
+            const float hit_x = lx + 42.0f;
+            const float mid_y = ly + lane_h * 0.5f;
+
+            // Sleek dark translucent track rail + glowing musical beat pulse
+            add_rect(lx, ly, lane_w, lane_h, {0.06f, 0.09f, 0.11f, 0.82f});
+            add_rect(lx, ly, lane_w, 2.0f, {0.36f, 0.92f, 0.98f, 0.75f});
+            add_rect(lx, ly + lane_h - 2.0f, lane_w, 2.0f, {0.98f, 0.80f, 0.24f, 0.75f});
+            add_rect(hit_x, mid_y - 1.5f, lane_w - 58.0f, 3.0f, {0.72f, 0.88f, 0.92f, 0.22f});
+
+            // Glowing Judgment Ring on the left of the lane
+            const float beat_p = 0.75f + 0.25f * std::sin(time_sec * 13.0f);
+            Vec4 jcol{1.0f, 0.86f, 0.24f, 0.95f * beat_p};
+            if (snap.gesture_verdict_timer > 0.0f) {
+                if (snap.gesture_verdict == RhythmVerdict::Perfect) jcol = {0.32f, 1.0f, 0.60f, 1.0f};
+                else if (snap.gesture_verdict == RhythmVerdict::Great) jcol = {0.36f, 0.92f, 1.0f, 1.0f};
+                else if (snap.gesture_verdict == RhythmVerdict::Miss) jcol = {0.98f, 0.28f, 0.24f, 1.0f};
+            }
+            add_arc(hit_x, mid_y, 16.0f, 20.5f, 0.0f, kTwoPi, 24, jcol);
+
+            // Scrolling Gesture Chips with crisp geometric vector symbols (← ↑ ↓ → V ∧ O)!
+            const float travel = lane_w - 66.0f;
+            for (uint8_t i = 0; i < snap.gesture_prompt_count && i < AimGestureTrack::kMaxVisible; ++i) {
+                const auto& gp_n = snap.gesture_prompts[i];
+                const float nx = hit_x + gp_n.lane_pos * travel;
+                if (nx < lx + 12.0f || nx > lx + lane_w - 14.0f) continue;
+                const bool missed = (gp_n.state == 3u);
+                Vec4 chip_bg = missed ? Vec4{0.34f, 0.12f, 0.12f, 0.70f}
+                                      : gesture_chip_color(gp_n.gesture);
+                add_rect(nx - 17.0f, mid_y - 17.0f, 34.0f, 34.0f, chip_bg);
+                add_rect(nx - 15.0f, mid_y - 15.0f, 30.0f, 30.0f, {0.08f, 0.11f, 0.13f, 0.90f});
+                draw_gesture_glyph(nx, mid_y, 10.0f, gp_n.gesture,
+                                   missed ? Vec4{0.75f, 0.40f, 0.40f, 0.85f} : Vec4{0.99f, 0.99f, 0.96f, 1.0f});
+            }
         }
 
         // 6. Portrait 9:16 Safe-Frame Preview (Desktop F9 or --portrait flag for future Android UI check!)
@@ -225,6 +285,68 @@ private:
             const Vec2 p3{cx + std::cos(t1) * r_in,  cy + std::sin(t1) * r_in};
             push_tri(p0, p1, p2, col);
             push_tri(p0, p2, p3, col);
+        }
+    }
+
+    static Vec4 gesture_chip_color(StreamGesture g) noexcept {
+        switch (g) {
+            case StreamGesture::Left:
+            case StreamGesture::Right:  return {0.28f, 0.86f, 0.98f, 0.96f};
+            case StreamGesture::Up:
+            case StreamGesture::Down:   return {0.36f, 0.94f, 0.56f, 0.96f};
+            case StreamGesture::Vee:
+            case StreamGesture::Caret:  return {0.98f, 0.78f, 0.22f, 0.96f};
+            case StreamGesture::Circle: return {0.98f, 0.42f, 0.78f, 0.96f};
+            default:                    return {0.75f, 0.82f, 0.80f, 0.90f};
+        }
+    }
+
+    void add_thick_line(Vec2 a, Vec2 b, float half_t, Vec4 col) noexcept {
+        const Vec2 d{b.x - a.x, b.y - a.y};
+        const float len = std::sqrt(d.x * d.x + d.y * d.y);
+        if (len < 1e-4f) return;
+        const Vec2 p{(-d.y / len) * half_t, (d.x / len) * half_t};
+        push_tri({a.x - p.x, a.y - p.y}, {b.x - p.x, b.y - p.y}, {b.x + p.x, b.y + p.y}, col);
+        push_tri({a.x - p.x, a.y - p.y}, {b.x + p.x, b.y + p.y}, {a.x + p.x, a.y + p.y}, col);
+    }
+
+    // Razor-sharp vector icons for all 7 parabola gestures (← ↑ ↓ → V ∧ O)!
+    void draw_gesture_glyph(float cx, float cy, float r, StreamGesture g, Vec4 col) noexcept {
+        const float t = 1.9f;
+        switch (g) {
+            case StreamGesture::Left:
+                add_thick_line({cx + r, cy}, {cx - r, cy}, t, col);
+                add_thick_line({cx - r, cy}, {cx - r * 0.2f, cy - r * 0.65f}, t, col);
+                add_thick_line({cx - r, cy}, {cx - r * 0.2f, cy + r * 0.65f}, t, col);
+                break;
+            case StreamGesture::Right:
+                add_thick_line({cx - r, cy}, {cx + r, cy}, t, col);
+                add_thick_line({cx + r, cy}, {cx + r * 0.2f, cy - r * 0.65f}, t, col);
+                add_thick_line({cx + r, cy}, {cx + r * 0.2f, cy + r * 0.65f}, t, col);
+                break;
+            case StreamGesture::Up:
+                add_thick_line({cx, cy + r}, {cx, cy - r}, t, col);
+                add_thick_line({cx, cy - r}, {cx - r * 0.65f, cy - r * 0.2f}, t, col);
+                add_thick_line({cx, cy - r}, {cx + r * 0.65f, cy - r * 0.2f}, t, col);
+                break;
+            case StreamGesture::Down:
+                add_thick_line({cx, cy - r}, {cx, cy + r}, t, col);
+                add_thick_line({cx, cy + r}, {cx - r * 0.65f, cy + r * 0.2f}, t, col);
+                add_thick_line({cx, cy + r}, {cx + r * 0.65f, cy + r * 0.2f}, t, col);
+                break;
+            case StreamGesture::Vee:
+                add_thick_line({cx - r * 0.78f, cy - r * 0.72f}, {cx, cy + r * 0.78f}, t * 1.05f, col);
+                add_thick_line({cx, cy + r * 0.78f}, {cx + r * 0.78f, cy - r * 0.72f}, t * 1.05f, col);
+                break;
+            case StreamGesture::Caret:
+                add_thick_line({cx - r * 0.78f, cy + r * 0.72f}, {cx, cy - r * 0.78f}, t * 1.05f, col);
+                add_thick_line({cx, cy - r * 0.78f}, {cx + r * 0.78f, cy + r * 0.72f}, t * 1.05f, col);
+                break;
+            case StreamGesture::Circle:
+                add_arc(cx, cy, r * 0.56f, r * 0.94f, 0.0f, kTwoPi, 16, col);
+                break;
+            default:
+                break;
         }
     }
 

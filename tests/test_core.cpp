@@ -419,7 +419,16 @@ TEST_CASE("50-Round Automated Full State-Machine Stress Loop (Desktop + Touch + 
                     f.pulse_pressed = (tick % 12 == 0);
                 }
             } else if (sn.beat == gp::GameBeat::FinalDrop) {
-                if (sn.final_drop_ring_phase > 0.45f) f.pulse_pressed = true;
+                if (sn.final_drop_verdict == gp::FinalDropVerdict::Pending && sn.final_drop_ring_phase >= 0.96f) {
+                    f.pulse_pressed = true;
+                }
+            } else if (sn.beat == gp::GameBeat::Lobby && sn.post_aim_phase) {
+                // Free-walk post-aiming branch: alternate voluntary Sink Wash vs Unwashed Escape!
+                if ((r % 2u == 0u) && !sn.hands_washed) {
+                    sess.interact_sink();
+                } else {
+                    (void)sess.interact_lobby_door();
+                }
             } else if (sn.beat == gp::GameBeat::ExitFaucet) {
                 f.pulse_pressed = (tick % 10 == 0);
             } else if (sn.beat == gp::GameBeat::ExitStealthWash) {
@@ -1325,7 +1334,8 @@ TEST_CASE("v0.1.5 OpenDoorPassersby exposure/stealth & MoppingAuntie double-spla
     bool found_auntie = false;
     for (uint64_t s = 1ULL; s < 500ULL; ++s) {
         sess_auntie.start_new_run(s, 1u, false, 1u);
-        if (sess_auntie.current_round().mopping_auntie_event) {
+        if (sess_auntie.current_round().mopping_auntie_event &&
+            sess_auntie.current_round().speaker_music_mode == gp::SpeakerMusicMode::None) {
             found_auntie = true;
             break;
         }
@@ -1341,14 +1351,14 @@ TEST_CASE("v0.1.5 OpenDoorPassersby exposure/stealth & MoppingAuntie double-spla
         (void)sess_auntie.update(1.0f / 60.0f, gp::SemanticInputFrame{});
     }
     REQUIRE(sess_auntie.snapshot().beat == gp::GameBeat::Aiming);
-    for (int i = 0; i < 60 && sess_auntie.snapshot().beat == gp::GameBeat::Aiming; ++i) {
+    for (int i = 0; i < 75 && sess_auntie.snapshot().beat == gp::GameBeat::Aiming; ++i) {
         gp::SemanticInputFrame miss{};
         miss.aim_delta_yaw = (0.76f - sess_auntie.snapshot().aim_yaw) * 0.5f;
         miss.aim_delta_pitch = (-0.92f - sess_auntie.snapshot().aim_pitch) * 0.5f;
         miss.stance_lean_axis = 1.0f;
         (void)sess_auntie.update(1.0f / 60.0f, miss);
     }
-    // 1 second of floor splash with MoppingAuntie (>= ~48/s) drives embarrassment sharply higher than base 24/s!
+    // ~1 second of floor splash with MoppingAuntie (>= ~48/s) drives embarrassment sharply higher than base 24/s!
     CHECK(sess_auntie.snapshot().embarrassment > 35.0f);
 }
 
@@ -1578,7 +1588,7 @@ TEST_CASE("v0.1.6 Weighted Random Theme Default, Layouts & Randomized Ceiling Ur
     CHECK(sess.theme_preference() == gp::kRandomThemeId);
 
     int office_c = 0, school_c = 0, cyber_c = 0;
-    int lay_classic = 0, lay_stalls = 0, lay_window = 0, lay_both = 0;
+    int lay_classic = 0, lay_stalls = 0, lay_window = 0, lay_both = 0, lay_grand = 0;
     int ceil_spots[5]{};
 
     for (uint32_t i = 0; i < 500u; ++i) {
@@ -1592,6 +1602,8 @@ TEST_CASE("v0.1.6 Weighted Random Theme Default, Layouts & Randomized Ceiling Ur
             case gp::RestroomLayout::StallsOnly:       ++lay_stalls;  CHECK(rnd.stall_count >= 1u); CHECK(!rnd.has_window); break;
             case gp::RestroomLayout::ScenicWindowOnly: ++lay_window;  CHECK(rnd.stall_count == 0u); CHECK(rnd.has_window); break;
             case gp::RestroomLayout::StallsAndWindow:  ++lay_both;    CHECK(rnd.stall_count >= 1u); CHECK(rnd.has_window); break;
+            case gp::RestroomLayout::GrandHall:        ++lay_grand;   CHECK(rnd.piano_style == gp::PianoStyle::Grand); CHECK(!rnd.has_window); break;
+            case gp::RestroomLayout::GrandHallWindow:  ++lay_grand;   CHECK(rnd.piano_style == gp::PianoStyle::Grand); CHECK(rnd.has_window); break;
         }
         REQUIRE(rnd.ceiling_urinal_spot_index < 5u);
         ++ceil_spots[rnd.ceiling_urinal_spot_index];
@@ -1603,13 +1615,15 @@ TEST_CASE("v0.1.6 Weighted Random Theme Default, Layouts & Randomized Ceiling Ur
     CHECK(office_c >= 200);
     CHECK(cyber_c >= 55);
 
-    // Classic layout holds the highest probability (~55%), while all alternate layouts spawn
+    // Classic layout holds the highest probability (~50%), while all alternate & Grand Piano layouts spawn
     CHECK(lay_classic > lay_stalls);
     CHECK(lay_classic > lay_window);
-    CHECK(lay_classic >= 225);
-    CHECK(lay_stalls >= 50);
-    CHECK(lay_window >= 45);
+    CHECK(lay_classic > lay_grand);
+    CHECK(lay_classic >= 210);
+    CHECK(lay_stalls >= 40);
+    CHECK(lay_window >= 40);
     CHECK(lay_both >= 20);
+    CHECK(lay_grand >= 45);
 
     // Default center ceiling position (spot 0) holds highest probability (~55%), while all 4 alternate spots spawn
     CHECK(ceil_spots[0] >= 225);
@@ -1800,6 +1814,359 @@ TEST_CASE("v0.1.6 Interactive Doors (Normal vs Jammed), Toilet Stalls & Dry/Wet 
         auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
         REQUIRE(lr.has_value());
         for (const char* k : kV016Keys) {
+            CHECK(lr.value().get(k) != k);
+        }
+    }
+}
+
+TEST_CASE("v0.1.7 P0/P1 1:1 Synced Final Drop verdict hold & Free-Walk Sink Wash vs Unwashed Escape") {
+    const gp::GameConfig cfg = gp::make_default_config();
+
+    auto run_to_final_drop = [&](gp::GameSession& s, uint64_t seed) {
+        s.init(cfg, gp::SaveData{});
+        s.start_new_run(seed, 1u, false, 1u);
+        REQUIRE(s.trigger_approach_urinal(s.current_round().safe_urinal_index, true));
+        for (int i = 0; i < 3600 && s.snapshot().beat != gp::GameBeat::FinalDrop; ++i) {
+            gp::SemanticInputFrame f{};
+            if (s.snapshot().beat == gp::GameBeat::Aiming) {
+                const float tau_lift = (1.0f - s.snapshot().tau_remaining) * 0.25f;
+                f.aim_delta_yaw = (0.25f - s.snapshot().aim_yaw) * 0.45f;
+                f.aim_delta_pitch = (-0.02f + tau_lift - s.snapshot().aim_pitch) * 0.45f;
+                f.pressure_throttle = 1.25f;
+                if (s.snapshot().sound_light_dark) f.pulse_pressed = (i % 15 == 0);
+            }
+            (void)s.update(1.0f / 60.0f, f);
+        }
+        REQUIRE(s.snapshot().beat == gp::GameBeat::FinalDrop);
+    };
+
+    // 1. Verify ring hits 1.00 precisely at final_drop_target_sec, awards +450 Perfect, holds ~0.52s,
+    //    and returns FREE-WALK control right in front of the urinal (NO auto-teleport to sink!)
+    gp::GameSession sess_washed;
+    run_to_final_drop(sess_washed, 88421ULL);
+    const float target_sec = sess_washed.snapshot().final_drop_target_sec;
+    CHECK(target_sec >= 0.45f);
+    CHECK(target_sec <= 1.25f);
+
+    float elapsed = 0.0f;
+    while (elapsed + 1.0f / 120.0f < target_sec) {
+        (void)sess_washed.update(1.0f / 120.0f, gp::SemanticInputFrame{});
+        elapsed += 1.0f / 120.0f;
+    }
+    // Exactly at target_sec, ring phase is 1.00!
+    CHECK(sess_washed.snapshot().final_drop_ring_phase == doctest::Approx(1.0f).epsilon(0.03));
+
+    const int64_t score_pre_fd = sess_washed.snapshot().score;
+    gp::SemanticInputFrame shake_in{};
+    shake_in.pulse_pressed = true;
+    const auto fd_cues = sess_washed.update(1.0f / 60.0f, shake_in);
+    CHECK(fd_cues.final_drop_shake);
+    CHECK(fd_cues.final_drop_perfect_ding);
+    CHECK(sess_washed.snapshot().beat == gp::GameBeat::FinalDrop); // Holds ~0.52s verdict banner!
+    CHECK(sess_washed.snapshot().final_drop_verdict == gp::FinalDropVerdict::Perfect);
+    CHECK(sess_washed.snapshot().score == score_pre_fd + 450);
+
+    // Still holding at 0.30s, then transitions cleanly to free-walk Lobby right in front of the urinal by 0.60s!
+    for (int i = 0; i < 18; ++i) (void)sess_washed.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    CHECK(sess_washed.snapshot().beat == gp::GameBeat::FinalDrop);
+    for (int i = 0; i < 24; ++i) (void)sess_washed.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+
+    CHECK(sess_washed.snapshot().beat == gp::GameBeat::Lobby);
+    CHECK(sess_washed.snapshot().post_aim_phase);
+    CHECK(!sess_washed.snapshot().hands_washed);
+    const float expected_ux = sess_washed.urinal_world_x(sess_washed.snapshot().selected_urinal);
+    CHECK(sess_washed.snapshot().player_pos.x == doctest::Approx(expected_ux).epsilon(0.05));
+    CHECK(sess_washed.snapshot().player_pos.z < 1.0f);
+
+    // Voluntary Sink Wash -> ExitFaucet -> Hygiene Bonus -> back to free-walk Lobby -> Exit Door -> Clean Exit!
+    sess_washed.interact_sink();
+    CHECK(sess_washed.snapshot().beat == gp::GameBeat::ExitFaucet);
+    const int64_t score_pre_wash = sess_washed.snapshot().score;
+    for (int i = 0; i < 40 && sess_washed.snapshot().beat == gp::GameBeat::ExitFaucet; ++i) {
+        gp::SemanticInputFrame w{};
+        w.pulse_pressed = (i % 10 == 0);
+        (void)sess_washed.update(1.0f / 60.0f, w);
+    }
+    CHECK(sess_washed.snapshot().beat == gp::GameBeat::Lobby);
+    CHECK(sess_washed.snapshot().post_aim_phase);
+    CHECK(sess_washed.snapshot().hands_washed);
+    CHECK(sess_washed.snapshot().score == score_pre_wash + 250);
+
+    CHECK(sess_washed.interact_lobby_door());
+    CHECK(sess_washed.snapshot().beat == gp::GameBeat::ExitDoor);
+    gp::SemanticInputFrame door_in{};
+    if (sess_washed.snapshot().door_is_push) door_in.pulse_pressed = true;
+    else door_in.secondary_pressed = true;
+    (void)sess_washed.update(1.0f / 60.0f, door_in);
+    CHECK(sess_washed.snapshot().beat == gp::GameBeat::ExhibitionSummary);
+    CHECK(sess_washed.snapshot().clean_wash_exit);
+    CHECK(!sess_washed.snapshot().unwashed_escape);
+    const auto washed_pixels = sess_washed.exhibition_card().pixels;
+
+    // 2. Too-Early Final Drop -> SHOE SLAP! (-80) + Unwashed Escape directly out Exit Door!
+    gp::GameSession sess_unwashed;
+    run_to_final_drop(sess_unwashed, 88421ULL);
+    const int64_t pre_slap_score = sess_unwashed.snapshot().score;
+    // Immediately press Space way too early (at 0.05s << target_sec)!
+    for (int i = 0; i < 3; ++i) (void)sess_unwashed.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    const auto slap_cues = sess_unwashed.update(1.0f / 60.0f, shake_in);
+    CHECK(slap_cues.final_drop_shake);
+    CHECK(slap_cues.final_drop_shoe_slap);
+    CHECK(sess_unwashed.snapshot().final_drop_verdict == gp::FinalDropVerdict::ShoeSlap);
+    CHECK(sess_unwashed.snapshot().score == std::max<int64_t>(0, pre_slap_score - 80));
+
+    // Wait out 0.52s verdict hold -> free-walk Lobby -> sneak straight out Exit Door WITHOUT washing!
+    for (int i = 0; i < 40; ++i) (void)sess_unwashed.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    REQUIRE(sess_unwashed.snapshot().beat == gp::GameBeat::Lobby);
+    REQUIRE(sess_unwashed.snapshot().post_aim_phase);
+    CHECK(!sess_unwashed.snapshot().hands_washed);
+
+    CHECK(sess_unwashed.interact_lobby_door());
+    REQUIRE(sess_unwashed.snapshot().beat == gp::GameBeat::ExitDoor);
+    (void)sess_unwashed.update(1.0f / 60.0f, door_in);
+    CHECK(sess_unwashed.snapshot().beat == gp::GameBeat::ExhibitionSummary);
+    CHECK(sess_unwashed.snapshot().unwashed_escape);
+    CHECK(!sess_unwashed.snapshot().clean_wash_exit);
+    CHECK(std::string(sess_unwashed.snapshot().banter_loc_key) == "banter.unwashed_escape.0");
+    // Unwashed Escape card must visibly differ from Clean Wash Certified card (stamped red badge!)
+    CHECK(sess_unwashed.exhibition_card().pixels != washed_pixels);
+}
+
+TEST_CASE("v0.1.7 P1/P2 Deterministic Stream-Gesture Recognizer (← ↑ ↓ → V ∧ O) & Speaker Rhythm Track") {
+    gp::StreamGestureRecognizer rec;
+    constexpr float dt = 1.0f / 120.0f;
+
+    // 1. Idle jitter produces strictly ZERO false positives
+    rec.reset();
+    for (int i = 0; i < 72; ++i) {
+        rec.push_sample(dt, 0.002f * std::sin(i * 0.7f), 0.002f * std::cos(i * 1.1f));
+    }
+    CHECK(rec.classify() == gp::StreamGesture::None);
+
+    // 2. Cardinal flicks: Left, Right, Up, Down
+    auto feed_line = [&](float tx, float ty, int steps) {
+        rec.reset();
+        for (int i = 0; i < steps; ++i) rec.push_sample(dt, tx / static_cast<float>(steps), ty / static_cast<float>(steps));
+    };
+    feed_line(-0.18f, 0.01f, 18); CHECK(rec.classify() == gp::StreamGesture::Left);
+    feed_line( 0.18f, -0.01f, 18); CHECK(rec.classify() == gp::StreamGesture::Right);
+    feed_line( 0.01f,  0.17f, 18); CHECK(rec.classify() == gp::StreamGesture::Up);
+    feed_line(-0.01f, -0.17f, 18); CHECK(rec.classify() == gp::StreamGesture::Down);
+
+    // 3. 'V' gesture (down-then-up dip with horizontal progression)
+    rec.reset();
+    for (int i = 0; i < 16; ++i) rec.push_sample(dt, 0.008f, -0.011f);
+    for (int i = 0; i < 16; ++i) rec.push_sample(dt, 0.008f,  0.011f);
+    CHECK(rec.classify() == gp::StreamGesture::Vee);
+    CHECK(rec.matches_target(gp::StreamGesture::Vee));
+
+    // 4. '∧' gesture (up-then-down arch with horizontal progression)
+    rec.reset();
+    for (int i = 0; i < 16; ++i) rec.push_sample(dt, 0.008f,  0.011f);
+    for (int i = 0; i < 16; ++i) rec.push_sample(dt, 0.008f, -0.011f);
+    CHECK(rec.classify() == gp::StreamGesture::Caret);
+    CHECK(rec.matches_target(gp::StreamGesture::Caret));
+
+    // 5. 'O' gesture (full circular swirl — BOTH counter-clockwise AND clockwise!)
+    for (float dir_sign : {1.0f, -1.0f}) {
+        rec.reset();
+        float prev_x = 0.12f, prev_y = 0.0f;
+        for (int i = 1; i <= 48; ++i) {
+            const float ang = dir_sign * (static_cast<float>(i) / 48.0f) * gp::kTwoPi * 0.92f;
+            const float nx = 0.12f * std::cos(ang);
+            const float ny = 0.12f * std::sin(ang);
+            rec.push_sample(dt, nx - prev_x, ny - prev_y);
+            prev_x = nx; prev_y = ny;
+        }
+        CHECK(rec.classify() == gp::StreamGesture::Circle);
+        CHECK(rec.matches_target(gp::StreamGesture::Circle));
+    }
+
+    // 6. Verify AimGestureTrack activates in Aiming, grants acoustic masking, and scores on-beat gesture hits!
+    const gp::GameConfig cfg = gp::make_default_config();
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+    sess.debug_force_speaker_music(0u);
+    REQUIRE(sess.trigger_approach_urinal(sess.current_round().safe_urinal_index, true));
+    for (int i = 0; i < 180 && sess.snapshot().beat != gp::GameBeat::Aiming; ++i) {
+        (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    REQUIRE(sess.snapshot().beat == gp::GameBeat::Aiming);
+    CHECK(sess.snapshot().speaker_music_active);
+    // Advance 1.0s -> speaker music provides full acoustic masking AND visible gesture prompts appear!
+    for (int i = 0; i < 60; ++i) (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    CHECK(sess.snapshot().acoustics.masking_phase == gp::MaskingPhase::Active);
+    CHECK(sess.snapshot().acoustics.active_source == gp::MaskingSource::SpeakerMusic);
+    CHECK(sess.snapshot().gesture_prompt_count >= 1u);
+}
+
+TEST_CASE("v0.1.7 P2 Full 88-Key Piano Frequencies, Black-Key Priority, Dual Interaction, Layouts & 4-Lane Mini-Game") {
+    // 1. Exact 88-key count (52 white + 36 black) & strictly ascending equal-temperament frequencies!
+    int white_cnt = 0, black_cnt = 0;
+    float prev_freq = 0.0f;
+    for (int k = 0; k < gp::kPianoKeyCount; ++k) {
+        const int midi = gp::kPianoMidiMin + k;
+        const float f = gp::piano_midi_to_freq(midi);
+        CHECK(f > prev_freq);
+        prev_freq = f;
+        if (gp::piano_key_is_black(k)) ++black_cnt;
+        else ++white_cnt;
+    }
+    CHECK(white_cnt == 52);
+    CHECK(black_cnt == 36);
+    CHECK(gp::piano_midi_to_freq(21) == doctest::Approx(27.5f).epsilon(0.01));
+    CHECK(gp::piano_midi_to_freq(69) == doctest::Approx(440.0f).epsilon(0.01));
+    CHECK(gp::piano_midi_to_freq(108) == doctest::Approx(4186.01f).epsilon(0.05));
+
+    // 2. Black-key raycast priority wins over underlying white keys (36/36) & all 52 white keys hit cleanly!
+    for (gp::PianoStyle st : {gp::PianoStyle::Upright, gp::PianoStyle::Grand}) {
+        const float fz = (st == gp::PianoStyle::Grand) ? 4.40f : 3.60f;
+        const gp::PianoPlacement pl = gp::make_piano_placement(st, fz);
+
+        for (int k = 0; k < gp::kPianoKeyCount; ++k) {
+            const gp::PianoKeyBounds kb = gp::compute_piano_key_bounds(pl, k);
+            const gp::Vec3 target_pt = kb.is_black
+                ? gp::Vec3{0.5f * (kb.bmin.x + kb.bmax.x), kb.bmax.y, 0.5f * (kb.bmin.z + kb.bmax.z)}
+                : gp::Vec3{0.5f * (kb.bmin.x + kb.bmax.x), kb.bmax.y, kb.bmin.z + 0.025f}; // Exposed front apron of white key
+            const gp::Vec3 ray_o{target_pt.x, target_pt.y + 0.55f, target_pt.z - 0.15f};
+            const gp::Vec3 ray_d = gp::normalize_safe(target_pt - ray_o);
+            const auto hit = gp::raycast_piano(pl, ray_o, ray_d);
+            REQUIRE(hit.kind == gp::PianoHitKind::Key);
+            CHECK(hit.key_idx == k);
+        }
+
+        // Non-key body raycast hits PianoHitKind::Body
+        const gp::Vec3 body_pt{pl.keybed_center.x, pl.body_max.y - 0.15f, pl.body_max.z - 0.10f};
+        const gp::Vec3 body_o{body_pt.x, body_pt.y + 0.10f, pl.keybed_center.z - 0.90f};
+        const auto bhit = gp::raycast_piano(pl, body_o, gp::normalize_safe(body_pt - body_o));
+        CHECK(bhit.kind == gp::PianoHitKind::Body);
+
+        // Verify valid walkable clearance & zero overlap with urinals (Z <= -0.15), door (X in [-0.57, 0.57]), or left counter!
+        const gp::RoomDims rd = gp::room_dims_for_layout(
+            st == gp::PianoStyle::Grand ? gp::RestroomLayout::GrandHall : gp::RestroomLayout::Classic);
+        CHECK(pl.body_min.z > 0.50f);              // Clear of urinals
+        CHECK(pl.body_max.x < -0.60f);             // Clear of exit doorway
+        CHECK(pl.body_min.x > rd.min_x + 0.65f);   // Clear of left wall sink/board counter!
+        CHECK(pl.body_max.z <= rd.max_z + 0.01f);  // Strictly inside room walls!
+    }
+
+    // 3. Dual Interaction Rule inside GameSession (Click key = free-play in Lobby; Click body OR Press E = PianoRhythm!)
+    const gp::GameConfig cfg = gp::make_default_config();
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+
+    bool found_upright = false, found_grand = false;
+    uint64_t grand_seed = 0;
+    for (uint64_t s = 1ULL; s < 500ULL && !(found_upright && found_grand); ++s) {
+        sess.start_new_run(s, 1u, false, 1u);
+        if (sess.current_round().piano_style == gp::PianoStyle::Upright) found_upright = true;
+        if (sess.current_round().piano_style == gp::PianoStyle::Grand) {
+            found_grand = true;
+            grand_seed = s;
+        }
+    }
+    CHECK(found_upright);
+    CHECK(found_grand);
+
+    sess.start_new_run(grand_seed, 1u, false, 1u);
+    REQUIRE(sess.snapshot().piano_style == gp::PianoStyle::Grand);
+    const auto& pl = sess.current_round().piano;
+
+    // Walk right in front of middle C (MIDI 60 -> key_idx = 39) and aim straight at key 39!
+    const gp::PianoKeyBounds c4 = gp::compute_piano_key_bounds(pl, 39);
+    const gp::Vec3 c4_pt{0.5f * (c4.bmin.x + c4.bmax.x), c4.bmax.y, c4.bmin.z + 0.025f};
+    // Move player to (c4_pt.x, 1.62, pl.keybed_center.z - 0.60) facing +Z and looking down at c4_pt
+    while (std::fabs(sess.snapshot().player_pos.x - c4_pt.x) > 0.08f ||
+           std::fabs(sess.snapshot().player_pos.z - (pl.keybed_center.z - 0.65f)) > 0.08f) {
+        gp::SemanticInputFrame mv{};
+        const float dx = c4_pt.x - sess.snapshot().player_pos.x;
+        const float dz = (pl.keybed_center.z - 0.65f) - sess.snapshot().player_pos.z;
+        mv.move_strafe = gp::clamp_val(dx * 3.0f, -1.0f, 1.0f);
+        mv.move_forward = gp::clamp_val(-dz * 3.0f, -1.0f, 1.0f);
+        (void)sess.update(1.0f / 60.0f, mv);
+    }
+    const gp::Vec3 look_d = c4_pt - sess.snapshot().player_pos;
+    const float tyaw = std::atan2(look_d.x, -look_d.z);
+    const float tpitch = std::atan2(look_d.y, std::fmax(0.05f, std::sqrt(look_d.x * look_d.x + look_d.z * look_d.z)));
+    gp::SemanticInputFrame aim_key{};
+    aim_key.look_delta_x = (tyaw - sess.snapshot().player_yaw) / 0.0025f;
+    aim_key.look_delta_y = (tpitch - sess.snapshot().player_pitch) / 0.0025f;
+    (void)sess.update(1.0f / 60.0f, aim_key);
+    REQUIRE(sess.snapshot().hovered_target == gp::LobbyTarget::PianoKey);
+    REQUIRE(sess.snapshot().hovered_piano_key == 39);
+
+    // Direct Left-Click on key 39 -> plays MIDI 60 (~261.63 Hz) AND stays in Lobby (NOT PianoRhythm!)
+    gp::SemanticInputFrame click_key{};
+    click_key.primary_click_pressed = true;
+    const auto key_cues = sess.update(1.0f / 60.0f, click_key);
+    CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+    CHECK(key_cues.piano_note_midi == 60u);
+    CHECK(sess.snapshot().last_piano_midi == 60u);
+    CHECK(sess.snapshot().last_piano_freq == doctest::Approx(261.626f).epsilon(0.05));
+
+    // Pressing E while aiming at the piano key -> enters 4-Lane PianoRhythm Mini-Game!
+    gp::SemanticInputFrame press_e{};
+    press_e.interact_pressed = true;
+    (void)sess.update(1.0f / 60.0f, press_e);
+    CHECK(sess.snapshot().beat == gp::GameBeat::PianoRhythm);
+
+    // Hit first several notes on time across PianoRhythm and verify MIDI notes & Dignity Coin cap!
+    int hits_scored = 0;
+    for (int t = 0; t < 800; ++t) {
+        gp::SemanticInputFrame pf{};
+        // Trigger any lane whose note is right on the hit line (norm_y ~ 1.0)
+        for (uint8_t ni = 0; ni < sess.snapshot().piano_visible_note_count; ++ni) {
+            const auto& vn = sess.snapshot().piano_visible_notes[ni];
+            if (vn.state == 0u && vn.norm_y >= 0.96f && vn.norm_y <= 1.04f) {
+                pf.piano_lane_pressed[vn.lane] = true;
+            }
+        }
+        const auto pc = sess.update(1.0f / 60.0f, pf);
+        if (pc.piano_note_midi >= 21u) ++hits_scored;
+        if (sess.snapshot().piano_rhythm_finished) break;
+    }
+    CHECK(hits_scored >= 20);
+    CHECK(sess.snapshot().piano_rhythm_max_combo >= 20);
+    CHECK(sess.snapshot().piano_coins_earned_round == gp::kPianoMaxCoinsPerRound);
+
+    // Esc exits PianoRhythm cleanly back to Lobby
+    gp::SemanticInputFrame esc{};
+    esc.pause_pressed = true;
+    (void)sess.update(1.0f / 60.0f, esc);
+    CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+
+    // 4. Verify Upright & Grand Piano procedural meshes, PianoKeyboardBuilder (88 keys), particles & trilingual i18n!
+    const auto pl_up = gp::make_piano_placement(gp::PianoStyle::Upright, 3.60f);
+    const auto pl_gr = gp::make_piano_placement(gp::PianoStyle::Grand, 4.40f);
+    CHECK(!gp::app::build_piano_upright_mesh(pl_up).indices.empty());
+    CHECK(!gp::app::build_piano_grand_mesh(pl_gr).indices.empty());
+    gp::app::PianoKeyboardBuilder pkb;
+    std::array<float, gp::kPianoKeyCount> kp{};
+    kp[39] = 1.0f;
+    pkb.build(pl_gr, kp, 40);
+    CHECK(pkb.vertices().size() == static_cast<std::size_t>(gp::kPianoKeyCount) * 24u);
+    CHECK(pkb.indices().size() == static_cast<std::size_t>(gp::kPianoKeyCount) * 36u);
+
+    static constexpr const char* kV017Keys[] = {
+        "hud.final_drop_perfect", "hud.final_drop_shoe_slap",
+        "hud.post_aim_washed", "hud.post_aim_unwashed",
+        "hud.post_aim_banner_washed", "hud.post_aim_banner_unwashed",
+        "hud.gesture_track_title", "rhythm.perfect", "rhythm.great", "rhythm.miss",
+        "style.gesture_perfect", "style.gesture_great",
+        "exhibition.unwashed_badge", "exhibition.washed_badge",
+        "hover.sink_wash_bonus", "hover.door_exit_washed", "hover.door_exit_unwashed",
+        "hover.piano_key", "hover.piano_upright_body", "hover.piano_grand_body",
+        "piano.title_upright", "piano.title_grand",
+        "piano.song.fur_elise", "piano.song.twinkle_star", "piano.song.wedding_funeral",
+        "piano.song_complete", "piano.replay",
+        "banter.post_aim_freewalk.0", "banter.post_aim_urinal.0",
+        "banter.washed_hands.0", "banter.unwashed_escape.0", "banter.speaker_sudden.0",
+        "banter.piano_freeplay.0", "banter.piano_applause.0", "banter.piano_applause.1", "banter.piano_applause.2"
+    };
+    for (const char* loc_id : {"zh-CN", "zh-TW", "en-US"}) {
+        auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
+        REQUIRE(lr.has_value());
+        for (const char* k : kV017Keys) {
             CHECK(lr.value().get(k) != k);
         }
     }

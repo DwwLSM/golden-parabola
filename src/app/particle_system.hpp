@@ -224,6 +224,58 @@ public:
         }
     }
 
+    // Tactile Final Drop Shake burst: crisp falling droplets from the nozzle on every Space press!
+    void emit_final_drop_burst(Vec3 emitter_world_pos, Vec4 stream_tint) noexcept {
+        const Vec4 drop_col{
+            lerp_f(stream_tint.x, 0.98f, 0.20f),
+            lerp_f(stream_tint.y, 0.94f, 0.20f),
+            lerp_f(stream_tint.z, 0.72f, 0.20f),
+            0.94f
+        };
+        for (int i = 0; i < 6; ++i) {
+            Particle& pt = pool_[cursor_];
+            cursor_ = (cursor_ + 1u) % kMaxParticles;
+            pt.pos = emitter_world_pos + Vec3{
+                rng_.next_range_f(-0.025f, 0.025f),
+                rng_.next_range_f(-0.02f, 0.02f),
+                rng_.next_range_f(-0.04f, 0.01f)
+            };
+            pt.vel = {
+                rng_.next_range_f(-0.22f, 0.22f),
+                rng_.next_range_f(-0.55f, 0.18f),
+                rng_.next_range_f(-1.35f, -0.55f)
+            };
+            pt.color = drop_col;
+            pt.size = rng_.next_range_f(0.012f, 0.019f);
+            pt.max_life = rng_.next_range_f(0.32f, 0.48f);
+            pt.life = pt.max_life;
+            pt.grav_scale = 1.15f;
+            pt.kind = ParticleKind::LiquidDroplet;
+        }
+    }
+
+    // Celebratory rhythmic spark shower along the stream when hitting ←↑↓→ V ∧ O on beat!
+    void emit_gesture_sparks(Vec3 world_pos, bool perfect) noexcept {
+        const Vec4 col_a = perfect ? Vec4{1.0f, 0.90f, 0.22f, 0.98f} : Vec4{0.34f, 0.94f, 1.0f, 0.96f};
+        const Vec4 col_b = perfect ? Vec4{1.0f, 0.46f, 0.82f, 0.98f} : Vec4{0.50f, 1.0f, 0.62f, 0.95f};
+        const int n = perfect ? 10 : 6;
+        for (int i = 0; i < n; ++i) {
+            Particle& pt = pool_[cursor_];
+            cursor_ = (cursor_ + 1u) % kMaxParticles;
+            const float ang = rng_.next_range_f(0.0f, kTwoPi);
+            const float elev = rng_.next_range_f(-0.2f, 1.1f);
+            const Vec3 dir = normalize_safe({std::cos(ang), elev, std::sin(ang)}, {0.0f, 1.0f, 0.0f});
+            pt.pos = world_pos;
+            pt.vel = dir * rng_.next_range_f(0.85f, 2.25f);
+            pt.color = (i % 2 == 0) ? col_a : col_b;
+            pt.size = rng_.next_range_f(0.018f, 0.028f);
+            pt.max_life = rng_.next_range_f(0.38f, 0.56f);
+            pt.life = pt.max_life;
+            pt.grav_scale = 0.45f;
+            pt.kind = ParticleKind::RewardSpark;
+        }
+    }
+
     // Celebratory slow-fluttering confetti & rose petals for the secret Wedding Chapel ending!
     void emit_wedding_confetti(Vec3 center) noexcept {
         static constexpr Vec4 kPalette[4] = {

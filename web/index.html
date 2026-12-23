@@ -135,6 +135,56 @@
       opacity: 0; transition: opacity 0.25s ease, transform 0.35s ease; z-index: 18;
     }
     #combo-popup.show { opacity: 1; transform: translate(-50%, -80%); }
+    #final-drop-verdict {
+      position: fixed; top: 38%; left: 50%; transform: translate(-50%, -50%);
+      padding: 12px 28px; border-radius: 14px; font-size: 26px; font-weight: 900;
+      letter-spacing: 0.5px; display: none; z-index: 25; pointer-events: none;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65); white-space: nowrap;
+    }
+    #final-drop-verdict.perfect {
+      background: rgba(28, 34, 14, 0.94); border: 3px solid var(--gold); color: var(--gold);
+    }
+    #final-drop-verdict.slap {
+      background: rgba(42, 12, 12, 0.94); border: 3px solid var(--crimson); color: #ff6e66;
+    }
+    #hud-gesture-meta {
+      position: fixed; top: 136px; left: 50%; transform: translateX(-50%);
+      width: clamp(320px, 38vw, 480px); display: none;
+      justify-content: space-between; align-items: center;
+      font-size: 13px; font-weight: 700; color: #aaf4ff;
+      text-shadow: 0 1px 6px rgba(0,0,0,0.9); pointer-events: none; z-index: 18;
+    }
+    .piano-stage {
+      position: relative; width: 100%; height: 290px;
+      background: #0a1014; border: 1.5px solid rgba(120, 170, 190, 0.55);
+      border-radius: 10px; overflow: hidden; margin: 10px 0;
+      display: grid; grid-template-columns: repeat(4, 1fr);
+    }
+    .piano-lane {
+      position: relative; border-right: 1px solid rgba(120, 160, 175, 0.25);
+      height: 100%;
+    }
+    .piano-lane:last-child { border-right: none; }
+    .piano-lane-btn {
+      position: absolute; bottom: 8px; left: 6px; right: 6px; height: 42px;
+      border-radius: 8px; border: 1.5px solid rgba(255,255,255,0.35);
+      background: rgba(25, 38, 46, 0.92); color: #fff; font-size: 16px; font-weight: 800;
+      cursor: pointer; z-index: 4;
+    }
+    .piano-lane-btn.lit { background: var(--gold); color: #121a16; border-color: #fff3b0; }
+    .piano-hit-line {
+      position: absolute; left: 0; right: 0; bottom: 29px; height: 3px;
+      background: rgba(245, 200, 56, 0.85); pointer-events: none; z-index: 2;
+    }
+    .piano-note {
+      position: absolute; left: 10px; right: 10px; height: 16px; border-radius: 5px;
+      pointer-events: none; z-index: 3; box-shadow: 0 2px 8px rgba(0,0,0,0.45);
+    }
+    #piano-verdict-banner {
+      position: absolute; top: 42%; left: 50%; transform: translate(-50%, -50%);
+      font-size: 24px; font-weight: 900; text-shadow: 0 2px 12px rgba(0,0,0,0.9);
+      pointer-events: none; z-index: 6;
+    }
     #hover-prompt {
       position: fixed; top: 56%; left: 50%; transform: translateX(-50%);
       background: var(--panel); border: 1px solid rgba(245, 200, 56, 0.8);
@@ -243,6 +293,8 @@
   </div>
 
   <div id="hud-banner"></div>
+  <div id="final-drop-verdict"></div>
+  <div id="hud-gesture-meta"><span id="gesture-title">男厕舞曲节拍轨</span><span id="gesture-verdict"></span></div>
   <div id="combo-popup"></div>
   <div id="banter-toast"></div>
   <div id="hover-prompt"></div>
@@ -252,10 +304,13 @@
   <!-- Context-Aware Bottom Action Bar (Lobby-only controls hide completely during Aiming/FinalDrop/Exit!) -->
   <div id="hud-actions" style="display:none;">
     <button id="btn-rush" class="btn btn-gold lobby-only" onclick="gpCall('gp_web_request_rush')">憋不住了 (Rush)</button>
+    <button id="btn-wash-hands" class="btn btn-gold lobby-only" style="display:none;background:#38e078;border-color:#38e078;" onclick="gpCall('gp_web_interact_sink')">去洗手台洗手 (+250)</button>
+    <button id="btn-exit-door" class="btn lobby-only" style="display:none;border-color:#f5c838;color:#ffe680;" onclick="gpCall('gp_web_interact_door')">走去大门离开</button>
     <button id="btn-sink-cover" class="btn btn-gold lobby-only" style="display:none;background:#52e5f5;border-color:#52e5f5;" onclick="gpCall('gp_web_interact_sink')">洗手盆假装溅湿</button>
     <button id="btn-vending" class="btn lobby-only" onclick="gpCall('gp_web_interact_vending')">售货机饮料</button>
     <button id="btn-mirror" class="btn lobby-only" onclick="gpCall('gp_web_interact_mirror')">镜子设置</button>
     <button id="btn-board" class="btn lobby-only" onclick="gpCall('gp_web_interact_board')">评比表/图鉴</button>
+    <button id="btn-piano" class="btn lobby-only" style="display:none;border-color:#f5c838;color:#ffea94;" onclick="gpCall('gp_web_open_piano_rhythm')">钢琴音游 (4轨)</button>
     <button id="btn-door" class="btn lobby-only" onclick="gpCall('gp_web_interact_door')">开关大门</button>
     <button id="btn-tissue" class="btn lobby-only" onclick="gpCall('gp_web_grab_tissue')">抽纸巾</button>
     <button id="btn-wet-tissue" class="btn lobby-only" style="display:none;border-color:#52e5f5;color:#bff6ff;" onclick="gpCall('gp_web_interact_sink')">去洗手盆浸湿</button>
@@ -357,6 +412,7 @@
   <div id="modal-card" class="modal">
     <div class="card-box" style="text-align:center;">
       <h3 id="card-title" style="justify-content:center;">《当代流体艺术展》</h3>
+      <div id="card-hygiene-badge" style="display:none;font-size:13px;font-weight:800;margin:-4px 0 6px 0;"></div>
       <p id="card-critique" style="font-size:12px;color:#b8ccc0;margin:0 0 8px 0;"></p>
       <canvas id="exhibition-canvas" width="480" height="640"></canvas>
       <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:10px;">
@@ -375,6 +431,30 @@
       <div style="display:flex;gap:10px;justify-content:center;margin-top:12px;">
         <button id="btn-rescue" class="btn" style="display:none;" onclick="gpCall('gp_web_request_rescue')">呼叫保洁阿姨救场</button>
         <button id="btn-cringe-retry" class="btn btn-gold" onclick="nextRound()">冷静推门重来</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4-Lane (D F J K) Restroom Piano Rhythm Mini-Game Modal (beat === 15) -->
+  <div id="modal-piano" class="modal" style="background:rgba(8,12,14,0.58);">
+    <div class="card-box" style="max-width:490px;border-color:var(--gold);">
+      <h3>
+        <span id="piano-heading">男厕钢琴 · 4 轨节奏演奏 (D F J K)</span>
+        <span id="piano-coins-tag" style="font-size:12px;color:var(--green);">+0/45</span>
+      </h3>
+      <div id="piano-song-tabs" style="display:flex;gap:6px;margin-bottom:8px;"></div>
+      <div id="piano-stats" style="font-size:13px;color:#cfe2d8;margin-bottom:6px;">Score 0 · Combo x0</div>
+      <div class="piano-stage" id="piano-stage">
+        <div class="piano-hit-line"></div>
+        <div id="piano-verdict-banner"></div>
+        <div class="piano-lane" id="piano-lane-0"><button class="piano-lane-btn" id="piano-btn-0" onpointerdown="hitPianoLane(0)">D</button></div>
+        <div class="piano-lane" id="piano-lane-1"><button class="piano-lane-btn" id="piano-btn-1" onpointerdown="hitPianoLane(1)">F</button></div>
+        <div class="piano-lane" id="piano-lane-2"><button class="piano-lane-btn" id="piano-btn-2" onpointerdown="hitPianoLane(2)">J</button></div>
+        <div class="piano-lane" id="piano-lane-3"><button class="piano-lane-btn" id="piano-btn-3" onpointerdown="hitPianoLane(3)">K</button></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
+        <button id="btn-piano-replay" class="btn" onclick="replayPianoSong()">再弹一遍 / Replay</button>
+        <button id="btn-close-piano" class="btn btn-gold" onclick="gpCall('gp_web_close_modal')">返回男厕大厅 (Esc)</button>
       </div>
     </div>
   </div>
@@ -466,7 +546,7 @@
     }
     window.__gpOnEngineReady = markEngineReady;
 
-    const MODAL_OR_PAUSE_BEATS = new Set([1, 2, 3, 10, 11, 12, 13, 14]);
+    const MODAL_OR_PAUSE_BEATS = new Set([1, 2, 3, 10, 11, 12, 13, 14, 15]);
 
     function releaseBrowserPointerLockIfNeeded() {
       if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
@@ -478,7 +558,8 @@
       if (!engineReady || !window.Module || !Module['_' + fnName]) return;
       resumeWebAudioOnGesture();
       if (fnName === 'gp_web_interact_vending' || fnName === 'gp_web_interact_mirror' ||
-          fnName === 'gp_web_interact_board' || fnName === 'gp_web_open_pause') {
+          fnName === 'gp_web_interact_board' || fnName === 'gp_web_open_pause' ||
+          fnName === 'gp_web_open_piano_rhythm') {
         releaseBrowserPointerLockIfNeeded();
       }
       Module['_' + fnName]();
@@ -544,11 +625,35 @@
       }
       if (e.key === 'Escape' && window.__gpLastHud) {
         const b = window.__gpLastHud.beat;
-        if (b === 1 || b === 2 || b === 3) {
+        if (b === 1 || b === 2 || b === 3 || b === 15) {
           gpCall('gp_web_close_modal');
         }
       }
+      if (window.__gpLastHud && window.__gpLastHud.beat === 15 && !e.repeat) {
+        const k = e.code;
+        if (k === 'KeyD') hitPianoLane(0);
+        else if (k === 'KeyF') hitPianoLane(1);
+        else if (k === 'KeyJ') hitPianoLane(2);
+        else if (k === 'KeyK') hitPianoLane(3);
+      }
     });
+
+    function hitPianoLane(lane) {
+      if (!engineReady || !Module._gp_web_piano_lane_hit) return;
+      resumeWebAudioOnGesture();
+      Module._gp_web_piano_lane_hit(lane);
+    }
+
+    function selectPianoSong(idx) {
+      if (!engineReady || !Module._gp_web_piano_select_song) return;
+      resumeWebAudioOnGesture();
+      Module._gp_web_piano_select_song(idx);
+    }
+
+    function replayPianoSong() {
+      const idx = (window.__gpLastHud && window.__gpLastHud.piano_song_index) || 0;
+      selectPianoSong(idx);
+    }
 
     function resumePointerLock() {
       document.getElementById('modal-pause').style.display = 'none';
@@ -640,36 +745,51 @@
 
     const UI_STRINGS = {
       'zh-CN': {
-        rush: '憋不住了 (Rush)', sinkCover: '洗手盆假装溅湿', vending: '售货机饮料', mirror: '镜子设置', board: '评比表/图鉴', themeLbl: '男厕主题 / Restroom Theme',
+        rush: '憋不住了 (Rush)', sinkCover: '洗手盆假装溅湿', washHands: '去洗手台洗手 (+250)', exitWashed: '清爽出门结算', exitUnwashed: '不洗手直接开溜', pianoBtn: '钢琴音游 (4轨)', vending: '售货机饮料', mirror: '镜子设置', board: '评比表/图鉴', themeLbl: '男厕主题 / Restroom Theme',
         doorOpen: '推开大门', doorClose: '关上大门', doorJammed: '试着关门',
         grabTissue: '抽干纸巾', dropTissue: '放下纸巾', wetTissue: '浸湿纸巾', stickDry: '贴干纸巾', stickWet: '啪叽贴湿纸巾',
         holdLbl: '憋意张力', tremblingLbl: '发抖硬撑', wetPantsLbl: '尿裤子了！去洗手盆',
         holdDry: '手持：干纸巾（点洗手盆浸湿 / 点表面贴上）', holdWet: '手持：湿纸巾（点任意表面啪叽贴上！）',
         cringeHead: '社死定格', coverUpHead: '洗手台紧急善后',
+        fdPerfect: '完美收尾！+450', fdSlap: '滴鞋上了！-80',
+        unwashedBadge: '[不洗手直接开溜！]', washedBadge: '[卫生模范认证 +200]',
+        gestureTitle: '男厕舞曲节拍轨 (← ↑ ↓ → V ∧ O)',
+        pianoGrand: '男厕奢华三角钢琴 · 4 轨音乐会 (D F J K)', pianoUpright: '男厕立式钢琴 · 4 轨节奏演奏 (D F J K)',
+        pianoReplay: '再弹一遍', pianoDone: '演奏完毕！全场鼓掌！',
         vendingTitle: '门口自动售货机（饮料 Build）', mirrorTitle: '镜子设置态（憋意已暂停）',
         boardTitle: '卫生评比表 & 15 项异常图鉴（憋意已暂停）', daily: '开启每日一厕', close: '返回大厅',
         score: '分数', coins: '体面币', codex: '图鉴', raw: '原', bestD: '桌面最高', bestT: '触屏最高', rounds: '通关轮数', streak: '最佳连胜',
         free: '免费', owned: '已拥有', equipped: '已装备', pause: '游戏已暂停', ptrLost: '指针锁已松开 — 点击继续返回站位'
       },
       'zh-TW': {
-        rush: '憋不住了 (Rush)', sinkCover: '洗手盆假裝濺濕', vending: '售貨機飲料', mirror: '鏡子設定', board: '評比表/圖鑑', themeLbl: '男廁主題 / Restroom Theme',
+        rush: '憋不住了 (Rush)', sinkCover: '洗手盆假裝濺濕', washHands: '去洗手台洗手 (+250)', exitWashed: '清爽出門結算', exitUnwashed: '不洗手直接開溜', pianoBtn: '鋼琴音遊 (4軌)', vending: '售貨機飲料', mirror: '鏡子設定', board: '評比表/圖鑑', themeLbl: '男廁主題 / Restroom Theme',
         doorOpen: '推開大門', doorClose: '關上大門', doorJammed: '試著關門',
         grabTissue: '抽乾紙巾', dropTissue: '放下紙巾', wetTissue: '浸濕紙巾', stickDry: '貼乾紙巾', stickWet: '啪嘰貼濕紙巾',
         holdLbl: '憋意張力', tremblingLbl: '發抖硬撐', wetPantsLbl: '尿褲子了！去洗手盆',
         holdDry: '手持：乾紙巾（點洗手盆浸濕 / 點表面貼上）', holdWet: '手持：濕紙巾（點任意表面啪嘰貼上！）',
         cringeHead: '社死定格', coverUpHead: '洗手台緊急善後',
+        fdPerfect: '完美收尾！+450', fdSlap: '滴鞋上了！-80',
+        unwashedBadge: '[不洗手直接開溜！]', washedBadge: '[衛生模範認證 +200]',
+        gestureTitle: '男廁舞曲節拍軌 (← ↑ ↓ → V ∧ O)',
+        pianoGrand: '男廁奢華三角鋼琴 · 4 軌音樂會 (D F J K)', pianoUpright: '男廁立式鋼琴 · 4 軌節奏演奏 (D F J K)',
+        pianoReplay: '再彈一遍', pianoDone: '演奏完畢！全場鼓掌！',
         vendingTitle: '門口自動售貨機（飲料 Build）', mirrorTitle: '鏡子設定態（憋意已暫停）',
         boardTitle: '衛生評比表 & 15 項異常圖鑑（憋意已暫停）', daily: '開啟每日一廁', close: '返回大廳',
         score: '分數', coins: '體面幣', codex: '圖鑑', raw: '原', bestD: '桌面最高', bestT: '觸控最高', rounds: '通關輪數', streak: '最佳連勝',
         free: '免費', owned: '已擁有', equipped: '已裝備', pause: '遊戲已暫停', ptrLost: '指標鎖已解除 — 點擊繼續返回站位'
       },
       'en-US': {
-        rush: 'Rush! (Space)', sinkCover: 'Cover Up at Sink', vending: 'Vending Drinks', mirror: 'Mirror Settings', board: 'Board & Codex', themeLbl: 'Restroom Theme',
+        rush: 'Rush! (Space)', sinkCover: 'Cover Up at Sink', washHands: 'Wash Hands (+250)', exitWashed: 'Exit Cleanly', exitUnwashed: 'Sneak Out Unwashed', pianoBtn: 'Piano Rhythm (4-Lane)', vending: 'Vending Drinks', mirror: 'Mirror Settings', board: 'Board & Codex', themeLbl: 'Restroom Theme',
         doorOpen: 'Open Door', doorClose: 'Close Door', doorJammed: 'Try Close Door',
         grabTissue: 'Grab Tissue', dropTissue: 'Drop Tissue', wetTissue: 'Wet at Sink', stickDry: 'Stick Dry', stickWet: 'Slap Wet Tissue',
         holdLbl: 'HOLD-IT', tremblingLbl: 'TREMBLING', wetPantsLbl: 'WET PANTS · SINK!',
         holdDry: 'Holding: DRY TISSUE (Wet at sink / Click surface)', holdWet: 'Holding: WET TISSUE (Click any surface to stick!)',
         cringeHead: 'SOCIAL CRINGE FREEZE-FRAME', coverUpHead: 'SINK SPLASH COVER-UP',
+        fdPerfect: 'PERFECT FINAL DROP! +450', fdSlap: 'SHOE SLAP! -80',
+        unwashedBadge: '[UNWASHED ESCAPE!]', washedBadge: '[HYGIENE CERTIFIED +200]',
+        gestureTitle: 'RESTROOM PA RHYTHM (← ↑ ↓ → V ∧ O)',
+        pianoGrand: 'Grand Restroom Piano · Concert Rhythm (D F J K)', pianoUpright: 'Upright Restroom Piano · 4-Lane Rhythm (D F J K)',
+        pianoReplay: 'Replay Song', pianoDone: 'Encore! Standing ovation!',
         vendingTitle: 'Vending Machine (Drink Builds)', mirrorTitle: 'Mirror Settings (Tension Paused)',
         boardTitle: 'Hygiene Board & 15-Anomaly Codex', daily: 'Daily Toilet', close: 'Return to Lobby',
         score: 'Score', coins: 'Coins', codex: 'Codex', raw: 'Raw', bestD: 'Desktop Best', bestT: 'Touch Best', rounds: 'Rounds', streak: 'Streak',
@@ -681,6 +801,10 @@
       const s = UI_STRINGS[locale] || UI_STRINGS['zh-CN'];
       document.getElementById('btn-rush').textContent = s.rush;
       document.getElementById('btn-sink-cover').textContent = s.sinkCover;
+      document.getElementById('btn-wash-hands').textContent = s.washHands;
+      document.getElementById('btn-piano').textContent = s.pianoBtn;
+      document.getElementById('btn-piano-replay').textContent = s.pianoReplay;
+      document.getElementById('btn-close-piano').textContent = s.close;
       document.getElementById('btn-vending').textContent = s.vending;
       document.getElementById('btn-mirror').textContent = s.mirror;
       document.getElementById('btn-board').textContent = s.board;
@@ -823,10 +947,10 @@
             hp.style.display = 'none';
           }
 
-          // Dedicated Unobstructed Hold-It Tension Gauge (visible in Lobby, Approach & Lobby Modals!)
+          // Dedicated Unobstructed Hold-It Tension Gauge (hidden cleanly once in post_aim_phase!)
           const holdWrap = document.getElementById('hud-hold-wrap');
           const doorOpen = (document.getElementById('door-gate').style.display === 'none');
-          const showHoldGauge = doorOpen && (data.beat >= 0 && data.beat <= 4);
+          const showHoldGauge = doorOpen && (data.beat >= 0 && data.beat <= 4) && !data.post_aim_phase;
           if (showHoldGauge) {
             holdWrap.style.display = 'flex';
             const stage = data.hold_it_stage || 0;
@@ -871,14 +995,19 @@
             actionsBar.style.display = inLobbyContext ? 'flex' : 'none';
           }
           const inActiveLobby = (data.beat === 0);
-          document.getElementById('btn-rush').style.display = (inLobbyContext && !data.wet_pants) ? 'inline-block' : 'none';
+          document.getElementById('btn-rush').style.display = (inLobbyContext && !data.wet_pants && !data.post_aim_phase) ? 'inline-block' : 'none';
+          document.getElementById('btn-wash-hands').style.display = (inActiveLobby && data.post_aim_phase && !data.hands_washed) ? 'inline-block' : 'none';
+          const btnExitPost = document.getElementById('btn-exit-door');
+          btnExitPost.style.display = (inActiveLobby && data.post_aim_phase) ? 'inline-block' : 'none';
+          btnExitPost.textContent = data.hands_washed ? s.exitWashed : s.exitUnwashed;
           document.getElementById('btn-sink-cover').style.display = (inActiveLobby && data.wet_pants) ? 'inline-block' : 'none';
           document.getElementById('btn-vending').style.display = inLobbyContext ? 'inline-block' : 'none';
           document.getElementById('btn-mirror').style.display = inLobbyContext ? 'inline-block' : 'none';
           document.getElementById('btn-board').style.display = inLobbyContext ? 'inline-block' : 'none';
+          document.getElementById('btn-piano').style.display = (inActiveLobby && data.piano_style && data.piano_style !== 'none') ? 'inline-block' : 'none';
 
           const btnDoor = document.getElementById('btn-door');
-          btnDoor.style.display = inActiveLobby ? 'inline-block' : 'none';
+          btnDoor.style.display = (inActiveLobby && !data.post_aim_phase) ? 'inline-block' : 'none';
           btnDoor.textContent = data.open_door ? s.doorJammed : (data.lobby_door_open ? s.doorClose : s.doorOpen);
 
           const btnTis = document.getElementById('btn-tissue');
@@ -922,12 +1051,49 @@
             msg = data.locale === 'en-US' ? 'CLOGGED WATER RISING! Throttle down pressure!'
                 : (data.locale === 'zh-TW' ? '堵塞水位急升！快調低水壓防止溢出！' : '堵塞水位急升！快调低水压防止溢出！');
           }
-          else if (data.beat === 6) msg = data.locale === 'en-US' ? 'FINAL DROP: Press Space to shake!' : '最后一滴玄学：抓准余韵轻抖收尾！';
+          else if (data.beat === 6) {
+            msg = (data.final_drop_verdict === 1) ? s.fdPerfect
+                : ((data.final_drop_verdict === 2) ? s.fdSlap
+                : (data.locale === 'en-US' ? 'FINAL DROP: Press Space when yellow meets green!' : '最后一滴玄学：黄圈重合绿圈瞬间按 Space！'));
+          }
+          else if (data.beat === 0 && data.post_aim_phase) {
+            msg = data.hands_washed
+              ? (data.locale === 'en-US' ? 'Sparkling clean hands! Walk to the exit door!' : '双手洁净如新！请步行至出口大门结算')
+              : (data.locale === 'en-US' ? 'Free-walk: Wash up at the sink (+250) or sneak straight out!' : '自由走动：去洗手台领卫生奖励，或不洗手直接溜出门！');
+          }
           else if (data.beat === 7) msg = data.locale === 'en-US' ? 'Sensor Faucet: Wave with Space!' : '傲娇感应水龙头：按 Space 晃手骗水！';
           else if (data.beat === 8) msg = data.locale === 'en-US' ? 'Phantom Handwash: Press Space while unobserved!' : '虚空洗手潜行：趁路人移开视线沾水！';
           else if (data.beat === 9) msg = data.door_push ? '【PUSH】Space' : '【PULL】Right-Click';
           banner.style.display = msg ? 'block' : 'none';
           banner.textContent = msg;
+
+          // Synced Final Drop 0.5s Result Callout Popup (PERFECT / SHOE SLAP)
+          const fdEl = document.getElementById('final-drop-verdict');
+          if (data.beat === 6 && data.final_drop_verdict && data.final_drop_verdict !== 0) {
+            const isPerf = (data.final_drop_verdict === 1);
+            fdEl.className = isPerf ? 'perfect' : 'slap';
+            fdEl.textContent = isPerf ? s.fdPerfect : s.fdSlap;
+            fdEl.style.display = 'block';
+          } else {
+            fdEl.style.display = 'none';
+          }
+
+          // Top Gesture Rhythm Track Metadata & Judgment Callout (paired under WebGL2 vector lane!)
+          const gMeta = document.getElementById('hud-gesture-meta');
+          if (data.beat === 5 && data.speaker_active) {
+            gMeta.style.display = 'flex';
+            document.getElementById('gesture-title').textContent =
+              s.gestureTitle + (data.gesture_combo > 0 ? ` · x${data.gesture_combo}` : '');
+            const gv = document.getElementById('gesture-verdict');
+            if ((data.gesture_verdict_timer || 0) > 0 && data.gesture_verdict > 0) {
+              gv.textContent = data.gesture_verdict === 1 ? 'PERFECT!' : (data.gesture_verdict === 2 ? 'GREAT!' : 'MISS');
+              gv.style.color = data.gesture_verdict === 1 ? '#f5c838' : (data.gesture_verdict === 2 ? '#52e5f5' : '#ff6860');
+            } else {
+              gv.textContent = '';
+            }
+          } else {
+            gMeta.style.display = 'none';
+          }
 
           // Unconditionally release browser pointer lock whenever entering or inside any modal/summary/cringe/pause beat
           if (MODAL_OR_PAUSE_BEATS.has(data.beat)) {
@@ -961,6 +1127,18 @@
               drawCpuCardToCanvas();
               document.getElementById('card-title').textContent = data.art_title || '《当代流体艺术展》';
               document.getElementById('card-critique').textContent = data.art_crit || '';
+              const hb = document.getElementById('card-hygiene-badge');
+              if (data.unwashed_escape) {
+                hb.style.display = 'block';
+                hb.style.color = '#ff6e66';
+                hb.textContent = s.unwashedBadge;
+              } else if (data.clean_wash_exit) {
+                hb.style.display = 'block';
+                hb.style.color = 'var(--green)';
+                hb.textContent = s.washedBadge;
+              } else {
+                hb.style.display = 'none';
+              }
               cardRenderedRound = data.round;
             }
             cardModal.style.display = 'flex';
@@ -1007,6 +1185,69 @@
             weddingModal.style.display = 'flex';
           } else {
             weddingModal.style.display = 'none';
+          }
+
+          // 4-Lane (D F J K) Restroom Piano Rhythm Modal (beat === 15)
+          const pianoModal = document.getElementById('modal-piano');
+          if (data.beat === 15) {
+            pianoModal.style.display = 'flex';
+            document.getElementById('piano-heading').textContent =
+              (data.piano_style === 'grand') ? s.pianoGrand : s.pianoUpright;
+            document.getElementById('piano-coins-tag').textContent =
+              `+${data.piano_coins_round || 0}/45 ${s.coins}`;
+            document.getElementById('piano-stats').textContent =
+              `${s.score} ${data.piano_rhythm_score || 0} · Combo x${data.piano_rhythm_combo || 0} (Max ${data.piano_rhythm_max_combo || 0})`;
+
+            const tabs = document.getElementById('piano-song-tabs');
+            if (Array.isArray(data.piano_songs)) {
+              const psig = `${data.locale}|${data.piano_song_index}`;
+              if (tabs.dataset.sig !== psig) {
+                tabs.dataset.sig = psig;
+                tabs.innerHTML = '';
+                data.piano_songs.forEach(sg => {
+                  const b = document.createElement('button');
+                  b.className = 'btn' + (sg.index === data.piano_song_index ? ' active' : '');
+                  b.style.flex = '1';
+                  b.style.padding = '6px 8px';
+                  b.textContent = sg.name;
+                  b.onclick = () => selectPianoSong(sg.index);
+                  tabs.appendChild(b);
+                });
+              }
+            }
+
+            const laneCols = ['#52e5f5', '#38e078', '#f5c838', '#ff75c3'];
+            const flashes = data.piano_lane_flash || [0, 0, 0, 0];
+            for (let l = 0; l < 4; ++l) {
+              const laneEl = document.getElementById('piano-lane-' + l);
+              laneEl.querySelectorAll('.piano-note').forEach(el => el.remove());
+              const btnEl = document.getElementById('piano-btn-' + l);
+              btnEl.classList.toggle('lit', (flashes[l] || 0) > 0.25);
+            }
+            if (Array.isArray(data.piano_notes)) {
+              data.piano_notes.forEach(n => {
+                const laneEl = document.getElementById('piano-lane-' + n.lane);
+                if (!laneEl) return;
+                const d = document.createElement('div');
+                d.className = 'piano-note';
+                const topPx = Math.max(4, Math.min(254, n.y * 252));
+                d.style.top = topPx + 'px';
+                d.style.background = (n.state === 3) ? '#8a2c2c' : laneCols[n.lane % 4];
+                laneEl.appendChild(d);
+              });
+            }
+            const pv = document.getElementById('piano-verdict-banner');
+            if (data.piano_rhythm_finished) {
+              pv.textContent = s.pianoDone;
+              pv.style.color = '#f5c838';
+            } else if ((data.piano_rhythm_verdict_timer || 0) > 0 && data.piano_rhythm_verdict > 0) {
+              pv.textContent = data.piano_rhythm_verdict === 1 ? 'PERFECT!' : (data.piano_rhythm_verdict === 2 ? 'GREAT!' : 'MISS');
+              pv.style.color = data.piano_rhythm_verdict === 1 ? '#f5c838' : (data.piano_rhythm_verdict === 2 ? '#52e5f5' : '#ff6860');
+            } else {
+              pv.textContent = '';
+            }
+          } else {
+            pianoModal.style.display = 'none';
           }
 
           lastModalBeat = data.beat;

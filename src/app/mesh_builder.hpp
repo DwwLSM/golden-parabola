@@ -83,11 +83,12 @@ struct MeshData {
 };
 
 // Static Institutional Restroom Architecture (warm-green vintage square tiles, stainless pipes, exit sign, sink,
-// optional panoramic exterior scenic window diorama matched to theme, and clean stall clearance!)
+// optional panoramic exterior scenic window diorama matched to theme, clean stall clearance, AND spacious GrandHall support!)
 [[nodiscard]] inline MeshData build_restroom_room_mesh(
     const RestroomTheme& th,
     bool has_window = false,
-    bool has_stalls = false)
+    bool has_stalls = false,
+    RoomDims rd = RoomDims{})
 {
     MeshData m;
     const Vec4 wall_a{th.tile_primary_rgb, 1.0f};
@@ -98,20 +99,25 @@ struct MeshData {
     const Vec4 light_c{th.fluorescent_light_rgb, 1.0f};
     const Vec4 exit_g{th.exit_emergency_rgb, 1.0f};
 
-    // Room bounds: X in [-3.4, 3.4], Y in [0, 3.0], Z in [-0.62, 3.6]
+    const float x0 = rd.min_x;
+    const float x1 = rd.max_x;
+    const float z1 = rd.max_z;
+    const float ldx = rd.left_dx;
+
+    // Room bounds: X in [x0, x1], Y in [0, 3.0], Z in [-0.62, z1]
     // Floor
-    m.add_quad({-3.4f, 0.0f, 3.6f}, {3.4f, 0.0f, 3.6f}, {3.4f, 0.0f, -0.62f}, {-3.4f, 0.0f, -0.62f}, floor_c, 2.2f);
+    m.add_quad({x0, 0.0f, z1}, {x1, 0.0f, z1}, {x1, 0.0f, -0.62f}, {x0, 0.0f, -0.62f}, floor_c, 2.2f);
     // Ceiling
-    m.add_quad({-3.4f, 3.0f, -0.62f}, {3.4f, 3.0f, -0.62f}, {3.4f, 3.0f, 3.6f}, {-3.4f, 3.0f, 3.6f}, ceil_c, 0.6f);
+    m.add_quad({x0, 3.0f, -0.62f}, {x1, 3.0f, -0.62f}, {x1, 3.0f, z1}, {x0, 3.0f, z1}, ceil_c, 0.6f);
     // Back urinal wall (-Z) — solid OR with framed Panoramic Scenic Exterior Window (X in [-1.65, 1.65], Y in [1.95, 2.82])
     if (!has_window) {
-        m.add_quad({-3.4f, 0.0f, -0.60f}, {3.4f, 0.0f, -0.60f}, {3.4f, 3.0f, -0.60f}, {-3.4f, 3.0f, -0.60f}, wall_a, 2.8f);
+        m.add_quad({x0, 0.0f, -0.60f}, {x1, 0.0f, -0.60f}, {x1, 3.0f, -0.60f}, {x0, 3.0f, -0.60f}, wall_a, 2.8f);
     } else {
         // 4 tiled wall panels framing the window opening
-        m.add_quad({-3.4f, 0.0f, -0.60f}, { 3.4f, 0.0f, -0.60f}, { 3.4f, 1.95f, -0.60f}, {-3.4f, 1.95f, -0.60f}, wall_a, 2.8f);
-        m.add_quad({-3.4f, 2.82f, -0.60f}, { 3.4f, 2.82f, -0.60f}, { 3.4f, 3.00f, -0.60f}, {-3.4f, 3.00f, -0.60f}, wall_a, 2.8f);
-        m.add_quad({-3.4f, 1.95f, -0.60f}, {-1.65f, 1.95f, -0.60f}, {-1.65f, 2.82f, -0.60f}, {-3.4f, 2.82f, -0.60f}, wall_a, 2.8f);
-        m.add_quad({ 1.65f, 1.95f, -0.60f}, { 3.4f, 1.95f, -0.60f}, { 3.4f, 2.82f, -0.60f}, { 1.65f, 2.82f, -0.60f}, wall_a, 2.8f);
+        m.add_quad({x0, 0.0f, -0.60f}, {x1, 0.0f, -0.60f}, {x1, 1.95f, -0.60f}, {x0, 1.95f, -0.60f}, wall_a, 2.8f);
+        m.add_quad({x0, 2.82f, -0.60f}, {x1, 2.82f, -0.60f}, {x1, 3.00f, -0.60f}, {x0, 3.00f, -0.60f}, wall_a, 2.8f);
+        m.add_quad({x0, 1.95f, -0.60f}, {-1.65f, 1.95f, -0.60f}, {-1.65f, 2.82f, -0.60f}, {x0, 2.82f, -0.60f}, wall_a, 2.8f);
+        m.add_quad({ 1.65f, 1.95f, -0.60f}, {x1, 1.95f, -0.60f}, {x1, 2.82f, -0.60f}, { 1.65f, 2.82f, -0.60f}, wall_a, 2.8f);
 
         // Sturdy recessed aluminum window frame, sill & twin vertical mullions
         const Vec4 wframe{0.24f, 0.28f, 0.30f, 1.0f};
@@ -220,57 +226,61 @@ struct MeshData {
             }
         }
     }
-    // Entrance/Exit wall (+Z) with real doorway cutout at X in [-0.55, 0.55], Y in [0.0, 2.20]
-    m.add_quad({3.4f, 0.0f, 3.6f}, {0.55f, 0.0f, 3.6f}, {0.55f, 3.0f, 3.6f}, {3.4f, 3.0f, 3.6f}, wall_b, 2.8f);
-    m.add_quad({-0.55f, 0.0f, 3.6f}, {-3.4f, 0.0f, 3.6f}, {-3.4f, 3.0f, 3.6f}, {-0.55f, 3.0f, 3.6f}, wall_b, 2.8f);
-    m.add_quad({0.55f, 2.20f, 3.6f}, {-0.55f, 2.20f, 3.6f}, {-0.55f, 3.0f, 3.6f}, {0.55f, 3.0f, 3.6f}, wall_b, 2.8f);
+    // Entrance/Exit wall (+Z = z1) with real doorway cutout at X in [-0.55, 0.55], Y in [0.0, 2.20]
+    m.add_quad({x1, 0.0f, z1}, {0.55f, 0.0f, z1}, {0.55f, 3.0f, z1}, {x1, 3.0f, z1}, wall_b, 2.8f);
+    m.add_quad({-0.55f, 0.0f, z1}, {x0, 0.0f, z1}, {x0, 3.0f, z1}, {-0.55f, 3.0f, z1}, wall_b, 2.8f);
+    m.add_quad({0.55f, 2.20f, z1}, {-0.55f, 2.20f, z1}, {-0.55f, 3.0f, z1}, {0.55f, 3.0f, z1}, wall_b, 2.8f);
     // Door frame jambs & lintel
     const Vec4 frame_c{0.26f, 0.30f, 0.28f, 1.0f};
-    m.add_box({-0.57f, 1.10f, 3.60f}, {0.03f, 1.12f, 0.07f}, frame_c);
-    m.add_box({ 0.57f, 1.10f, 3.60f}, {0.03f, 1.12f, 0.07f}, frame_c);
-    m.add_box({ 0.00f, 2.22f, 3.60f}, {0.60f, 0.04f, 0.07f}, frame_c);
-    // Brightly lit Exterior Hallway beyond the doorway (visible whenever OpenDoorPassersby or Wedding exit opens door!)
+    m.add_box({-0.57f, 1.10f, z1}, {0.03f, 1.12f, 0.07f}, frame_c);
+    m.add_box({ 0.57f, 1.10f, z1}, {0.03f, 1.12f, 0.07f}, frame_c);
+    m.add_box({ 0.00f, 2.22f, z1}, {0.60f, 0.04f, 0.07f}, frame_c);
+    // Brightly lit Exterior Hallway beyond the doorway
+    const float hz = z1 + 1.85f;
     const Vec4 hall_wall{0.94f, 0.90f, 0.80f, 1.0f};
     const Vec4 hall_floor{0.78f, 0.74f, 0.66f, 1.0f};
     const Vec4 hall_ceil{0.96f, 0.95f, 0.92f, 1.0f};
-    m.add_quad({-3.4f, 0.0f, 5.45f}, {3.4f, 0.0f, 5.45f}, {3.4f, 0.0f, 3.60f}, {-3.4f, 0.0f, 3.60f}, hall_floor, 1.8f);
-    m.add_quad({-3.4f, 3.0f, 3.60f}, {3.4f, 3.0f, 3.60f}, {3.4f, 3.0f, 5.45f}, {-3.4f, 3.0f, 5.45f}, hall_ceil, 0.5f);
-    m.add_quad({3.4f, 0.0f, 5.45f}, {-3.4f, 0.0f, 5.45f}, {-3.4f, 3.0f, 5.45f}, {3.4f, 3.0f, 5.45f}, hall_wall, 1.5f);
-    m.add_box({0.0f, 2.94f, 4.45f}, {1.8f, 0.04f, 0.16f}, {1.0f, 0.98f, 0.90f, 1.0f});
-    // Left wall (-X): Mirror + Sink + Hygiene Board
-    m.add_quad({-3.4f, 0.0f, 3.6f}, {-3.4f, 0.0f, -0.62f}, {-3.4f, 3.0f, -0.62f}, {-3.4f, 3.0f, 3.6f}, wall_b, 2.8f);
-    // Right wall (+X): Vending Machine + Hand Dryer + Stall Partitions
-    m.add_quad({3.4f, 0.0f, -0.62f}, {3.4f, 0.0f, 3.6f}, {3.4f, 3.0f, 3.6f}, {3.4f, 3.0f, -0.62f}, wall_a, 2.8f);
+    m.add_quad({x0, 0.0f, hz}, {x1, 0.0f, hz}, {x1, 0.0f, z1}, {x0, 0.0f, z1}, hall_floor, 1.8f);
+    m.add_quad({x0, 3.0f, z1}, {x1, 3.0f, z1}, {x1, 3.0f, hz}, {x0, 3.0f, hz}, hall_ceil, 0.5f);
+    m.add_quad({x1, 0.0f, hz}, {x0, 0.0f, hz}, {x0, 3.0f, hz}, {x1, 3.0f, hz}, hall_wall, 1.5f);
+    m.add_box({0.0f, 2.94f, z1 + 0.85f}, {1.8f, 0.04f, 0.16f}, {1.0f, 0.98f, 0.90f, 1.0f});
+    // Left wall (-X = x0): Mirror + Sink + Hygiene Board
+    m.add_quad({x0, 0.0f, z1}, {x0, 0.0f, -0.62f}, {x0, 3.0f, -0.62f}, {x0, 3.0f, z1}, wall_b, 2.8f);
+    // Right wall (+X = x1): Vending Machine + Hand Dryer + Stall Partitions
+    m.add_quad({x1, 0.0f, -0.62f}, {x1, 0.0f, z1}, {x1, 3.0f, z1}, {x1, 3.0f, -0.62f}, wall_a, 2.8f);
 
-    // Ceiling fluorescent light bars
+    // Ceiling fluorescent light bars (extra salon chandelier light bar in GrandHall!)
     m.add_box({0.0f, 2.94f, 0.6f}, {1.6f, 0.04f, 0.14f}, light_c);
     m.add_box({0.0f, 2.94f, 2.2f}, {1.6f, 0.04f, 0.14f}, light_c);
+    if (ldx < -0.5f) {
+        m.add_box({-2.95f, 2.94f, 2.85f}, {1.25f, 0.04f, 0.14f}, {1.0f, 0.96f, 0.84f, 1.0f});
+    }
 
     // Overhead stainless water supply header pipe
     m.add_box({0.0f, 1.85f, -0.55f}, {3.1f, 0.03f, 0.03f}, chrome);
 
     // Glowing Green EXIT lamp above doorway (+Z wall) — door leaf itself is hinged separately via build_exit_door_mesh!
-    m.add_box({0.0f, 2.42f, 3.52f}, {0.36f, 0.12f, 0.05f}, exit_g);
+    m.add_box({0.0f, 2.42f, z1 - 0.08f}, {0.36f, 0.12f, 0.05f}, exit_g);
 
-    // Sink Counter, Recessed Ceramic Basin & Curved Sensor Faucet (Left wall, X = -3.10)
+    // Sink Counter, Recessed Ceramic Basin & Curved Sensor Faucet (Left wall, anchored to x0 = -3.40 + ldx)
     const Vec4 counter_c{th.porcelain_rgb.x * 0.90f, th.porcelain_rgb.y * 0.92f, th.porcelain_rgb.z * 0.93f, 1.0f};
     const Vec4 basin_c{th.porcelain_rgb.x * 0.72f, th.porcelain_rgb.y * 0.80f, th.porcelain_rgb.z * 0.84f, 1.0f};
-    m.add_box({-3.10f, 0.82f, 1.35f}, {0.28f, 0.08f, 0.95f}, counter_c);
+    m.add_box({-3.10f + ldx, 0.82f, 1.35f}, {0.28f, 0.08f, 0.95f}, counter_c);
     // Recessed oval/rect sink basin inlay + chrome drain ring
-    m.add_box({-3.07f, 0.902f, 1.35f}, {0.16f, 0.008f, 0.28f}, basin_c);
-    m.add_cylinder_y({-3.08f, 0.908f, 1.35f}, 0.032f, 0.032f, 0.005f, 12, chrome);
-    // Curved chrome sensor faucet riser + spout reaching out over basin to (-2.98, 1.055, 1.35)
-    m.add_box({-3.22f, 0.99f, 1.35f}, {0.025f, 0.10f, 0.025f}, chrome);
-    m.add_box({-3.10f, 1.075f, 1.35f}, {0.13f, 0.020f, 0.022f}, chrome);
-    m.add_box({-2.985f, 1.055f, 1.35f}, {0.018f, 0.024f, 0.020f}, chrome);
+    m.add_box({-3.07f + ldx, 0.902f, 1.35f}, {0.16f, 0.008f, 0.28f}, basin_c);
+    m.add_cylinder_y({-3.08f + ldx, 0.908f, 1.35f}, 0.032f, 0.032f, 0.005f, 12, chrome);
+    // Curved chrome sensor faucet riser + spout reaching out over basin
+    m.add_box({-3.22f + ldx, 0.99f, 1.35f}, {0.025f, 0.10f, 0.025f}, chrome);
+    m.add_box({-3.10f + ldx, 1.075f, 1.35f}, {0.13f, 0.020f, 0.022f}, chrome);
+    m.add_box({-2.985f + ldx, 1.055f, 1.35f}, {0.018f, 0.024f, 0.020f}, chrome);
     // Red/green IR sensor eye on faucet base
-    m.add_box({-3.192f, 0.955f, 1.35f}, {0.008f, 0.012f, 0.016f}, {0.92f, 0.16f, 0.18f, 1.0f});
+    m.add_box({-3.192f + ldx, 0.955f, 1.35f}, {0.008f, 0.012f, 0.016f}, {0.92f, 0.16f, 0.18f, 1.0f});
 
     // Hand Dryer (Right wall normally, OR shifted cleanly onto entrance wall when enclosed stalls occupy right wall!)
     if (!has_stalls) {
         m.add_box({3.24f, 1.28f, 0.95f}, {0.14f, 0.22f, 0.18f}, {0.92f, 0.94f, 0.95f, 1.0f});
     } else {
-        m.add_box({1.45f, 1.28f, 3.44f}, {0.18f, 0.22f, 0.14f}, {0.92f, 0.94f, 0.95f, 1.0f});
+        m.add_box({1.45f, 1.28f, z1 - 0.16f}, {0.18f, 0.22f, 0.14f}, {0.92f, 0.94f, 0.95f, 1.0f});
     }
 
     return m;
@@ -1284,7 +1294,8 @@ public:
     void build(
         const std::array<PlacedTissueDecal, kMaxTissues>& tissues,
         float exit_door_angle = 0.0f,
-        std::array<float, 2> stall_door_angles = {0.0f, 0.0f}) noexcept
+        std::array<float, 2> stall_door_angles = {0.0f, 0.0f},
+        float exit_door_z = 3.56f) noexcept
     {
         dry_vcount_ = 0;
         dry_icount_ = 0;
@@ -1303,7 +1314,7 @@ public:
             Vec3 wpos = t.position;
             Vec3 wnorm = t.normal;
             if (t.attached_door == 0) {
-                const Vec3 hinge{-0.55f, 0.0f, 3.56f};
+                const Vec3 hinge{-0.55f, 0.0f, exit_door_z};
                 wpos = hinge + rot_y(t.position, exit_door_angle);
                 wnorm = rot_y(t.normal, exit_door_angle);
             } else if (t.attached_door == 1 || t.attached_door == 2) {
@@ -1396,14 +1407,260 @@ private:
     std::size_t wet_icount_{0};
 };
 
-// Zero-Alloc Animated Faucet Water Stream Chain for ExitFaucet & ExitStealthWash beats
-[[nodiscard]] inline StreamChain build_faucet_stream_chain(float time_sec, float flow_strength) noexcept {
+// =============================================================================
+// Full 88-Key Restroom Upright Piano, Concert Grand Piano & Dynamic Keybed
+// =============================================================================
+
+// Compact Wall-Hugging Upright Piano (glossy mahogany/ebony cabinet, sheet music desk, 3 brass pedals & bench)
+[[nodiscard]] inline MeshData build_piano_upright_mesh(const PianoPlacement& pl) {
+    MeshData m;
+    const Vec4 wood_main{0.20f, 0.13f, 0.10f, 1.0f};
+    const Vec4 wood_dark{0.13f, 0.08f, 0.07f, 1.0f};
+    const Vec4 wood_trim{0.30f, 0.19f, 0.14f, 1.0f};
+    const Vec4 brass{0.92f, 0.78f, 0.30f, 1.0f};
+    const Vec4 felt_red{0.68f, 0.12f, 0.16f, 1.0f};
+    const Vec4 paper{0.97f, 0.96f, 0.92f, 1.0f};
+    const Vec4 ink{0.18f, 0.20f, 0.22f, 1.0f};
+
+    const float cx = pl.keybed_center.x;
+    const float kz = pl.keybed_center.z;
+    const float ky = pl.keybed_center.y;
+
+    // Lower cabinet body (behind keybed, from Z = kz + 0.15 to pl.body_max.z)
+    m.add_box({cx, 0.37f, kz + 0.36f}, {0.74f, 0.37f, 0.21f}, wood_main);
+    // Upper tall soundboard cabinet rising above fallboard (Y = 0.78..1.23)
+    m.add_box({cx, 1.01f, kz + 0.39f}, {0.74f, 0.23f, 0.18f}, wood_main);
+    // Top crown molding lid
+    m.add_box({cx, 1.24f, kz + 0.38f}, {0.76f, 0.022f, 0.20f}, wood_trim);
+    // Keybed shelf + left/right cheeks tightly framing the 1.248m 88-key span (keybed X in [cx-0.624, cx+0.624])
+    m.add_box({cx, ky - 0.032f, kz + 0.09f}, {0.74f, 0.032f, 0.13f}, wood_dark);
+    m.add_box({cx - 0.685f, ky + 0.014f, kz + 0.08f}, {0.056f, 0.044f, 0.12f}, wood_trim);
+    m.add_box({cx + 0.685f, ky + 0.014f, kz + 0.08f}, {0.056f, 0.044f, 0.12f}, wood_trim);
+    // Iconic crimson felt keybed strip right behind the 88 keys
+    m.add_box({cx, ky + 0.022f, kz + 0.156f}, {0.626f, 0.010f, 0.008f}, felt_red);
+    // Front slender support legs under keybed cheeks
+    m.add_box({cx - 0.67f, 0.35f, kz + 0.04f}, {0.035f, 0.35f, 0.035f}, wood_dark);
+    m.add_box({cx + 0.67f, 0.35f, kz + 0.04f}, {0.035f, 0.35f, 0.035f}, wood_dark);
+    // Open sheet music stand + two crisp score pages with staff bars!
+    m.add_box({cx, 0.92f, kz + 0.195f}, {0.34f, 0.014f, 0.035f}, wood_trim);
+    m.add_box({cx - 0.11f, 1.03f, kz + 0.202f}, {0.095f, 0.11f, 0.006f}, paper);
+    m.add_box({cx + 0.11f, 1.03f, kz + 0.202f}, {0.095f, 0.11f, 0.006f}, paper);
+    for (int r = 0; r < 4; ++r) {
+        const float sy = 0.965f + static_cast<float>(r) * 0.042f;
+        m.add_box({cx - 0.11f, sy, kz + 0.195f}, {0.072f, 0.004f, 0.003f}, ink);
+        m.add_box({cx + 0.11f, sy, kz + 0.195f}, {0.072f, 0.004f, 0.003f}, ink);
+    }
+    // 3 gleaming brass pedals at floor base
+    for (int p = -1; p <= 1; ++p) {
+        m.add_box({cx + static_cast<float>(p) * 0.085f, 0.065f, kz + 0.12f}, {0.016f, 0.012f, 0.055f}, brass);
+    }
+    // Matching cushioned piano bench right in front of the keyboard
+    const Vec3 bc = (pl.bench_min + pl.bench_max) * 0.5f;
+    const Vec3 bh = (pl.bench_max - pl.bench_min) * 0.5f;
+    m.add_box({bc.x, pl.bench_max.y - 0.035f, bc.z}, {bh.x, 0.035f, bh.z}, {0.24f, 0.14f, 0.13f, 1.0f});
+    m.add_box({bc.x, pl.bench_max.y - 0.085f, bc.z}, {bh.x - 0.02f, 0.025f, bh.z - 0.02f}, wood_main);
+    m.add_box({pl.bench_min.x + 0.045f, 0.21f, pl.bench_min.z + 0.04f}, {0.024f, 0.21f, 0.024f}, wood_dark);
+    m.add_box({pl.bench_max.x - 0.045f, 0.21f, pl.bench_min.z + 0.04f}, {0.024f, 0.21f, 0.024f}, wood_dark);
+    m.add_box({pl.bench_min.x + 0.045f, 0.21f, pl.bench_max.z - 0.04f}, {0.024f, 0.21f, 0.024f}, wood_dark);
+    m.add_box({pl.bench_max.x - 0.045f, 0.21f, pl.bench_max.z - 0.04f}, {0.024f, 0.21f, 0.024f}, wood_dark);
+    return m;
+}
+
+// Absurdly Dignified Concert Grand Piano (glossy ebony S-curve tail, golden cast-iron harp & strings, propped lid on brass stick, 3 legs, pedal lyre & tufted bench!)
+[[nodiscard]] inline MeshData build_piano_grand_mesh(const PianoPlacement& pl) {
+    MeshData m;
+    const Vec4 ebony{0.10f, 0.11f, 0.13f, 1.0f};
+    const Vec4 ebony_hi{0.17f, 0.19f, 0.22f, 1.0f};
+    const Vec4 gold_harp{0.86f, 0.68f, 0.22f, 1.0f};
+    const Vec4 copper_str{0.76f, 0.50f, 0.24f, 1.0f};
+    const Vec4 brass{0.95f, 0.80f, 0.30f, 1.0f};
+    const Vec4 felt_red{0.72f, 0.12f, 0.16f, 1.0f};
+    const Vec4 paper{0.98f, 0.97f, 0.93f, 1.0f};
+    const Vec4 ink{0.16f, 0.18f, 0.20f, 1.0f};
+
+    const float cx = pl.keybed_center.x;
+    const float kz = pl.keybed_center.z;
+    const float ky = pl.keybed_center.y;
+
+    // 1. Keybed shelf + glossy ebony side cheeks + crimson felt strip framing all 88 keys
+    m.add_box({cx, ky - 0.032f, kz + 0.09f}, {0.74f, 0.032f, 0.13f}, ebony);
+    m.add_box({cx - 0.685f, ky + 0.030f, kz + 0.09f}, {0.056f, 0.060f, 0.13f}, ebony_hi);
+    m.add_box({cx + 0.685f, ky + 0.030f, kz + 0.09f}, {0.056f, 0.060f, 0.13f}, ebony_hi);
+    m.add_box({cx, ky + 0.022f, kz + 0.156f}, {0.626f, 0.010f, 0.008f}, felt_red);
+
+    // 2. Iconic Grand Piano Rim — straight long bass spine on player's LEFT (+X) and graceful sweeping S-curve on treble RIGHT (-X)!
+    //    Built as 5 stepped contour slices from Z = kz+0.16 back to Z = kz+1.66 (1.50m grand tail!)
+    struct Slice { float z0; float z1; float x_right_edge; };
+    const Slice slices[5] = {
+        {kz + 0.16f, kz + 0.56f, cx - 0.74f}, // Full width across front action box
+        {kz + 0.56f, kz + 0.90f, cx - 0.56f}, // Treble bentside curve begins sweeping inward
+        {kz + 0.90f, kz + 1.22f, cx - 0.26f}, // Mid S-curve waist
+        {kz + 1.22f, kz + 1.48f, cx - 0.04f}, // Tapered tail bend
+        {kz + 1.48f, kz + 1.68f, cx + 0.22f}  // Rounded bass tail nose (long bass strings!)
+    };
+    const float x_bass = cx + 0.74f;
+    for (int i = 0; i < 5; ++i) {
+        const float xc = 0.5f * (slices[i].x_right_edge + x_bass);
+        const float xh = 0.5f * (x_bass - slices[i].x_right_edge);
+        const float zc = 0.5f * (slices[i].z0 + slices[i].z1);
+        const float zh = 0.5f * (slices[i].z1 - slices[i].z0);
+        // Solid lower rim box
+        m.add_box({xc, 0.78f, zc}, {xh, 0.11f, zh}, ebony);
+        // Perimeter glossy rim walls forming open soundboard cavity
+        m.add_box({x_bass - 0.025f, 0.94f, zc}, {0.025f, 0.075f, zh}, ebony_hi);
+        m.add_box({slices[i].x_right_edge + 0.025f, 0.94f, zc}, {0.025f, 0.075f, zh}, ebony_hi);
+        // Gleaming golden cast-iron soundboard plate inside!
+        m.add_box({xc, 0.905f, zc}, {std::fmax(0.06f, xh - 0.05f), 0.015f, zh - 0.02f}, gold_harp);
+    }
+    // Tail rear end rim wall
+    m.add_box({0.5f * (slices[4].x_right_edge + x_bass), 0.94f, slices[4].z1 - 0.025f},
+              {0.5f * (x_bass - slices[4].x_right_edge), 0.075f, 0.025f}, ebony_hi);
+    // Gleaming stretched piano strings across the golden harp!
+    for (int s = 0; s < 10; ++s) {
+        const float t = static_cast<float>(s) / 9.0f;
+        const float sx = lerp_f(cx + 0.64f, cx - 0.44f, t);
+        const float sz_end = lerp_f(kz + 1.58f, kz + 0.78f, t);
+        const float sz_mid = 0.5f * (kz + 0.26f + sz_end);
+        const float sz_h = 0.5f * (sz_end - (kz + 0.26f));
+        m.add_box({sx, 0.928f, sz_mid}, {0.007f, 0.004f, sz_h}, (s < 4) ? copper_str : brass);
+    }
+
+    // 3. Propped-Open Concert Grand Lid angled dramatically toward the player (+Y lift on treble/-X edge, hinged on bass/+X spine!)
+    const Vec3 lid_hinge_f{x_bass, 1.02f, kz + 0.24f};
+    const Vec3 lid_hinge_b{x_bass, 1.02f, kz + 1.66f};
+    const Vec3 lid_open_f{cx - 0.52f, 1.62f, kz + 0.24f};
+    const Vec3 lid_open_m{cx - 0.22f, 1.56f, kz + 0.96f};
+    const Vec3 lid_open_b{cx + 0.24f, 1.44f, kz + 1.66f};
+    // Top & underside faces of the grand open lid
+    m.add_quad(lid_hinge_f, lid_open_f, lid_open_m, {x_bass, 1.02f, kz + 0.96f}, ebony_hi);
+    m.add_quad(lid_open_f, lid_hinge_f, {x_bass, 1.02f, kz + 0.96f}, lid_open_m, ebony);
+    m.add_quad({x_bass, 1.02f, kz + 0.96f}, lid_open_m, lid_open_b, lid_hinge_b, ebony_hi);
+    m.add_quad(lid_open_m, {x_bass, 1.02f, kz + 0.96f}, lid_hinge_b, lid_open_b, ebony);
+    // Shining brass lid prop stick supporting the open lid!
+    m.add_cylinder_y({cx - 0.34f, 0.91f, kz + 0.56f}, 0.011f, 0.011f, 0.64f, 8, brass);
+
+    // 4. Upright Carved Music Stand + Two White Score Pages
+    m.add_box({cx, 1.00f, kz + 0.22f}, {0.36f, 0.016f, 0.032f}, ebony_hi);
+    m.add_box({cx - 0.115f, 1.11f, kz + 0.23f}, {0.098f, 0.115f, 0.006f}, paper);
+    m.add_box({cx + 0.115f, 1.11f, kz + 0.23f}, {0.098f, 0.115f, 0.006f}, paper);
+    for (int r = 0; r < 4; ++r) {
+        const float sy = 1.045f + static_cast<float>(r) * 0.042f;
+        m.add_box({cx - 0.115f, sy, kz + 0.223f}, {0.074f, 0.004f, 0.003f}, ink);
+        m.add_box({cx + 0.115f, sy, kz + 0.223f}, {0.074f, 0.004f, 0.003f}, ink);
+    }
+
+    // 5. Three Concert Grand Tapered Legs + Brass Casters + Pedal Lyre (3 golden pedals!)
+    const Vec3 legs[3] = {
+        {cx - 0.62f, 0.0f, kz + 0.28f},
+        {cx + 0.62f, 0.0f, kz + 0.28f},
+        {cx + 0.44f, 0.0f, kz + 1.52f}
+    };
+    for (int i = 0; i < 3; ++i) {
+        m.add_cylinder_y({legs[i].x, 0.05f, legs[i].z}, 0.034f, 0.052f, 0.64f, 8, ebony);
+        m.add_cylinder_y({legs[i].x, 0.00f, legs[i].z}, 0.026f, 0.026f, 0.05f, 8, brass);
+    }
+    // Central Pedal Lyre
+    m.add_box({cx - 0.07f, 0.36f, kz + 0.42f}, {0.016f, 0.32f, 0.016f}, ebony_hi);
+    m.add_box({cx + 0.07f, 0.36f, kz + 0.42f}, {0.016f, 0.32f, 0.016f}, ebony_hi);
+    m.add_box({cx, 0.085f, kz + 0.42f}, {0.13f, 0.035f, 0.042f}, ebony);
+    for (int p = -1; p <= 1; ++p) {
+        m.add_box({cx + static_cast<float>(p) * 0.068f, 0.082f, kz + 0.35f}, {0.015f, 0.010f, 0.062f}, brass);
+    }
+
+    // 6. Plush Concert Piano Bench
+    const Vec3 bc = (pl.bench_min + pl.bench_max) * 0.5f;
+    const Vec3 bh = (pl.bench_max - pl.bench_min) * 0.5f;
+    m.add_box({bc.x, pl.bench_max.y - 0.036f, bc.z}, {bh.x, 0.036f, bh.z}, {0.16f, 0.14f, 0.16f, 1.0f});
+    m.add_box({bc.x, pl.bench_max.y - 0.086f, bc.z}, {bh.x - 0.02f, 0.024f, bh.z - 0.02f}, ebony_hi);
+    m.add_box({pl.bench_min.x + 0.045f, 0.21f, pl.bench_min.z + 0.04f}, {0.025f, 0.21f, 0.025f}, ebony);
+    m.add_box({pl.bench_max.x - 0.045f, 0.21f, pl.bench_min.z + 0.04f}, {0.025f, 0.21f, 0.025f}, ebony);
+    m.add_box({pl.bench_min.x + 0.045f, 0.21f, pl.bench_max.z - 0.04f}, {0.025f, 0.21f, 0.025f}, ebony);
+    m.add_box({pl.bench_max.x - 0.045f, 0.21f, pl.bench_max.z - 0.04f}, {0.025f, 0.21f, 0.025f}, ebony);
+    return m;
+}
+
+// Zero-Alloc Dynamic 88-Key Animated Piano Keyboard Builder (A0..C8: 52 White + 36 Raised Black Keys!)
+// Exact 1:1 geometry sync with compute_piano_key_bounds() + per-key hover highlight & depress animation!
+class PianoKeyboardBuilder {
+public:
+    static constexpr std::size_t kVertsPerBox = 24u;
+    static constexpr std::size_t kIndsPerBox = 36u;
+    static constexpr std::size_t kMaxVertices = static_cast<std::size_t>(kPianoKeyCount) * kVertsPerBox;
+    static constexpr std::size_t kMaxIndices  = static_cast<std::size_t>(kPianoKeyCount) * kIndsPerBox;
+
+    void build(
+        const PianoPlacement& pl,
+        const std::array<float, kPianoKeyCount>& key_press,
+        int8_t hovered_key) noexcept
+    {
+        vcount_ = 0;
+        icount_ = 0;
+        if (pl.style == PianoStyle::None) return;
+
+        auto push_quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 n, Vec4 col) noexcept {
+            if (vcount_ + 4u > kMaxVertices || icount_ + 6u > kMaxIndices) return;
+            const uint32_t base = static_cast<uint32_t>(vcount_);
+            verts_[vcount_++] = {a, n, col, {0.0f, 0.0f}};
+            verts_[vcount_++] = {b, n, col, {0.0f, 0.0f}};
+            verts_[vcount_++] = {c, n, col, {0.0f, 0.0f}};
+            verts_[vcount_++] = {d, n, col, {0.0f, 0.0f}};
+            inds_[icount_++] = base + 0; inds_[icount_++] = base + 1; inds_[icount_++] = base + 2;
+            inds_[icount_++] = base + 0; inds_[icount_++] = base + 2; inds_[icount_++] = base + 3;
+        };
+
+        auto push_box = [&](Vec3 mn, Vec3 mx, Vec4 col) noexcept {
+            const float x0 = mn.x, x1 = mx.x, y0 = mn.y, y1 = mx.y, z0 = mn.z, z1 = mx.z;
+            push_quad({x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}, { 0, 0, 1}, col);
+            push_quad({x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}, { 0, 0,-1}, col);
+            push_quad({x1, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}, { 1, 0, 0}, col);
+            push_quad({x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}, {-1, 0, 0}, col);
+            push_quad({x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}, {x0, y1, z0}, { 0, 1, 0}, col);
+            push_quad({x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}, {x0, y0, z1}, { 0,-1, 0}, col);
+        };
+
+        for (int k = 0; k < kPianoKeyCount; ++k) {
+            const PianoKeyBounds kb = compute_piano_key_bounds(pl, k);
+            const float press = clamp_val(key_press[static_cast<std::size_t>(k)], 0.0f, 1.0f);
+            const bool hov = (hovered_key == static_cast<int8_t>(k));
+            const float dip = (kb.is_black ? 0.0085f : 0.0105f) * press;
+
+            Vec4 col = kb.is_black
+                ? Vec4{0.10f, 0.11f, 0.13f, 1.0f}
+                : Vec4{0.97f, 0.96f, 0.92f, 1.0f};
+            if (press > 0.05f) {
+                col = kb.is_black
+                    ? Vec4{lerp_f(0.10f, 0.32f, press), lerp_f(0.11f, 0.86f, press), lerp_f(0.13f, 0.98f, press), 1.0f}
+                    : Vec4{lerp_f(0.97f, 1.00f, press), lerp_f(0.96f, 0.86f, press), lerp_f(0.92f, 0.30f, press), 1.0f};
+            } else if (hov) {
+                col = kb.is_black
+                    ? Vec4{0.44f, 0.38f, 0.18f, 1.0f}
+                    : Vec4{1.00f, 0.92f, 0.56f, 1.0f};
+            }
+            push_box({kb.bmin.x, kb.bmin.y - dip, kb.bmin.z},
+                     {kb.bmax.x, kb.bmax.y - dip, kb.bmax.z}, col);
+        }
+    }
+
+    [[nodiscard]] std::span<const rhi::Vertex3D> vertices() const noexcept { return {verts_.data(), vcount_}; }
+    [[nodiscard]] std::span<const uint32_t> indices() const noexcept { return {inds_.data(), icount_}; }
+
+private:
+    std::array<rhi::Vertex3D, kMaxVertices> verts_{};
+    std::array<uint32_t, kMaxIndices> inds_{};
+    std::size_t vcount_{0};
+    std::size_t icount_{0};
+};
+
+// Zero-Alloc Animated Faucet Water Stream Chain for ExitFaucet & Lobby Rinse/Tissue-Wetting
+[[nodiscard]] inline StreamChain build_faucet_stream_chain(
+    float time_sec, float flow_strength, float left_dx = 0.0f) noexcept
+{
     StreamChain chain{};
     if (flow_strength <= 0.02f) return chain;
 
     constexpr std::size_t kSegs = 14u;
-    const Vec3 spout{-2.985f, 1.040f, 1.35f};
-    const Vec3 basin{-3.065f, 0.905f, 1.35f};
+    const Vec3 spout{-2.985f + left_dx, 1.040f, 1.35f};
+    const Vec3 basin{-3.065f + left_dx, 0.905f, 1.35f};
     const float base_r = 0.0065f * (0.55f + 0.55f * clamp_val(flow_strength, 0.0f, 1.0f));
 
     for (std::size_t i = 0; i < kSegs; ++i) {

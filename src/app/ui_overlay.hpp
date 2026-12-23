@@ -63,6 +63,8 @@ struct DesktopUiActions {
     float new_sfx_vol{0.90f};
     bool sensitivity_changed{false};
     float new_sensitivity{1.0f};
+    int8_t piano_select_song{-1};
+    std::array<bool, 4> piano_lane_clicked{false, false, false, false};
 };
 
 class DesktopUiOverlay {
@@ -183,6 +185,10 @@ public:
                           static_cast<int>(vol_lbl.size()), vol_lbl.data(), static_cast<int>(sn.tau_remaining * 100.0f),
                           static_cast<int>(br_lbl.size()), br_lbl.data(), static_cast<int>(sn.breath_remaining * 100.0f));
             font_.draw_text(pad + 12.0f, pad + 84.0f, 14.0f, buf, {0.98f, 0.86f, 0.34f, 0.95f});
+        } else if (sn.post_aim_phase) {
+            font_.draw_text(pad + 12.0f, pad + 84.0f, 14.0f,
+                            loc.get(sn.hands_washed ? "hud.post_aim_washed" : "hud.post_aim_unwashed"),
+                            sn.hands_washed ? Vec4{0.38f, 0.96f, 0.58f, 1.0f} : Vec4{0.98f, 0.84f, 0.30f, 1.0f});
         } else if (sn.hold_it_stage == HoldItStage::WetPants) {
             font_.draw_text(pad + 12.0f, pad + 84.0f, 14.0f, loc.get("hud.wet_pants_short"), {0.42f, 0.92f, 0.98f, 1.0f});
         } else if (sn.hold_it_stage == HoldItStage::Trembling) {
@@ -283,8 +289,19 @@ public:
             banner_text = loc.get("hud.clogged_warning");
             banner_border = {0.98f, 0.64f, 0.16f, 1.0f};
         } else if (sn.beat == GameBeat::FinalDrop) {
-            banner_text = loc.get("hud.final_drop");
-            banner_border = {1.0f, 0.84f, 0.22f, 1.0f};
+            if (sn.final_drop_verdict == FinalDropVerdict::Perfect) {
+                banner_text = loc.get("hud.final_drop_perfect");
+                banner_border = {1.0f, 0.88f, 0.22f, 1.0f};
+            } else if (sn.final_drop_verdict == FinalDropVerdict::ShoeSlap) {
+                banner_text = loc.get("hud.final_drop_shoe_slap");
+                banner_border = {1.0f, 0.30f, 0.24f, 1.0f};
+            } else {
+                banner_text = loc.get("hud.final_drop");
+                banner_border = {1.0f, 0.84f, 0.22f, 1.0f};
+            }
+        } else if (sn.beat == GameBeat::Lobby && sn.post_aim_phase) {
+            banner_text = loc.get(sn.hands_washed ? "hud.post_aim_banner_washed" : "hud.post_aim_banner_unwashed");
+            banner_border = sn.hands_washed ? Vec4{0.34f, 0.96f, 0.56f, 1.0f} : Vec4{0.98f, 0.82f, 0.22f, 1.0f};
         } else if (sn.beat == GameBeat::ExitFaucet) {
             banner_text = loc.get("exit.faucet");
             banner_border = {0.36f, 0.88f, 0.98f, 1.0f};
@@ -302,6 +319,40 @@ public:
             add_panel((w - bw) * 0.5f, 44.0f, bw, 36.0f, {0.06f, 0.10f, 0.08f, 0.88f},
                       {banner_border.x, banner_border.y, banner_border.z, banner_border.w * pulse});
             font_.draw_text_centered(w * 0.5f, 51.0f, 19.0f, banner_text, banner_border);
+        }
+
+        // 2b. Unmistakable Centered Final Drop Result Callout (0.5s Perfect / Shoe Slap verdict!)
+        if (sn.beat == GameBeat::FinalDrop && sn.final_drop_verdict != FinalDropVerdict::Pending) {
+            const bool perf = (sn.final_drop_verdict == FinalDropVerdict::Perfect);
+            const std::string_view vtxt = loc.get(perf ? "hud.final_drop_perfect" : "hud.final_drop_shoe_slap");
+            const Vec4 vcol = perf ? Vec4{1.0f, 0.88f, 0.22f, 1.0f} : Vec4{1.0f, 0.30f, 0.24f, 1.0f};
+            const float vw = std::fmax(340.0f, font_.measure_width(vtxt, 26.0f) + 56.0f);
+            add_panel((w - vw) * 0.5f, h * 0.5f - 96.0f, vw, 54.0f,
+                      perf ? Vec4{0.10f, 0.12f, 0.05f, 0.94f} : Vec4{0.16f, 0.04f, 0.04f, 0.94f}, vcol, 3.0f);
+            font_.draw_text_centered(w * 0.5f, h * 0.5f - 83.0f, 26.0f, vtxt, vcol);
+        }
+
+        // 2c. Speaker Music Gesture Rhythm Track Labels & Live Judgment / Combo
+        if (sn.beat == GameBeat::Aiming && sn.speaker_music_active) {
+            const float lane_w = clamp_val(w * 0.38f, 320.0f, 480.0f);
+            const float lx = (w - lane_w) * 0.5f;
+            char gbuf[128];
+            const std::string_view gtitle = loc.get("hud.gesture_track_title");
+            if (sn.gesture_combo > 0) {
+                std::snprintf(gbuf, sizeof(gbuf), "%.*s  ·  x%d",
+                              static_cast<int>(gtitle.size()), gtitle.data(), sn.gesture_combo);
+            } else {
+                std::snprintf(gbuf, sizeof(gbuf), "%.*s", static_cast<int>(gtitle.size()), gtitle.data());
+            }
+            font_.draw_text(lx + 4.0f, 136.0f, 13.5f, gbuf, {0.68f, 0.94f, 0.98f, 0.95f});
+            if (sn.gesture_verdict_timer > 0.0f && sn.gesture_verdict != RhythmVerdict::None) {
+                const char* vkey = (sn.gesture_verdict == RhythmVerdict::Perfect) ? "rhythm.perfect"
+                                 : (sn.gesture_verdict == RhythmVerdict::Great ? "rhythm.great" : "rhythm.miss");
+                const Vec4 vc = (sn.gesture_verdict == RhythmVerdict::Perfect) ? Vec4{1.0f, 0.88f, 0.24f, 1.0f}
+                              : (sn.gesture_verdict == RhythmVerdict::Great ? Vec4{0.36f, 0.94f, 1.0f, 1.0f}
+                                                                            : Vec4{0.98f, 0.36f, 0.30f, 1.0f});
+                font_.draw_text(lx + lane_w - 110.0f, 134.0f, 16.0f, loc.get(vkey), vc);
+            }
         }
 
         // =====================================================================
@@ -381,6 +432,8 @@ public:
             draw_cringe_panel(session, loc, ptr, w, h, act);
         } else if (sn.beat == GameBeat::WeddingEnding) {
             draw_wedding_panel(session, loc, ptr, w, h, act);
+        } else if (sn.beat == GameBeat::PianoRhythm) {
+            draw_piano_rhythm_panel(session, loc, ptr, w, h, act);
         } else if (sn.beat == GameBeat::PausedMenu || sn.beat == GameBeat::PausedPointerLost) {
             draw_pause_panel(sn.beat == GameBeat::PausedPointerLost, loc, ptr, w, h, act);
         }
@@ -428,13 +481,34 @@ public:
         }
 
         if (sn.hovered_target == LobbyTarget::Sink) {
-            return std::string(loc.get(
-                (sn.hold_it_stage == HoldItStage::WetPants) ? "hover.sink_cover_up" : "hover.sink_rinse"));
+            if (sn.hold_it_stage == HoldItStage::WetPants) return std::string(loc.get("hover.sink_cover_up"));
+            if (sn.post_aim_phase && !sn.hands_washed) return std::string(loc.get("hover.sink_wash_bonus"));
+            return std::string(loc.get("hover.sink_rinse"));
         }
         if (sn.hovered_target == LobbyTarget::TissueDispenser) return std::string(loc.get("hover.tissue_grab"));
         if (sn.hovered_target == LobbyTarget::ExitDoor) {
+            if (sn.post_aim_phase) {
+                return std::string(loc.get(sn.hands_washed ? "hover.door_exit_washed" : "hover.door_exit_unwashed"));
+            }
             if (sn.open_door_active) return std::string(loc.get("hover.door_jammed"));
             return std::string(loc.get(sn.lobby_door_open ? "hover.door_close" : "hover.door_open"));
+        }
+        if (sn.hovered_target == LobbyTarget::PianoKey && sn.hovered_piano_key >= 0) {
+            static constexpr const char* kNoteNames[12] = {
+                "C","C#","D","D#","E","F","F#","G","G#","A","A#","B"
+            };
+            const int midi = kPianoMidiMin + sn.hovered_piano_key;
+            const int oct = (midi / 12) - 1;
+            const char* nname = kNoteNames[midi % 12];
+            const float freq = piano_midi_to_freq(midi);
+            char pbuf[256];
+            const std::string fmt(loc.get("hover.piano_key"));
+            std::snprintf(pbuf, sizeof(pbuf), fmt.c_str(), nname, oct, freq);
+            return std::string(pbuf);
+        }
+        if (sn.hovered_target == LobbyTarget::PianoBody) {
+            return std::string(loc.get(
+                sn.piano_style == PianoStyle::Grand ? "hover.piano_grand_body" : "hover.piano_upright_body"));
         }
         if (sn.hovered_target == LobbyTarget::StallDoor && sn.hovered_stall_index >= 0 && sn.hovered_stall_index < 2) {
             return std::string(loc.get(
@@ -831,6 +905,12 @@ private:
         const std::string qline = "Seed: " + session.share_query();
         font_.draw_text(rx, cy + 52.0f, 14.0f, qline, {0.66f, 0.78f, 0.72f, 0.92f});
 
+        if (sn.unwashed_escape) {
+            font_.draw_text(rx, cy + 78.0f, 15.5f, loc.get("exhibition.unwashed_badge"), {1.0f, 0.40f, 0.34f, 1.0f});
+        } else if (sn.clean_wash_exit) {
+            font_.draw_text(rx, cy + 78.0f, 15.5f, loc.get("exhibition.washed_badge"), {0.34f, 0.96f, 0.56f, 1.0f});
+        }
+
         if (draw_button(rx, py + ph - 108.0f, rw, 40.0f, loc.get("hud.save_png"), ptr)) {
             act.save_card_clicked = true;
         }
@@ -897,6 +977,99 @@ private:
 
         if (draw_button(px + pw * 0.5f - 165.0f, py + ph - 54.0f, 330.0f, 40.0f, loc.get("wedding.next_round"), ptr, true)) {
             act.next_round_clicked = true;
+        }
+    }
+
+    // Dedicated 4-Lane (D F J K) Restroom Piano Rhythm Mini-Game Overlay (cursor unlocked, clickable lanes!)
+    void draw_piano_rhythm_panel(const GameSession& session, const LocalizationCatalog& loc,
+                                 const UiPointerState& ptr, float w, float h, DesktopUiActions& act) {
+        const auto& sn = session.snapshot();
+        const float pw = clamp_val(w * 0.44f, 440.0f, 540.0f);
+        const float ph = clamp_val(h * 0.78f, 480.0f, 570.0f);
+        const float px = (w - pw) * 0.5f;
+        const float py = (h - ph) * 0.5f;
+        add_panel(px, py, pw, ph, {0.06f, 0.08f, 0.10f, 0.92f}, {0.98f, 0.82f, 0.24f, 0.92f});
+
+        font_.draw_text(px + 20.0f, py + 14.0f, 20.0f,
+                        loc.get(sn.piano_style == PianoStyle::Grand ? "piano.title_grand" : "piano.title_upright"),
+                        {0.98f, 0.84f, 0.26f, 1.0f});
+
+        // 3 Public-Domain Song Selector Tabs
+        const float tab_w = (pw - 52.0f) / 3.0f;
+        for (uint8_t s = 0; s < 3u; ++s) {
+            if (draw_button(px + 20.0f + static_cast<float>(s) * (tab_w + 6.0f), py + 48.0f, tab_w, 30.0f,
+                            loc.get(kPianoSongs[s].name_loc_key), ptr, sn.piano_song_index == s)) {
+                act.piano_select_song = static_cast<int8_t>(s);
+            }
+        }
+
+        // Live Score / Combo / Dignity Coins Strip
+        char sbuf[160];
+        std::snprintf(sbuf, sizeof(sbuf), "%.*s: %d  ·  Combo x%d (Max %d)  ·  +%d/%d %.*s",
+                      static_cast<int>(loc.get("hud.score").size()), loc.get("hud.score").data(), sn.piano_rhythm_score,
+                      sn.piano_rhythm_combo, sn.piano_rhythm_max_combo,
+                      sn.piano_coins_earned_round, kPianoMaxCoinsPerRound,
+                      static_cast<int>(loc.get("hud.coins").size()), loc.get("hud.coins").data());
+        font_.draw_text(px + 20.0f, py + 88.0f, 14.0f, sbuf, {0.82f, 0.94f, 0.88f, 1.0f});
+
+        // 4 Scrolling Rhythm Lanes (D / F / J / K)
+        const float gx = px + 24.0f;
+        const float gy = py + 116.0f;
+        const float gw = pw - 48.0f;
+        const float gh = ph - 190.0f;
+        const float lw = gw / 4.0f;
+        const float hit_y = gy + gh - 46.0f;
+        static constexpr const char* kLaneLabels[4] = {"D", "F", "J", "K"};
+        static constexpr Vec4 kLaneColors[4] = {
+            {0.34f, 0.88f, 0.98f, 0.96f},
+            {0.38f, 0.96f, 0.56f, 0.96f},
+            {0.98f, 0.84f, 0.24f, 0.96f},
+            {0.98f, 0.46f, 0.78f, 0.96f}
+        };
+
+        add_panel(gx, gy, gw, gh, {0.04f, 0.06f, 0.08f, 0.95f}, {0.42f, 0.56f, 0.62f, 0.55f}, 1.5f);
+        for (int l = 0; l < 4; ++l) {
+            const float lx = gx + static_cast<float>(l) * lw;
+            if (l > 0) add_rect(lx, gy, 1.5f, gh, {0.32f, 0.44f, 0.48f, 0.35f});
+            const float fl = sn.piano_lane_flash[static_cast<std::size_t>(l)];
+            if (fl > 0.02f) {
+                add_rect(lx + 2.0f, gy + 2.0f, lw - 4.0f, gh - 4.0f,
+                         {kLaneColors[l].x, kLaneColors[l].y, kLaneColors[l].z, 0.22f * fl});
+            }
+            // Clickable Lane Receptor Button at bottom (hit line!)
+            const bool hit_btn = draw_button(lx + 6.0f, hit_y - 16.0f, lw - 12.0f, 38.0f, kLaneLabels[l], ptr, fl > 0.25f);
+            if (hit_btn) act.piano_lane_clicked[static_cast<std::size_t>(l)] = true;
+        }
+        // Horizontal glowing judgment bar
+        add_rect(gx + 2.0f, hit_y - 1.5f, gw - 4.0f, 3.0f, {1.0f, 0.88f, 0.28f, 0.85f});
+
+        // Approaching Piano Notes
+        for (uint8_t i = 0; i < sn.piano_visible_note_count && i < PianoRhythmGame::kMaxVisible; ++i) {
+            const auto& vn = sn.piano_visible_notes[i];
+            const float lx = gx + static_cast<float>(vn.lane) * lw;
+            const float ny = gy + vn.norm_y * (hit_y - gy);
+            if (ny < gy + 4.0f || ny > gy + gh - 8.0f) continue;
+            const Vec4 nc = (vn.state == 3u) ? Vec4{0.62f, 0.20f, 0.20f, 0.72f} : kLaneColors[vn.lane];
+            add_rect(lx + 10.0f, ny - 9.0f, lw - 20.0f, 18.0f, nc);
+        }
+
+        // Judgment Callout / Song Complete Banner
+        if (sn.piano_rhythm_finished) {
+            font_.draw_text_centered(px + pw * 0.5f, gy + gh * 0.42f, 22.0f, loc.get("piano.song_complete"), {1.0f, 0.88f, 0.28f, 1.0f});
+        } else if (sn.piano_rhythm_verdict_timer > 0.0f && sn.piano_rhythm_verdict != RhythmVerdict::None) {
+            const char* vk = (sn.piano_rhythm_verdict == RhythmVerdict::Perfect) ? "rhythm.perfect"
+                           : (sn.piano_rhythm_verdict == RhythmVerdict::Great ? "rhythm.great" : "rhythm.miss");
+            const Vec4 vc = (sn.piano_rhythm_verdict == RhythmVerdict::Perfect) ? Vec4{1.0f, 0.88f, 0.24f, 1.0f}
+                          : (sn.piano_rhythm_verdict == RhythmVerdict::Great ? Vec4{0.34f, 0.94f, 1.0f, 1.0f}
+                                                                             : Vec4{0.98f, 0.34f, 0.28f, 1.0f});
+            font_.draw_text_centered(px + pw * 0.5f, gy + gh * 0.42f, 22.0f, loc.get(vk), vc);
+        }
+
+        if (draw_button(px + 24.0f, py + ph - 52.0f, 175.0f, 36.0f, loc.get("piano.replay"), ptr)) {
+            act.piano_select_song = static_cast<int8_t>(sn.piano_song_index);
+        }
+        if (draw_button(px + pw - 234.0f, py + ph - 52.0f, 210.0f, 36.0f, loc.get("hud.close_hint"), ptr, true)) {
+            act.close_modal_clicked = true;
         }
     }
 

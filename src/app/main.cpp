@@ -68,6 +68,7 @@ struct AppState {
     gp::app::FluidRibbonBuilder ribbon_secondary{};
     gp::app::WetSplatBuilder splat_builder{};
     gp::app::PlacedTissueBuilder placed_tissue_builder{};
+    gp::app::PianoKeyboardBuilder piano_keys_builder{};
     gp::app::FluidParticleSystem particles{};
 
     // Static & dynamic GPU meshes
@@ -78,6 +79,9 @@ struct AppState {
     gp::rhi::MeshHandle mesh_tissue_dispenser{};
     gp::rhi::MeshHandle mesh_held_tissue_dry{};
     gp::rhi::MeshHandle mesh_held_tissue_wet{};
+    gp::rhi::MeshHandle mesh_piano_upright{};
+    gp::rhi::MeshHandle mesh_piano_grand{};
+    gp::rhi::MeshHandle mesh_piano_keys{};
     gp::rhi::MeshHandle mesh_mirror{};
     gp::rhi::MeshHandle mesh_board{};
     gp::rhi::MeshHandle mesh_vending{};
@@ -151,6 +155,7 @@ struct AppState {
     std::string active_theme_id;
     bool active_has_window{false};
     uint8_t active_stall_count{0};
+    gp::RestroomLayout active_layout{gp::RestroomLayout::Classic};
     float lobby_door_angle_smooth{0.0f};
     std::array<float, 2> stall_door_angle_smooth{0.0f, 0.0f};
 
@@ -198,6 +203,7 @@ bool is_modal_or_pause_beat(gp::GameBeat b) noexcept {
            b == gp::GameBeat::ExhibitionSummary ||
            b == gp::GameBeat::CringeEnding ||
            b == gp::GameBeat::WeddingEnding ||
+           b == gp::GameBeat::PianoRhythm ||
            b == gp::GameBeat::PausedMenu ||
            b == gp::GameBeat::PausedPointerLost;
 }
@@ -271,17 +277,20 @@ void apply_active_theme(AppState& app) {
     const auto& rnd = app.session.current_round();
     if (app.active_theme_id == theme.id &&
         app.active_has_window == rnd.has_window &&
-        app.active_stall_count == rnd.stall_count) {
+        app.active_stall_count == rnd.stall_count &&
+        app.active_layout == rnd.layout) {
         return;
     }
     const bool theme_changed = (app.active_theme_id != theme.id);
     app.active_theme_id = theme.id;
     app.active_has_window = rnd.has_window;
     app.active_stall_count = rnd.stall_count;
+    app.active_layout = rnd.layout;
+    const gp::RoomDims rd = gp::room_dims_for_layout(rnd.layout);
     auto replace = [&](gp::rhi::MeshHandle h, const gp::app::MeshData& md) {
         if (h.valid()) app.rhi.replace_static_mesh(h, md.vertices, md.indices);
     };
-    replace(app.mesh_room, gp::app::build_restroom_room_mesh(theme, rnd.has_window, rnd.stall_count > 0u));
+    replace(app.mesh_room, gp::app::build_restroom_room_mesh(theme, rnd.has_window, rnd.stall_count > 0u, rd));
     if (rnd.stall_count > 0u) {
         replace(app.mesh_stall_enclosure, gp::app::build_stall_enclosure_mesh(theme, rnd.stall_count));
     }
@@ -379,6 +388,13 @@ void poll_events(AppState& app) {
                         cur_beat == gp::GameBeat::PausedPointerLost) {
                         app.frame_input.pulse_pressed = true;
                     }
+                } else if (cur_beat == gp::GameBeat::PianoRhythm &&
+                           (sc == SDL_SCANCODE_D || sc == SDL_SCANCODE_F ||
+                            sc == SDL_SCANCODE_J || sc == SDL_SCANCODE_K)) {
+                    if (sc == SDL_SCANCODE_D) app.frame_input.piano_lane_pressed[0] = true;
+                    else if (sc == SDL_SCANCODE_F) app.frame_input.piano_lane_pressed[1] = true;
+                    else if (sc == SDL_SCANCODE_J) app.frame_input.piano_lane_pressed[2] = true;
+                    else if (sc == SDL_SCANCODE_K) app.frame_input.piano_lane_pressed[3] = true;
                 } else if (sc == SDL_SCANCODE_E) {
                     if (cur_beat != gp::GameBeat::Aiming) {
                         app.frame_input.interact_pressed = true;
@@ -483,7 +499,7 @@ void poll_events(AppState& app) {
                         const auto& sn = app.session.snapshot();
                         if (sn.hovered_target != gp::LobbyTarget::None ||
                             sn.held_tissue != gp::HeldTissueState::None) {
-                            app.frame_input.interact_pressed = true;
+                            app.frame_input.primary_click_pressed = true;
                         } else if (!is_pointer_locked_authoritative(app)) {
                             set_pointer_lock(app, true);
                         }
@@ -687,6 +703,14 @@ void process_desktop_ui_actions(AppState& app, const gp::app::DesktopUiActions& 
         app.session.save_data_mut().settings.mouse_sensitivity = act.new_sensitivity;
         gp::app::save_progress_platform(app.session.save_data());
     }
+    if (act.piano_select_song >= 0) {
+        app.session.select_piano_song(static_cast<uint8_t>(act.piano_select_song));
+    }
+    for (uint8_t l = 0; l < 4u; ++l) {
+        if (act.piano_lane_clicked[l]) {
+            app.session.trigger_piano_lane(l);
+        }
+    }
 }
 #endif
 
@@ -753,12 +777,13 @@ void render_scene(AppState& app, int w, int h, float dt) {
         return;
     }
 
+    const gp::RoomDims rd = gp::room_dims_for_layout(rnd.layout);
     const gp::Vec4 bg_col = sn.sound_light_dark
         ? gp::Vec4{0.03f, 0.05f, 0.04f, 1.0f}
         : gp::Vec4{theme.bg_clear_rgb, 1.0f};
     app.rhi.begin_frame(w, h, bg_col);
 
-    // Compute target First-Person Camera + Smooth Diegetic Station Easing + FOV Kick + Trembling Micro-Shiver
+    // Compute target First-Person Camera + Smooth Diegetic Station Easing + FOV Kick + Trembling Shiver + Final Drop Jolt
     const bool trembling_shiver =
         (sn.hold_it_stage == gp::HoldItStage::Trembling) &&
         (sn.beat == gp::GameBeat::Lobby || sn.beat == gp::GameBeat::Approach);
@@ -775,29 +800,37 @@ void render_scene(AppState& app, int w, int h, float dt) {
         target_look = {3.02f, 1.24f, 2.45f};
         target_fov = 58.0f;
     } else if (sn.beat == gp::GameBeat::MirrorSettings) {
-        target_eye = {-1.72f, 1.58f, 1.35f};
-        target_look = {-3.34f, 1.56f, 1.35f};
+        target_eye = {-1.72f + rd.left_dx, 1.58f, 1.35f};
+        target_look = {-3.34f + rd.left_dx, 1.56f, 1.35f};
         target_fov = 58.0f;
     } else if (sn.beat == gp::GameBeat::HygieneBoard) {
-        target_eye = {-1.85f, 1.56f, 2.75f};
-        target_look = {-3.35f, 1.56f, 2.75f};
+        target_eye = {-1.85f + rd.left_dx, 1.56f, 2.75f};
+        target_look = {-3.35f + rd.left_dx, 1.56f, 2.75f};
         target_fov = 56.0f;
+    } else if (sn.beat == gp::GameBeat::PianoRhythm) {
+        // Seated concert-pianist view looking down across the full 88-key animated keybed!
+        const auto& pl = rnd.piano;
+        target_eye = {pl.keybed_center.x, 1.44f, pl.keybed_center.z - 0.88f};
+        target_look = {pl.keybed_center.x, pl.keybed_center.y + 0.14f, pl.keybed_center.z + 0.18f};
+        target_fov = 62.0f;
     } else if (sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::FinalDrop) {
         const float ux = app.session.urinal_world_x(sn.selected_urinal);
-        target_eye = {ux + sn.lateral_slip_x + shake_x, 1.60f + shake_y, 0.34f + sn.stance_z_offset};
+        const float jolt_y = (sn.beat == gp::GameBeat::FinalDrop) ? (-0.022f * sn.final_drop_jolt) : 0.0f;
+        const float jolt_pitch = (sn.beat == gp::GameBeat::FinalDrop) ? (-0.075f * sn.final_drop_jolt) : 0.0f;
+        target_eye = {ux + sn.lateral_slip_x + shake_x, 1.60f + shake_y + jolt_y, 0.34f + sn.stance_z_offset};
         const float cam_yaw = sn.aim_yaw * 0.28f;
-        const float cam_pitch = -0.74f + sn.aim_pitch * 0.22f;
+        const float cam_pitch = -0.74f + sn.aim_pitch * 0.22f + jolt_pitch;
         target_look = target_eye + gp::Vec3{
             std::sin(cam_yaw) * std::cos(cam_pitch), std::sin(cam_pitch), -std::cos(cam_yaw) * std::cos(cam_pitch)
         };
         target_fov = sn.bullet_time_active ? 57.5f : 66.0f;
     } else if (sn.beat == gp::GameBeat::ExitFaucet || sn.beat == gp::GameBeat::ExitStealthWash) {
-        target_eye = {-2.26f, 1.46f, 1.35f};
-        target_look = {-3.05f, 0.99f, 1.35f};
+        target_eye = {-2.26f + rd.left_dx, 1.46f, 1.35f};
+        target_look = {-3.05f + rd.left_dx, 0.99f, 1.35f};
         target_fov = 62.0f;
     } else if (sn.beat == gp::GameBeat::ExitDoor) {
-        target_eye = {0.0f, 1.55f, 2.15f};
-        target_look = {0.0f, 1.46f, 3.50f};
+        target_eye = {0.0f, 1.55f, 2.15f + rd.front_dz};
+        target_look = {0.0f, 1.46f, 3.50f + rd.front_dz};
         target_fov = 64.0f;
     } else if (sn.beat == gp::GameBeat::WeddingEnding) {
         // Phase 0: Camera watches the couple calmly holding hands walking out the restroom door!
@@ -864,7 +897,8 @@ void render_scene(AppState& app, int w, int h, float dt) {
     app.lobby_door_angle_smooth = gp::lerp_f(app.lobby_door_angle_smooth, door_target_ang, gp::clamp_val(dt * 9.0f, 0.0f, 1.0f));
     const float jam_rattle = sn.lobby_door_jam_wiggle > 0.01f
         ? (0.10f * std::sin(app.time_sec * 48.0f) * sn.lobby_door_jam_wiggle) : 0.0f;
-    const gp::Mat4 door_mat = gp::Mat4::translate({-0.55f, 0.0f, 3.56f}) *
+    const float exit_door_z = rd.max_z - 0.04f;
+    const gp::Mat4 door_mat = gp::Mat4::translate({-0.55f, 0.0f, exit_door_z}) *
                               gp::Mat4::rotate_y(app.lobby_door_angle_smooth + jam_rattle);
     u.glossiness = 0.18f;
     u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::ExitDoor) ? pulse_hl : 0.0f;
@@ -910,7 +944,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
         const float bob = std::fabs(std::sin(app.time_sec * 8.2f)) * 0.035f;
         const float face_yaw = (sn.passerby_x >= 0.0f) ? 0.25f : -0.25f;
         u.glossiness = 0.22f;
-        u.model = gp::Mat4::translate({sn.passerby_x, bob, 4.32f}) * gp::Mat4::rotate_y(gp::kPi + face_yaw);
+        u.model = gp::Mat4::translate({sn.passerby_x, bob, rd.max_z + 0.72f}) * gp::Mat4::rotate_y(gp::kPi + face_yaw);
         app.rhi.draw_scene_mesh(app.mesh_passerby_woman, u);
         u.model = gp::Mat4::identity();
     }
@@ -938,7 +972,9 @@ void render_scene(AppState& app, int w, int h, float dt) {
         u.model = gp::Mat4::identity();
     }
 
-    // 2. Highlightable Diegetic Lobby Fixtures (Mirror, Hygiene Board, Vending Machine, Tissue Dispenser)
+    // 2. Highlightable Diegetic Lobby Fixtures (Mirror, Hygiene Board, Vending Machine, Tissue Dispenser & Restroom Piano!)
+    const gp::Mat4 left_wall_m = gp::Mat4::translate({rd.left_dx, 0.0f, 0.0f});
+    u.model = left_wall_m;
     u.glossiness = 0.55f;
     u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::Mirror) ? pulse_hl : 0.0f;
     app.rhi.draw_scene_mesh(app.mesh_mirror, u);
@@ -947,14 +983,41 @@ void render_scene(AppState& app, int w, int h, float dt) {
     u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::HygieneBoard) ? pulse_hl : 0.0f;
     app.rhi.draw_scene_mesh(app.mesh_board, u);
 
-    u.glossiness = 0.42f;
-    u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::VendingMachine) ? pulse_hl : 0.0f;
-    app.rhi.draw_scene_mesh(app.mesh_vending, u);
-
     u.glossiness = 0.20f;
     u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::TissueDispenser) ? pulse_hl : 0.0f;
     app.rhi.draw_scene_mesh(app.mesh_tissue_dispenser, u);
+
+    u.model = gp::Mat4::identity();
+    u.glossiness = 0.42f;
+    u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::VendingMachine) ? pulse_hl : 0.0f;
+    app.rhi.draw_scene_mesh(app.mesh_vending, u);
     u.highlight_boost = 0.0f;
+
+    // 2b. Full 88-Key Restroom Upright / Concert Grand Piano + Live Animated White & Black Keys!
+    if (rnd.piano_style != gp::PianoStyle::None) {
+        u.model = gp::Mat4::identity();
+        u.glossiness = (rnd.piano_style == gp::PianoStyle::Grand) ? 0.88f : 0.65f;
+        u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::PianoBody)
+            ? (pulse_hl * 0.55f) : 0.0f;
+        app.rhi.draw_scene_mesh(
+            (rnd.piano_style == gp::PianoStyle::Grand) ? app.mesh_piano_grand : app.mesh_piano_upright, u);
+        u.highlight_boost = 0.0f;
+
+        const int8_t hov_k = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::PianoKey)
+            ? sn.hovered_piano_key : -1;
+        app.piano_keys_builder.build(rnd.piano, app.session.piano_key_press(), hov_k);
+        if (!app.piano_keys_builder.indices().empty()) {
+            app.rhi.update_dynamic_mesh(app.mesh_piano_keys,
+                                        app.piano_keys_builder.vertices(),
+                                        app.piano_keys_builder.indices());
+            // Keep ivory/ebony contrast crisp under all restroom lighting themes!
+            const gp::Vec3 saved_amb = u.ambient_color;
+            u.ambient_color = {0.58f, 0.60f, 0.58f};
+            u.glossiness = 0.72f;
+            app.rhi.draw_scene_mesh(app.mesh_piano_keys, u);
+            u.ambient_color = saved_amb;
+        }
+    }
 
     // 3. Modular Urinals (Patchwork Mixed Rows, Coherent Troughs, Porcelain Sizes, Malfunctions & Basin Props)
     float drawn_neighbor_xs[6]{};
@@ -1193,7 +1256,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
         app.rhi.draw_scene_mesh(app.mesh_wet_sign, u);
     }
     if (gp::has_anomaly(rnd.global_anomalies, gp::AnomalyBit::WatermelonWasher)) {
-        u.model = gp::Mat4::translate({-2.55f, 0.0f, 1.35f}) * gp::Mat4::rotate_y(gp::kPi * 0.5f);
+        u.model = gp::Mat4::translate({-2.55f + rd.left_dx, 0.0f, 1.35f}) * gp::Mat4::rotate_y(gp::kPi * 0.5f);
         app.rhi.draw_scene_mesh(app.mesh_watermelon_guy, u);
     }
     if (gp::has_anomaly(rnd.global_anomalies, gp::AnomalyBit::InvertedCeilingUrinal)) {
@@ -1222,7 +1285,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
     }
     if (gp::has_anomaly(rnd.global_anomalies, gp::AnomalyBit::LaggingMirrorSelf)) {
         const float lag_bob = 0.04f * std::sin((app.time_sec - 0.6f) * 3.0f);
-        u.model = gp::Mat4::translate({-3.28f, 0.15f + lag_bob, 1.35f}) * gp::Mat4::rotate_y(gp::kPi * 0.5f) *
+        u.model = gp::Mat4::translate({-3.28f + rd.left_dx, 0.15f + lag_bob, 1.35f}) * gp::Mat4::rotate_y(gp::kPi * 0.5f) *
                   gp::Mat4::scale({0.2f, 0.85f, 0.85f});
         app.rhi.draw_scene_mesh(app.mesh_neighbor_boss, u);
     }
@@ -1244,7 +1307,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
         sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::FinalDrop ||
         sn.beat == gp::GameBeat::ExitFaucet || sn.beat == gp::GameBeat::ExitStealthWash ||
         sn.beat == gp::GameBeat::ExitDoor || sn.beat == gp::GameBeat::CringeEnding ||
-        sn.beat == gp::GameBeat::ExhibitionSummary;
+        sn.beat == gp::GameBeat::ExhibitionSummary || sn.post_aim_phase;
     if (sn.wet_pants && (sn.beat == gp::GameBeat::Lobby || sn.beat == gp::GameBeat::CringeEnding)) {
         // Cartoon Wet-Pants puddle beneath the player's feet while roaming the Lobby!
         app.splat_builder.build_lobby_puddle(sn.wet_pants_puddle_pos, sn.player_pos, tint);
@@ -1267,7 +1330,8 @@ void render_scene(AppState& app, int w, int h, float dt) {
         app.placed_tissue_builder.build(
             app.session.placed_tissues(),
             app.lobby_door_angle_smooth + jam_rattle,
-            app.stall_door_angle_smooth);
+            app.stall_door_angle_smooth,
+            exit_door_z);
         u.model = gp::Mat4::identity();
         if (!app.placed_tissue_builder.dry_indices().empty()) {
             app.rhi.update_dynamic_mesh(app.mesh_placed_tissues_dry,
@@ -1344,7 +1408,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
             : ((sn.beat == gp::GameBeat::ExitStealthWash && !sn.stealth_passerby_looking) ? 0.35f : 0.0f);
         const float flow_strength = std::fmax(surge, sensor_trickle);
         if (flow_strength > 0.05f) {
-            const gp::StreamChain faucet_chain = gp::app::build_faucet_stream_chain(app.time_sec, flow_strength);
+            const gp::StreamChain faucet_chain = gp::app::build_faucet_stream_chain(app.time_sec, flow_strength, rd.left_dx);
             const gp::Vec4 tap_tint{0.70f, 0.92f, 1.0f, 0.90f};
             app.ribbon_primary.build(faucet_chain, {1.0f, 1.0f, 1.0f, 1.0f}, app.time_sec, 1.0f);
             app.rhi.update_dynamic_mesh(app.mesh_stream_primary, app.ribbon_primary.vertices(), app.ribbon_primary.indices());
@@ -1354,7 +1418,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
             app.particle_emit_accum += dt;
             if (app.particle_emit_accum >= 0.032f) {
                 app.particle_emit_accum = 0.0f;
-                const gp::Vec3 splash_pos{-3.065f, 0.910f, 1.35f};
+                const gp::Vec3 splash_pos{-3.065f + rd.left_dx, 0.910f, 1.35f};
                 app.particles.emit_impact(splash_pos, {0.0f, 1.0f, 0.0f}, gp::HitZone::WaterPit, tap_tint);
                 app.particles.emit_impact(splash_pos, {0.0f, 1.0f, 0.0f}, gp::HitZone::SilentSide, tap_tint);
             }
@@ -1477,6 +1541,20 @@ void tick_one_frame(void* arg) {
             const auto& sdf = app.session.fluid().urinal_sdf();
             app.particles.emit_impact({ux, sdf.water_pit_y + 0.02f, sdf.water_pit_center.z},
                                       {0.0f, 1.0f, 0.0f}, gp::HitZone::SilentSide, {0.82f, 0.96f, 1.0f, 0.85f});
+        }
+        if (cues.final_drop_shake) {
+            const float ux = app.session.urinal_world_x(sn.selected_urinal);
+            const gp::Vec4 dcol = app.session.current_drink().stream_color_rgba;
+            const gp::Vec4 scol = gp::stream_skin_color(app.equipped_skin, app.time_sec);
+            const gp::Vec4 tt = (app.session.current_drink().id == "tap_water") ? scol : dcol;
+            app.particles.emit_final_drop_burst({ux + sn.lateral_slip_x, 0.96f, 0.08f + sn.stance_z_offset}, tt);
+        }
+        if (cues.gesture_hit_perfect || cues.gesture_hit_great) {
+            const float ux = app.session.urinal_world_x(sn.selected_urinal);
+            const auto& p_imp = app.session.fluid().primary_chain().impact;
+            const gp::Vec3 sp = p_imp.hit ? (p_imp.point + gp::Vec3{ux, 0.0f, 0.0f}) : gp::Vec3{ux, 0.78f, -0.35f};
+            app.particles.emit_gesture_sparks(sp, cues.gesture_hit_perfect);
+            if (cues.gesture_hit_perfect) app.desktop_ui.trigger_rank_bounce();
         }
         if (cues.final_drop_perfect_ding) {
             app.hitstop_timer = 0.050f;
@@ -1658,6 +1736,32 @@ EMSCRIPTEN_KEEPALIVE void gp_web_interact_stall(int idx) {
     (void)g_app->session.interact_stall_door(static_cast<uint8_t>(idx));
 }
 
+EMSCRIPTEN_KEEPALIVE void gp_web_click_piano_key(int key_idx) {
+    if (!g_app) return;
+    g_app->audio.resume_from_user_gesture();
+    (void)g_app->session.strike_piano_key(key_idx);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_open_piano_rhythm() {
+    if (!g_app) return;
+    g_app->audio.resume_from_user_gesture();
+    if (g_app->session.open_piano_rhythm()) {
+        set_pointer_lock(*g_app, false);
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_piano_lane_hit(int lane) {
+    if (!g_app || lane < 0 || lane >= 4) return;
+    g_app->audio.resume_from_user_gesture();
+    g_app->session.trigger_piano_lane(static_cast<uint8_t>(lane));
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_piano_select_song(int song_idx) {
+    if (!g_app || song_idx < 0 || song_idx >= 3) return;
+    g_app->audio.resume_from_user_gesture();
+    g_app->session.select_piano_song(static_cast<uint8_t>(song_idx));
+}
+
 EMSCRIPTEN_KEEPALIVE void gp_web_select_drink(const char* drink_id) {
     if (!g_app || !drink_id) return;
     g_app->session.select_drink(drink_id);
@@ -1824,6 +1928,36 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
     const std::string banter_text = (sn.banter_loc_key && sn.banter_loc_key[0] != '\0')
         ? std::string(loc.get(sn.banter_loc_key)) : "";
 
+    nlohmann::json gesture_arr = nlohmann::json::array();
+    for (uint8_t gi = 0; gi < sn.gesture_prompt_count && gi < gp::AimGestureTrack::kMaxVisible; ++gi) {
+        const auto& gp_n = sn.gesture_prompts[gi];
+        gesture_arr.push_back({
+            {"gesture", gp::stream_gesture_id(gp_n.gesture)},
+            {"symbol", gp::stream_gesture_symbol(gp_n.gesture)},
+            {"lane_pos", gp_n.lane_pos},
+            {"state", gp_n.state}
+        });
+    }
+
+    nlohmann::json piano_notes_arr = nlohmann::json::array();
+    for (uint8_t pi = 0; pi < sn.piano_visible_note_count && pi < gp::PianoRhythmGame::kMaxVisible; ++pi) {
+        const auto& pn = sn.piano_visible_notes[pi];
+        piano_notes_arr.push_back({
+            {"lane", pn.lane},
+            {"y", pn.norm_y},
+            {"state", pn.state}
+        });
+    }
+
+    nlohmann::json piano_songs_arr = nlohmann::json::array();
+    for (uint8_t si = 0; si < 3u; ++si) {
+        piano_songs_arr.push_back({
+            {"index", si},
+            {"id", gp::kPianoSongs[si].id},
+            {"name", std::string(loc.get(gp::kPianoSongs[si].name_loc_key))}
+        });
+    }
+
     const auto& p_imp = g_app->session.fluid().primary_chain().impact;
     const int hit_zone_i = p_imp.hit ? static_cast<int>(p_imp.zone) : 0;
     const bool auth_locked = is_pointer_locked_authoritative(*g_app);
@@ -1921,6 +2055,34 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"cringe_text", std::string(loc.get(gp::cringe_ending_loc_key(sn.cringe_type)))},
         {"art_title", art_title},
         {"art_crit", std::string(loc.get(meta.critique_loc_key))},
+        {"final_drop_ring_phase", sn.final_drop_ring_phase},
+        {"final_drop_verdict", static_cast<int>(sn.final_drop_verdict)},
+        {"final_drop_target_sec", sn.final_drop_target_sec},
+        {"post_aim_phase", sn.post_aim_phase},
+        {"hands_washed", sn.hands_washed},
+        {"unwashed_escape", sn.unwashed_escape},
+        {"clean_wash_exit", sn.clean_wash_exit},
+        {"speaker_active", sn.speaker_music_active},
+        {"speaker_track", sn.speaker_track_id},
+        {"gesture_combo", sn.gesture_combo},
+        {"gesture_verdict", static_cast<int>(sn.gesture_verdict)},
+        {"gesture_verdict_timer", sn.gesture_verdict_timer},
+        {"gesture_notes", gesture_arr},
+        {"piano_style", gp::piano_style_id(sn.piano_style)},
+        {"hovered_piano_key", sn.hovered_piano_key},
+        {"last_piano_midi", sn.last_piano_midi},
+        {"last_piano_freq", sn.last_piano_freq},
+        {"piano_song_index", sn.piano_song_index},
+        {"piano_songs", piano_songs_arr},
+        {"piano_rhythm_combo", sn.piano_rhythm_combo},
+        {"piano_rhythm_max_combo", sn.piano_rhythm_max_combo},
+        {"piano_rhythm_score", sn.piano_rhythm_score},
+        {"piano_coins_round", sn.piano_coins_earned_round},
+        {"piano_rhythm_finished", sn.piano_rhythm_finished},
+        {"piano_rhythm_verdict", static_cast<int>(sn.piano_rhythm_verdict)},
+        {"piano_rhythm_verdict_timer", sn.piano_rhythm_verdict_timer},
+        {"piano_lane_flash", {sn.piano_lane_flash[0], sn.piano_lane_flash[1], sn.piano_lane_flash[2], sn.piano_lane_flash[3]}},
+        {"piano_notes", piano_notes_arr},
         {"drinks", drinks_arr},
         {"anomalies", anom_arr}
     };
@@ -2034,20 +2196,26 @@ int main(int argc, char* argv[]) {
     // Build modular procedural low-poly restroom meshes + 3D PUSH/PULL signage + dynamic ribbons/particles/splats/tissues
     const auto& theme = app.session.current_theme();
     const auto& init_rnd = app.session.current_round();
+    const gp::RoomDims init_rd = gp::room_dims_for_layout(init_rnd.layout);
     app.active_theme_id = theme.id;
     app.active_has_window = init_rnd.has_window;
     app.active_stall_count = init_rnd.stall_count;
+    app.active_layout = init_rnd.layout;
     app.lobby_door_angle_smooth = init_rnd.open_door_event ? 1.68f : 0.0f;
     auto upload = [&](const gp::app::MeshData& md) {
         return app.rhi.create_static_mesh(md.vertices, md.indices);
     };
-    app.mesh_room = upload(gp::app::build_restroom_room_mesh(theme, init_rnd.has_window, init_rnd.stall_count > 0u));
+    app.mesh_room = upload(gp::app::build_restroom_room_mesh(theme, init_rnd.has_window, init_rnd.stall_count > 0u, init_rd));
     app.mesh_stall_enclosure = upload(gp::app::build_stall_enclosure_mesh(theme, init_rnd.stall_count > 0u ? init_rnd.stall_count : 1u));
     app.mesh_stall_door = upload(gp::app::build_stall_door_mesh(theme));
     app.mesh_toilet = upload(gp::app::build_toilet_mesh(theme));
     app.mesh_tissue_dispenser = upload(gp::app::build_tissue_dispenser_mesh(theme));
     app.mesh_held_tissue_dry = upload(gp::app::build_held_tissue_mesh(false));
     app.mesh_held_tissue_wet = upload(gp::app::build_held_tissue_mesh(true));
+    app.mesh_piano_upright = upload(gp::app::build_piano_upright_mesh(gp::make_piano_placement(gp::PianoStyle::Upright, 3.60f)));
+    app.mesh_piano_grand = upload(gp::app::build_piano_grand_mesh(gp::make_piano_placement(gp::PianoStyle::Grand, 4.40f)));
+    app.mesh_piano_keys = app.rhi.create_dynamic_mesh(
+        gp::app::PianoKeyboardBuilder::kMaxVertices, gp::app::PianoKeyboardBuilder::kMaxIndices);
     app.mesh_mirror = upload(gp::app::build_mirror_fixture_mesh(theme));
     app.mesh_board = upload(gp::app::build_hygiene_board_mesh());
     app.mesh_vending = upload(gp::app::build_vending_machine_mesh());

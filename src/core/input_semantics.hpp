@@ -22,6 +22,7 @@
 
 #include "compat.hpp"
 
+#include <array>
 #include <cstdint>
 
 namespace gp {
@@ -52,10 +53,14 @@ struct SemanticInputFrame {
     bool hold_breath{false};        // RMB / LT / Touch breath button
     bool pulse_pressed{false};      // Space / Gamepad A / Touch tap: cough light, final drop, QTE, rush, push door
     bool secondary_pressed{false};  // RMB / Pull door / Alt interact
-    bool interact_pressed{false};   // E / Click diegetic object
+    bool interact_pressed{false};   // E key: interact with fixture OR open PianoRhythm on piano
+    bool primary_click_pressed{false}; // LMB in Lobby: strikes individual piano key directly OR interacts with station
     bool rush_pressed{false};       // Rush sprint to selected urinal
     bool pause_pressed{false};      // Esc / Pause button
     bool pointer_lock_lost{false};  // Triggered when Web/Desktop loses Pointer Lock unexpectedly
+
+    // 4-Lane Piano Rhythm Mini-Game discrete lane triggers (D, F, J, K / touch taps)
+    std::array<bool, 4> piano_lane_pressed{false, false, false, false};
 
     // Click-to-approach urinal shortcut (-1 = none, 0..4 = urinal index)
     int8_t clicked_urinal_index{-1};

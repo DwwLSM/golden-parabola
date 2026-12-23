@@ -32,8 +32,10 @@
 #include "data_models.hpp"
 #include "exhibition_card.hpp"
 #include "fluid_sim.hpp"
+#include "gesture_rhythm.hpp"
 #include "input_semantics.hpp"
 #include "math.hpp"
+#include "piano.hpp"
 #include "prng.hpp"
 #include "run_generator.hpp"
 #include "save_system.hpp"
@@ -61,7 +63,8 @@ enum class GameBeat : uint8_t {
     CringeEnding,       // 4 deadpan non-death social embarrassment freeze-frames
     PausedPointerLost,  // Auto-pause on Esc / Pointer Lock loss during Aiming
     PausedMenu,         // Cohesive Esc pause menu (Lobby or Aiming)
-    WeddingEnding       // Secret "Restroom Romance" hand-holding exit & chapel ending
+    WeddingEnding,      // Secret "Restroom Romance" hand-holding exit & chapel ending
+    PianoRhythm         // 4-lane (D F J K) restroom piano rhythm mini-game
 };
 
 enum class LobbyTarget : uint8_t {
@@ -74,7 +77,9 @@ enum class LobbyTarget : uint8_t {
     StallDoor,
     Toilet,
     Sink,
-    TissueDispenser
+    TissueDispenser,
+    PianoKey,
+    PianoBody
 };
 
 enum class CringeEndingType : uint8_t {
@@ -123,6 +128,13 @@ struct AudioCueEvents {
     bool tissue_grab{false};
     bool tissue_stick_dry{false};
     bool tissue_stick_wet{false};
+    bool gesture_hit_perfect{false};
+    bool gesture_hit_great{false};
+    bool gesture_miss{false};
+    bool speaker_music_kicked_in{false};
+    uint8_t piano_note_midi{0};     // 21..108 = exact 88-key MIDI pitch played this frame
+    uint8_t piano_note_velocity{0};
+    bool piano_rhythm_miss{false};
 };
 
 struct SessionSnapshot {
@@ -229,6 +241,41 @@ struct SessionSnapshot {
     uint32_t placed_dry_tissue_count{0};
     uint32_t placed_wet_tissue_count{0};
     float sink_wetting_flash{0.0f};
+
+    // v0.1.7 Synced Final Drop, Free-Walk Sink/Exit, Speaker Gesture Rhythm & 88-Key Piano State
+    FinalDropVerdict final_drop_verdict{FinalDropVerdict::Pending};
+    float final_drop_verdict_timer{0.0f};
+    float final_drop_target_sec{0.80f};
+    float final_drop_jolt{0.0f};
+
+    bool post_aim_phase{false};
+    bool hands_washed{false};
+    bool unwashed_escape{false};
+    bool clean_wash_exit{false};
+
+    bool speaker_music_active{false};
+    uint8_t speaker_track_id{0};
+    int32_t gesture_combo{0};
+    RhythmVerdict gesture_verdict{RhythmVerdict::None};
+    float gesture_verdict_timer{0.0f};
+    std::array<VisibleGesturePrompt, AimGestureTrack::kMaxVisible> gesture_prompts{};
+    uint8_t gesture_prompt_count{0};
+
+    PianoStyle piano_style{PianoStyle::None};
+    int8_t hovered_piano_key{-1}; // 0..87 when aiming at a specific key
+    uint8_t last_piano_midi{0};
+    float last_piano_freq{0.0f};
+    uint8_t piano_song_index{0};
+    int32_t piano_rhythm_combo{0};
+    int32_t piano_rhythm_max_combo{0};
+    int32_t piano_rhythm_score{0};
+    int32_t piano_coins_earned_round{0};
+    bool piano_rhythm_finished{false};
+    RhythmVerdict piano_rhythm_verdict{RhythmVerdict::None};
+    float piano_rhythm_verdict_timer{0.0f};
+    std::array<float, 4> piano_lane_flash{0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<VisiblePianoNote, PianoRhythmGame::kMaxVisible> piano_visible_notes{};
+    uint8_t piano_visible_note_count{0};
 };
 
 class GameSession {
@@ -269,6 +316,7 @@ public:
             snap_.stall_count = round_.stall_count;
             snap_.has_window = round_.has_window;
             snap_.ceiling_urinal_pos = round_.ceiling_urinal_pos;
+            snap_.piano_style = round_.piano_style;
         }
     }
 
@@ -314,6 +362,9 @@ public:
         snap_.stall_count = round_.stall_count;
         snap_.has_window = round_.has_window;
         snap_.ceiling_urinal_pos = round_.ceiling_urinal_pos;
+        snap_.piano_style = round_.piano_style;
+        snap_.speaker_music_active = (round_.speaker_music_mode == SpeakerMusicMode::FromStart);
+        snap_.speaker_track_id = round_.speaker_track_id;
         snap_.stall_door_open = {false, false};
         snap_.passerby_x = 3.4f;
         snap_.auntie_x = -0.85f;
@@ -321,7 +372,8 @@ public:
         snap_.auntie_mop_phase = 0.0f;
         snap_.active_anomalies = round_.global_anomalies;
         snap_.selected_urinal = round_.safe_urinal_index;
-        snap_.player_pos = {0.0f, 1.62f, 2.35f};
+        const RoomDims rdims = room_dims_for_layout(round_.layout);
+        snap_.player_pos = {0.0f, 1.62f, 2.35f + rdims.front_dz * 0.45f};
         snap_.player_yaw = 0.0f;
         snap_.player_pitch = 0.0f;
 
@@ -336,6 +388,15 @@ public:
         pending_tissue_grab_cue_ = false;
         pending_tissue_stick_dry_cue_ = false;
         pending_tissue_stick_wet_cue_ = false;
+        pending_piano_midi_ = 0u;
+        pending_piano_lane_ = {false, false, false, false};
+        piano_key_press_.fill(0.0f);
+        piano_coins_this_round_ = 0;
+        piano_freeplay_notes_ = 0;
+        piano_rhythm_.start_song(0u, 0);
+        gesture_track_.reset();
+        speaker_sudden_fired_ = false;
+        est_aim_duration_ = 24.0f;
 
         physics_accum_ = 0.0f;
         aim_elapsed_sec_ = 0.0f;
@@ -483,7 +544,8 @@ public:
         if (snap_.beat == GameBeat::MirrorSettings) {
             snap_.beat = (pre_modal_beat_ == GameBeat::Aiming || pre_modal_beat_ == GameBeat::FinalDrop)
                 ? GameBeat::PausedMenu : GameBeat::Lobby;
-        } else if (snap_.beat == GameBeat::HygieneBoard || snap_.beat == GameBeat::VendingMachine) {
+        } else if (snap_.beat == GameBeat::HygieneBoard || snap_.beat == GameBeat::VendingMachine ||
+                   snap_.beat == GameBeat::PianoRhythm) {
             snap_.beat = GameBeat::Lobby;
         } else if (snap_.beat == GameBeat::PausedMenu || snap_.beat == GameBeat::PausedPointerLost) {
             snap_.beat = pre_pause_beat_;
@@ -493,7 +555,7 @@ public:
     void open_pause_menu() {
         if (snap_.beat == GameBeat::PausedMenu || snap_.beat == GameBeat::PausedPointerLost) return;
         if (snap_.beat == GameBeat::MirrorSettings || snap_.beat == GameBeat::HygieneBoard ||
-            snap_.beat == GameBeat::VendingMachine) {
+            snap_.beat == GameBeat::VendingMachine || snap_.beat == GameBeat::PianoRhythm) {
             close_active_modal();
             return;
         }
@@ -508,6 +570,14 @@ public:
     }
 
     bool trigger_approach_urinal(uint8_t slot_index, bool rush = false) {
+        if (snap_.post_aim_phase) {
+            out_of_order_cooldown_ = 0.85f;
+            emit_banter("banter.post_aim_urinal.0", true);
+            if (snap_.player_pos.z < 0.56f) {
+                snap_.player_pos.z = 0.58f;
+            }
+            return false;
+        }
         if (snap_.hold_it_stage == HoldItStage::WetPants) {
             out_of_order_cooldown_ = 0.85f;
             emit_banter("banter.wet_pants_urinal.0", true);
@@ -539,9 +609,15 @@ public:
         return true;
     }
 
-    // Interactive Lobby Exit Door (normal rounds toggle open/closed; OpenDoorPassersby stays jammed open!)
+    // Interactive Lobby Exit Door:
+    //   - Post-Aiming free-walk: interacting with the exit door enters Beat 4 Push/Pull check & ExhibitionSummary!
+    //   - Pre-Aiming Lobby: normal rounds toggle open/closed; OpenDoorPassersby stays jammed open!
     bool interact_lobby_door(AudioCueEvents* out_cues = nullptr) {
         if (snap_.beat != GameBeat::Lobby) return false;
+        if (snap_.post_aim_phase) {
+            enter_exit_door();
+            return true;
+        }
         if (round_.open_door_event) {
             snap_.lobby_door_open = true;
             snap_.lobby_door_jam_wiggle = 1.0f;
@@ -566,7 +642,10 @@ public:
         return true;
     }
 
-    // Interactive Sink: triggers Sink Cover-Up Ending if WetPants, wets Dry tissue, or runs faucet briefly
+    // Interactive Sink:
+    //   - Post-Aiming free-walk: launches voluntary animated faucet wash (awards Hygiene Bonus -> clears unwashed flag!)
+    //   - Pre-Aiming WetPants: triggers Sink Cover-Up Ending
+    //   - Holding Dry tissue: wets tissue into Wet tissue
     void interact_sink(AudioCueEvents* out_cues = nullptr) {
         if (snap_.beat != GameBeat::Lobby) return;
         if (snap_.hold_it_stage == HoldItStage::WetPants) {
@@ -583,9 +662,79 @@ public:
             emit_banter("banter.tissue_wet.0", false);
             return;
         }
+        if (snap_.post_aim_phase && !snap_.hands_washed) {
+            enter_exit_faucet();
+            if (out_cues) out_cues->faucet_burst = true;
+            else pending_faucet_cue_ = true;
+            return;
+        }
         snap_.sink_wetting_flash = 0.65f;
         if (out_cues) out_cues->faucet_burst = true;
         else pending_faucet_cue_ = true;
+        if (snap_.post_aim_phase && snap_.hands_washed) {
+            emit_banter("banter.washed_hands.0", false);
+        }
+    }
+
+    // Direct Click on any of the 88 individual white/black piano keys: plays exact pitch in Lobby free-play mode!
+    bool strike_piano_key(int key_idx, AudioCueEvents* out_cues = nullptr) {
+        if (round_.piano_style == PianoStyle::None || key_idx < 0 || key_idx >= kPianoKeyCount) return false;
+        const uint8_t midi = static_cast<uint8_t>(kPianoMidiMin + key_idx);
+        piano_key_press_[static_cast<std::size_t>(key_idx)] = 1.0f;
+        snap_.last_piano_midi = midi;
+        snap_.last_piano_freq = piano_midi_to_freq(midi);
+        ++piano_freeplay_notes_;
+        if (out_cues) {
+            out_cues->piano_note_midi = midi;
+            out_cues->piano_note_velocity = 112u;
+        } else {
+            pending_piano_midi_ = midi;
+        }
+        if (piano_freeplay_notes_ == 5u) {
+            emit_banter("banter.piano_freeplay.0", false);
+        }
+        return true;
+    }
+
+    // Enter 4-lane (D F J K) Piano Rhythm Mini-Game (triggered by clicking non-key piano body OR pressing E!)
+    bool open_piano_rhythm(uint8_t song_idx = 255u) {
+        if (round_.piano_style == PianoStyle::None) return false;
+        if (snap_.beat != GameBeat::Lobby && snap_.beat != GameBeat::PianoRhythm) return false;
+        const uint8_t chosen = (song_idx < 3u) ? song_idx : snap_.piano_song_index;
+        piano_rhythm_.start_song(chosen, piano_coins_this_round_);
+        snap_.beat = GameBeat::PianoRhythm;
+        snap_.piano_song_index = piano_rhythm_.song_index();
+        sync_piano_rhythm_snapshot();
+        return true;
+    }
+
+    void select_piano_song(uint8_t song_idx) {
+        if (round_.piano_style == PianoStyle::None || song_idx >= 3u) return;
+        snap_.piano_song_index = song_idx;
+        if (snap_.beat == GameBeat::PianoRhythm) {
+            piano_rhythm_.start_song(song_idx, piano_coins_this_round_);
+            sync_piano_rhythm_snapshot();
+        }
+    }
+
+    void trigger_piano_lane(uint8_t lane) {
+        if (snap_.beat != GameBeat::PianoRhythm || lane >= 4u) return;
+        pending_piano_lane_[lane] = true;
+    }
+
+    [[nodiscard]] const std::array<float, kPianoKeyCount>& piano_key_press() const noexcept {
+        return piano_key_press_;
+    }
+
+    // Deterministic force-trigger helper for testing/showcase of Speaker Music & Gesture Track
+    void debug_force_speaker_music(uint8_t track_id = 0u) {
+        round_.speaker_music_mode = SpeakerMusicMode::FromStart;
+        round_.speaker_track_id = track_id % 3u;
+        snap_.speaker_music_active = true;
+        snap_.speaker_track_id = round_.speaker_track_id;
+        if (snap_.beat == GameBeat::Aiming) {
+            gesture_track_.activate(rng_, aim_elapsed_sec_, est_aim_duration_, round_.speaker_track_id);
+        }
     }
 
     // Tissue Dispenser: grabs a Dry tissue (unlimited refills) or puts back currently held tissue
@@ -624,12 +773,13 @@ public:
         }
 
         // Convert door-attached hits into hinge-local coordinates so tissues swing seamlessly WITH the door!
+        const RoomDims rdims = room_dims_for_layout(round_.layout);
         auto rot_y_vec = [](Vec3 v, float rad) noexcept -> Vec3 {
             const float c = std::cos(rad), s = std::sin(rad);
             return {v.x * c + v.z * s, v.y, -v.x * s + v.z * c};
         };
         if (attached_door == 0) {
-            const Vec3 hinge{-0.55f, 0.0f, 3.56f};
+            const Vec3 hinge{-0.55f, 0.0f, rdims.max_z - 0.04f};
             const float ang = snap_.lobby_door_open ? 1.68f : 0.0f;
             hit_pos = rot_y_vec(hit_pos - hinge, -ang);
             hit_norm = normalize_safe(rot_y_vec(hit_norm, -ang), {0.0f, 0.0f, -1.0f});
@@ -698,7 +848,7 @@ public:
         }
         if (in.pause_pressed) {
             if (snap_.beat == GameBeat::MirrorSettings || snap_.beat == GameBeat::HygieneBoard ||
-                snap_.beat == GameBeat::VendingMachine) {
+                snap_.beat == GameBeat::VendingMachine || snap_.beat == GameBeat::PianoRhythm) {
                 close_active_modal();
                 return cues;
             }
@@ -780,6 +930,7 @@ private:
         const bool pulse = first_substep && in.pulse_pressed;
         const bool secondary = first_substep && in.secondary_pressed;
         const bool interact = first_substep && in.interact_pressed;
+        const bool primary_click = first_substep && in.primary_click_pressed;
 
         if (snap_.ceiling_urinal_flash > 0.0f) {
             snap_.ceiling_urinal_flash = std::fmax(0.0f, snap_.ceiling_urinal_flash - dt * 0.85f);
@@ -789,6 +940,12 @@ private:
         }
         if (snap_.sink_wetting_flash > 0.0f) {
             snap_.sink_wetting_flash = std::fmax(0.0f, snap_.sink_wetting_flash - dt);
+        }
+        if (snap_.final_drop_jolt > 0.0f) {
+            snap_.final_drop_jolt = std::fmax(0.0f, snap_.final_drop_jolt - dt * 7.5f);
+        }
+        for (float& kp : piano_key_press_) {
+            if (kp > 0.0f) kp = std::fmax(0.0f, kp - dt * 5.2f);
         }
         if (pending_out_of_order_cue_) {
             cues.out_of_order_buzz = true;
@@ -818,10 +975,15 @@ private:
             cues.tissue_stick_wet = true;
             pending_tissue_stick_wet_cue_ = false;
         }
+        if (pending_piano_midi_ >= static_cast<uint8_t>(kPianoMidiMin)) {
+            cues.piano_note_midi = pending_piano_midi_;
+            cues.piano_note_velocity = 112u;
+            pending_piano_midi_ = 0u;
+        }
 
         switch (snap_.beat) {
             case GameBeat::Lobby:
-                step_lobby(dt, in, pulse, secondary, interact, first_substep, cues);
+                step_lobby(dt, in, pulse, secondary, interact, primary_click, first_substep, cues);
                 break;
             case GameBeat::MirrorSettings:
                 // Tension PAUSED strictly inside explicit Mirror Settings state
@@ -839,6 +1001,9 @@ private:
                 if (in.pause_pressed || interact || (first_substep && in.clicked_vending)) {
                     snap_.beat = GameBeat::Lobby;
                 }
+                break;
+            case GameBeat::PianoRhythm:
+                step_piano_rhythm(dt, in, first_substep, cues);
                 break;
             case GameBeat::Approach:
                 step_approach(dt, in, pulse, cues);
@@ -965,32 +1130,42 @@ private:
             found = true;
         };
 
+        const RoomDims rd = room_dims_for_layout(round_.layout);
+        const float ldx = rd.left_dx;
+        const float fdz = rd.front_dz;
+
         // 1. Room architectural planes (floor, ceiling, 4 walls; open doorway excluded so tissues can hit door/hall)
-        test_plane(1, 0.0f,  1.0f, -3.40f, 3.40f, -0.62f, 3.60f); // Floor
-        test_plane(1, 3.0f, -1.0f, -3.40f, 3.40f, -0.62f, 3.60f); // Ceiling
-        test_plane(2, -0.60f, 1.0f, -3.40f, 3.40f, 0.0f, 3.00f);  // Back wall (incl. window glass pane!)
-        test_plane(0, -3.40f, 1.0f, 0.0f, 3.00f, -0.62f, 3.60f);  // Left wall
-        test_plane(0,  3.40f, -1.0f, 0.0f, 3.00f, -0.62f, 3.60f); // Right wall
-        // Entrance wall (+Z = 3.60) in 3 panels around doorway cutout X in [-0.55, 0.55], Y in [0, 2.20]
-        test_plane(2, 3.60f, -1.0f, -3.40f, -0.55f, 0.0f, 3.00f);
-        test_plane(2, 3.60f, -1.0f,  0.55f,  3.40f, 0.0f, 3.00f);
-        test_plane(2, 3.60f, -1.0f, -0.55f,  0.55f, 2.20f, 3.00f);
+        test_plane(1, 0.0f,  1.0f, rd.min_x, rd.max_x, -0.62f, rd.max_z); // Floor
+        test_plane(1, 3.0f, -1.0f, rd.min_x, rd.max_x, -0.62f, rd.max_z); // Ceiling
+        test_plane(2, -0.60f, 1.0f, rd.min_x, rd.max_x, 0.0f, 3.00f);     // Back wall (incl. window glass pane!)
+        test_plane(0, rd.min_x, 1.0f, 0.0f, 3.00f, -0.62f, rd.max_z);     // Left wall
+        test_plane(0, rd.max_x, -1.0f, 0.0f, 3.00f, -0.62f, rd.max_z);    // Right wall
+        // Entrance wall (+Z = rd.max_z) in 3 panels around doorway cutout X in [-0.55, 0.55], Y in [0, 2.20]
+        test_plane(2, rd.max_z, -1.0f, rd.min_x, -0.55f, 0.0f, 3.00f);
+        test_plane(2, rd.max_z, -1.0f,  0.55f,  rd.max_x, 0.0f, 3.00f);
+        test_plane(2, rd.max_z, -1.0f, -0.55f,  0.55f, 2.20f, 3.00f);
         // Hallway far wall if door is open
         if (snap_.lobby_door_open) {
-            test_plane(2, 5.45f, -1.0f, -3.40f, 3.40f, 0.0f, 3.00f);
-            test_box({-0.64f, 0.0f, 3.56f}, {-0.48f, 2.20f, 4.66f}, 0); // Swung open exit door leaf
+            test_plane(2, rd.max_z + 1.85f, -1.0f, rd.min_x, rd.max_x, 0.0f, 3.00f);
+            test_box({-0.64f, 0.0f, rd.max_z - 0.04f}, {-0.48f, 2.20f, rd.max_z + 1.06f}, 0); // Swung open exit door leaf
         } else {
-            test_box({-0.55f, 0.0f, 3.52f}, {0.55f, 2.20f, 3.60f}, 0);  // Closed exit door leaf
+            test_box({-0.55f, 0.0f, rd.max_z - 0.08f}, {0.55f, 2.20f, rd.max_z}, 0);          // Closed exit door leaf
         }
 
         // 2. Left-wall fixtures (Sink Counter, Mirror, Hygiene Board) & Right-wall fixtures (Vending, Hand Dryer)
-        test_box({-3.38f, 0.74f, 0.40f}, {-2.82f, 0.90f, 2.30f}); // Sink counter
-        test_box({-3.37f, 1.06f, 0.47f}, {-3.31f, 2.18f, 2.23f}); // Mirror glass
-        test_box({-3.38f, 1.11f, 2.33f}, {-3.32f, 2.01f, 3.17f}); // Hygiene board
-        test_box({ 2.67f, 0.00f, 1.93f}, { 3.37f, 2.10f, 2.97f}); // Vending machine
+        test_box({-3.38f + ldx, 0.74f, 0.40f}, {-2.82f + ldx, 0.90f, 2.30f}); // Sink counter
+        test_box({-3.37f + ldx, 1.06f, 0.47f}, {-3.31f + ldx, 2.18f, 2.23f}); // Mirror glass
+        test_box({-3.38f + ldx, 1.11f, 2.33f}, {-3.32f + ldx, 2.01f, 3.17f}); // Hygiene board
+        test_box({ 2.67f, 0.00f, 1.93f}, { 3.37f, 2.10f, 2.97f});             // Vending machine
         if (round_.stall_count == 0u) {
-            test_box({3.10f, 1.06f, 0.77f}, {3.38f, 1.50f, 1.13f}); // Hand dryer on right wall
+            test_box({3.10f, 1.06f, 0.77f}, {3.38f, 1.50f, 1.13f});           // Hand dryer on right wall
         }
+        // Restroom Upright / Grand Piano cabinet (you can even stick tissues on the piano!)
+        if (round_.piano_style != PianoStyle::None) {
+            test_box(round_.piano.body_min, round_.piano.body_max);
+            test_box(round_.piano.bench_min, round_.piano.bench_max);
+        }
+        (void)fdz;
 
         // 3. Modular Urinals & Privacy Dividers
         for (uint8_t i = 0; i < round_.urinal_count; ++i) {
@@ -1050,6 +1225,9 @@ private:
         LobbyTarget best = LobbyTarget::None;
         int8_t best_urinal = -1;
         int8_t best_stall = -1;
+        int8_t best_piano_key = -1;
+        const RoomDims rd = room_dims_for_layout(round_.layout);
+        const float ldx = rd.left_dx;
 
         auto test_box = [&](Vec3 bmin, Vec3 bmax, LobbyTarget kind, int8_t u_idx, int8_t s_idx = -1) {
             float t = 0.0f;
@@ -1058,6 +1236,7 @@ private:
                 best = kind;
                 best_urinal = u_idx;
                 best_stall = s_idx;
+                best_piano_key = -1;
             }
         };
 
@@ -1076,19 +1255,19 @@ private:
         }
         // 2. Vending Machine on right wall (+X)
         test_box({2.55f, 0.0f, 1.88f}, {3.42f, 2.15f, 3.05f}, LobbyTarget::VendingMachine, -1);
-        // 3. Restroom Mirror on left wall (-X)
-        test_box({-3.42f, 1.06f, 0.42f}, {-2.92f, 2.28f, 2.28f}, LobbyTarget::Mirror, -1);
+        // 3. Restroom Mirror on left wall (-X, parametrically anchored to rd.min_x)
+        test_box({-3.42f + ldx, 1.06f, 0.42f}, {-2.92f + ldx, 2.28f, 2.28f}, LobbyTarget::Mirror, -1);
         // 4. Sink / Washbasin & Tissue Dispenser on left counter (-X)
-        test_box({-3.42f, 0.70f, 0.96f}, {-2.76f, 1.12f, 1.82f}, LobbyTarget::Sink, -1);
-        test_box({-3.32f, 0.86f, 0.46f}, {-2.88f, 1.12f, 0.90f}, LobbyTarget::TissueDispenser, -1);
+        test_box({-3.42f + ldx, 0.70f, 0.96f}, {-2.76f + ldx, 1.12f, 1.82f}, LobbyTarget::Sink, -1);
+        test_box({-3.32f + ldx, 0.86f, 0.46f}, {-2.88f + ldx, 1.12f, 0.90f}, LobbyTarget::TissueDispenser, -1);
         // 5. Hygiene Rating Board on left wall (-X, near entrance)
-        test_box({-3.42f, 1.05f, 2.28f}, {-3.12f, 2.08f, 3.22f}, LobbyTarget::HygieneBoard, -1);
-        // 6. Interactive Restroom Exit Door (+Z)
+        test_box({-3.42f + ldx, 1.05f, 2.28f}, {-3.12f + ldx, 2.08f, 3.22f}, LobbyTarget::HygieneBoard, -1);
+        // 6. Interactive Restroom Exit Door (+Z, parametrically anchored to rd.max_z)
         if (snap_.lobby_door_open) {
-            test_box({-0.78f, 0.0f, 3.46f}, {-0.34f, 2.24f, 4.72f}, LobbyTarget::ExitDoor, -1);
-            test_box({-0.58f, 0.0f, 3.44f}, { 0.58f, 2.24f, 3.72f}, LobbyTarget::ExitDoor, -1);
+            test_box({-0.78f, 0.0f, rd.max_z - 0.14f}, {-0.34f, 2.24f, rd.max_z + 1.12f}, LobbyTarget::ExitDoor, -1);
+            test_box({-0.58f, 0.0f, rd.max_z - 0.16f}, { 0.58f, 2.24f, rd.max_z + 0.12f}, LobbyTarget::ExitDoor, -1);
         } else {
-            test_box({-0.58f, 0.0f, 3.42f}, { 0.58f, 2.24f, 3.70f}, LobbyTarget::ExitDoor, -1);
+            test_box({-0.58f, 0.0f, rd.max_z - 0.18f}, { 0.58f, 2.24f, rd.max_z + 0.10f}, LobbyTarget::ExitDoor, -1);
         }
         // 7. Enclosed Toilet Stalls (hinged stall doors & decorative ceramic toilets inside!)
         for (uint8_t s = 0; s < round_.stall_count && s < 2u; ++s) {
@@ -1105,10 +1284,22 @@ private:
                          LobbyTarget::Toilet, -1, static_cast<int8_t>(s));
             }
         }
+        // 8. Full 88-Key Upright / Grand Restroom Piano (Black keys strictly prioritized before White keys!)
+        if (round_.piano_style != PianoStyle::None) {
+            const PianoRaycastResult pres = raycast_piano(round_.piano, snap_.player_pos, dir);
+            if (pres.kind != PianoHitKind::None && pres.t < best_t) {
+                best_t = pres.t;
+                best = (pres.kind == PianoHitKind::Key) ? LobbyTarget::PianoKey : LobbyTarget::PianoBody;
+                best_urinal = -1;
+                best_stall = -1;
+                best_piano_key = pres.key_idx;
+            }
+        }
 
         snap_.hovered_target = best;
         snap_.hovered_urinal_index = best_urinal;
         snap_.hovered_stall_index = best_stall;
+        snap_.hovered_piano_key = best_piano_key;
     }
 
     void advance_hold_it_tension(float dt, float rate, AudioCueEvents& cues) noexcept {
@@ -1200,13 +1391,15 @@ private:
         }
     }
 
-    void step_lobby(float dt, const SemanticInputFrame& in, bool pulse, bool secondary, bool interact, bool first_substep, AudioCueEvents& cues) {
+    void step_lobby(float dt, const SemanticInputFrame& in, bool pulse, bool secondary, bool interact, bool primary_click, bool first_substep, AudioCueEvents& cues) {
         step_dynamic_room_events(dt, cues);
         if (snap_.open_door_active && !open_door_banter_done_ && snap_.passerby_in_doorway) {
             if (emit_banter("banter.open_door.1", false)) open_door_banter_done_ = true;
         }
-        // 3-Stage Hold-It Progression: Climbing (~27.8s) -> 10s Trembling -> Wet Pants (free to roam!)
-        advance_hold_it_tension(dt, 0.036f, cues);
+        // 3-Stage Hold-It Progression (stops once player has finished urinating in post_aim_phase!)
+        if (!snap_.post_aim_phase) {
+            advance_hold_it_tension(dt, 0.036f, cues);
+        }
 
         // Apply per-frame relative mouse/touch look delta exactly once per rendered frame
         if (first_substep) {
@@ -1243,18 +1436,40 @@ private:
             }
         }
 
+        const RoomDims rd = room_dims_for_layout(round_.layout);
         const float walk_speed = 2.6f;
         const float sy = std::sin(snap_.player_yaw);
         const float cy = std::cos(snap_.player_yaw);
         const Vec3 fwd{sy, 0.0f, -cy};
         const Vec3 right{cy, 0.0f, sy};
         snap_.player_pos += (fwd * in.move_forward + right * in.move_strafe) * (walk_speed * dt);
-        float max_walk_x = 2.65f;
+        float max_walk_x = rd.max_x - 0.75f;
         if (round_.stall_count > 0u && snap_.player_pos.z >= 0.06f && snap_.player_pos.z <= 1.92f) {
             max_walk_x = 2.02f;
         }
-        snap_.player_pos.x = clamp_val(snap_.player_pos.x, -2.65f, max_walk_x);
-        snap_.player_pos.z = clamp_val(snap_.player_pos.z, -0.6f, 3.0f);
+        snap_.player_pos.x = clamp_val(snap_.player_pos.x, rd.min_x + 0.75f, max_walk_x);
+        snap_.player_pos.z = clamp_val(snap_.player_pos.z, -0.6f, rd.max_z - 0.58f);
+
+        // Smooth walkable clearance push-out around Upright / Grand piano body (never clips inside piano!)
+        if (round_.piano_style != PianoStyle::None) {
+            constexpr float kPad = 0.24f;
+            const float x0 = round_.piano.body_min.x - kPad;
+            const float x1 = round_.piano.body_max.x + kPad;
+            const float z0 = round_.piano.body_min.z - kPad;
+            const float z1 = round_.piano.body_max.z + kPad;
+            if (snap_.player_pos.x > x0 && snap_.player_pos.x < x1 &&
+                snap_.player_pos.z > z0 && snap_.player_pos.z < z1) {
+                const float dl = snap_.player_pos.x - x0;
+                const float dr = x1 - snap_.player_pos.x;
+                const float df = snap_.player_pos.z - z0;
+                const float db = z1 - snap_.player_pos.z;
+                const float m = std::fmin(std::fmin(dl, dr), std::fmin(df, db));
+                if (m == df) snap_.player_pos.z = z0;
+                else if (m == db) snap_.player_pos.z = z1;
+                else if (m == dl) snap_.player_pos.x = x0;
+                else snap_.player_pos.x = x1;
+            }
+        }
 
         // Update contextual diegetic raycast hover target
         update_lobby_raycast();
@@ -1290,8 +1505,23 @@ private:
             return;
         }
 
+        // Dual Piano Interaction Rule (strictly enforced!):
+        //   - Direct Click on any individual white/black key -> strike that exact pitch & stay in Lobby free-play!
+        //   - Direct Click on non-key piano body OR pressing E while aiming at ANY part of the piano -> open PianoRhythm!
+        if (snap_.held_tissue == HeldTissueState::None) {
+            if (primary_click && snap_.hovered_target == LobbyTarget::PianoKey && snap_.hovered_piano_key >= 0) {
+                (void)strike_piano_key(snap_.hovered_piano_key, &cues);
+                return;
+            }
+            if ((primary_click && snap_.hovered_target == LobbyTarget::PianoBody) ||
+                (interact && (snap_.hovered_target == LobbyTarget::PianoKey || snap_.hovered_target == LobbyTarget::PianoBody))) {
+                (void)open_piano_rhythm();
+                return;
+            }
+        }
+
         // Contextual [E / Click] interact with hovered diegetic station OR stick held Dry/Wet tissue onto any surface!
-        if (interact) {
+        if (interact || primary_click) {
             if (snap_.held_tissue != HeldTissueState::None) {
                 if (snap_.hovered_target == LobbyTarget::Sink) {
                     if (snap_.hold_it_stage == HoldItStage::WetPants || snap_.held_tissue == HeldTissueState::Dry) {
@@ -1355,6 +1585,10 @@ private:
         }
 
         if (in.rush_pressed || pulse) {
+            if (snap_.post_aim_phase) {
+                emit_banter("banter.post_aim_urinal.0", false);
+                return;
+            }
             if (snap_.hold_it_stage == HoldItStage::WetPants) {
                 emit_banter("banter.wet_pants_urinal.0", true);
                 return;
@@ -1380,8 +1614,8 @@ private:
             return;
         }
 
-        // Entering trigger zone in front of a urinal smoothly locks into Approach (or rejects if Out of Order / WetPants!)
-        if (snap_.player_pos.z < 0.35f) {
+        // Entering trigger zone in front of a urinal smoothly locks into Approach (suppressed in post_aim_phase!)
+        if (!snap_.post_aim_phase && snap_.player_pos.z < 0.35f) {
             if (snap_.hold_it_stage == HoldItStage::WetPants) {
                 if (out_of_order_cooldown_ <= 0.0f) {
                     (void)trigger_approach_urinal(round_.safe_urinal_index, false);
@@ -1487,11 +1721,27 @@ private:
                      round_.seed ^ (static_cast<uint64_t>(snap_.selected_urinal) << 8U));
 
         const float est_dur = fluid_.tuning().base_duration_sec * drink.duration_scale;
+        est_aim_duration_ = est_dur;
         masking_.schedule_for_run(
             rng_, est_dur,
             has_anomaly(snap_.active_anomalies, AnomalyBit::SquareDanceDryer),
             has_anomaly(snap_.active_anomalies, AnomalyBit::RunawayFlushSensor),
             has_anomaly(snap_.active_anomalies, AnomalyBit::FirehoseNeighbor));
+
+        // Activate Restroom Speaker Music & Gesture Rhythm Track if rolling FromStart
+        speaker_sudden_fired_ = false;
+        if (round_.speaker_music_mode == SpeakerMusicMode::FromStart) {
+            snap_.speaker_music_active = true;
+            gesture_track_.activate(rng_, 0.0f, est_dur, round_.speaker_track_id);
+        } else {
+            snap_.speaker_music_active = false;
+            gesture_track_.reset();
+        }
+        snap_.gesture_combo = 0;
+        snap_.gesture_verdict = RhythmVerdict::None;
+        snap_.gesture_verdict_timer = 0.0f;
+        snap_.gesture_prompt_count = static_cast<uint8_t>(
+            gesture_track_.collect_visible(0.0f, snap_.gesture_prompts));
 
         // Schedule 1 comedic Sneeze Telegraph well before Final Drop window
         sneeze_scheduled_sec_ = rng_.next_range_f(6.5f, std::fmax(8.0f, est_dur * 0.58f));
@@ -1682,8 +1932,26 @@ private:
             }
         }
 
+        // 7b. Random Restroom Speaker Music Sudden Mid-Aiming Surprise Event!
+        if (round_.speaker_music_mode == SpeakerMusicMode::SuddenMidAim &&
+            !speaker_sudden_fired_ &&
+            aim_elapsed_sec_ >= round_.speaker_sudden_trigger_sec &&
+            fluid_.tau_remaining() > 0.28f) {
+            speaker_sudden_fired_ = true;
+            snap_.speaker_music_active = true;
+            gesture_track_.activate(rng_, aim_elapsed_sec_, est_aim_duration_, round_.speaker_track_id);
+            cues.speaker_music_kicked_in = true;
+            emit_banter("banter.speaker_sudden.0", true);
+        }
+
         // 8. Step Fixed-Timestep Fluid Physics & Style/Condition-Modulated Acoustics
-        const auto mq = masking_.evaluate(aim_elapsed_sec_);
+        auto mq = masking_.evaluate(aim_elapsed_sec_);
+        if (snap_.speaker_music_active) {
+            // Loud PA speaker blasts upbeat music -> grants natural acoustic masking so players can whip the stream!
+            mq.strength = 1.0f;
+            mq.phase = MaskingPhase::Active;
+            mq.source = MaskingSource::SpeakerMusic;
+        }
         AcousticParams eff_acoustics = acoustic_params_;
         if (slot.style == UrinalStyle::StainlessSteel) {
             eff_acoustics.k_mat_silent_side *= 1.32f;
@@ -1893,6 +2161,33 @@ private:
             }
         }
 
+        // 8d. Stream-Gesture Rhythm Track evaluation (← ↑ ↓ → V ∧ O) while PA Speaker Music plays!
+        if (snap_.speaker_music_active && gesture_track_.active()) {
+            const float gdx = first_substep ? in.aim_delta_yaw : 0.0f;
+            const float gdy = first_substep ? in.aim_delta_pitch : 0.0f;
+            const auto gr = gesture_track_.tick(dt, aim_elapsed_sec_, gdx, gdy);
+            if (gr.hit) {
+                const bool perf = (gr.verdict == RhythmVerdict::Perfect);
+                score_float_ += perf ? 320.0 : 180.0;
+                style_.on_prop_bonus(perf ? 10.0f : 6.0f, perf ? "style.gesture_perfect" : "style.gesture_great");
+                if (perf) cues.gesture_hit_perfect = true;
+                else cues.gesture_hit_great = true;
+                snap_.screen_shake = std::fmax(snap_.screen_shake, perf ? 0.16f : 0.09f);
+            } else if (gr.missed) {
+                // Missing a prompt never hard-fails the round — just a light off-beat wobble!
+                snap_.screen_shake = std::fmax(snap_.screen_shake, 0.08f);
+                cues.gesture_miss = true;
+            }
+            snap_.gesture_combo = gesture_track_.combo();
+            snap_.gesture_verdict = gesture_track_.verdict();
+            snap_.gesture_verdict_timer = gesture_track_.verdict_timer();
+            snap_.gesture_prompt_count = static_cast<uint8_t>(
+                gesture_track_.collect_visible(aim_elapsed_sec_, snap_.gesture_prompts));
+        } else {
+            snap_.gesture_prompt_count = 0u;
+            snap_.gesture_verdict_timer = 0.0f;
+        }
+
         // 9. Evaluate Scoring, Style Meter, Drink Passives & Embarrassment
         const auto& p_hit = fluid_.primary_chain().impact;
         const auto& s_hit = fluid_.secondary_chain().impact;
@@ -2006,51 +2301,103 @@ private:
             return;
         }
 
-        // Smooth handoff to Final Drop Metaphysics once tau < 0.03
+        // Smooth handoff to 1:1 Synced Final Drop Metaphysics once tau < 0.03
         if (fout.entered_final_drop) {
             snap_.beat = GameBeat::FinalDrop;
             snap_.sneeze_telegraphing = false;
-            final_drop_hidden_sec_ = rng_.next_range_f(0.30f, 1.20f);
+            snap_.gesture_prompt_count = 0u;
+            final_drop_hidden_sec_ = rng_.next_range_f(0.45f, 1.25f);
             final_drop_elapsed_ = 0.0f;
             final_drop_shakes_ = 0;
+            snap_.final_drop_target_sec = final_drop_hidden_sec_;
+            snap_.final_drop_ring_phase = 0.0f;
+            snap_.final_drop_verdict = FinalDropVerdict::Pending;
+            snap_.final_drop_verdict_timer = 0.0f;
+            snap_.final_drop_jolt = 0.0f;
         }
     }
 
     void step_final_drop(float dt, bool pulse, AudioCueEvents& cues) {
+        // Hold briefly (~0.52s) to display unmistakable PERFECT / SHOE SLAP verdict before returning free-walk control!
+        if (snap_.final_drop_verdict != FinalDropVerdict::Pending) {
+            snap_.final_drop_verdict_timer = std::fmax(0.0f, snap_.final_drop_verdict_timer - dt);
+            if (snap_.final_drop_verdict_timer <= 0.0f) {
+                enter_post_aim_roam();
+            }
+            return;
+        }
+
         final_drop_elapsed_ += dt;
-        snap_.final_drop_ring_phase = clamp_val(final_drop_elapsed_ / 1.45f, 0.0f, 1.0f);
+        // 1:1 truthful sync: outer shrinking yellow ring touches fixed green ring at exact phase == 1.0!
+        snap_.final_drop_ring_phase = clamp_val(
+            final_drop_elapsed_ / std::fmax(0.15f, final_drop_hidden_sec_), 0.0f, 1.35f);
 
         if (pulse) {
             ++final_drop_shakes_;
             cues.final_drop_shake = true;
-            // Did player catch the hidden delayed drop window cleanly?
-            const float diff = std::fabs(final_drop_elapsed_ - final_drop_hidden_sec_);
-            if (diff <= 0.26f || final_drop_shakes_ >= 3) {
-                const bool perfect = (final_drop_elapsed_ >= final_drop_hidden_sec_ - 0.18f);
-                if (perfect) {
-                    score_float_ += 450.0;
-                    style_.on_final_drop(true);
-                    cues.final_drop_perfect_ding = true;
-                } else {
-                    // Rushed it -> comical shoe-slap sound (minor deduction, never ruins the run!)
-                    score_float_ = std::fmax(0.0, score_float_ - 80.0);
-                    style_.on_final_drop(false);
-                    cues.final_drop_shoe_slap = true;
-                }
-                snap_.score = static_cast<int64_t>(score_float_);
-                enter_exit_faucet();
-                return;
+            snap_.screen_shake = std::fmax(snap_.screen_shake, 0.24f);
+            snap_.final_drop_jolt = 1.0f;
+
+            const bool in_perfect_window =
+                (final_drop_elapsed_ >= final_drop_hidden_sec_ - 0.16f) &&
+                (final_drop_elapsed_ <= final_drop_hidden_sec_ + 0.22f);
+            if (in_perfect_window) {
+                score_float_ += 450.0;
+                style_.on_final_drop(true);
+                cues.final_drop_perfect_ding = true;
+                snap_.final_drop_verdict = FinalDropVerdict::Perfect;
+                snap_.final_drop_verdict_timer = 0.52f;
+            } else {
+                // Too early or too late -> playful red SHOE SLAP! (-80, never ruins the run!)
+                score_float_ = std::fmax(0.0, score_float_ - 80.0);
+                style_.on_final_drop(false);
+                cues.final_drop_shoe_slap = true;
+                snap_.screen_shake = std::fmax(snap_.screen_shake, 0.42f);
+                snap_.final_drop_verdict = FinalDropVerdict::ShoeSlap;
+                snap_.final_drop_verdict_timer = 0.52f;
             }
+            snap_.score = static_cast<int64_t>(score_float_);
+            snap_.style_rank = style_.rank();
+            snap_.style_gauge = style_.gauge();
+            return;
         }
 
-        // Auto-finish gracefully after 1.65s
-        if (final_drop_elapsed_ >= 1.65f) {
-            const bool perfect = (final_drop_shakes_ >= 1 && final_drop_shakes_ <= 3);
-            style_.on_final_drop(perfect);
-            if (perfect) cues.final_drop_perfect_ding = true;
-            else cues.final_drop_shoe_slap = true;
-            enter_exit_faucet();
+        // Missed completely past the late grace window -> playful SHOE SLAP verdict!
+        if (final_drop_elapsed_ >= final_drop_hidden_sec_ + 0.36f) {
+            score_float_ = std::fmax(0.0, score_float_ - 80.0);
+            style_.on_final_drop(false);
+            cues.final_drop_shoe_slap = true;
+            snap_.screen_shake = std::fmax(snap_.screen_shake, 0.36f);
+            snap_.final_drop_verdict = FinalDropVerdict::ShoeSlap;
+            snap_.final_drop_verdict_timer = 0.52f;
+            snap_.score = static_cast<int64_t>(score_float_);
+            snap_.style_rank = style_.rank();
+            snap_.style_gauge = style_.gauge();
         }
+    }
+
+    // Player-Driven Free-Walk Post-Aiming Roam (NO forced auto-teleport to sink or door!)
+    void enter_post_aim_roam() {
+        snap_.beat = GameBeat::Lobby;
+        snap_.post_aim_phase = true;
+        snap_.hands_washed = false;
+        snap_.hold_it_tension = 0.0f;
+        snap_.hold_it_stage = HoldItStage::Climbing;
+        snap_.tremble_remaining_sec = 0.0f;
+        snap_.sound_light_dark = false;
+        snap_.light_level = 1.0f;
+        snap_.sneeze_telegraphing = false;
+        snap_.boss_qte_active = false;
+        snap_.side_eye_active = false;
+        snap_.gay_prompt_active = false;
+        snap_.open_door_exposed_now = false;
+        snap_.gesture_prompt_count = 0u;
+        snap_.acoustics = AcousticSample{};
+        // Return first-person control standing cleanly right in front of the urinal just used!
+        snap_.player_pos = {urinal_world_x(snap_.selected_urinal), 1.62f, 0.62f};
+        snap_.player_yaw = 0.0f;
+        snap_.player_pitch = -0.10f;
+        emit_banter("banter.post_aim_freewalk.0", true);
     }
 
     void enter_exit_faucet() {
@@ -2060,22 +2407,31 @@ private:
         snap_.exit_progress = 0.0f;
     }
 
-    // Beat 4a: Tsundere Sensor Faucet (wave rhythmically to coax 0.5s of water)
+    // Voluntary Interactive Sensor Faucet Wash -> awards Hygiene Bonus & returns player to free-walk Lobby!
     void step_exit_faucet(float dt, bool pulse, AudioCueEvents& cues) {
-        // Watermelon Washer anomaly slightly compresses sink time window!
-        const float max_time = has_anomaly(snap_.active_anomalies, AnomalyBit::WatermelonWasher) ? 2.2f : 3.0f;
+        const float max_time = has_anomaly(snap_.active_anomalies, AnomalyBit::WatermelonWasher) ? 2.2f : 2.8f;
         exit_timer_ += dt;
         if (pulse) {
             ++exit_faucet_waves_;
             cues.faucet_burst = true;
         }
-        snap_.exit_progress = clamp_val(static_cast<float>(exit_faucet_waves_) / 2.0f, 0.0f, 1.0f);
-        if (exit_faucet_waves_ >= 2) {
-            score_float_ += 150.0;
-            style_.on_exit_bonus(4.0f);
-            enter_exit_stealth_wash();
-        } else if (exit_timer_ >= max_time) {
-            enter_exit_stealth_wash();
+        snap_.exit_progress = clamp_val(
+            std::fmax(static_cast<float>(exit_faucet_waves_) / 2.0f, exit_timer_ / max_time), 0.0f, 1.0f);
+        if (exit_faucet_waves_ >= 2 || exit_timer_ >= max_time) {
+            const bool active_wash = (exit_faucet_waves_ >= 1);
+            score_float_ += active_wash ? 250.0 : 120.0;
+            snap_.score = static_cast<int64_t>(score_float_);
+            style_.on_exit_bonus(active_wash ? 6.0f : 3.0f);
+            snap_.style_rank = style_.rank();
+            snap_.style_gauge = style_.gauge();
+            snap_.hands_washed = true;
+            snap_.beat = GameBeat::Lobby;
+            snap_.post_aim_phase = true;
+            const RoomDims rd = room_dims_for_layout(round_.layout);
+            snap_.player_pos = {rd.min_x + 1.08f, 1.62f, 1.35f};
+            snap_.player_yaw = kPi * 0.55f;
+            snap_.player_pitch = -0.04f;
+            emit_banter("banter.washed_hands.0", true);
         }
     }
 
@@ -2140,7 +2496,64 @@ private:
         }
     }
 
+    void sync_piano_rhythm_snapshot() noexcept {
+        snap_.piano_song_index = piano_rhythm_.song_index();
+        snap_.piano_rhythm_combo = piano_rhythm_.combo();
+        snap_.piano_rhythm_max_combo = piano_rhythm_.max_combo();
+        snap_.piano_rhythm_score = piano_rhythm_.score();
+        snap_.piano_coins_earned_round = piano_coins_this_round_;
+        snap_.piano_rhythm_finished = piano_rhythm_.finished();
+        snap_.piano_rhythm_verdict = piano_rhythm_.verdict();
+        snap_.piano_rhythm_verdict_timer = piano_rhythm_.verdict_timer();
+        snap_.piano_lane_flash = piano_rhythm_.lane_flash();
+        snap_.piano_visible_note_count = static_cast<uint8_t>(
+            piano_rhythm_.collect_visible_notes(snap_.piano_visible_notes));
+    }
+
+    void step_piano_rhythm(float dt, const SemanticInputFrame& in, bool first_substep, AudioCueEvents& cues) {
+        step_dynamic_room_events(dt, cues);
+        std::array<bool, 4> lanes{false, false, false, false};
+        if (first_substep) {
+            for (std::size_t i = 0; i < 4u; ++i) {
+                lanes[i] = in.piano_lane_pressed[i] || pending_piano_lane_[i];
+                pending_piano_lane_[i] = false;
+            }
+        }
+        const auto res = piano_rhythm_.step(dt, lanes);
+        if (res.hit_midi >= static_cast<uint8_t>(kPianoMidiMin) &&
+            res.hit_midi <= static_cast<uint8_t>(kPianoMidiMax)) {
+            cues.piano_note_midi = res.hit_midi;
+            cues.piano_note_velocity = res.hit ? 118u : 74u;
+            const int kidx = static_cast<int>(res.hit_midi) - kPianoMidiMin;
+            piano_key_press_[static_cast<std::size_t>(kidx)] = 1.0f;
+            snap_.last_piano_midi = res.hit_midi;
+            snap_.last_piano_freq = piano_midi_to_freq(res.hit_midi);
+        }
+        if (res.missed) {
+            cues.piano_rhythm_miss = true;
+        }
+        if (res.coins_awarded > 0) {
+            piano_coins_this_round_ += res.coins_awarded;
+            save_.dignity_coins += res.coins_awarded;
+        }
+        if (res.milestone_banter_key) {
+            emit_banter(res.milestone_banter_key, true);
+        }
+        sync_piano_rhythm_snapshot();
+    }
+
     void finish_round_to_exhibition() {
+        // Voluntary Wash vs Unwashed-Hands Escape Comedy Branch!
+        if (snap_.hands_washed) {
+            score_float_ += 200.0;
+            snap_.clean_wash_exit = true;
+            snap_.unwashed_escape = false;
+        } else {
+            snap_.clean_wash_exit = false;
+            snap_.unwashed_escape = true;
+            emit_banter("banter.unwashed_escape.0", true);
+        }
+
         snap_.score = static_cast<int64_t>(score_float_);
         snap_.style_rank = style_.rank();
         snap_.style_gauge = style_.gauge();
@@ -2169,6 +2582,8 @@ private:
         cin.drink_id = current_drink_id_;
         cin.sponsored_stamp = snap_.rescue_used_this_run;
         cin.daily_toilet = daily_challenge_;
+        cin.unwashed_escape = snap_.unwashed_escape;
+        cin.clean_wash_exit = snap_.clean_wash_exit;
         cin.stream_color = current_drink().stream_color_rgba;
         cin.art_meta = last_art_meta_;
         cin.dots = card_dots_;
@@ -2338,6 +2753,15 @@ private:
     bool pending_tissue_grab_cue_{false};
     bool pending_tissue_stick_dry_cue_{false};
     bool pending_tissue_stick_wet_cue_{false};
+    uint8_t pending_piano_midi_{0};
+    std::array<bool, 4> pending_piano_lane_{false, false, false, false};
+    std::array<float, kPianoKeyCount> piano_key_press_{};
+    int32_t piano_coins_this_round_{0};
+    uint32_t piano_freeplay_notes_{0};
+    PianoRhythmGame piano_rhythm_{};
+    AimGestureTrack gesture_track_{};
+    bool speaker_sudden_fired_{false};
+    float est_aim_duration_{24.0f};
     UrinalSdfParams active_sdf_{};
     InputMode last_input_mode_{InputMode::Desktop};
     GameBeat pre_pause_beat_{GameBeat::Lobby};

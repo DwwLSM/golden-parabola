@@ -95,6 +95,13 @@ struct GeneratedRound {
     bool has_window{false};
     Vec3 ceiling_urinal_pos{0.0f, 3.05f, 1.45f};
     uint8_t ceiling_urinal_spot_index{0};
+
+    // v0.1.7 Playable Upright/Grand Piano & Random Restroom Speaker Music
+    PianoStyle piano_style{PianoStyle::None};
+    PianoPlacement piano{};
+    SpeakerMusicMode speaker_music_mode{SpeakerMusicMode::None};
+    uint8_t speaker_track_id{0};
+    float speaker_sudden_trigger_sec{4.8f};
 };
 
 [[nodiscard]] constexpr int32_t compute_round_budget(uint32_t round_index) noexcept {
@@ -266,33 +273,53 @@ inline void populate_round_environment(
             0xA7C01601ULL);
         Pcg32 arch_rng(arch_seed, 0x601D0160ULL);
 
-        // Restroom Layout Variants: Classic (55%, highest baseline), StallsOnly (18%), ScenicWindowOnly (17%), StallsAndWindow (10%)
+        // Restroom Layout Variants:
+        //   Classic (50%, highest baseline), StallsOnly (13%), ScenicWindowOnly (13%),
+        //   StallsAndWindow (8%), GrandHall (10% — spacious Grand Piano salon),
+        //   GrandHallWindow (6% — spacious Grand Piano salon + scenic exterior window)
         const float lr = arch_rng.next_float01();
-        if (lr < 0.55f) {
+        if (lr < 0.50f) {
             round.layout = RestroomLayout::Classic;
             round.stall_count = 0u;
             round.has_window = false;
-        } else if (lr < 0.73f) {
+        } else if (lr < 0.63f) {
             round.layout = RestroomLayout::StallsOnly;
             round.stall_count = arch_rng.next_bool(0.58f) ? 2u : 1u;
             round.has_window = false;
-        } else if (lr < 0.90f) {
+        } else if (lr < 0.76f) {
             round.layout = RestroomLayout::ScenicWindowOnly;
             round.stall_count = 0u;
             round.has_window = true;
-        } else {
+        } else if (lr < 0.84f) {
             round.layout = RestroomLayout::StallsAndWindow;
             round.stall_count = arch_rng.next_bool(0.58f) ? 2u : 1u;
             round.has_window = true;
+        } else if (lr < 0.94f) {
+            round.layout = RestroomLayout::GrandHall;
+            round.stall_count = 0u;
+            round.has_window = false;
+        } else {
+            round.layout = RestroomLayout::GrandHallWindow;
+            round.stall_count = 0u;
+            round.has_window = true;
         }
 
+        const RoomDims rdims = room_dims_for_layout(round.layout);
+        if (round.layout == RestroomLayout::GrandHall || round.layout == RestroomLayout::GrandHallWindow) {
+            round.piano_style = PianoStyle::Grand;
+        } else {
+            // Low-probability compact Upright Piano in standard restroom corners (zero fixture overlap!)
+            round.piano_style = arch_rng.next_bool(0.22f) ? PianoStyle::Upright : PianoStyle::None;
+        }
+        round.piano = make_piano_placement(round.piano_style, rdims.max_z);
+
         // Randomized InvertedCeilingUrinal placement: default center (55%) highest prob + 4 alternate ceiling spots
-        static constexpr Vec3 kCeilingSpots[5] = {
-            { 0.00f, 3.05f, 1.45f}, // 0: Center Default (55%)
-            {-1.35f, 3.05f, 0.55f}, // 1: Left over urinals (12%)
-            { 1.35f, 3.05f, 0.55f}, // 2: Right over urinals (12%)
-            {-1.75f, 3.05f, 1.65f}, // 3: Near sink side (11%)
-            { 0.00f, 3.05f, 2.65f}  // 4: Near doorway (10%)
+        const Vec3 kCeilingSpots[5] = {
+            { 0.00f, 3.05f, 1.45f},                        // 0: Center Default (55%)
+            {-1.35f, 3.05f, 0.55f},                        // 1: Left over urinals (12%)
+            { 1.35f, 3.05f, 0.55f},                        // 2: Right over urinals (12%)
+            {-1.75f + rdims.left_dx * 0.5f, 3.05f, 1.65f}, // 3: Near sink side (11%)
+            { 0.00f, 3.05f, 2.65f + rdims.front_dz * 0.6f} // 4: Near doorway (10%)
         };
         const float cr = arch_rng.next_float01();
         uint8_t spot = 0u;
@@ -303,6 +330,20 @@ inline void populate_round_environment(
         else                 spot = 4u;
         round.ceiling_urinal_spot_index = spot;
         round.ceiling_urinal_pos = kCeilingSpots[spot];
+
+        // Independent deterministic roll for random Restroom Speaker Music & Gesture Rhythm Track
+        const uint64_t mus_seed = splitmix64(arch_seed ^ 0x50EA4E870017ULL);
+        Pcg32 mus_rng(mus_seed, 0xB3A70170ULL);
+        const float mr = mus_rng.next_float01();
+        if (mr < 0.11f) {
+            round.speaker_music_mode = SpeakerMusicMode::FromStart;
+        } else if (mr < 0.26f) {
+            round.speaker_music_mode = SpeakerMusicMode::SuddenMidAim;
+        } else {
+            round.speaker_music_mode = SpeakerMusicMode::None;
+        }
+        round.speaker_track_id = static_cast<uint8_t>(mus_rng.next_bounded(3u));
+        round.speaker_sudden_trigger_sec = mus_rng.next_range_f(3.2f, 6.6f);
     }
 
     const uint64_t env_seed = splitmix64(

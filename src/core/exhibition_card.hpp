@@ -55,6 +55,8 @@ struct ExhibitionCardInput {
     std::string drink_id{"tap_water"};
     bool sponsored_stamp{false};
     bool daily_toilet{false};
+    bool unwashed_escape{false};
+    bool clean_wash_exit{false};
     Vec4 stream_color{0.96f, 0.78f, 0.18f, 1.0f};
     ExhibitionArtMeta art_meta{};
     std::vector<CardTrajectoryDot> dots;
@@ -284,6 +286,17 @@ private:
     if (in.sponsored_stamp) {
         cv.stroke_rect(art_x + 14, art_y + 14, 186, 30, 2, Color8{198, 42, 42, 220});
         cv.draw_text(art_x + 22, art_y + 23, "PROPERTY SPONSORED", 1, Color8{198, 42, 42, 235});
+    }
+
+    // Optional Unwashed Escape or Hygiene Certified comedy badge!
+    if (in.unwashed_escape) {
+        cv.fill_rect(art_x + 14, art_y + art_h - 42, 174, 28, Color8{178, 36, 32, 228});
+        cv.stroke_rect(art_x + 14, art_y + art_h - 42, 174, 28, 2, Color8{255, 224, 130, 240});
+        cv.draw_text(art_x + 22, art_y + art_h - 32, "UNWASHED ESCAPE!", 1, Color8{255, 245, 220, 255});
+    } else if (in.clean_wash_exit) {
+        cv.fill_rect(art_x + 14, art_y + art_h - 42, 178, 28, Color8{26, 132, 76, 222});
+        cv.stroke_rect(art_x + 14, art_y + art_h - 42, 178, 28, 2, Color8{158, 248, 192, 240});
+        cv.draw_text(art_x + 22, art_y + art_h - 32, "HYGIENE CERTIFIED", 1, Color8{236, 255, 244, 255});
     }
 
     // 3. Acoustic Decibel Waveform Strip (Raw dB vs Masked Penalized dB)

@@ -21,7 +21,9 @@
 // =============================================================================
 
 #include "compat.hpp"
+#include "gesture_rhythm.hpp"
 #include "math.hpp"
+#include "piano.hpp"
 #include "urinal_sdf.hpp"
 
 #include <array>
@@ -186,10 +188,12 @@ struct PropDef {
 inline constexpr const char* kRandomThemeId = "random";
 
 enum class RestroomLayout : uint8_t {
-    Classic = 0,          // ~55% baseline: clean restroom without stalls or window
-    StallsOnly,           // ~18%: 1-2 enclosed toilet stalls on right wall
-    ScenicWindowOnly,     // ~17%: framed panoramic exterior window above back wall
-    StallsAndWindow       // ~10%: both enclosed stalls and scenic exterior window
+    Classic = 0,          // ~50% baseline: clean restroom without stalls or window
+    StallsOnly,           // ~13%: 1-2 enclosed toilet stalls on right wall
+    ScenicWindowOnly,     // ~13%: framed panoramic exterior window above back wall
+    StallsAndWindow,      // ~8%: both enclosed stalls and scenic exterior window
+    GrandHall,            // ~10%: spacious wider restroom with a Concert Grand Piano!
+    GrandHallWindow       // ~6%: spacious Grand Piano restroom + panoramic scenic window!
 };
 
 [[nodiscard]] constexpr const char* restroom_layout_id(RestroomLayout layout) noexcept {
@@ -197,10 +201,34 @@ enum class RestroomLayout : uint8_t {
         case RestroomLayout::StallsOnly:       return "stalls_only";
         case RestroomLayout::ScenicWindowOnly: return "scenic_window_only";
         case RestroomLayout::StallsAndWindow:  return "stalls_and_window";
+        case RestroomLayout::GrandHall:        return "grand_hall";
+        case RestroomLayout::GrandHallWindow:  return "grand_hall_window";
         case RestroomLayout::Classic:
         default:                               return "classic";
     }
 }
+
+struct RoomDims {
+    float min_x{-3.40f};
+    float max_x{ 3.40f};
+    float min_z{-0.60f};
+    float max_z{ 3.60f};
+    float left_dx{0.0f};
+    float front_dz{0.0f};
+};
+
+[[nodiscard]] constexpr RoomDims room_dims_for_layout(RestroomLayout layout) noexcept {
+    if (layout == RestroomLayout::GrandHall || layout == RestroomLayout::GrandHallWindow) {
+        return RoomDims{-5.20f, 3.40f, -0.60f, 4.40f, -1.80f, 0.80f};
+    }
+    return RoomDims{-3.40f, 3.40f, -0.60f, 3.60f, 0.0f, 0.0f};
+}
+
+enum class FinalDropVerdict : uint8_t {
+    Pending = 0,
+    Perfect,
+    ShoeSlap
+};
 
 enum class HoldItStage : uint8_t {
     Climbing = 0, // Stage 1: 0% -> 100% (~27.8s at 0.036/s)

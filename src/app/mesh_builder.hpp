@@ -212,25 +212,26 @@ struct MeshData {
 // Modular Porcelain Urinal Mesh matching UrinalSdfParams visually
 [[nodiscard]] inline MeshData build_urinal_mesh(const RestroomTheme& th) {
     MeshData m;
-    const Vec4 porc{th.porcelain_rgb, 1.0f};
-    const Vec4 porc_inner{th.porcelain_rgb.x * 0.92f, th.porcelain_rgb.y * 0.93f, th.porcelain_rgb.z * 0.95f, 1.0f};
+    const Vec4 porc{th.porcelain_rgb.x * 0.94f, th.porcelain_rgb.y * 0.96f, th.porcelain_rgb.z * 0.97f, 1.0f};
+    const Vec4 porc_back{th.porcelain_rgb.x * 0.84f, th.porcelain_rgb.y * 0.89f, th.porcelain_rgb.z * 0.92f, 1.0f};
+    const Vec4 porc_inner{th.porcelain_rgb.x * 0.80f, th.porcelain_rgb.y * 0.85f, th.porcelain_rgb.z * 0.89f, 1.0f};
     const Vec4 chrome{th.pipe_chrome_rgb, 1.0f};
-    const Vec4 water{0.62f, 0.84f, 0.92f, 0.88f};
+    const Vec4 water{0.38f, 0.74f, 0.88f, 0.94f};
 
-    // Back porcelain slab
-    m.add_box({0.0f, 0.82f, -0.55f}, {0.22f, 0.36f, 0.04f}, porc);
+    // Back porcelain slab (cool ceramic interior tone so translucent golden stream pops cleanly)
+    m.add_box({0.0f, 0.82f, -0.55f}, {0.22f, 0.36f, 0.04f}, porc_back);
     // Left & right curved porcelain cheeks (framing the silent side walls)
     m.add_box({-0.20f, 0.77f, -0.36f}, {0.035f, 0.32f, 0.19f}, porc_inner);
     m.add_box({ 0.20f, 0.77f, -0.36f}, {0.035f, 0.32f, 0.19f}, porc_inner);
-    // Lower bowl basin & front lip
-    m.add_box({0.0f, 0.45f, -0.36f}, {0.22f, 0.06f, 0.21f}, porc);
-    m.add_box({0.0f, 0.50f, -0.17f}, {0.22f, 0.045f, 0.025f}, porc);
+    // Lower bowl basin (top at y=0.480, strictly below water pit at y=0.482..0.494 and bonus ring at y=0.502!)
+    m.add_box({0.0f, 0.42f, -0.36f}, {0.22f, 0.06f, 0.21f}, porc_inner);
+    m.add_box({0.0f, 0.495f, -0.17f}, {0.22f, 0.045f, 0.025f}, porc);
     // Top cap & chrome flushometer valve
     m.add_box({0.0f, 1.15f, -0.48f}, {0.22f, 0.04f, 0.10f}, porc);
     m.add_cylinder_y({0.0f, 1.18f, -0.50f}, 0.025f, 0.025f, 0.34f, 8, chrome);
     m.add_box({0.0f, 1.48f, -0.50f}, {0.06f, 0.07f, 0.06f}, chrome);
-    // Standing water pit disk
-    m.add_cylinder_y({0.0f, 0.485f, -0.35f}, 0.11f, 0.11f, 0.01f, 12, water);
+    // Standing water pit disk clearly visible in lower basin
+    m.add_cylinder_y({0.0f, 0.482f, -0.35f}, 0.115f, 0.115f, 0.012f, 16, water);
     // Privacy divider panel to right side
     m.add_box({0.52f, 1.08f, -0.32f}, {0.025f, 0.58f, 0.28f}, {0.82f, 0.86f, 0.84f, 1.0f});
     return m;
@@ -360,8 +361,8 @@ public:
             const float surf_tension = 1.0f + calm_gate * (0.052f * w1 + 0.036f * w2);
 
             const float base_rad = std::fmax(
-                0.0028f,
-                chain.nodes[i].radius * 1.38f * continuity * nozzle_fullness * impact_mod * tail_scale * surf_tension);
+                0.0038f,
+                chain.nodes[i].radius * 1.65f * continuity * nozzle_fullness * impact_mod * tail_scale * surf_tension);
 
             // Soft alpha feathering at emitter exit and final contact/tip
             float node_alpha = color.w;

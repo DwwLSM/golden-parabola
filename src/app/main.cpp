@@ -633,9 +633,9 @@ void render_scene(AppState& app, int w, int h, float dt) {
         target_fov = 56.0f;
     } else if (sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::FinalDrop) {
         const float ux = app.session.urinal_world_x(sn.selected_urinal);
-        target_eye = {ux + sn.lateral_slip_x + shake_x, 1.56f + shake_y, 0.24f + sn.stance_z_offset};
+        target_eye = {ux + sn.lateral_slip_x + shake_x, 1.60f + shake_y, 0.34f + sn.stance_z_offset};
         const float cam_yaw = sn.aim_yaw * 0.28f;
-        const float cam_pitch = -0.58f + sn.aim_pitch * 0.25f;
+        const float cam_pitch = -0.74f + sn.aim_pitch * 0.22f;
         target_look = target_eye + gp::Vec3{
             std::sin(cam_yaw) * std::cos(cam_pitch), std::sin(cam_pitch), -std::cos(cam_yaw) * std::cos(cam_pitch)
         };
@@ -744,7 +744,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
             (sn.acoustics.masking_phase == gp::MaskingPhase::Active ||
              sn.acoustics.masking_phase == gp::MaskingPhase::Fading)) {
             const float sc = 1.0f + 0.14f * std::sin(app.time_sec * 14.0f);
-            u.model = gp::Mat4::translate({ux, 0.498f, -0.35f}) * gp::Mat4::scale({sc, 1.0f, sc});
+            u.model = gp::Mat4::translate({ux, 0.502f, -0.35f}) * gp::Mat4::scale({sc, 1.0f, sc});
             app.rhi.draw_scene_mesh(app.mesh_bonus_ring, u, true);
         }
 
@@ -754,18 +754,25 @@ void render_scene(AppState& app, int w, int h, float dt) {
         }
 
         if (slot.has_neighbor_left || slot.has_neighbor_right) {
-            const float nx = ux + (slot.has_neighbor_left ? -0.78f : 0.78f);
-            float head_turn = 0.0f;
-            if (gp::has_anomaly(slot.local_anomalies, gp::AnomalyBit::SideEyePeeker) && sn.side_eye_active) {
-                head_turn = slot.has_neighbor_left ? -0.75f : 0.75f;
-            }
-            u.model = gp::Mat4::translate({nx, 0.0f, 0.05f}) * gp::Mat4::rotate_y(head_turn);
-            if (gp::has_anomaly(slot.local_anomalies, gp::AnomalyBit::ChattyBossNeighbor)) {
-                app.rhi.draw_scene_mesh(app.mesh_neighbor_boss, u);
-            } else if (gp::has_anomaly(slot.local_anomalies, gp::AnomalyBit::FirehoseNeighbor)) {
-                app.rhi.draw_scene_mesh(app.mesh_neighbor_fire, u);
-            } else {
-                app.rhi.draw_scene_mesh(app.mesh_neighbor_peek, u);
+            // Stand neatly in the adjacent stall bay outside the privacy divider (never clipping into player's urinal!)
+            const float nx = ux + (slot.has_neighbor_left ? -0.96f : 0.96f);
+            const float sel_ux = app.session.urinal_world_x(sn.selected_urinal);
+            const bool overlaps_player =
+                (sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::FinalDrop) &&
+                std::fabs(nx - sel_ux) < 0.65f;
+            if (!overlaps_player) {
+                float head_turn = 0.0f;
+                if (gp::has_anomaly(slot.local_anomalies, gp::AnomalyBit::SideEyePeeker) && sn.side_eye_active) {
+                    head_turn = slot.has_neighbor_left ? -0.75f : 0.75f;
+                }
+                u.model = gp::Mat4::translate({nx, 0.0f, 0.12f}) * gp::Mat4::rotate_y(head_turn);
+                if (gp::has_anomaly(slot.local_anomalies, gp::AnomalyBit::ChattyBossNeighbor)) {
+                    app.rhi.draw_scene_mesh(app.mesh_neighbor_boss, u);
+                } else if (gp::has_anomaly(slot.local_anomalies, gp::AnomalyBit::FirehoseNeighbor)) {
+                    app.rhi.draw_scene_mesh(app.mesh_neighbor_fire, u);
+                } else {
+                    app.rhi.draw_scene_mesh(app.mesh_neighbor_peek, u);
+                }
             }
         }
     }

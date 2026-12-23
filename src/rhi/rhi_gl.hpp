@@ -283,10 +283,13 @@ public:
         gm.index_count = static_cast<GLsizei>(ic);
         if (vc == 0u || ic == 0u) return;
 
+        // Bind gm.vao (never leave another mesh's VAO bound when touching GL_ELEMENT_ARRAY_BUFFER!)
+        gl_bind_vao(gm.vao);
         gl_bind_buf(GL_ARRAY_BUFFER, gm.vbo);
         gl_buf_sub(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(vc * sizeof(Vertex3D)), vertices.data());
         gl_bind_buf(GL_ELEMENT_ARRAY_BUFFER, gm.ebo);
         gl_buf_sub(GL_ELEMENT_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(ic * sizeof(uint32_t)), indices.data());
+        gl_bind_vao(0);
     }
 
     [[nodiscard]] TextureHandle create_texture_rgba8(
@@ -359,6 +362,7 @@ public:
 
         gl_bind_vao(gm.vao);
         glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
+        gl_bind_vao(0);
 
         if (transparent) {
             glDepthMask(GL_TRUE);
@@ -393,6 +397,7 @@ public:
 
         gl_bind_vao(gm.vao);
         glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
+        gl_bind_vao(0);
 
         glDisable(GL_CULL_FACE);
         glDepthMask(GL_TRUE);
@@ -416,6 +421,7 @@ public:
 
         gl_bind_vao(gm.vao);
         glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
+        gl_bind_vao(0);
 
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);

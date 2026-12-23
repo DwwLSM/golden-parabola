@@ -99,17 +99,17 @@ public:
             case HitZone::WaterPit: {
                 // Crisp gravity-driven fine water droplet arcs softly tinted by active stream color
                 const Vec4 drop_col{
-                    lerp_f(stream_tint.x, 0.90f, 0.42f),
-                    lerp_f(stream_tint.y, 0.95f, 0.42f),
-                    lerp_f(stream_tint.z, 0.99f, 0.42f),
-                    0.82f
+                    lerp_f(stream_tint.x, 0.68f, 0.30f),
+                    lerp_f(stream_tint.y, 0.86f, 0.30f),
+                    lerp_f(stream_tint.z, 0.95f, 0.30f),
+                    0.88f
                 };
                 for (int i = 0; i < 4; ++i) {
                     const float ang = rng_.next_range_f(0.0f, kTwoPi);
                     const float spread = rng_.next_range_f(0.30f, 0.85f);
                     const Vec3 dir = normalize_safe(n * 1.15f + (t1 * std::cos(ang) + t2 * std::sin(ang)) * spread, n);
                     spawn_one(ParticleKind::LiquidDroplet, dir,
-                              rng_.next_range_f(0.55f, 1.38f), 0.011f, 0.34f, 1.05f, drop_col, 0.007f);
+                              rng_.next_range_f(0.58f, 1.42f), 0.013f, 0.36f, 1.05f, drop_col, 0.009f);
                 }
                 break;
             }

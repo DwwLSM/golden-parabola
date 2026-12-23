@@ -53,6 +53,7 @@ jobs:
           mkdir -p site
           cp build-web/index.html site/index.html
           cp build-web/robots.txt site/robots.txt
+          cp build-web/gp_ui_subset.ttf site/gp_ui_subset.ttf
           cp build-web/golden_parabola.js site/golden_parabola.js
           cp build-web/golden_parabola.wasm site/golden_parabola.wasm
           cp build-web/golden_parabola.data site/golden_parabola.data

@@ -84,13 +84,14 @@ void main() {
     }
 
     // Porcelain & wet-tile glossy reflection kick (heightened on floor when wet)
-    float spec = pow(max(dot(N, normalize(L + vec3(0.0, 0.3, 0.9))), 0.0), 22.0) * uGlossiness;
+    float spec = pow(max(dot(N, normalize(L + vec3(0.0, 0.3, 0.9))), 0.0), 26.0) * (uGlossiness * 0.55);
     if (uGlossiness > 0.75 && N.y > 0.85) {
         float shimmer = 0.5 + 0.5 * sin(vWorldPos.x * 7.0 + vWorldPos.z * 5.0);
-        spec += 0.24 * shimmer * uGlossiness;
+        spec += 0.22 * shimmer * uGlossiness;
     }
 
-    vec3 lit = vColor.rgb * grout * (uAmbientColor + uLightColor * cel) + vec3(spec);
+    // Balanced cel-shaded energy so bright porcelain keeps subtle 3D concavity rather than clipping flat white
+    vec3 lit = vColor.rgb * grout * (uAmbientColor * 0.84 + uLightColor * (cel * 0.78)) + vec3(spec);
     vec3 dark_tint = vColor.rgb * (uEmergencyGreen * 0.26 + vec3(0.04, 0.06, 0.05));
     vec3 final_rgb = mix(dark_tint, lit, clamp(uLightLevel, 0.0, 1.0));
 
@@ -170,52 +171,56 @@ void main() {
     vec3 V = normalize(uCamPos - vWorldPos);
     float ndv = clamp(dot(N, V), 0.0, 1.0);
 
-    // True view-dependent Fresnel: clearer translucent core, bright glossy silhouette edges
-    float fresnel = pow(1.0 - ndv, 2.5);
-    float rim_sharp = pow(1.0 - ndv, 4.4);
+    // True view-dependent Fresnel: clearer translucent liquid core framed by glossy optical silhouette edges
+    float fresnel = pow(1.0 - ndv, 2.2);
+    float rim_edge = pow(1.0 - ndv, 3.8);
+    float inner_band = smoothstep(0.18, 0.62, 1.0 - ndv) * (1.0 - smoothstep(0.70, 0.96, 1.0 - ndv));
 
-    // Dual overhead fluorescent restroom specular highlights
+    // Surgical overhead fluorescent specular glints (high exponent avoids washing liquid out to white)
     vec3 L1 = normalize(uLightDir);
     vec3 H1 = normalize(L1 + V);
-    float spec_tight = pow(max(dot(N, H1), 0.0), 64.0);
-    float spec_broad = pow(max(dot(N, H1), 0.0), 16.0);
-    vec3 L2 = normalize(vec3(-0.32, 0.92, -0.20));
-    float spec2 = pow(max(dot(N, normalize(L2 + V)), 0.0), 42.0);
+    float spec_tight = pow(max(dot(N, H1), 0.0), 88.0);
+    vec3 L2 = normalize(vec3(-0.34, 0.92, -0.18));
+    float spec2 = pow(max(dot(N, normalize(L2 + V)), 0.0), 56.0);
 
-    // Asymmetric elongated longitudinal flow-streak highlights (zero horizontal rings/spirals)
-    float s1 = periodicNoiseX(vec2(vUv.x * 5.0, vUv.y * 2.2 - uTime * 7.8), 5.0);
-    float s2 = periodicNoiseX(vec2(vUv.x * 8.0 + 1.7, vUv.y * 3.9 - uTime * 11.1), 8.0);
+    // Asymmetric elongated longitudinal flow-streak highlights (zero horizontal rings or spiral stripes)
+    float s1 = periodicNoiseX(vec2(vUv.x * 5.0, vUv.y * 2.1 - uTime * 7.8), 5.0);
+    float s2 = periodicNoiseX(vec2(vUv.x * 8.0 + 1.7, vUv.y * 3.8 - uTime * 11.2), 8.0);
     float streak_mix = s1 * 0.62 + s2 * 0.38;
-    float flow_streak = smoothstep(0.55, 0.90, streak_mix);
-    float density_var = 0.91 + 0.14 * (s1 - 0.5);
+    float flow_streak = smoothstep(0.60, 0.92, streak_mix);
+    float density_var = 0.92 + 0.14 * (s1 - 0.5);
 
-    // Clearer pale-tinted core, richer Beer-Lambert color depth toward grazing silhouette
-    vec3 core_tint = mix(uTint.rgb * vec3(1.06, 1.04, 0.95), uTint.rgb * 0.90, fresnel);
-    float light_factor = 0.40 + 0.60 * clamp(uLightLevel, 0.18, 1.0);
-    vec3 base_lit = core_tint * vColor.rgb * density_var * light_factor;
+    // Beer-Lambert stylized liquid color: clear golden core, richer honey-tinted optical depth along edge
+    vec3 core_col = uTint.rgb * vec3(1.00, 0.95, 0.72);
+    vec3 edge_depth_col = uTint.rgb * vec3(0.86, 0.68, 0.26);
+    vec3 body_col = mix(core_col, edge_depth_col, inner_band * 0.85 + fresnel * 0.45);
+    float light_factor = 0.48 + 0.52 * clamp(uLightLevel, 0.22, 1.0);
+    vec3 base_lit = body_col * vColor.rgb * density_var * light_factor;
 
-    // Clean warm-white specular + wet grazing rim
-    vec3 spec_col = vec3(1.0, 0.99, 0.94);
-    vec3 rim_col = mix(uTint.rgb * 0.42 + vec3(0.58, 0.56, 0.50), spec_col, 0.58);
-    vec3 wet_highlights =
-        spec_col * (spec_tight * 0.98 + spec_broad * 0.16 + spec2 * 0.30 + flow_streak * (0.20 + 0.34 * fresnel)) +
-        rim_col * (rim_sharp * 0.58);
+    // Crisp wet specular glints & slim Fresnel rim highlight (never washes core out to flat white)
+    vec3 spec_col = vec3(1.0, 0.99, 0.92);
+    vec3 wet_highlights = spec_col * (
+        spec_tight * 0.88 +
+        spec2 * 0.32 +
+        flow_streak * (0.18 + 0.36 * fresnel) +
+        rim_edge * 0.42
+    );
 
-    // Restrained emissive styling: normal liquid reads cleanly glossy; peak Style / Bullet Time add glow
-    vec3 emissive_tint = mix(vec3(1.0, 0.92, 0.50), vec3(0.72, 1.0, 0.30), uBulletTime);
-    float emissive_amt = max(uBulletTime * 0.45, uStyleGlow * 0.28);
-    float dark_legibility = (1.0 - clamp(uLightLevel, 0.0, 1.0)) * 0.20;
+    // Restrained emissive styling: clean glossy liquid normally; elevated glow only for Bullet Time / peak Style
+    vec3 emissive_tint = mix(vec3(1.0, 0.86, 0.24), vec3(0.72, 1.0, 0.28), uBulletTime);
+    float emissive_amt = max(uBulletTime * 0.48, uStyleGlow * 0.30);
+    float dark_legibility = (1.0 - clamp(uLightLevel, 0.0, 1.0)) * 0.24;
 
     vec3 rgb = base_lit +
-               wet_highlights * (0.58 + 0.42 * light_factor) +
-               emissive_tint * (emissive_amt * (0.42 + 0.58 * fresnel)) +
+               wet_highlights * (0.55 + 0.45 * light_factor) +
+               emissive_tint * (emissive_amt * (0.35 + 0.65 * fresnel)) +
                uTint.rgb * dark_legibility;
 
-    // Semi-translucent liquid core letting white porcelain read through + crisp opaque specular rims
+    // Semi-translucent liquid core letting cool porcelain read subtly through + crisp high-contrast glossy rim
     float base_alpha = clamp(uTint.a * vColor.a, 0.0, 1.0);
-    float core_alpha = mix(0.40, 0.88, fresnel);
-    float highlight_alpha = clamp(spec_tight * 0.48 + flow_streak * 0.18 + rim_sharp * 0.26, 0.0, 0.55);
-    float final_alpha = clamp(base_alpha * (core_alpha + highlight_alpha), 0.16, 0.96);
+    float core_alpha = mix(0.56, 0.94, fresnel);
+    float highlight_alpha = clamp(spec_tight * 0.38 + flow_streak * 0.16 + rim_edge * 0.24, 0.0, 0.42);
+    float final_alpha = clamp(base_alpha * (core_alpha + highlight_alpha), 0.24, 0.97);
 
     FragColor = vec4(rgb, final_alpha);
 }
@@ -272,15 +277,16 @@ void main() {
         shape_alpha = soft * soft;
         rgb = mix(rgb * light_mod, vec3(0.98, 0.99, 1.0), 0.28 * (1.0 - r));
     } else if (vMode < 1.5) {
-        // Mode 1: Crisp glossy water droplet / velocity-oriented teardrop
+        // Mode 1: Crisp glossy water droplet / velocity-oriented teardrop with rich contrast on porcelain
         float pinch = mix(1.52, 0.92, smoothstep(-1.0, 0.45, p.y));
         vec2 q = vec2(p.x * pinch, p.y);
         float dr = length(q);
-        shape_alpha = 1.0 - smoothstep(0.50, 0.96, dr);
+        shape_alpha = 1.0 - smoothstep(0.52, 0.96, dr);
         if (shape_alpha < 0.01) discard;
-        float glint = 1.0 - smoothstep(0.0, 0.36, length(p - vec2(-0.16, 0.24)));
-        float edge = smoothstep(0.32, 0.85, dr);
-        rgb = rgb * light_mod + vec3(1.0, 0.99, 0.94) * (glint * 0.58 + edge * 0.22);
+        float glint = 1.0 - smoothstep(0.0, 0.32, length(p - vec2(-0.16, 0.26)));
+        float edge_depth = smoothstep(0.42, 0.88, dr);
+        vec3 body = mix(rgb * light_mod, rgb * vec3(0.76, 0.66, 0.42) * light_mod, edge_depth * 0.65);
+        rgb = body + vec3(1.0, 0.99, 0.94) * (glint * 0.55);
     } else {
         // Mode 2: Celebratory golden / chartreuse reward spark (crisp starburst + warm halo)
         float core = 1.0 - smoothstep(0.0, 0.42, r);

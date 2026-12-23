@@ -128,6 +128,9 @@ if(GP_BUILD_APP)
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_CURRENT_SOURCE_DIR}/web/robots.txt"
                 "$<TARGET_FILE_DIR:golden_parabola>/robots.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/gp_ui_subset.ttf"
+                "$<TARGET_FILE_DIR:golden_parabola>/gp_ui_subset.ttf"
         )
     else()
         if(WIN32)

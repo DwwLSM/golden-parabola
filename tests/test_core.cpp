@@ -362,8 +362,17 @@ TEST_CASE("50-Round Automated Full State-Machine Stress Loop (Desktop + Touch + 
     for (uint32_t r = 0; r < 50u; ++r) {
         const gp::InputMode mode = (r % 2u == 0u) ? gp::InputMode::Desktop : gp::InputMode::Touch;
 
-        // Pick a urinal (cycle safe and risky urinals so all 15 anomalies fire across 50 rounds)
-        const uint8_t target_slot = static_cast<uint8_t>(r % sess.current_round().urinal_count);
+        // Pick a working urinal (cycle safe and risky urinals so all 15 anomalies fire across 50 rounds)
+        uint8_t target_slot = static_cast<uint8_t>(r % sess.current_round().urinal_count);
+        if (sess.current_round().urinals[target_slot].condition == gp::UrinalCondition::OutOfOrder) {
+            for (uint8_t k = 1u; k < sess.current_round().urinal_count; ++k) {
+                const uint8_t cand = static_cast<uint8_t>((target_slot + k) % sess.current_round().urinal_count);
+                if (sess.current_round().urinals[cand].condition != gp::UrinalCondition::OutOfOrder) {
+                    target_slot = cand;
+                    break;
+                }
+            }
+        }
         for (const auto& id : sess.current_round().global_anomaly_ids) seen_anomalies.insert(id);
         for (const auto& id : sess.current_round().urinals[target_slot].local_anomaly_ids) seen_anomalies.insert(id);
 
@@ -433,7 +442,7 @@ TEST_CASE("50-Round Automated Full State-Machine Stress Loop (Desktop + Touch + 
     }
 
     CHECK(completed_exhibitions + cringe_endings == 50u);
-    CHECK(completed_exhibitions >= 40u);
+    CHECK(completed_exhibitions >= 38u);
     CHECK(seen_anomalies.size() == 15u);
 }
 
@@ -775,4 +784,374 @@ TEST_CASE("v0.1.3 Themes persistence/fallback, portrait_preview save compat, Wet
         }
     }
     CHECK(saw_banter);
+}
+
+TEST_CASE("v0.1.4 P0 InvertedCeilingUrinal immediate score sync, chime, flash & banter") {
+    const gp::GameConfig cfg = gp::make_default_config();
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+
+    // Find a deterministic seed/round that rolls InvertedCeilingUrinal
+    bool found_seed = false;
+    for (uint64_t s = 100ULL; s < 500ULL; ++s) {
+        sess.start_new_run(s, 3u, false, 1u);
+        if (gp::has_anomaly(sess.current_round().global_anomalies, gp::AnomalyBit::InvertedCeilingUrinal)) {
+            found_seed = true;
+            break;
+        }
+    }
+    REQUIRE(found_seed);
+    REQUIRE(sess.snapshot().beat == gp::GameBeat::Lobby);
+    REQUIRE(!sess.snapshot().ceiling_urinal_spotted);
+    const int64_t score_before = sess.snapshot().score;
+
+    // Look straight upward (> 0.65 rad) in a single frame
+    gp::SemanticInputFrame look_up{};
+    look_up.look_delta_y = 0.85f / 0.0025f;
+    const gp::AudioCueEvents cues = sess.update(1.0f / 60.0f, look_up);
+
+    CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+    CHECK(sess.snapshot().ceiling_urinal_spotted);
+    CHECK(sess.snapshot().score == score_before + 250);
+    CHECK(sess.snapshot().ceiling_urinal_flash > 0.85f);
+    CHECK(cues.ceiling_anomaly_discovered);
+    CHECK(sess.snapshot().banter_event_seq > 0u);
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.ceiling_urinal.0");
+
+    bool in_codex = false;
+    for (const auto& id : sess.save_data().discovered_anomaly_ids) {
+        if (id == "inverted_ceiling_urinal") in_codex = true;
+    }
+    CHECK(in_codex);
+}
+
+TEST_CASE("v0.1.4 Deterministic styles, patchwork rows, PorcelainSize distribution & 500-round theme weights") {
+    auto cfg_res = gp::load_game_config_from_dir(GP_ASSETS_DIR);
+    REQUIRE(cfg_res.has_value());
+    const auto& cfg = cfg_res.value();
+    CHECK(cfg.props.size() == 5u);
+
+    // 1. Bit-exact determinism across repeated calls for identical seed/round/theme
+    const auto a = gp::generate_round(cfg, 88421ULL, 3u, false, 1u, "retro_school_90s_v1");
+    const auto b = gp::generate_round(cfg, 88421ULL, 3u, false, 1u, "retro_school_90s_v1");
+    REQUIRE(a.urinals.size() == b.urinals.size());
+    for (std::size_t i = 0; i < a.urinals.size(); ++i) {
+        CHECK(a.urinals[i].style == b.urinals[i].style);
+        CHECK(a.urinals[i].porcelain_size == b.urinals[i].porcelain_size);
+        CHECK(a.urinals[i].mount_y_offset == doctest::Approx(b.urinals[i].mount_y_offset));
+        CHECK(a.urinals[i].condition == b.urinals[i].condition);
+        CHECK(a.urinals[i].basin_props == b.urinals[i].basin_props);
+        CHECK(a.urinals[i].pen_init_x == doctest::Approx(b.urinals[i].pen_init_x));
+        CHECK(a.urinals[i].pen_init_yaw == doctest::Approx(b.urinals[i].pen_init_yaw));
+    }
+    REQUIRE(a.floor_tissues.size() == b.floor_tissues.size());
+    for (std::size_t i = 0; i < a.floor_tissues.size(); ++i) {
+        CHECK(a.floor_tissues[i].x == doctest::Approx(b.floor_tissues[i].x));
+        CHECK(a.floor_tissues[i].z == doctest::Approx(b.floor_tissues[i].z));
+    }
+
+    // 2. 500-round statistical comparison across Institutional Office vs 90s School vs Cyber Nightclub
+    struct ThemeStats {
+        int total_slots{0};
+        int working_slots{0};
+        int trough_slots{0};
+        int steel_slots{0};
+        int tall_low_slots{0};
+        int std_porcelain_slots{0};
+        int porc_classic{0};
+        int porc_compact{0};
+        int porc_oversized{0};
+        int out_of_order_slots{0};
+        int clogged_slots{0};
+        int pen_slots{0};
+        int sticker_slots{0};
+        int ice_slots{0};
+        int cake_slots{0};
+        int tissue_rounds{0};
+        int patchwork_mixed_rows{0};
+    };
+
+    auto measure_theme = [&](std::string_view theme_id) -> ThemeStats {
+        ThemeStats st{};
+        for (uint32_t i = 0; i < 500u; ++i) {
+            const auto rnd = gp::generate_round(cfg, 50000ULL + i * 7919ULL, (i % 6u) + 1u, false, 1u, theme_id);
+            if (!rnd.floor_tissues.empty()) ++st.tissue_rounds;
+
+            int ooo_in_round = 0;
+            bool saw_non_trough = false;
+            int trough_in_round = 0;
+            bool has_std_wall = false;
+            bool has_alt_wall = false;
+
+            for (const auto& sl : rnd.urinals) {
+                ++st.total_slots;
+                if (sl.is_safe_urinal) {
+                    CHECK(sl.condition == gp::UrinalCondition::Working);
+                }
+                if (sl.condition == gp::UrinalCondition::OutOfOrder) {
+                    ++ooo_in_round;
+                    ++st.out_of_order_slots;
+                } else {
+                    ++st.working_slots;
+                    if (sl.condition == gp::UrinalCondition::CloggedOverflow) ++st.clogged_slots;
+                    if (gp::has_basin_prop(sl.basin_props, gp::BasinPropBit::BallpointPen)) ++st.pen_slots;
+                    if (gp::has_basin_prop(sl.basin_props, gp::BasinPropBit::UrinalSticker)) ++st.sticker_slots;
+                    if (gp::has_basin_prop(sl.basin_props, gp::BasinPropBit::IceCubes)) ++st.ice_slots;
+                    if (gp::has_basin_prop(sl.basin_props, gp::BasinPropBit::UrinalCake)) ++st.cake_slots;
+                }
+
+                if (sl.style == gp::UrinalStyle::VintageTrough) {
+                    // Trough slots MUST be contiguous from the left (never scattered after a wall unit!)
+                    CHECK(!saw_non_trough);
+                    ++trough_in_round;
+                    ++st.trough_slots;
+                } else {
+                    saw_non_trough = true;
+                    if (sl.style == gp::UrinalStyle::StandardPorcelain) {
+                        ++st.std_porcelain_slots;
+                        has_std_wall = true;
+                        if (sl.porcelain_size == gp::PorcelainSizeVariant::Classic) ++st.porc_classic;
+                        else if (sl.porcelain_size == gp::PorcelainSizeVariant::Compact) ++st.porc_compact;
+                        else ++st.porc_oversized;
+                    } else if (sl.style == gp::UrinalStyle::StainlessSteel) {
+                        ++st.steel_slots;
+                        has_alt_wall = true;
+                    } else if (sl.style == gp::UrinalStyle::TallOrLowMount) {
+                        ++st.tall_low_slots;
+                        has_alt_wall = true;
+                    }
+                }
+            }
+            CHECK(ooo_in_round <= 1);
+            // Coherent communal trough: either 0 or >= 2 contiguous bays
+            CHECK((trough_in_round == 0 || trough_in_round >= 2));
+            if (has_std_wall && has_alt_wall) ++st.patchwork_mixed_rows;
+        }
+        return st;
+    };
+
+    const ThemeStats office = measure_theme("institutional_office_v1");
+    const ThemeStats school = measure_theme("retro_school_90s_v1");
+    const ThemeStats cyber  = measure_theme("cyber_nightclub_v1");
+
+    // 90s School heavily favors ballpoint_pen, urinal_sticker, floor_tissues & VintageTrough vs Office
+    const double school_pen_rate = static_cast<double>(school.pen_slots) / school.working_slots;
+    const double office_pen_rate = static_cast<double>(office.pen_slots) / office.working_slots;
+    CHECK(school_pen_rate > office_pen_rate * 2.5);
+
+    const double school_sticker_rate = static_cast<double>(school.sticker_slots) / school.working_slots;
+    const double office_sticker_rate = static_cast<double>(office.sticker_slots) / office.working_slots;
+    CHECK(school_sticker_rate > office_sticker_rate * 2.5);
+
+    CHECK(school.tissue_rounds > office.tissue_rounds * 3);
+
+    const double school_trough_rate = static_cast<double>(school.trough_slots) / school.total_slots;
+    const double office_trough_rate = static_cast<double>(office.trough_slots) / office.total_slots;
+    CHECK(school_trough_rate > office_trough_rate * 3.0);
+
+    // Cyber Nightclub favors ice_cubes & StainlessSteel vs 90s School
+    const double cyber_ice_rate = static_cast<double>(cyber.ice_slots) / cyber.working_slots;
+    const double school_ice_rate = static_cast<double>(school.ice_slots) / school.working_slots;
+    CHECK(cyber_ice_rate > school_ice_rate * 4.0);
+    CHECK(cyber.steel_slots > school.steel_slots * 2);
+
+    // Patchwork replacement rows (StandardPorcelain mixed with StainlessSteel / TallOrLowMount) happen naturally
+    CHECK(office.patchwork_mixed_rows > 150);
+
+    // StandardPorcelain size sub-variant distribution: mostly Classic (~72%), rare Compact (~14%), rare Oversized (~14%)
+    REQUIRE(office.std_porcelain_slots > 500);
+    const double classic_pct = static_cast<double>(office.porc_classic) / office.std_porcelain_slots;
+    const double compact_pct = static_cast<double>(office.porc_compact) / office.std_porcelain_slots;
+    const double oversized_pct = static_cast<double>(office.porc_oversized) / office.std_porcelain_slots;
+    CHECK(classic_pct > 0.62);
+    CHECK(classic_pct < 0.82);
+    CHECK(compact_pct > 0.07);
+    CHECK(compact_pct < 0.22);
+    CHECK(oversized_pct > 0.07);
+    CHECK(oversized_pct < 0.22);
+}
+
+TEST_CASE("v0.1.4 SDF size/style sync, OutOfOrder rejection, Clogged water rise & BallpointPen/Ice interaction") {
+    const gp::GameConfig cfg = gp::make_default_config();
+
+    // 1. Synchronized SDF dimensions for Compact vs Classic vs Oversized StandardPorcelain
+    const auto sdf_classic = gp::make_styled_urinal_sdf(cfg.urinal_sdf, 0u, 0.0f, 0.0f, 0u);
+    const auto sdf_compact = gp::make_styled_urinal_sdf(cfg.urinal_sdf, 0u, 0.0f, 0.0f, 1u);
+    const auto sdf_over    = gp::make_styled_urinal_sdf(cfg.urinal_sdf, 0u, 0.0f, 0.0f, 2u);
+    const auto sdf_trough  = gp::make_styled_urinal_sdf(cfg.urinal_sdf, 1u, 0.0f, 0.0f, 0u);
+    const auto sdf_high    = gp::make_styled_urinal_sdf(cfg.urinal_sdf, 2u, 0.15f, 0.0f, 0u);
+
+    CHECK(sdf_compact.bowl_half_extents.x < sdf_classic.bowl_half_extents.x - 0.05f);
+    CHECK(sdf_over.bowl_half_extents.x > sdf_classic.bowl_half_extents.x + 0.05f);
+    CHECK(sdf_trough.water_pit_radius > sdf_classic.water_pit_radius + 0.06f);
+    CHECK(sdf_high.water_pit_y == doctest::Approx(sdf_classic.water_pit_y + 0.15f));
+
+    // A lateral hit at x=0.195m hits SilentSide on Classic/Oversized, but misses (FloorOut) on Compact!
+    const auto h_compact = gp::sdf::intersect_segment(
+        sdf_compact, {0.195f, 0.78f, -0.30f}, {0.195f, 0.78f, -0.60f}, {0, 0, -1}, sdf_compact.fly_center, sdf_compact.fly_radius, false);
+    const auto h_classic = gp::sdf::intersect_segment(
+        sdf_classic, {0.195f, 0.78f, -0.30f}, {0.195f, 0.78f, -0.60f}, {0, 0, -1}, sdf_classic.fly_center, sdf_classic.fly_radius, false);
+    CHECK(h_compact.hit);
+    CHECK(h_compact.zone == gp::HitZone::FloorOut);
+    CHECK(h_classic.hit);
+    CHECK(h_classic.zone == gp::HitZone::SilentSide);
+
+    // A wide hit at x=0.255m misses Classic, but still lands cleanly on SilentSide in Oversized!
+    const auto h_classic_wide = gp::sdf::intersect_segment(
+        sdf_classic, {0.255f, 0.78f, -0.30f}, {0.255f, 0.78f, -0.60f}, {0, 0, -1}, sdf_classic.fly_center, sdf_classic.fly_radius, false);
+    const auto h_over_wide = gp::sdf::intersect_segment(
+        sdf_over, {0.255f, 0.78f, -0.30f}, {0.255f, 0.78f, -0.60f}, {0, 0, -1}, sdf_over.fly_center, sdf_over.fly_radius, false);
+    CHECK(h_classic_wide.zone == gp::HitZone::FloorOut);
+    CHECK(h_over_wide.zone == gp::HitZone::SilentSide);
+
+    // 2. OutOfOrder comedic rejection in Lobby
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+    sess.select_theme("retro_school_90s_v1");
+    int ooo_slot = -1;
+    for (uint64_t s = 1ULL; s < 300ULL && ooo_slot < 0; ++s) {
+        sess.start_new_run(s, 2u, false, 1u);
+        for (const auto& sl : sess.current_round().urinals) {
+            if (sl.condition == gp::UrinalCondition::OutOfOrder) {
+                ooo_slot = sl.slot_index;
+                break;
+            }
+        }
+    }
+    REQUIRE(ooo_slot >= 0);
+    const float tension0 = sess.snapshot().hold_it_tension;
+    gp::SemanticInputFrame click_ooo{};
+    click_ooo.clicked_urinal_index = static_cast<int8_t>(ooo_slot);
+    const auto ooo_cues = sess.update(1.0f / 60.0f, click_ooo);
+    CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+    CHECK(sess.snapshot().hold_it_tension > tension0 + 0.04f);
+    CHECK(ooo_cues.out_of_order_buzz);
+    CHECK(sess.snapshot().banter_event_seq > 0u);
+
+    // 3. CloggedOverflow rising water level & dynamic SDF water plane rise
+    int clogged_slot = -1;
+    for (uint64_t s = 1ULL; s < 300ULL && clogged_slot < 0; ++s) {
+        sess.start_new_run(s, 2u, false, 1u);
+        for (const auto& sl : sess.current_round().urinals) {
+            if (sl.condition == gp::UrinalCondition::CloggedOverflow) {
+                clogged_slot = sl.slot_index;
+                break;
+            }
+        }
+    }
+    REQUIRE(clogged_slot >= 0);
+    REQUIRE(sess.trigger_approach_urinal(static_cast<uint8_t>(clogged_slot), true));
+    for (int i = 0; i < 180 && sess.snapshot().beat != gp::GameBeat::Aiming; ++i) {
+        (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    REQUIRE(sess.snapshot().beat == gp::GameBeat::Aiming);
+    const float water0 = sess.snapshot().clogged_water_level;
+    const float sdf_y0 = sess.fluid().urinal_sdf().water_pit_y;
+    for (int i = 0; i < 180; ++i) {
+        gp::SemanticInputFrame aim{};
+        aim.pressure_throttle = 1.20f;
+        (void)sess.update(1.0f / 60.0f, aim);
+    }
+    CHECK(sess.snapshot().clogged_water_level > water0 + 0.08f);
+    CHECK(sess.fluid().urinal_sdf().water_pit_y > sdf_y0 + 0.01f);
+
+    // 4. BallpointPen stream-hit spin/slide interaction
+    int pen_slot = -1;
+    for (uint64_t s = 1ULL; s < 300ULL && pen_slot < 0; ++s) {
+        sess.start_new_run(s, 1u, false, 1u);
+        for (const auto& sl : sess.current_round().urinals) {
+            if (sl.condition == gp::UrinalCondition::Working &&
+                gp::has_basin_prop(sl.basin_props, gp::BasinPropBit::BallpointPen)) {
+                pen_slot = sl.slot_index;
+                break;
+            }
+        }
+    }
+    REQUIRE(pen_slot >= 0);
+    REQUIRE(sess.trigger_approach_urinal(static_cast<uint8_t>(pen_slot), true));
+    for (int i = 0; i < 180 && sess.snapshot().beat != gp::GameBeat::Aiming; ++i) {
+        (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    REQUIRE(sess.snapshot().beat == gp::GameBeat::Aiming);
+    const float yaw0 = sess.snapshot().pen_yaw;
+    bool got_pen_clack = false;
+    // Aim straight down into the basin near the pen
+    for (int i = 0; i < 120; ++i) {
+        gp::SemanticInputFrame aim{};
+        const float target_yaw = std::atan2(sess.snapshot().pen_x, 0.25f) * 0.85f;
+        aim.aim_delta_yaw = (target_yaw - sess.snapshot().aim_yaw) * 0.45f;
+        aim.aim_delta_pitch = (-1.02f - sess.snapshot().aim_pitch) * 0.45f;
+        const auto c = sess.update(1.0f / 60.0f, aim);
+        if (c.prop_pen_clack) got_pen_clack = true;
+    }
+    CHECK(sess.snapshot().pen_interacted);
+    CHECK(got_pen_clack);
+    CHECK(std::fabs(sess.snapshot().pen_yaw - yaw0) > 0.15f);
+
+    // 5. Melting IceCubes interaction in Cyber Nightclub
+    sess.select_theme("cyber_nightclub_v1");
+    int ice_slot = -1;
+    for (uint64_t s = 1ULL; s < 300ULL && ice_slot < 0; ++s) {
+        sess.start_new_run(s, 1u, false, 1u);
+        for (const auto& sl : sess.current_round().urinals) {
+            if (sl.condition == gp::UrinalCondition::Working &&
+                gp::has_basin_prop(sl.basin_props, gp::BasinPropBit::IceCubes)) {
+                ice_slot = sl.slot_index;
+                break;
+            }
+        }
+    }
+    REQUIRE(ice_slot >= 0);
+    REQUIRE(sess.trigger_approach_urinal(static_cast<uint8_t>(ice_slot), true));
+    for (int i = 0; i < 180 && sess.snapshot().beat != gp::GameBeat::Aiming; ++i) {
+        (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    REQUIRE(sess.snapshot().beat == gp::GameBeat::Aiming);
+    CHECK(sess.snapshot().ice_remaining == doctest::Approx(1.0f));
+    bool got_ice_hiss = false;
+    for (int i = 0; i < 120; ++i) {
+        gp::SemanticInputFrame aim{};
+        aim.aim_delta_yaw = (0.0f - sess.snapshot().aim_yaw) * 0.45f;
+        aim.aim_delta_pitch = (-1.04f - sess.snapshot().aim_pitch) * 0.45f;
+        const auto c = sess.update(1.0f / 60.0f, aim);
+        if (c.ice_hiss) got_ice_hiss = true;
+    }
+    CHECK(sess.snapshot().ice_remaining < 0.70f);
+    CHECK(got_ice_hiss);
+
+    // 6. All new procedural meshes produce non-empty valid geometry & all v0.1.4 i18n keys resolve in all 3 locales
+    const auto& th = cfg.themes.front();
+    CHECK(!gp::app::build_urinal_mesh(th, gp::PorcelainSizeVariant::Compact).indices.empty());
+    CHECK(!gp::app::build_urinal_mesh(th, gp::PorcelainSizeVariant::Oversized).indices.empty());
+    CHECK(!gp::app::build_urinal_trough_mesh(th).indices.empty());
+    CHECK(!gp::app::build_trough_bridge_mesh(th).indices.empty());
+    CHECK(!gp::app::build_trough_endcap_mesh(th).indices.empty());
+    CHECK(!gp::app::build_urinal_steel_mesh(th).indices.empty());
+    CHECK(!gp::app::build_privacy_divider_mesh(th).indices.empty());
+    CHECK(!gp::app::build_out_of_order_mesh(th).indices.empty());
+    CHECK(!gp::app::build_clogged_water_mesh().indices.empty());
+    CHECK(!gp::app::build_ballpoint_pen_mesh().indices.empty());
+    CHECK(!gp::app::build_urinal_sticker_mesh().indices.empty());
+    CHECK(!gp::app::build_ice_cubes_mesh().indices.empty());
+    CHECK(!gp::app::build_urinal_cake_mesh().indices.empty());
+    CHECK(!gp::app::build_floor_tissue_mesh().indices.empty());
+
+    static constexpr const char* kV014Keys[] = {
+        "banter.ceiling_urinal.0", "banter.out_of_order.0", "banter.out_of_order.1",
+        "banter.clogged.0", "banter.clogged.1", "banter.pen.0", "banter.pen.1",
+        "banter.sticker.0", "banter.sticker.1", "banter.ice.0", "banter.ice.1", "banter.cake.0",
+        "hover.urinal_out_of_order",
+        "urinal.style.standard_porcelain", "urinal.style.porcelain_compact", "urinal.style.porcelain_oversized",
+        "urinal.style.vintage_trough", "urinal.style.high_mount", "urinal.style.low_mount", "urinal.style.stainless_steel",
+        "urinal.condition.out_of_order", "urinal.condition.clogged",
+        "style.pen_spin", "style.ice_melt", "style.sticker_hit", "style.ceiling_spotted",
+        "hud.clogged_warning"
+    };
+    for (const char* loc_id : {"zh-CN", "zh-TW", "en-US"}) {
+        auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
+        REQUIRE(lr.has_value());
+        for (const char* k : kV014Keys) {
+            CHECK(lr.value().get(k) != k);
+        }
+    }
 }

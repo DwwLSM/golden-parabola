@@ -77,6 +77,21 @@ struct AppState {
     gp::rhi::MeshHandle mesh_door_sign_push{};
     gp::rhi::MeshHandle mesh_door_sign_pull{};
     gp::rhi::MeshHandle mesh_urinal{};
+    gp::rhi::MeshHandle mesh_urinal_compact{};
+    gp::rhi::MeshHandle mesh_urinal_oversized{};
+    gp::rhi::MeshHandle mesh_urinal_trough{};
+    gp::rhi::MeshHandle mesh_trough_bridge{};
+    gp::rhi::MeshHandle mesh_trough_endcap{};
+    gp::rhi::MeshHandle mesh_urinal_steel{};
+    gp::rhi::MeshHandle mesh_privacy_divider{};
+    gp::rhi::MeshHandle mesh_pipe_riser{};
+    gp::rhi::MeshHandle mesh_out_of_order{};
+    gp::rhi::MeshHandle mesh_clogged_water{};
+    gp::rhi::MeshHandle mesh_prop_pen{};
+    gp::rhi::MeshHandle mesh_prop_sticker{};
+    gp::rhi::MeshHandle mesh_prop_ice{};
+    gp::rhi::MeshHandle mesh_prop_cake{};
+    gp::rhi::MeshHandle mesh_floor_tissue{};
     gp::rhi::MeshHandle mesh_wet_sign{};
     gp::rhi::MeshHandle mesh_neighbor_boss{};
     gp::rhi::MeshHandle mesh_neighbor_fire{};
@@ -239,7 +254,16 @@ void apply_active_theme(AppState& app) {
     };
     replace(app.mesh_room, gp::app::build_restroom_room_mesh(theme));
     replace(app.mesh_mirror, gp::app::build_mirror_fixture_mesh(theme));
-    replace(app.mesh_urinal, gp::app::build_urinal_mesh(theme));
+    replace(app.mesh_urinal, gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Classic));
+    replace(app.mesh_urinal_compact, gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Compact));
+    replace(app.mesh_urinal_oversized, gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Oversized));
+    replace(app.mesh_urinal_trough, gp::app::build_urinal_trough_mesh(theme));
+    replace(app.mesh_trough_bridge, gp::app::build_trough_bridge_mesh(theme));
+    replace(app.mesh_trough_endcap, gp::app::build_trough_endcap_mesh(theme));
+    replace(app.mesh_urinal_steel, gp::app::build_urinal_steel_mesh(theme));
+    replace(app.mesh_privacy_divider, gp::app::build_privacy_divider_mesh(theme));
+    replace(app.mesh_pipe_riser, gp::app::build_pipe_riser_mesh(theme));
+    replace(app.mesh_out_of_order, gp::app::build_out_of_order_mesh(theme));
     replace(app.mesh_wet_sign, gp::app::build_wet_floor_sign_mesh(theme));
 }
 
@@ -250,8 +274,10 @@ void trigger_gamepad_haptics(AppState& app, const gp::SessionSnapshot& sn, const
     }
     if (cues.sneeze_fired) {
         SDL_RumbleGamepad(app.gamepad, 0x9000, 0x7000, 220);
-    } else if (cues.final_drop_perfect_ding) {
+    } else if (cues.final_drop_perfect_ding || cues.ceiling_anomaly_discovered) {
         SDL_RumbleGamepad(app.gamepad, 0x2600, 0x9800, 140);
+    } else if (cues.out_of_order_buzz) {
+        SDL_RumbleGamepad(app.gamepad, 0x6200, 0x2800, 150);
     } else if (cues.door_bonk || cues.cringe_triggered) {
         SDL_RumbleGamepad(app.gamepad, 0xA000, 0x5000, 260);
     } else if (sn.beat == gp::GameBeat::Aiming &&
@@ -738,32 +764,177 @@ void render_scene(AppState& app, int w, int h, float dt) {
     app.rhi.draw_scene_mesh(app.mesh_vending, u);
     u.highlight_boost = 0.0f;
 
-    // 3. Modular Urinals + Per-Slot Anomaly Props
+    // 3. Modular Urinals (Patchwork Mixed Rows, Coherent Troughs, Porcelain Sizes, Malfunctions & Basin Props)
     for (uint8_t i = 0; i < rnd.urinal_count; ++i) {
         const float ux = app.session.urinal_world_x(i);
-        u.model = gp::Mat4::translate({ux, 0.0f, 0.0f});
-        u.glossiness = 0.65f;
-        u.highlight_boost = (sn.beat == gp::GameBeat::Lobby &&
-                             sn.hovered_target == gp::LobbyTarget::Urinal &&
-                             sn.hovered_urinal_index == static_cast<int8_t>(i))
-            ? pulse_hl : 0.0f;
-        app.rhi.draw_scene_mesh(app.mesh_urinal, u);
-        u.highlight_boost = 0.0f;
-
         const auto& slot = rnd.urinals[i];
         const gp::AnomalyMask combined = rnd.global_anomalies | slot.local_anomalies;
+        const bool is_active_aim = (i == sn.selected_urinal &&
+                                    (sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::FinalDrop));
+        const float clogged_lvl = (slot.condition == gp::UrinalCondition::CloggedOverflow)
+            ? (is_active_aim ? sn.clogged_water_level : 0.25f)
+            : 0.0f;
+        const gp::UrinalSdfParams slot_sdf = gp::make_styled_urinal_sdf(
+            app.session.config().urinal_sdf,
+            static_cast<uint8_t>(slot.style),
+            slot.mount_y_offset,
+            clogged_lvl,
+            static_cast<uint8_t>(slot.porcelain_size));
 
-        gp::Vec3 fly_p = (i == sn.selected_urinal && sn.beat == gp::GameBeat::Aiming)
-            ? app.session.fluid().fly_position()
-            : app.session.config().urinal_sdf.fly_center;
-        u.model = gp::Mat4::translate({ux + fly_p.x, fly_p.y, fly_p.z});
-        app.rhi.draw_scene_mesh(app.mesh_fly, u);
+        const float hover_hl = (sn.beat == gp::GameBeat::Lobby &&
+                                sn.hovered_target == gp::LobbyTarget::Urinal &&
+                                sn.hovered_urinal_index == static_cast<int8_t>(i))
+            ? pulse_hl : 0.0f;
+
+        // 3a. Select Urinal Body Mesh matching Style & Porcelain Size Sub-Variant
+        u.model = gp::Mat4::translate({ux, slot.mount_y_offset, 0.0f});
+        u.highlight_boost = hover_hl;
+        if (slot.style == gp::UrinalStyle::VintageTrough) {
+            u.glossiness = 0.56f;
+            app.rhi.draw_scene_mesh(app.mesh_urinal_trough, u);
+            // Outer endcaps ONLY on leftmost / rightmost ends of a contiguous trough section
+            const bool prev_trough = (i > 0u && rnd.urinals[i - 1u].style == gp::UrinalStyle::VintageTrough);
+            const bool next_trough = (i + 1u < rnd.urinal_count && rnd.urinals[i + 1u].style == gp::UrinalStyle::VintageTrough);
+            if (!prev_trough) {
+                u.model = gp::Mat4::translate({ux - 0.37f, 0.0f, 0.0f});
+                app.rhi.draw_scene_mesh(app.mesh_trough_endcap, u);
+            }
+            if (!next_trough) {
+                u.model = gp::Mat4::translate({ux + 0.37f, 0.0f, 0.0f});
+                app.rhi.draw_scene_mesh(app.mesh_trough_endcap, u);
+            }
+            if (next_trough) {
+                const float mid_x = 0.5f * (ux + app.session.urinal_world_x(static_cast<uint8_t>(i + 1u)));
+                u.model = gp::Mat4::translate({mid_x, 0.0f, 0.0f});
+                u.highlight_boost = 0.0f;
+                app.rhi.draw_scene_mesh(app.mesh_trough_bridge, u);
+            }
+        } else if (slot.style == gp::UrinalStyle::StainlessSteel) {
+            u.glossiness = 0.94f;
+            app.rhi.draw_scene_mesh(app.mesh_urinal_steel, u);
+        } else if (slot.style == gp::UrinalStyle::StandardPorcelain &&
+                   slot.porcelain_size == gp::PorcelainSizeVariant::Compact) {
+            u.glossiness = 0.66f;
+            app.rhi.draw_scene_mesh(app.mesh_urinal_compact, u);
+        } else if (slot.style == gp::UrinalStyle::StandardPorcelain &&
+                   slot.porcelain_size == gp::PorcelainSizeVariant::Oversized) {
+            u.glossiness = 0.66f;
+            app.rhi.draw_scene_mesh(app.mesh_urinal_oversized, u);
+        } else {
+            u.glossiness = 0.65f;
+            app.rhi.draw_scene_mesh(app.mesh_urinal, u);
+        }
+        u.highlight_boost = 0.0f;
+
+        // Extend chrome water riser cleanly from flushometer to overhead header (y=1.85m) for all wall units
+        if (slot.style != gp::UrinalStyle::VintageTrough) {
+            const float valve_top_y = 1.48f + slot.mount_y_offset;
+            if (valve_top_y < 1.84f) {
+                u.glossiness = 0.85f;
+                u.model = gp::Mat4::translate({ux, valve_top_y, -0.50f}) *
+                          gp::Mat4::scale({1.0f, 1.85f - valve_top_y, 1.0f});
+                app.rhi.draw_scene_mesh(app.mesh_pipe_riser, u);
+            }
+        }
+
+        // Privacy Divider Panel between wall units (and separating a Trough span from wall units, never slicing inside a trough!)
+        if (i + 1u < rnd.urinal_count) {
+            const bool both_trough = (slot.style == gp::UrinalStyle::VintageTrough &&
+                                      rnd.urinals[i + 1u].style == gp::UrinalStyle::VintageTrough);
+            if (!both_trough) {
+                const float mid_x = 0.5f * (ux + app.session.urinal_world_x(static_cast<uint8_t>(i + 1u)));
+                u.glossiness = 0.25f;
+                u.model = gp::Mat4::translate({mid_x, 0.0f, 0.0f});
+                app.rhi.draw_scene_mesh(app.mesh_privacy_divider, u);
+            }
+        } else if (slot.style != gp::UrinalStyle::VintageTrough) {
+            u.glossiness = 0.25f;
+            u.model = gp::Mat4::translate({ux + 0.52f, 0.0f, 0.0f});
+            app.rhi.draw_scene_mesh(app.mesh_privacy_divider, u);
+        }
+
+        // 3b. Malfunction Visuals (OutOfOrder plastic shroud + caution tape X, OR CloggedOverflow rising murky pool)
+        if (slot.condition == gp::UrinalCondition::OutOfOrder) {
+            float sx = 1.0f;
+            if (slot.style == gp::UrinalStyle::VintageTrough) sx = 1.48f;
+            else if (slot.style == gp::UrinalStyle::StandardPorcelain && slot.porcelain_size == gp::PorcelainSizeVariant::Compact) sx = 0.78f;
+            else if (slot.style == gp::UrinalStyle::StandardPorcelain && slot.porcelain_size == gp::PorcelainSizeVariant::Oversized) sx = 1.24f;
+            u.glossiness = 0.22f;
+            u.highlight_boost = hover_hl;
+            u.model = gp::Mat4::translate({ux, slot.mount_y_offset, 0.0f}) * gp::Mat4::scale({sx, 1.0f, 1.0f});
+            app.rhi.draw_scene_mesh(app.mesh_out_of_order, u);
+            u.highlight_boost = 0.0f;
+        } else if (slot.condition == gp::UrinalCondition::CloggedOverflow) {
+            const float pool_sx = gp::clamp_val(slot_sdf.water_pit_radius / 0.14f, 0.55f, 1.95f);
+            const float pool_sz = (slot.style == gp::UrinalStyle::VintageTrough)
+                ? 0.85f : gp::clamp_val(pool_sx * 0.92f, 0.52f, 1.25f);
+            u.glossiness = 0.88f;
+            u.model = gp::Mat4::translate({ux, slot_sdf.water_pit_y + 0.004f, slot_sdf.water_pit_center.z}) *
+                      gp::Mat4::scale({pool_sx, 1.0f, pool_sz});
+            app.rhi.draw_scene_mesh(app.mesh_clogged_water, u);
+        }
+
+        // 3c. Interactive Basin Props (visible in BOTH Lobby & Aiming!)
+        if (slot.condition != gp::UrinalCondition::OutOfOrder) {
+            if (gp::has_basin_prop(slot.basin_props, gp::BasinPropBit::UrinalCake)) {
+                const float cake_x = (slot.pen_init_x >= 0.0f ? -0.055f : 0.055f);
+                u.glossiness = 0.35f;
+                u.model = gp::Mat4::translate({ux + cake_x, slot_sdf.water_pit_y + 0.003f, slot_sdf.water_pit_center.z - 0.02f});
+                app.rhi.draw_scene_mesh(app.mesh_prop_cake, u);
+            }
+            if (gp::has_basin_prop(slot.basin_props, gp::BasinPropBit::IceCubes)) {
+                const float ice_rem = is_active_aim ? sn.ice_remaining : 1.0f;
+                if (ice_rem > 0.02f) {
+                    const float sc = 0.24f + 0.76f * ice_rem;
+                    u.glossiness = 0.92f;
+                    u.model = gp::Mat4::translate({ux, slot_sdf.water_pit_y + 0.003f, slot_sdf.water_pit_center.z}) *
+                              gp::Mat4::scale({sc, sc, sc});
+                    app.rhi.draw_scene_mesh(app.mesh_prop_ice, u);
+                }
+            }
+            if (gp::has_basin_prop(slot.basin_props, gp::BasinPropBit::BallpointPen)) {
+                const float px = is_active_aim ? sn.pen_x : slot.pen_init_x;
+                const float pz = is_active_aim ? sn.pen_z : slot_sdf.water_pit_center.z;
+                const float pyaw = is_active_aim ? sn.pen_yaw : slot.pen_init_yaw;
+                const float wobble = is_active_aim
+                    ? (std::sin(app.time_sec * 24.0f) * gp::clamp_val(std::fabs(sn.pen_spin_vel) * 0.022f, 0.0f, 0.16f))
+                    : 0.0f;
+                u.glossiness = 0.70f;
+                u.model = gp::Mat4::translate({ux + px, slot_sdf.water_pit_y + 0.014f, pz}) *
+                          gp::Mat4::rotate_y(pyaw) * gp::Mat4::rotate_z(wobble);
+                app.rhi.draw_scene_mesh(app.mesh_prop_pen, u);
+            }
+            if (gp::has_basin_prop(slot.basin_props, gp::BasinPropBit::UrinalSticker)) {
+                const float sx_off = (slot.style == gp::UrinalStyle::StandardPorcelain &&
+                                      slot.porcelain_size == gp::PorcelainSizeVariant::Compact)
+                    ? 0.058f : 0.088f;
+                u.glossiness = 0.40f;
+                u.highlight_boost = is_active_aim ? sn.sticker_flash : 0.0f;
+                u.model = gp::Mat4::translate({ux + slot.sticker_side_sign * sx_off,
+                                               slot_sdf.fly_center.y + 0.11f,
+                                               slot_sdf.back_wall_z + 0.044f});
+                app.rhi.draw_scene_mesh(app.mesh_prop_sticker, u);
+                u.highlight_boost = 0.0f;
+            }
+        }
+
+        // 3d. Fly Sticker Target & Acoustic Masking Golden Bonus Ring (synchronized with slot SDF!)
+        if (slot.condition != gp::UrinalCondition::OutOfOrder) {
+            gp::Vec3 fly_p = (i == sn.selected_urinal && sn.beat == gp::GameBeat::Aiming)
+                ? app.session.fluid().fly_position()
+                : slot_sdf.fly_center;
+            u.glossiness = 0.35f;
+            u.model = gp::Mat4::translate({ux + fly_p.x, fly_p.y, fly_p.z});
+            app.rhi.draw_scene_mesh(app.mesh_fly, u);
+        }
 
         if (i == sn.selected_urinal &&
             (sn.acoustics.masking_phase == gp::MaskingPhase::Active ||
              sn.acoustics.masking_phase == gp::MaskingPhase::Fading)) {
-            const float sc = 1.0f + 0.14f * std::sin(app.time_sec * 14.0f);
-            u.model = gp::Mat4::translate({ux, 0.502f, -0.35f}) * gp::Mat4::scale({sc, 1.0f, sc});
+            const float sc = (1.0f + 0.14f * std::sin(app.time_sec * 14.0f)) *
+                             (slot_sdf.bonus_ring_radius / 0.085f);
+            u.model = gp::Mat4::translate({ux, slot_sdf.bonus_ring_center.y + 0.008f, slot_sdf.bonus_ring_center.z}) *
+                      gp::Mat4::scale({sc, 1.0f, sc});
             app.rhi.draw_scene_mesh(app.mesh_bonus_ring, u, true);
         }
 
@@ -806,10 +977,27 @@ void render_scene(AppState& app, int w, int h, float dt) {
         app.rhi.draw_scene_mesh(app.mesh_watermelon_guy, u);
     }
     if (gp::has_anomaly(rnd.global_anomalies, gp::AnomalyBit::InvertedCeilingUrinal)) {
-        u.model = gp::Mat4::translate({0.0f, 3.05f, 1.45f}) * gp::Mat4::rotate_z(gp::kPi);
+        const float sway = sn.ceiling_urinal_spotted
+            ? (0.055f * std::sin(app.time_sec * 3.8f) +
+               sn.ceiling_urinal_flash * 0.15f * std::sin(app.time_sec * 18.0f))
+            : 0.0f;
+        u.glossiness = 0.68f;
+        u.highlight_boost = sn.ceiling_urinal_flash * 1.6f;
+        u.model = gp::Mat4::translate({0.0f, 3.05f, 1.45f}) * gp::Mat4::rotate_z(gp::kPi + sway);
         app.rhi.draw_scene_mesh(app.mesh_urinal, u);
+        u.highlight_boost = 0.0f;
         u.model = gp::Mat4::translate({0.0f, 0.0f, 1.45f});
         app.rhi.draw_scene_mesh(app.mesh_wet_sign, u);
+    }
+    // 4b. Theme-Weighted Stray Floor Tissues (strictly decorative environmental storytelling)
+    if (!rnd.floor_tissues.empty()) {
+        u.glossiness = 0.08f;
+        for (const auto& ts : rnd.floor_tissues) {
+            u.model = gp::Mat4::translate({ts.x, 0.0f, ts.z}) *
+                      gp::Mat4::rotate_y(ts.yaw) *
+                      gp::Mat4::scale({ts.scale, ts.scale, ts.scale});
+            app.rhi.draw_scene_mesh(app.mesh_floor_tissue, u);
+        }
     }
     if (gp::has_anomaly(rnd.global_anomalies, gp::AnomalyBit::LaggingMirrorSelf)) {
         const float lag_bob = 0.04f * std::sin((app.time_sec - 0.6f) * 3.0f);
@@ -977,6 +1165,23 @@ void tick_one_frame(void* arg) {
 
         if (cues.faucet_burst) {
             app.faucet_flow_timer = 0.78f;
+        }
+        if (cues.ceiling_anomaly_discovered) {
+            app.desktop_ui.trigger_rank_bounce();
+            app.particles.emit_impact({0.0f, 2.52f, 1.45f}, {0.0f, -1.0f, 0.0f},
+                                      gp::HitZone::WaterPit, {0.72f, 0.92f, 1.0f, 0.90f});
+        }
+        if (cues.prop_pen_clack && sn.beat == gp::GameBeat::Aiming) {
+            const float ux = app.session.urinal_world_x(sn.selected_urinal);
+            const float wy = app.session.fluid().urinal_sdf().water_pit_y;
+            app.particles.emit_impact({ux + sn.pen_x, wy + 0.02f, sn.pen_z},
+                                      {0.0f, 1.0f, 0.0f}, gp::HitZone::BonusRing, {0.42f, 0.72f, 1.0f, 0.92f});
+        }
+        if (cues.ice_hiss && sn.beat == gp::GameBeat::Aiming) {
+            const float ux = app.session.urinal_world_x(sn.selected_urinal);
+            const auto& sdf = app.session.fluid().urinal_sdf();
+            app.particles.emit_impact({ux, sdf.water_pit_y + 0.02f, sdf.water_pit_center.z},
+                                      {0.0f, 1.0f, 0.0f}, gp::HitZone::SilentSide, {0.82f, 0.96f, 1.0f, 0.85f});
         }
         if (cues.final_drop_perfect_ding) {
             app.hitstop_timer = 0.050f;
@@ -1255,6 +1460,22 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         });
     }
 
+    nlohmann::json urinals_arr = nlohmann::json::array();
+    for (const auto& sl : g_app->session.current_round().urinals) {
+        urinals_arr.push_back({
+            {"index", sl.slot_index},
+            {"safe", sl.is_safe_urinal},
+            {"style", gp::urinal_style_id(sl.style)},
+            {"porcelain_size", gp::porcelain_size_id(sl.porcelain_size)},
+            {"mount_y_offset", sl.mount_y_offset},
+            {"condition", gp::urinal_condition_id(sl.condition)},
+            {"has_pen", gp::has_basin_prop(sl.basin_props, gp::BasinPropBit::BallpointPen)},
+            {"has_sticker", gp::has_basin_prop(sl.basin_props, gp::BasinPropBit::UrinalSticker)},
+            {"has_ice", gp::has_basin_prop(sl.basin_props, gp::BasinPropBit::IceCubes)},
+            {"has_cake", gp::has_basin_prop(sl.basin_props, gp::BasinPropBit::UrinalCake)}
+        });
+    }
+
     int active_splats = 0;
     for (const auto& sp : g_app->session.fluid().splats()) {
         if (sp.active) ++active_splats;
@@ -1309,6 +1530,19 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"skin_id", sv.settings.equipped_skin_id},
         {"theme_id", cur_th.id},
         {"themes", themes_arr},
+        {"urinals", urinals_arr},
+        {"floor_tissue_count", g_app->session.current_round().floor_tissues.size()},
+        {"ceiling_spotted", sn.ceiling_urinal_spotted},
+        {"ceiling_flash", sn.ceiling_urinal_flash},
+        {"urinal_style", gp::urinal_style_id(sn.active_urinal_style)},
+        {"porcelain_size", gp::porcelain_size_id(sn.active_porcelain_size)},
+        {"urinal_condition", gp::urinal_condition_id(sn.active_urinal_condition)},
+        {"clogged_level", sn.clogged_water_level},
+        {"has_pen", gp::has_basin_prop(sn.active_basin_props, gp::BasinPropBit::BallpointPen)},
+        {"pen_interacted", sn.pen_interacted},
+        {"pen_x", sn.pen_x},
+        {"pen_yaw", sn.pen_yaw},
+        {"ice_remaining", sn.ice_remaining},
         {"portrait", g_app->portrait_preview},
         {"daily", sn.daily_challenge},
         {"hover_prompt", g_app->desktop_ui.build_hover_prompt(g_app->session, loc)},
@@ -1445,7 +1679,22 @@ int main(int argc, char* argv[]) {
     app.mesh_vending = upload(gp::app::build_vending_machine_mesh());
     app.mesh_door_sign_push = upload(gp::app::build_door_sign_mesh(true));
     app.mesh_door_sign_pull = upload(gp::app::build_door_sign_mesh(false));
-    app.mesh_urinal = upload(gp::app::build_urinal_mesh(theme));
+    app.mesh_urinal = upload(gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Classic));
+    app.mesh_urinal_compact = upload(gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Compact));
+    app.mesh_urinal_oversized = upload(gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Oversized));
+    app.mesh_urinal_trough = upload(gp::app::build_urinal_trough_mesh(theme));
+    app.mesh_trough_bridge = upload(gp::app::build_trough_bridge_mesh(theme));
+    app.mesh_trough_endcap = upload(gp::app::build_trough_endcap_mesh(theme));
+    app.mesh_urinal_steel = upload(gp::app::build_urinal_steel_mesh(theme));
+    app.mesh_privacy_divider = upload(gp::app::build_privacy_divider_mesh(theme));
+    app.mesh_pipe_riser = upload(gp::app::build_pipe_riser_mesh(theme));
+    app.mesh_out_of_order = upload(gp::app::build_out_of_order_mesh(theme));
+    app.mesh_clogged_water = upload(gp::app::build_clogged_water_mesh());
+    app.mesh_prop_pen = upload(gp::app::build_ballpoint_pen_mesh());
+    app.mesh_prop_sticker = upload(gp::app::build_urinal_sticker_mesh());
+    app.mesh_prop_ice = upload(gp::app::build_ice_cubes_mesh());
+    app.mesh_prop_cake = upload(gp::app::build_urinal_cake_mesh());
+    app.mesh_floor_tissue = upload(gp::app::build_floor_tissue_mesh());
     app.mesh_wet_sign = upload(gp::app::build_wet_floor_sign_mesh(theme));
     app.mesh_neighbor_boss = upload(gp::app::build_neighbor_mesh({0.26f, 0.30f, 0.38f, 1.0f}));
     app.mesh_neighbor_fire = upload(gp::app::build_neighbor_mesh({0.68f, 0.24f, 0.20f, 1.0f}));

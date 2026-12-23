@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "props": [
+    {
+      "id": "ballpoint_pen",
+      "name_key": "prop.ballpoint_pen.name",
+      "mount_zone": "basin",
+      "score_bonus": 150,
+      "style_bonus": 8.0,
+      "interactive": true
+    },
+    {
+      "id": "urinal_sticker",
+      "name_key": "prop.urinal_sticker.name",
+      "mount_zone": "back_wall",
+      "score_bonus": 120,
+      "style_bonus": 6.0,
+      "interactive": true
+    },
+    {
+      "id": "ice_cubes",
+      "name_key": "prop.ice_cubes.name",
+      "mount_zone": "basin",
+      "score_bonus": 180,
+      "style_bonus": 9.0,
+      "interactive": true
+    },
+    {
+      "id": "urinal_cake",
+      "name_key": "prop.urinal_cake.name",
+      "mount_zone": "basin",
+      "score_bonus": 60,
+      "style_bonus": 3.0,
+      "interactive": true
+    },
+    {
+      "id": "floor_tissues",
+      "name_key": "prop.floor_tissues.name",
+      "mount_zone": "floor",
+      "score_bonus": 0,
+      "style_bonus": 0.0,
+      "interactive": false
+    }
+  ]
+}

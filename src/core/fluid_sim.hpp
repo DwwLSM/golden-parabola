@@ -318,6 +318,12 @@ public:
         for (auto& s : splats_) s.active = false;
     }
 
+    void set_urinal_sdf(const UrinalSdfParams& sdf_params) noexcept {
+        sdf_ = sdf_params;
+    }
+
+    [[nodiscard]] const UrinalSdfParams& urinal_sdf() const noexcept { return sdf_; }
+
     [[nodiscard]] const StreamChain& primary_chain() const noexcept { return primary_; }
     [[nodiscard]] const StreamChain& secondary_chain() const noexcept { return secondary_; }
     [[nodiscard]] const std::array<SplatMark, kMaxSplats>& splats() const noexcept { return splats_; }

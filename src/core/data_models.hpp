@@ -90,6 +90,116 @@ enum class StreamSkin : uint8_t {
     Count
 };
 
+enum class UrinalStyle : uint8_t {
+    StandardPorcelain = 0,
+    VintageTrough,
+    TallOrLowMount,
+    StainlessSteel,
+    Count
+};
+
+enum class PorcelainSizeVariant : uint8_t {
+    Classic = 0,   // ~72% — standard balanced mid-size porcelain bowl
+    Compact,       // ~14% — noticeably narrower, shallower bowl (tighter aim)
+    Oversized      // ~14% — roomier wide & deep basin
+};
+
+[[nodiscard]] constexpr const char* porcelain_size_id(PorcelainSizeVariant sz) noexcept {
+    switch (sz) {
+        case PorcelainSizeVariant::Compact:   return "compact";
+        case PorcelainSizeVariant::Oversized: return "oversized";
+        case PorcelainSizeVariant::Classic:
+        default:                              return "classic";
+    }
+}
+
+[[nodiscard]] constexpr const char* urinal_style_id(UrinalStyle style) noexcept {
+    switch (style) {
+        case UrinalStyle::StandardPorcelain: return "standard_porcelain";
+        case UrinalStyle::VintageTrough:     return "vintage_trough";
+        case UrinalStyle::TallOrLowMount:    return "tall_or_low_mount";
+        case UrinalStyle::StainlessSteel:    return "stainless_steel";
+        default:                             return "standard_porcelain";
+    }
+}
+
+[[nodiscard]] constexpr const char* urinal_style_loc_key(
+    UrinalStyle style,
+    float mount_y_offset,
+    PorcelainSizeVariant porcelain_size = PorcelainSizeVariant::Classic) noexcept
+{
+    switch (style) {
+        case UrinalStyle::StandardPorcelain:
+            if (porcelain_size == PorcelainSizeVariant::Compact) return "urinal.style.porcelain_compact";
+            if (porcelain_size == PorcelainSizeVariant::Oversized) return "urinal.style.porcelain_oversized";
+            return "urinal.style.standard_porcelain";
+        case UrinalStyle::VintageTrough:     return "urinal.style.vintage_trough";
+        case UrinalStyle::TallOrLowMount:
+            return (mount_y_offset >= 0.0f) ? "urinal.style.high_mount" : "urinal.style.low_mount";
+        case UrinalStyle::StainlessSteel:    return "urinal.style.stainless_steel";
+        default:                             return "urinal.style.standard_porcelain";
+    }
+}
+
+enum class UrinalCondition : uint8_t {
+    Working = 0,
+    OutOfOrder,
+    CloggedOverflow
+};
+
+[[nodiscard]] constexpr const char* urinal_condition_id(UrinalCondition c) noexcept {
+    switch (c) {
+        case UrinalCondition::Working:         return "working";
+        case UrinalCondition::OutOfOrder:      return "out_of_order";
+        case UrinalCondition::CloggedOverflow: return "clogged_overflow";
+        default:                               return "working";
+    }
+}
+
+enum class BasinPropBit : uint32_t {
+    None          = 0,
+    BallpointPen  = 1u << 0,
+    UrinalSticker = 1u << 1,
+    IceCubes      = 1u << 2,
+    UrinalCake    = 1u << 3
+};
+
+using BasinPropMask = uint32_t;
+
+[[nodiscard]] constexpr bool has_basin_prop(BasinPropMask mask, BasinPropBit bit) noexcept {
+    return (mask & static_cast<uint32_t>(bit)) != 0u;
+}
+
+[[nodiscard]] constexpr BasinPropMask set_basin_prop(BasinPropMask mask, BasinPropBit bit) noexcept {
+    return mask | static_cast<uint32_t>(bit);
+}
+
+struct PropDef {
+    std::string id;
+    std::string name_key;
+    std::string mount_zone{"basin"};
+    int32_t score_bonus{0};
+    float style_bonus{0.0f};
+    bool interactive{true};
+};
+
+struct ThemeEnvironmentWeights {
+    float style_standard_porcelain{0.62f};
+    float style_vintage_trough{0.06f};
+    float style_tall_or_low_mount{0.14f};
+    float style_stainless_steel{0.18f};
+    float porcelain_classic_weight{0.72f};
+    float porcelain_compact_weight{0.14f};
+    float porcelain_oversized_weight{0.14f};
+    float out_of_order_prob{0.14f};
+    float clogged_prob{0.14f};
+    float prop_ballpoint_pen{0.14f};
+    float prop_urinal_sticker{0.15f};
+    float prop_ice_cubes{0.16f};
+    float prop_urinal_cake{0.48f};
+    float prop_floor_tissues{0.16f};
+};
+
 [[nodiscard]] constexpr const char* stream_skin_id(StreamSkin skin) noexcept {
     switch (skin) {
         case StreamSkin::ClearWater:   return "skin_clear_water";
@@ -177,6 +287,7 @@ struct RestroomTheme {
     Vec3 bg_clear_rgb{0.14f, 0.18f, 0.16f};
     Vec3 exit_emergency_rgb{0.12f, 0.92f, 0.36f};
     Vec3 caution_sign_rgb{0.98f, 0.82f, 0.12f};
+    ThemeEnvironmentWeights env_weights{};
 };
 
 struct AdPlacementDef {
@@ -205,6 +316,7 @@ struct GameConfig {
     FeelProfile desktop_feel{};
     FeelProfile touch_feel{};
     std::vector<RestroomTheme> themes;
+    std::vector<PropDef> props;
     AdConfig ads{};
 
     [[nodiscard]] const DrinkDef* find_drink(std::string_view id) const noexcept {
@@ -233,6 +345,13 @@ struct GameConfig {
             if (t.id == id) return &t;
         }
         return themes.empty() ? nullptr : &themes.front();
+    }
+
+    [[nodiscard]] const PropDef* find_prop(std::string_view id) const noexcept {
+        for (const auto& p : props) {
+            if (p.id == id) return &p;
+        }
+        return nullptr;
     }
 };
 

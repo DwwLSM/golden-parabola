@@ -164,20 +164,30 @@ inline T read_or(const nlohmann::json& j, const char* key, T def) {
             "institutional_office_v1", "theme.institutional_office_v1.name",
             {0.76f, 0.84f, 0.78f}, {0.68f, 0.77f, 0.71f}, {0.58f, 0.62f, 0.60f},
             {0.95f, 0.96f, 0.97f}, {0.78f, 0.82f, 0.86f}, {0.93f, 0.97f, 1.0f},
-            {0.26f, 0.30f, 0.28f}, {0.14f, 0.18f, 0.16f}, {0.12f, 0.92f, 0.36f}, {0.98f, 0.82f, 0.12f}
+            {0.26f, 0.30f, 0.28f}, {0.14f, 0.18f, 0.16f}, {0.12f, 0.92f, 0.36f}, {0.98f, 0.82f, 0.12f},
+            ThemeEnvironmentWeights{0.62f, 0.06f, 0.14f, 0.18f, 0.72f, 0.14f, 0.14f, 0.14f, 0.14f, 0.14f, 0.15f, 0.16f, 0.48f, 0.16f}
         },
         RestroomTheme{
             "retro_school_90s_v1", "theme.retro_school_90s_v1.name",
             {0.91f, 0.84f, 0.64f}, {0.64f, 0.77f, 0.66f}, {0.66f, 0.58f, 0.48f},
             {0.96f, 0.94f, 0.88f}, {0.74f, 0.72f, 0.66f}, {1.0f, 0.92f, 0.74f},
-            {0.34f, 0.28f, 0.21f}, {0.19f, 0.15f, 0.11f}, {0.18f, 0.88f, 0.34f}, {0.98f, 0.76f, 0.10f}
+            {0.34f, 0.28f, 0.21f}, {0.19f, 0.15f, 0.11f}, {0.18f, 0.88f, 0.34f}, {0.98f, 0.76f, 0.10f},
+            ThemeEnvironmentWeights{0.36f, 0.38f, 0.18f, 0.08f, 0.70f, 0.16f, 0.14f, 0.22f, 0.24f, 0.58f, 0.56f, 0.06f, 0.22f, 0.78f}
         },
         RestroomTheme{
             "cyber_nightclub_v1", "theme.cyber_nightclub_v1.name",
             {0.24f, 0.27f, 0.44f}, {0.18f, 0.36f, 0.46f}, {0.15f, 0.17f, 0.26f},
             {0.86f, 0.92f, 0.99f}, {0.64f, 0.78f, 0.94f}, {0.64f, 0.90f, 1.0f},
-            {0.28f, 0.15f, 0.38f}, {0.06f, 0.05f, 0.11f}, {0.98f, 0.22f, 0.72f}, {1.0f, 0.86f, 0.18f}
+            {0.28f, 0.15f, 0.38f}, {0.06f, 0.05f, 0.11f}, {0.98f, 0.22f, 0.72f}, {1.0f, 0.86f, 0.18f},
+            ThemeEnvironmentWeights{0.40f, 0.05f, 0.15f, 0.40f, 0.74f, 0.13f, 0.13f, 0.12f, 0.16f, 0.10f, 0.24f, 0.56f, 0.42f, 0.26f}
         }
+    };
+    cfg.props = {
+        PropDef{"ballpoint_pen", "prop.ballpoint_pen.name", "basin", 150, 8.0f, true},
+        PropDef{"urinal_sticker", "prop.urinal_sticker.name", "back_wall", 120, 6.0f, true},
+        PropDef{"ice_cubes", "prop.ice_cubes.name", "basin", 180, 9.0f, true},
+        PropDef{"urinal_cake", "prop.urinal_cake.name", "basin", 60, 3.0f, true},
+        PropDef{"floor_tissues", "prop.floor_tissues.name", "floor", 0, 0.0f, false}
     };
     cfg.ads.placements = {
         {"vending_machine_drink", "unlock_drink_for_run", false, true, true},
@@ -331,7 +341,57 @@ inline T read_or(const nlohmann::json& j, const char* key, T def) {
                 th.bg_clear_rgb = detail::read_vec3(t, "bg_clear_rgb", th.bg_clear_rgb);
                 th.exit_emergency_rgb = detail::read_vec3(t, "exit_emergency_rgb", th.exit_emergency_rgb);
                 th.caution_sign_rgb = detail::read_vec3(t, "caution_sign_rgb", th.caution_sign_rgb);
+                if (t.contains("urinal_style_weights") && t["urinal_style_weights"].is_object()) {
+                    const auto& w = t["urinal_style_weights"];
+                    th.env_weights.style_standard_porcelain = detail::read_or<float>(w, "standard_porcelain", th.env_weights.style_standard_porcelain);
+                    th.env_weights.style_vintage_trough = detail::read_or<float>(w, "vintage_trough", th.env_weights.style_vintage_trough);
+                    th.env_weights.style_tall_or_low_mount = detail::read_or<float>(w, "tall_or_low_mount", th.env_weights.style_tall_or_low_mount);
+                    th.env_weights.style_stainless_steel = detail::read_or<float>(w, "stainless_steel", th.env_weights.style_stainless_steel);
+                }
+                if (t.contains("porcelain_size_weights") && t["porcelain_size_weights"].is_object()) {
+                    const auto& sw = t["porcelain_size_weights"];
+                    th.env_weights.porcelain_classic_weight = detail::read_or<float>(sw, "classic", th.env_weights.porcelain_classic_weight);
+                    th.env_weights.porcelain_compact_weight = detail::read_or<float>(sw, "compact", th.env_weights.porcelain_compact_weight);
+                    th.env_weights.porcelain_oversized_weight = detail::read_or<float>(sw, "oversized", th.env_weights.porcelain_oversized_weight);
+                }
+                if (t.contains("condition_weights") && t["condition_weights"].is_object()) {
+                    const auto& cw = t["condition_weights"];
+                    th.env_weights.out_of_order_prob = detail::read_or<float>(cw, "out_of_order_prob", th.env_weights.out_of_order_prob);
+                    th.env_weights.clogged_prob = detail::read_or<float>(cw, "clogged_prob", th.env_weights.clogged_prob);
+                }
+                if (t.contains("prop_weights") && t["prop_weights"].is_object()) {
+                    const auto& pw = t["prop_weights"];
+                    th.env_weights.prop_ballpoint_pen = detail::read_or<float>(pw, "ballpoint_pen", th.env_weights.prop_ballpoint_pen);
+                    th.env_weights.prop_urinal_sticker = detail::read_or<float>(pw, "urinal_sticker", th.env_weights.prop_urinal_sticker);
+                    th.env_weights.prop_ice_cubes = detail::read_or<float>(pw, "ice_cubes", th.env_weights.prop_ice_cubes);
+                    th.env_weights.prop_urinal_cake = detail::read_or<float>(pw, "urinal_cake", th.env_weights.prop_urinal_cake);
+                    th.env_weights.prop_floor_tissues = detail::read_or<float>(pw, "floor_tissues", th.env_weights.prop_floor_tissues);
+                }
                 cfg.themes.push_back(std::move(th));
+            }
+        }
+    }
+
+    // 5b. props.json (interactive basin props & floor litter catalog)
+    {
+        auto txt = detail::read_text_file(data_dir + "/props.json");
+        if (txt) {
+            auto parsed = detail::parse_json_safe(txt.value(), "props.json");
+            if (!parsed) return Result<GameConfig>::err(parsed.error());
+            const auto& j = parsed.value();
+            if (j.contains("props") && j["props"].is_array() && !j["props"].empty()) {
+                cfg.props.clear();
+                for (const auto& p : j["props"]) {
+                    PropDef pd{};
+                    pd.id = detail::read_or<std::string>(p, "id", "");
+                    if (pd.id.empty()) return Result<GameConfig>::err("props.json contains prop with empty `id`");
+                    pd.name_key = detail::read_or<std::string>(p, "name_key", pd.id);
+                    pd.mount_zone = detail::read_or<std::string>(p, "mount_zone", "basin");
+                    pd.score_bonus = detail::read_or<int32_t>(p, "score_bonus", 0);
+                    pd.style_bonus = detail::read_or<float>(p, "style_bonus", 0.0f);
+                    pd.interactive = detail::read_or<bool>(p, "interactive", true);
+                    cfg.props.push_back(std::move(pd));
+                }
             }
         }
     }

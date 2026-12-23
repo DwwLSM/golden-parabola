@@ -219,8 +219,11 @@ struct MeshData {
     return m;
 }
 
-// Modular Porcelain Urinal Mesh matching UrinalSdfParams visually
-[[nodiscard]] inline MeshData build_urinal_mesh(const RestroomTheme& th) {
+// Modular Porcelain Urinal Mesh matching UrinalSdfParams visually (supports Classic, Compact & Oversized sub-variants!)
+[[nodiscard]] inline MeshData build_urinal_mesh(
+    const RestroomTheme& th,
+    PorcelainSizeVariant size_variant = PorcelainSizeVariant::Classic)
+{
     MeshData m;
     const Vec4 porc{th.porcelain_rgb.x * 0.94f, th.porcelain_rgb.y * 0.96f, th.porcelain_rgb.z * 0.97f, 1.0f};
     const Vec4 porc_back{th.porcelain_rgb.x * 0.84f, th.porcelain_rgb.y * 0.89f, th.porcelain_rgb.z * 0.92f, 1.0f};
@@ -228,28 +231,96 @@ struct MeshData {
     const Vec4 chrome{th.pipe_chrome_rgb, 1.0f};
     const Vec4 water{0.38f, 0.74f, 0.88f, 0.94f};
 
-    // Back porcelain slab (cool ceramic interior tone so translucent golden stream pops cleanly)
-    m.add_box({0.0f, 0.82f, -0.55f}, {0.22f, 0.36f, 0.04f}, porc_back);
-    // Left & right curved porcelain cheeks (framing the silent side walls)
-    m.add_box({-0.20f, 0.77f, -0.36f}, {0.035f, 0.32f, 0.19f}, porc_inner);
-    m.add_box({ 0.20f, 0.77f, -0.36f}, {0.035f, 0.32f, 0.19f}, porc_inner);
-    // Lower bowl basin (top at y=0.480, strictly below water pit at y=0.482..0.494 and bonus ring at y=0.502!)
-    m.add_box({0.0f, 0.42f, -0.36f}, {0.22f, 0.06f, 0.21f}, porc_inner);
-    m.add_box({0.0f, 0.495f, -0.17f}, {0.22f, 0.045f, 0.025f}, porc);
+    // Match make_styled_urinal_sdf(style=0, size_variant) dimensions 1:1
+    float half_w = 0.22f;
+    float back_half_h = 0.36f;
+    float back_y = 0.82f;
+    float cheek_x = 0.20f;
+    float cheek_thick = 0.035f;
+    float cheek_y = 0.77f;
+    float cheek_h = 0.32f;
+    float cheek_z = -0.36f;
+    float cheek_dz = 0.19f;
+    float base_y = 0.42f;
+    float base_dz = 0.21f;
+    float front_lip_y = 0.495f;
+    float front_lip_z = -0.17f;
+    float cap_y = 1.15f;
+    float water_y = 0.482f;
+    float water_z = -0.35f;
+    float water_r = 0.115f;
+    float valve_scale = 1.0f;
+
+    if (size_variant == PorcelainSizeVariant::Compact) {
+        // Petite narrow & shallower bowl (matches SDF bowl_half_extents {0.155, 0.31, 0.195})
+        half_w = 0.155f;
+        back_half_h = 0.31f;
+        back_y = 0.81f;
+        cheek_x = 0.140f;
+        cheek_thick = 0.026f;
+        cheek_y = 0.78f;
+        cheek_h = 0.27f;
+        cheek_z = -0.39f;
+        cheek_dz = 0.155f;
+        base_y = 0.46f;
+        base_dz = 0.165f;
+        front_lip_y = 0.525f;
+        front_lip_z = -0.235f;
+        cap_y = 1.10f;
+        water_y = 0.512f;
+        water_z = -0.38f;
+        water_r = 0.080f;
+        valve_scale = 0.84f;
+    } else if (size_variant == PorcelainSizeVariant::Oversized) {
+        // Wide, deep sculpted basin (matches SDF bowl_half_extents {0.285, 0.38, 0.275})
+        half_w = 0.285f;
+        back_half_h = 0.39f;
+        back_y = 0.79f;
+        cheek_x = 0.262f;
+        cheek_thick = 0.042f;
+        cheek_y = 0.75f;
+        cheek_h = 0.35f;
+        cheek_z = -0.34f;
+        cheek_dz = 0.225f;
+        base_y = 0.39f;
+        base_dz = 0.245f;
+        front_lip_y = 0.468f;
+        front_lip_z = -0.125f;
+        cap_y = 1.18f;
+        water_y = 0.452f;
+        water_z = -0.33f;
+        water_r = 0.148f;
+        valve_scale = 1.16f;
+    }
+
+    // Back porcelain slab
+    m.add_box({0.0f, back_y, -0.55f}, {half_w, back_half_h, 0.04f}, porc_back);
+    // Left & right curved porcelain cheeks (framing silent side walls)
+    m.add_box({-cheek_x, cheek_y, cheek_z}, {cheek_thick, cheek_h, cheek_dz}, porc_inner);
+    m.add_box({ cheek_x, cheek_y, cheek_z}, {cheek_thick, cheek_h, cheek_dz}, porc_inner);
+    // Lower bowl basin & front porcelain rim lip
+    m.add_box({0.0f, base_y, cheek_z}, {half_w, 0.06f, base_dz}, porc_inner);
+    m.add_box({0.0f, front_lip_y, front_lip_z}, {half_w, 0.045f, 0.026f}, porc);
+    if (size_variant == PorcelainSizeVariant::Oversized) {
+        // Extra stately flared porcelain wing trim on Oversized basins for distinct silhouette
+        m.add_box({0.0f, cap_y + 0.03f, -0.49f}, {half_w + 0.015f, 0.025f, 0.11f}, porc);
+    }
     // Top cap & chrome flushometer valve
-    m.add_box({0.0f, 1.15f, -0.48f}, {0.22f, 0.04f, 0.10f}, porc);
-    m.add_cylinder_y({0.0f, 1.18f, -0.50f}, 0.025f, 0.025f, 0.34f, 8, chrome);
-    m.add_box({0.0f, 1.48f, -0.50f}, {0.06f, 0.07f, 0.06f}, chrome);
+    m.add_box({0.0f, cap_y, -0.48f}, {half_w, 0.04f, 0.10f}, porc);
+    const float pipe_h = std::fmax(0.24f, 1.52f - cap_y);
+    m.add_cylinder_y({0.0f, cap_y + 0.03f, -0.50f}, 0.024f * valve_scale, 0.024f * valve_scale, pipe_h, 8, chrome);
+    m.add_box({0.0f, 1.48f, -0.50f}, {0.06f * valve_scale, 0.07f * valve_scale, 0.06f * valve_scale}, chrome);
+
     // Standing water pit disk (rim wall + filled calm aqua top surface)
-    m.add_cylinder_y({0.0f, 0.482f, -0.35f}, 0.115f, 0.115f, 0.012f, 16, water);
+    m.add_cylinder_y({0.0f, water_y, water_z}, water_r, water_r, 0.012f, 16, water);
     {
         const Vec4 water_top{0.56f, 0.84f, 0.94f, 0.94f};
         const uint32_t center_idx = static_cast<uint32_t>(m.vertices.size());
-        m.vertices.push_back({{0.0f, 0.494f, -0.35f}, {0.0f, 1.0f, 0.0f}, water_top, {}});
+        m.vertices.push_back({{0.0f, water_y + 0.012f, water_z}, {0.0f, 1.0f, 0.0f}, water_top, {}});
         constexpr int kWaterSegs = 16;
         for (int i = 0; i <= kWaterSegs; ++i) {
             const float a = (static_cast<float>(i) / static_cast<float>(kWaterSegs)) * kTwoPi;
-            m.vertices.push_back({{std::cos(a) * 0.115f, 0.494f, -0.35f + std::sin(a) * 0.115f},
+            m.vertices.push_back({{std::cos(a) * water_r, water_y + 0.012f, water_z + std::sin(a) * water_r},
                                   {0.0f, 1.0f, 0.0f}, water_top, {}});
         }
         for (int i = 0; i < kWaterSegs; ++i) {
@@ -258,8 +329,240 @@ struct MeshData {
             m.indices.push_back(center_idx + static_cast<uint32_t>(i + 2));
         }
     }
-    // Privacy divider panel to right side
-    m.add_box({0.52f, 1.08f, -0.32f}, {0.025f, 0.58f, 0.28f}, {0.82f, 0.86f, 0.84f, 1.0f});
+    return m;
+}
+
+// Standalone Privacy Divider Panel (drawn between individual wall units or separating a Trough from wall units!)
+[[nodiscard]] inline MeshData build_privacy_divider_mesh(const RestroomTheme& th) {
+    MeshData m;
+    const Vec4 panel{
+        lerp_f(th.tile_primary_rgb.x, 0.84f, 0.55f),
+        lerp_f(th.tile_primary_rgb.y, 0.86f, 0.55f),
+        lerp_f(th.tile_primary_rgb.z, 0.85f, 0.55f),
+        1.0f
+    };
+    const Vec4 chrome{th.pipe_chrome_rgb, 1.0f};
+    m.add_box({0.0f, 1.08f, -0.32f}, {0.024f, 0.58f, 0.28f}, panel);
+    m.add_box({0.0f, 1.48f, -0.58f}, {0.036f, 0.04f, 0.03f}, chrome);
+    m.add_box({0.0f, 0.68f, -0.58f}, {0.036f, 0.04f, 0.03f}, chrome);
+    return m;
+}
+
+// Seamless Bridge Connector between adjacent VintageTrough bays (creates a continuous communal trough!)
+[[nodiscard]] inline MeshData build_trough_bridge_mesh(const RestroomTheme& th) {
+    MeshData m;
+    const Vec4 ceramic{th.porcelain_rgb.x * 0.92f, th.porcelain_rgb.y * 0.91f, th.porcelain_rgb.z * 0.84f, 1.0f};
+    const Vec4 inner{th.porcelain_rgb.x * 0.78f, th.porcelain_rgb.y * 0.81f, th.porcelain_rgb.z * 0.76f, 1.0f};
+    const Vec4 trim{th.tile_secondary_rgb.x * 0.86f, th.tile_secondary_rgb.y * 0.88f, th.tile_secondary_rgb.z * 0.82f, 1.0f};
+    const Vec4 chrome{th.pipe_chrome_rgb, 1.0f};
+    const Vec4 water{0.34f, 0.68f, 0.78f, 0.94f};
+
+    // Spans the 0.31m gap between two adjacent VintageTrough slots spaced 1.05m apart (half_w = 0.175m overlaps cleanly)
+    m.add_box({0.0f, 0.78f, -0.55f}, {0.175f, 0.40f, 0.04f}, inner);
+    m.add_box({0.0f, 1.18f, -0.50f}, {0.175f, 0.035f, 0.08f}, trim);
+    m.add_box({0.0f, 1.28f, -0.50f}, {0.185f, 0.018f, 0.018f}, chrome);
+    m.add_box({0.0f, 0.35f, -0.36f}, {0.175f, 0.065f, 0.21f}, inner);
+    m.add_box({0.0f, 0.435f, -0.17f}, {0.175f, 0.055f, 0.028f}, ceramic);
+    m.add_box({0.0f, 0.422f, -0.35f}, {0.185f, 0.012f, 0.13f}, water);
+    m.add_box({0.0f, 0.436f, -0.35f}, {0.185f, 0.005f, 0.032f}, chrome);
+    return m;
+}
+
+// Vintage Communal School Trough Urinal Mesh (matches make_styled_urinal_sdf style=1)
+[[nodiscard]] inline MeshData build_urinal_trough_mesh(const RestroomTheme& th) {
+    MeshData m;
+    const Vec4 ceramic{th.porcelain_rgb.x * 0.92f, th.porcelain_rgb.y * 0.91f, th.porcelain_rgb.z * 0.84f, 1.0f};
+    const Vec4 inner{th.porcelain_rgb.x * 0.78f, th.porcelain_rgb.y * 0.81f, th.porcelain_rgb.z * 0.76f, 1.0f};
+    const Vec4 trim{th.tile_secondary_rgb.x * 0.86f, th.tile_secondary_rgb.y * 0.88f, th.tile_secondary_rgb.z * 0.82f, 1.0f};
+    const Vec4 chrome{th.pipe_chrome_rgb, 1.0f};
+    const Vec4 water{0.34f, 0.68f, 0.78f, 0.94f};
+
+    // Wide retro tiled-porcelain trough back slab (half_w = 0.38m)
+    m.add_box({0.0f, 0.78f, -0.55f}, {0.38f, 0.40f, 0.04f}, inner);
+    // Top cap trim & vintage sparge header pipe with dual water trickle nozzles
+    m.add_box({0.0f, 1.18f, -0.50f}, {0.39f, 0.035f, 0.08f}, trim);
+    m.add_box({0.0f, 1.28f, -0.50f}, {0.36f, 0.018f, 0.018f}, chrome);
+    m.add_cylinder_y({-0.20f, 1.20f, -0.50f}, 0.014f, 0.014f, 0.08f, 8, chrome);
+    m.add_cylinder_y({ 0.20f, 1.20f, -0.50f}, 0.014f, 0.014f, 0.08f, 8, chrome);
+    m.add_cylinder_y({ 0.00f, 1.28f, -0.50f}, 0.020f, 0.020f, 0.56f, 8, chrome);
+    // Deep communal floor-level trough basin + front kick curb (open ends bridged cleanly across multi-slot trough spans!)
+    m.add_box({0.0f, 0.35f, -0.36f}, {0.38f, 0.065f, 0.21f}, inner);
+    m.add_box({0.0f, 0.435f, -0.17f}, {0.38f, 0.055f, 0.028f}, ceramic);
+    // Wide shallow drain channel water + stainless center grate
+    m.add_box({0.0f, 0.422f, -0.35f}, {0.34f, 0.012f, 0.13f}, water);
+    m.add_box({0.0f, 0.436f, -0.35f}, {0.28f, 0.005f, 0.032f}, chrome);
+    return m;
+}
+
+// Outer Endcap Cheek for VintageTrough (drawn only on the leftmost & rightmost ends of a contiguous trough span!)
+[[nodiscard]] inline MeshData build_trough_endcap_mesh(const RestroomTheme& th) {
+    MeshData m;
+    const Vec4 ceramic{th.porcelain_rgb.x * 0.92f, th.porcelain_rgb.y * 0.91f, th.porcelain_rgb.z * 0.84f, 1.0f};
+    m.add_box({0.0f, 0.64f, -0.36f}, {0.032f, 0.30f, 0.21f}, ceramic);
+    return m;
+}
+
+// Brushed Stainless Steel Urinal Mesh (matches StandardPorcelain SDF with industrial metallic finish)
+[[nodiscard]] inline MeshData build_urinal_steel_mesh(const RestroomTheme& th) {
+    MeshData m;
+    const Vec4 steel_outer{0.72f, 0.78f, 0.84f, 1.0f};
+    const Vec4 steel_inner{0.54f, 0.62f, 0.70f, 1.0f};
+    const Vec4 steel_rim{0.84f, 0.89f, 0.94f, 1.0f};
+    const Vec4 chrome{th.pipe_chrome_rgb, 1.0f};
+    const Vec4 water{0.36f, 0.72f, 0.86f, 0.94f};
+
+    m.add_box({0.0f, 0.82f, -0.55f}, {0.22f, 0.36f, 0.04f}, steel_inner);
+    m.add_box({-0.20f, 0.77f, -0.36f}, {0.032f, 0.32f, 0.19f}, steel_outer);
+    m.add_box({ 0.20f, 0.77f, -0.36f}, {0.032f, 0.32f, 0.19f}, steel_outer);
+    m.add_box({0.0f, 0.42f, -0.36f}, {0.22f, 0.06f, 0.21f}, steel_inner);
+    m.add_box({0.0f, 0.495f, -0.17f}, {0.22f, 0.045f, 0.025f}, steel_rim);
+    m.add_box({0.0f, 1.15f, -0.48f}, {0.22f, 0.04f, 0.10f}, steel_rim);
+    // Angular industrial sensor flush box
+    m.add_cylinder_y({0.0f, 1.18f, -0.50f}, 0.024f, 0.024f, 0.36f, 8, chrome);
+    m.add_box({0.0f, 1.50f, -0.51f}, {0.08f, 0.08f, 0.05f}, steel_outer);
+    m.add_box({0.0f, 1.50f, -0.458f}, {0.032f, 0.018f, 0.008f}, {0.10f, 0.12f, 0.16f, 1.0f});
+    // Drain strainer & aqua water pit
+    m.add_cylinder_y({0.0f, 0.482f, -0.35f}, 0.115f, 0.115f, 0.012f, 16, water);
+    m.add_cylinder_y({0.0f, 0.495f, -0.35f}, 0.046f, 0.046f, 0.005f, 12, steel_rim);
+    return m;
+}
+
+// Vertical Chrome Pipe Riser (connects High/Low mounted urinals cleanly to y=1.85m supply header)
+[[nodiscard]] inline MeshData build_pipe_riser_mesh(const RestroomTheme& th) {
+    MeshData m;
+    m.add_cylinder_y({0.0f, 0.0f, 0.0f}, 0.022f, 0.022f, 1.0f, 8, {th.pipe_chrome_rgb, 1.0f});
+    return m;
+}
+
+// Out-of-Order Shroud: Dark plastic trash-bag wrap + bold yellow/black caution tape X + warning placard
+[[nodiscard]] inline MeshData build_out_of_order_mesh(const RestroomTheme& th) {
+    MeshData m;
+    const Vec4 bag{0.18f, 0.20f, 0.22f, 0.95f};
+    const Vec4 bag_fold{0.25f, 0.28f, 0.31f, 0.95f};
+    const Vec4 yel{th.caution_sign_rgb, 1.0f};
+    const Vec4 blk{0.10f, 0.10f, 0.12f, 1.0f};
+    const Vec4 red{0.88f, 0.22f, 0.18f, 1.0f};
+
+    // Bagged shroud covering the bowl cavity
+    m.add_box({0.0f, 0.76f, -0.31f}, {0.235f, 0.34f, 0.18f}, bag);
+    m.add_box({0.0f, 0.52f, -0.26f}, {0.21f, 0.12f, 0.14f}, bag_fold);
+
+    // Bold diagonal yellow/black caution tape strips (X pattern across front of urinal)
+    auto add_diag_strip = [&](float sign_x, float z_off) {
+        const int segs = 7;
+        for (int i = 0; i < segs; ++i) {
+            const float t = (static_cast<float>(i) / static_cast<float>(segs - 1)) * 2.0f - 1.0f;
+            const float x = t * 0.22f * sign_x;
+            const float y = 0.78f + t * 0.28f;
+            m.add_box({x, y, z_off}, {0.044f, 0.048f, 0.008f}, (i % 2 == 0) ? yel : blk);
+        }
+    };
+    add_diag_strip( 1.0f, -0.122f);
+    add_diag_strip(-1.0f, -0.114f);
+
+    // Crisp "OUT OF ORDER" warning placard pinned to the front center
+    m.add_box({0.0f, 0.80f, -0.102f}, {0.16f, 0.10f, 0.008f}, yel);
+    m.add_box({0.0f, 0.80f, -0.095f}, {0.14f, 0.08f, 0.006f}, blk);
+    // Bold red X symbol on placard
+    for (int i = -2; i <= 2; ++i) {
+        const float d = static_cast<float>(i) * 0.022f;
+        m.add_box({ d, 0.80f + d * 0.8f, -0.088f}, {0.014f, 0.014f, 0.005f}, red);
+        m.add_box({-d, 0.80f + d * 0.8f, -0.088f}, {0.014f, 0.014f, 0.005f}, red);
+    }
+    return m;
+}
+
+// Murky Rising Clogged Water Disk (unit-scaled around basin center so main.cpp elevates it dynamically!)
+[[nodiscard]] inline MeshData build_clogged_water_mesh() {
+    MeshData m;
+    const Vec4 murky{0.56f, 0.62f, 0.22f, 0.94f};
+    const Vec4 foam{0.86f, 0.89f, 0.68f, 0.92f};
+    const float r = 0.155f;
+    m.add_cylinder_y({0.0f, -0.018f, 0.0f}, r, r, 0.018f, 16, murky);
+    const uint32_t center_idx = static_cast<uint32_t>(m.vertices.size());
+    m.vertices.push_back({{0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, murky, {}});
+    constexpr int kSegs = 16;
+    for (int i = 0; i <= kSegs; ++i) {
+        const float a = (static_cast<float>(i) / static_cast<float>(kSegs)) * kTwoPi;
+        m.vertices.push_back({{std::cos(a) * r, 0.0f, std::sin(a) * r}, {0.0f, 1.0f, 0.0f}, murky, {}});
+    }
+    for (int i = 0; i < kSegs; ++i) {
+        m.indices.push_back(center_idx);
+        m.indices.push_back(center_idx + static_cast<uint32_t>(i + 1));
+        m.indices.push_back(center_idx + static_cast<uint32_t>(i + 2));
+    }
+    // Cartoon floating foam flecks
+    m.add_box({ 0.055f, 0.005f,  0.030f}, {0.024f, 0.004f, 0.018f}, foam);
+    m.add_box({-0.062f, 0.005f, -0.025f}, {0.020f, 0.004f, 0.016f}, foam);
+    m.add_box({ 0.012f, 0.005f, -0.068f}, {0.018f, 0.004f, 0.014f}, foam);
+    return m;
+}
+
+// Interactive Dropped Ballpoint Pen (classic retro school blue-and-white clicked pen, aligned along X)
+[[nodiscard]] inline MeshData build_ballpoint_pen_mesh() {
+    MeshData m;
+    const Vec4 barrel{0.96f, 0.96f, 0.94f, 1.0f};
+    const Vec4 blue_cap{0.12f, 0.34f, 0.84f, 1.0f};
+    const Vec4 brass{0.84f, 0.72f, 0.32f, 1.0f};
+    const Vec4 ink_tip{0.12f, 0.14f, 0.22f, 1.0f};
+
+    // Main white barrel (0.11m long)
+    m.add_box({ 0.000f, 0.0f, 0.0f}, {0.052f, 0.0085f, 0.0085f}, barrel);
+    // Blue end cap + click button + side pocket clip
+    m.add_box({-0.062f, 0.0f, 0.0f}, {0.016f, 0.0098f, 0.0098f}, blue_cap);
+    m.add_box({-0.042f, 0.011f, 0.0f}, {0.024f, 0.0028f, 0.0038f}, blue_cap);
+    // Blue grip collar + brass cone + dark ink nib
+    m.add_box({ 0.046f, 0.0f, 0.0f}, {0.012f, 0.0094f, 0.0094f}, blue_cap);
+    m.add_box({ 0.064f, 0.0f, 0.0f}, {0.010f, 0.0062f, 0.0062f}, brass);
+    m.add_box({ 0.075f, 0.0f, 0.0f}, {0.004f, 0.0030f, 0.0030f}, ink_tip);
+    return m;
+}
+
+// Cheeky Back-Wall Target Sticker (bright red/white/yellow bullseye decal)
+[[nodiscard]] inline MeshData build_urinal_sticker_mesh() {
+    MeshData m;
+    const Vec4 white{0.98f, 0.98f, 0.96f, 1.0f};
+    const Vec4 red{0.92f, 0.18f, 0.16f, 1.0f};
+    const Vec4 yel{0.98f, 0.84f, 0.16f, 1.0f};
+
+    m.add_box({0.0f, 0.0f, 0.000f}, {0.044f, 0.044f, 0.003f}, white);
+    m.add_box({0.0f, 0.0f, 0.003f}, {0.036f, 0.036f, 0.002f}, red);
+    m.add_box({0.0f, 0.0f, 0.005f}, {0.024f, 0.024f, 0.002f}, yel);
+    m.add_box({0.0f, 0.0f, 0.007f}, {0.011f, 0.011f, 0.002f}, red);
+    return m;
+}
+
+// Melting Ice Cubes Cluster (5 glacial cyan-white low-poly cubes nestled in the basin)
+[[nodiscard]] inline MeshData build_ice_cubes_mesh() {
+    MeshData m;
+    const Vec4 ice_a{0.78f, 0.95f, 1.00f, 0.90f};
+    const Vec4 ice_b{0.66f, 0.89f, 0.98f, 0.88f};
+    m.add_box({-0.036f, 0.018f,  0.020f}, {0.022f, 0.018f, 0.022f}, ice_a);
+    m.add_box({ 0.030f, 0.017f,  0.015f}, {0.020f, 0.017f, 0.021f}, ice_b);
+    m.add_box({-0.006f, 0.020f, -0.028f}, {0.023f, 0.020f, 0.020f}, ice_a);
+    m.add_box({ 0.048f, 0.015f, -0.024f}, {0.018f, 0.015f, 0.018f}, ice_b);
+    m.add_box({ 0.002f, 0.044f,  0.002f}, {0.019f, 0.017f, 0.019f}, ice_a);
+    return m;
+}
+
+// Deodorizer Urinal Cake (bright mint-cyan puck resting on an anti-splash mesh screen)
+[[nodiscard]] inline MeshData build_urinal_cake_mesh() {
+    MeshData m;
+    const Vec4 screen{0.16f, 0.44f, 0.42f, 1.0f};
+    const Vec4 cake{0.34f, 0.92f, 0.78f, 1.0f};
+    m.add_cylinder_y({0.0f, 0.000f, 0.0f}, 0.048f, 0.046f, 0.005f, 12, screen);
+    m.add_cylinder_y({0.0f, 0.005f, 0.0f}, 0.030f, 0.028f, 0.016f, 8, cake);
+    return m;
+}
+
+// Crumpled Stray Floor Tissue Wad (clean low-poly off-white paper folds, strictly decorative)
+[[nodiscard]] inline MeshData build_floor_tissue_mesh() {
+    MeshData m;
+    const Vec4 paper_a{0.96f, 0.95f, 0.92f, 1.0f};
+    const Vec4 paper_b{0.89f, 0.88f, 0.84f, 1.0f};
+    m.add_box({ 0.000f, 0.016f,  0.000f}, {0.034f, 0.016f, 0.028f}, paper_a);
+    m.add_box({ 0.018f, 0.024f,  0.010f}, {0.022f, 0.014f, 0.020f}, paper_b);
+    m.add_box({-0.016f, 0.020f, -0.012f}, {0.020f, 0.015f, 0.022f}, paper_a);
     return m;
 }
 

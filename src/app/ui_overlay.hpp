@@ -252,6 +252,11 @@ public:
         } else if (sn.beat == GameBeat::Aiming && sn.sound_light_dark) {
             banner_text = loc.get("hud.lights_out");
             banner_border = {0.20f, 0.92f, 0.44f, 1.0f};
+        } else if (sn.beat == GameBeat::Aiming &&
+                   sn.active_urinal_condition == UrinalCondition::CloggedOverflow &&
+                   sn.clogged_water_level >= 0.65f) {
+            banner_text = loc.get("hud.clogged_warning");
+            banner_border = {0.98f, 0.64f, 0.16f, 1.0f};
         } else if (sn.beat == GameBeat::FinalDrop) {
             banner_text = loc.get("hud.final_drop");
             banner_border = {1.0f, 0.84f, 0.22f, 1.0f};
@@ -379,19 +384,48 @@ public:
         if (sn.hovered_target == LobbyTarget::Urinal && sn.hovered_urinal_index >= 0 &&
             sn.hovered_urinal_index < static_cast<int8_t>(session.current_round().urinals.size())) {
             const auto& slot = session.current_round().urinals[static_cast<std::size_t>(sn.hovered_urinal_index)];
+            char out[288];
+            if (slot.condition == UrinalCondition::OutOfOrder) {
+                const std::string fmt(loc.get("hover.urinal_out_of_order"));
+                std::snprintf(out, sizeof(out), fmt.c_str(), static_cast<unsigned>(slot.slot_index + 1u));
+                return std::string(out);
+            }
+
+            // Build concise hardware style / condition descriptor tag when non-default
+            std::string tag;
+            if (slot.style != UrinalStyle::StandardPorcelain || slot.porcelain_size != PorcelainSizeVariant::Classic) {
+                tag = std::string(loc.get(urinal_style_loc_key(slot.style, slot.mount_y_offset, slot.porcelain_size)));
+            }
+            if (slot.condition == UrinalCondition::CloggedOverflow) {
+                if (!tag.empty()) tag += " / ";
+                tag += std::string(loc.get("urinal.condition.clogged"));
+            }
+
             char mult_buf[32];
             std::snprintf(mult_buf, sizeof(mult_buf), "%.2fx", slot.combined_multiplier);
-            char out[256];
-            if (slot.is_safe_urinal || slot.local_anomaly_ids.empty()) {
-                const std::string fmt(loc.get("hover.urinal_safe"));
-                std::snprintf(out, sizeof(out), fmt.c_str(), static_cast<unsigned>(slot.slot_index + 1u), mult_buf);
+            if (slot.is_safe_urinal || (slot.local_anomaly_ids.empty() && tag.empty())) {
+                if (tag.empty()) {
+                    const std::string fmt(loc.get("hover.urinal_safe"));
+                    std::snprintf(out, sizeof(out), fmt.c_str(), static_cast<unsigned>(slot.slot_index + 1u), mult_buf);
+                } else {
+                    const std::string fmt(loc.get("hover.urinal_hazard"));
+                    std::snprintf(out, sizeof(out), fmt.c_str(),
+                                  static_cast<unsigned>(slot.slot_index + 1u), tag.c_str(), mult_buf);
+                }
             } else {
-                const auto* a = session.config().find_anomaly(slot.local_anomaly_ids.front());
-                const std::string_view aname = a ? loc.get(a->name_key) : std::string_view(slot.local_anomaly_ids.front());
+                std::string desc;
+                if (!slot.local_anomaly_ids.empty()) {
+                    const auto* a = session.config().find_anomaly(slot.local_anomaly_ids.front());
+                    desc = a ? std::string(loc.get(a->name_key)) : slot.local_anomaly_ids.front();
+                }
+                if (!tag.empty()) {
+                    if (!desc.empty()) desc += " · ";
+                    desc += tag;
+                }
                 const std::string fmt(loc.get("hover.urinal_hazard"));
                 std::snprintf(out, sizeof(out), fmt.c_str(),
                               static_cast<unsigned>(slot.slot_index + 1u),
-                              std::string(aname).c_str(), mult_buf);
+                              desc.c_str(), mult_buf);
             }
             return std::string(out);
         }

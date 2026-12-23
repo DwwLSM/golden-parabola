@@ -103,6 +103,10 @@ struct AudioCueEvents {
     bool cringe_triggered{false};
     bool qte_success{false};
     bool qte_fail{false};
+    bool ceiling_anomaly_discovered{false};
+    bool out_of_order_buzz{false};
+    bool prop_pen_clack{false};
+    bool ice_hiss{false};
 };
 
 struct SessionSnapshot {
@@ -124,6 +128,7 @@ struct SessionSnapshot {
     bool side_eye_active{false};
     float side_eye_timer{0.0f};
     bool ceiling_urinal_spotted{false};
+    float ceiling_urinal_flash{0.0f};
     bool bullet_time_active{false};
     bool rescue_button_ready{false};  // True only after 0.7s anti-misclick lock
     bool rescue_used_this_run{false};
@@ -154,6 +159,24 @@ struct SessionSnapshot {
     float final_drop_ring_phase{0.0f};
     float exit_progress{0.0f};
     bool stealth_passerby_looking{false};
+
+    // v0.1.4 Active Urinal Style, Porcelain Size, Malfunction & Interactive Basin Props State
+    UrinalStyle active_urinal_style{UrinalStyle::StandardPorcelain};
+    PorcelainSizeVariant active_porcelain_size{PorcelainSizeVariant::Classic};
+    UrinalCondition active_urinal_condition{UrinalCondition::Working};
+    float active_mount_y_offset{0.0f};
+    float clogged_water_level{0.0f};
+    BasinPropMask active_basin_props{0};
+    float pen_x{0.0f};
+    float pen_z{-0.35f};
+    float pen_yaw{0.35f};
+    float pen_spin_vel{0.0f};
+    bool pen_interacted{false};
+    float ice_remaining{0.0f};
+    bool ice_melted_completely{false};
+    float sticker_flash{0.0f};
+    bool sticker_interacted{false};
+    bool cake_interacted{false};
 };
 
 class GameSession {
@@ -171,6 +194,12 @@ public:
         const RestroomTheme* th = cfg_.find_theme(theme_id);
         if (th) {
             save_.settings.equipped_theme_id = th->id;
+            // Refresh lobby urinal styles, malfunctions & props deterministically when switching theme before Aiming
+            if (!round_.urinals.empty() &&
+                (snap_.beat == GameBeat::Lobby || snap_.beat == GameBeat::MirrorSettings ||
+                 snap_.beat == GameBeat::HygieneBoard || snap_.beat == GameBeat::VendingMachine)) {
+                populate_round_environment(round_, cfg_, th->id);
+            }
         }
     }
 
@@ -196,7 +225,7 @@ public:
         base_seed_ = seed;
         rule_version_ = rule_ver;
         daily_challenge_ = daily;
-        round_ = generate_round(cfg_, base_seed_, round_index, daily_challenge_, rule_version_);
+        round_ = generate_round(cfg_, base_seed_, round_index, daily_challenge_, rule_version_, current_theme().id);
         rng_.reseed(seed ^ (static_cast<uint64_t>(round_index) * 0x517CC1B727220A95ULL), 0x100B1E55ULL);
 
         snap_ = SessionSnapshot{};
@@ -235,6 +264,14 @@ public:
         banter_cooldown_sec_ = 0.0f;
         firehose_banter_count_ = 0;
         fly_banter_cooldown_ = 2.0f;
+        out_of_order_cooldown_ = 0.0f;
+        pending_out_of_order_cue_ = false;
+        pen_vel_x_ = 0.0f;
+        pen_clack_cooldown_ = 0.0f;
+        ice_hiss_cooldown_ = 0.0f;
+        ice_start_banter_done_ = false;
+        clogged_banter_stage_ = 0;
+        active_sdf_ = cfg_.urinal_sdf;
         fluid_.clear_splats();
 
         card_dots_.clear();
@@ -362,12 +399,24 @@ public:
         }
     }
 
-    void trigger_approach_urinal(uint8_t slot_index, bool rush = false) {
+    bool trigger_approach_urinal(uint8_t slot_index, bool rush = false) {
         if (slot_index >= round_.urinal_count) slot_index = round_.safe_urinal_index;
+        if (round_.urinals[slot_index].condition == UrinalCondition::OutOfOrder) {
+            snap_.hold_it_tension = clamp_val(snap_.hold_it_tension + 0.055f, 0.0f, 1.0f);
+            snap_.screen_shake = std::fmax(snap_.screen_shake, 0.22f);
+            pending_out_of_order_cue_ = true;
+            out_of_order_cooldown_ = 0.90f;
+            emit_banter((rng_.next_bounded(2u) == 0u) ? "banter.out_of_order.0" : "banter.out_of_order.1", true);
+            if (snap_.player_pos.z < 0.56f) {
+                snap_.player_pos.z = 0.58f;
+            }
+            return false;
+        }
         snap_.selected_urinal = slot_index;
         snap_.beat = GameBeat::Approach;
         approach_rushing_ = rush;
         snap_.approach_rushing = rush;
+        return true;
     }
 
     // Main per-frame entry point (accumulates fixed 1/120s simulation ticks)
@@ -467,6 +516,14 @@ private:
         const bool pulse = first_substep && in.pulse_pressed;
         const bool secondary = first_substep && in.secondary_pressed;
         const bool interact = first_substep && in.interact_pressed;
+
+        if (snap_.ceiling_urinal_flash > 0.0f) {
+            snap_.ceiling_urinal_flash = std::fmax(0.0f, snap_.ceiling_urinal_flash - dt * 0.85f);
+        }
+        if (pending_out_of_order_cue_) {
+            cues.out_of_order_buzz = true;
+            pending_out_of_order_cue_ = false;
+        }
 
         switch (snap_.beat) {
             case GameBeat::Lobby:
@@ -575,7 +632,14 @@ private:
         // 1. All modular urinals on back wall (-Z)
         for (uint8_t i = 0; i < round_.urinal_count; ++i) {
             const float ux = urinal_world_x(i);
-            test_box({ux - 0.30f, 0.35f, -0.64f}, {ux + 0.30f, 1.56f, -0.08f},
+            const auto& slot = round_.urinals[i];
+            float half_x = 0.30f;
+            if (slot.style == UrinalStyle::VintageTrough) half_x = 0.42f;
+            else if (slot.style == UrinalStyle::StandardPorcelain && slot.porcelain_size == PorcelainSizeVariant::Compact) half_x = 0.22f;
+            else if (slot.style == UrinalStyle::StandardPorcelain && slot.porcelain_size == PorcelainSizeVariant::Oversized) half_x = 0.35f;
+            const float y_off = slot.mount_y_offset;
+            test_box({ux - half_x, std::fmax(0.10f, 0.35f + y_off), -0.64f},
+                     {ux + half_x, 1.56f + y_off, -0.08f},
                      LobbyTarget::Urinal, static_cast<int8_t>(i));
         }
         // 2. Vending Machine on right wall (+X)
@@ -603,12 +667,25 @@ private:
             snap_.player_pitch = clamp_val(snap_.player_pitch + in.look_delta_y * 0.0025f, -1.15f, 1.25f);
         }
 
+        if (out_of_order_cooldown_ > 0.0f) {
+            out_of_order_cooldown_ = std::fmax(0.0f, out_of_order_cooldown_ - dt);
+        }
+
         // Spot Inverted Ceiling Urinal anomaly by looking upward (> 0.65 rad)
         if (has_anomaly(round_.global_anomalies, AnomalyBit::InvertedCeilingUrinal) &&
             snap_.player_pitch > 0.65f && !snap_.ceiling_urinal_spotted) {
             snap_.ceiling_urinal_spotted = true;
+            snap_.ceiling_urinal_flash = 1.0f;
             save_.discover_anomaly("inverted_ceiling_urinal");
             score_float_ += 250.0;
+            snap_.score = static_cast<int64_t>(score_float_);
+            cues.ceiling_anomaly_discovered = true;
+            style_.on_prop_bonus(8.0f, "style.ceiling_spotted");
+            snap_.style_rank = style_.rank();
+            snap_.style_gauge = style_.gauge();
+            snap_.latest_combo_key = style_.latest_combo_key();
+            snap_.combo_event_seq = style_.combo_event_seq();
+            emit_banter("banter.ceiling_urinal.0", true);
         }
 
         const float walk_speed = 2.6f;
@@ -638,7 +715,11 @@ private:
         }
 
         if (in.clicked_urinal_index >= 0 && in.clicked_urinal_index < static_cast<int8_t>(round_.urinal_count)) {
-            trigger_approach_urinal(static_cast<uint8_t>(in.clicked_urinal_index), in.rush_pressed);
+            if (!trigger_approach_urinal(static_cast<uint8_t>(in.clicked_urinal_index), in.rush_pressed)) {
+                cues.out_of_order_buzz = true;
+                pending_out_of_order_cue_ = false;
+                if (snap_.hold_it_tension >= 1.0f) trigger_cringe(cues);
+            }
             return;
         }
 
@@ -657,36 +738,56 @@ private:
                 return;
             }
             if (snap_.hovered_target == LobbyTarget::Urinal && snap_.hovered_urinal_index >= 0) {
-                trigger_approach_urinal(static_cast<uint8_t>(snap_.hovered_urinal_index), false);
+                if (!trigger_approach_urinal(static_cast<uint8_t>(snap_.hovered_urinal_index), false)) {
+                    cues.out_of_order_buzz = true;
+                    pending_out_of_order_cue_ = false;
+                    if (snap_.hold_it_tension >= 1.0f) trigger_cringe(cues);
+                }
                 return;
             }
         }
 
         if (in.rush_pressed || pulse) {
-            // Rush straight to hovered urinal if aiming at one, else nearest urinal
+            // Rush straight to hovered urinal if aiming at one, else nearest WORKING urinal
             uint8_t best = round_.safe_urinal_index;
             if (snap_.hovered_target == LobbyTarget::Urinal && snap_.hovered_urinal_index >= 0) {
                 best = static_cast<uint8_t>(snap_.hovered_urinal_index);
             } else {
                 float best_d = 999.0f;
                 for (uint8_t i = 0; i < round_.urinal_count; ++i) {
+                    if (round_.urinals[i].condition == UrinalCondition::OutOfOrder) continue;
                     const float d = std::fabs(snap_.player_pos.x - urinal_world_x(i));
                     if (d < best_d) { best_d = d; best = i; }
                 }
             }
-            trigger_approach_urinal(best, true);
+            if (!trigger_approach_urinal(best, true)) {
+                cues.out_of_order_buzz = true;
+                pending_out_of_order_cue_ = false;
+                if (snap_.hold_it_tension >= 1.0f) trigger_cringe(cues);
+            }
             return;
         }
 
-        // Entering trigger zone in front of a urinal smoothly locks into Approach
+        // Entering trigger zone in front of a urinal smoothly locks into Approach (or rejects if Out of Order!)
         if (snap_.player_pos.z < 0.35f) {
-            uint8_t nearest = 0;
+            uint8_t nearest = round_.safe_urinal_index;
             float best_d = 999.0f;
             for (uint8_t i = 0; i < round_.urinal_count; ++i) {
                 const float d = std::fabs(snap_.player_pos.x - urinal_world_x(i));
                 if (d < best_d) { best_d = d; nearest = i; }
             }
-            trigger_approach_urinal(nearest, false);
+            if (round_.urinals[nearest].condition == UrinalCondition::OutOfOrder) {
+                if (out_of_order_cooldown_ <= 0.0f) {
+                    (void)trigger_approach_urinal(nearest, false);
+                    cues.out_of_order_buzz = true;
+                    pending_out_of_order_cue_ = false;
+                    if (snap_.hold_it_tension >= 1.0f) trigger_cringe(cues);
+                } else {
+                    snap_.player_pos.z = 0.56f;
+                }
+            } else {
+                (void)trigger_approach_urinal(nearest, false);
+            }
         }
     }
 
@@ -724,7 +825,36 @@ private:
         const DrinkDef& drink = current_drink();
         const FeelProfile& feel = active_feel();
 
-        fluid_.reset(cfg_.urinal_sdf, drink, feel, snap_.active_anomalies, snap_.hold_it_tension,
+        // Populate v0.1.4 Urinal Style, Porcelain Size, Condition & Interactive Basin Prop state
+        snap_.active_urinal_style = slot.style;
+        snap_.active_porcelain_size = slot.porcelain_size;
+        snap_.active_urinal_condition = slot.condition;
+        snap_.active_mount_y_offset = slot.mount_y_offset;
+        snap_.clogged_water_level = (slot.condition == UrinalCondition::CloggedOverflow) ? 0.25f : 0.0f;
+        snap_.active_basin_props = slot.basin_props;
+
+        active_sdf_ = make_styled_urinal_sdf(
+            cfg_.urinal_sdf, static_cast<uint8_t>(slot.style), slot.mount_y_offset,
+            snap_.clogged_water_level, static_cast<uint8_t>(slot.porcelain_size));
+
+        snap_.pen_x = slot.pen_init_x;
+        snap_.pen_z = active_sdf_.water_pit_center.z;
+        snap_.pen_yaw = slot.pen_init_yaw;
+        snap_.pen_spin_vel = 0.0f;
+        snap_.pen_interacted = false;
+        pen_vel_x_ = 0.0f;
+        pen_clack_cooldown_ = 0.0f;
+
+        snap_.ice_remaining = has_basin_prop(slot.basin_props, BasinPropBit::IceCubes) ? 1.0f : 0.0f;
+        snap_.ice_melted_completely = false;
+        ice_hiss_cooldown_ = 0.0f;
+        ice_start_banter_done_ = false;
+        snap_.sticker_flash = 0.0f;
+        snap_.sticker_interacted = false;
+        snap_.cake_interacted = false;
+        clogged_banter_stage_ = 0;
+
+        fluid_.reset(active_sdf_, drink, feel, snap_.active_anomalies, snap_.hold_it_tension,
                      round_.seed ^ (static_cast<uint64_t>(snap_.selected_urinal) << 8U));
 
         const float est_dur = fluid_.tuning().base_duration_sec * drink.duration_scale;
@@ -896,8 +1026,20 @@ private:
             }
         }
 
-        // 8. Step Fixed-Timestep Fluid Physics & Acoustics
+        // 8. Step Fixed-Timestep Fluid Physics & Style/Condition-Modulated Acoustics
         const auto mq = masking_.evaluate(aim_elapsed_sec_);
+        AcousticParams eff_acoustics = acoustic_params_;
+        if (slot.style == UrinalStyle::StainlessSteel) {
+            eff_acoustics.k_mat_silent_side *= 1.32f;
+            eff_acoustics.k_mat_rim_lip *= 1.25f;
+        } else if (slot.style == UrinalStyle::VintageTrough) {
+            eff_acoustics.k_mat_water_pit *= 1.18f;
+            eff_acoustics.k_mat_silent_side *= 1.12f;
+        }
+        if (slot.condition == UrinalCondition::CloggedOverflow) {
+            eff_acoustics.k_mat_water_pit *= (1.0f + snap_.clogged_water_level * 0.95f);
+        }
+
         FluidStepInput fin{};
         fin.aim_yaw = snap_.aim_yaw;
         fin.aim_pitch = snap_.aim_pitch;
@@ -909,9 +1051,158 @@ private:
         fin.holding_breath = holding_breath;
         fin.firing = true;
 
-        const FluidStepOutput fout = fluid_.step(fin, acoustic_params_, mq);
+        const FluidStepOutput fout = fluid_.step(fin, eff_acoustics, mq);
         snap_.tau_remaining = fout.tau_remaining;
         snap_.acoustics = fout.combined_acoustics;
+
+        // 8b. CloggedOverflow dynamic water rise + SDF synchronization
+        const auto& p_hit_pre = fluid_.primary_chain().impact;
+        const auto& s_hit_pre = fluid_.secondary_chain().impact;
+        if (slot.condition == UrinalCondition::CloggedOverflow) {
+            const bool hitting_basin =
+                (p_hit_pre.hit && p_hit_pre.zone != HitZone::FloorOut && p_hit_pre.zone != HitZone::RimLip) ||
+                (s_hit_pre.hit && s_hit_pre.zone != HitZone::FloorOut && s_hit_pre.zone != HitZone::RimLip);
+            if (hitting_basin) {
+                const float flow_norm = clamp_val(fout.pressure / std::fmax(0.5f, fluid_.tuning().p_max), 0.35f, 1.60f);
+                const float drain = (in.pressure_throttle < 0.72f) ? 0.018f : 0.004f;
+                snap_.clogged_water_level = clamp_val(
+                    snap_.clogged_water_level + (0.048f * flow_norm - drain) * dt, 0.22f, 1.0f);
+            } else {
+                snap_.clogged_water_level = clamp_val(snap_.clogged_water_level - 0.012f * dt, 0.22f, 1.0f);
+            }
+            active_sdf_ = make_styled_urinal_sdf(
+                cfg_.urinal_sdf, static_cast<uint8_t>(slot.style), slot.mount_y_offset,
+                snap_.clogged_water_level, static_cast<uint8_t>(slot.porcelain_size));
+            fluid_.set_urinal_sdf(active_sdf_);
+
+            if (snap_.clogged_water_level > 0.72f) {
+                snap_.embarrassment += dt * 14.0f * ((snap_.clogged_water_level - 0.72f) / 0.28f);
+            }
+            if (clogged_banter_stage_ == 0 && snap_.clogged_water_level >= 0.50f) {
+                if (emit_banter("banter.clogged.0", false)) clogged_banter_stage_ = 1;
+            } else if (clogged_banter_stage_ < 2 && snap_.clogged_water_level >= 0.82f) {
+                if (emit_banter("banter.clogged.1", true)) clogged_banter_stage_ = 2;
+            }
+        }
+
+        // 8c. Interactive Basin Props (Ballpoint Pen, Melting Ice Cubes, Cheeky Sticker, Deodorizer Cake)
+        if (pen_clack_cooldown_ > 0.0f) pen_clack_cooldown_ = std::fmax(0.0f, pen_clack_cooldown_ - dt);
+        if (ice_hiss_cooldown_ > 0.0f) ice_hiss_cooldown_ = std::fmax(0.0f, ice_hiss_cooldown_ - dt);
+        if (snap_.sticker_flash > 0.0f) snap_.sticker_flash = std::fmax(0.0f, snap_.sticker_flash - dt * 2.4f);
+
+        auto test_stream_hit_near = [&](Vec3 target, float radius, Vec3& out_hit) noexcept -> bool {
+            if (p_hit_pre.hit && distance(p_hit_pre.point, target) <= radius) {
+                out_hit = p_hit_pre.point;
+                return true;
+            }
+            if (s_hit_pre.hit && distance(s_hit_pre.point, target) <= radius) {
+                out_hit = s_hit_pre.point;
+                return true;
+            }
+            return false;
+        };
+
+        if (has_basin_prop(slot.basin_props, BasinPropBit::BallpointPen)) {
+            float max_x = 0.11f;
+            if (slot.style == UrinalStyle::VintageTrough) max_x = 0.26f;
+            else if (slot.style == UrinalStyle::StandardPorcelain && slot.porcelain_size == PorcelainSizeVariant::Compact) max_x = 0.072f;
+            else if (slot.style == UrinalStyle::StandardPorcelain && slot.porcelain_size == PorcelainSizeVariant::Oversized) max_x = 0.165f;
+            snap_.pen_yaw += snap_.pen_spin_vel * dt;
+            snap_.pen_spin_vel *= std::exp(-dt * 2.8f);
+            snap_.pen_x += pen_vel_x_ * dt;
+            if (snap_.pen_x < -max_x || snap_.pen_x > max_x) {
+                snap_.pen_x = clamp_val(snap_.pen_x, -max_x, max_x);
+                pen_vel_x_ *= -0.45f;
+            }
+            pen_vel_x_ *= std::exp(-dt * 4.5f);
+
+            const Vec3 pen_pos{snap_.pen_x, active_sdf_.water_pit_y + 0.015f, snap_.pen_z};
+            const float pen_r = (slot.style == UrinalStyle::VintageTrough) ? 0.125f : 0.105f;
+            Vec3 hit_pt{};
+            if (test_stream_hit_near(pen_pos, pen_r, hit_pt)) {
+                const float dx = hit_pt.x - snap_.pen_x;
+                const float dir_s = (dx >= 0.0f) ? 1.0f : -1.0f;
+                snap_.pen_spin_vel = clamp_val(snap_.pen_spin_vel + dir_s * 18.0f * dt * 8.0f, -15.0f, 15.0f);
+                pen_vel_x_ = clamp_val(pen_vel_x_ - dir_s * 0.42f * dt * 10.0f, -0.55f, 0.55f);
+
+                if (!snap_.pen_interacted) {
+                    snap_.pen_interacted = true;
+                    const auto* pdef = cfg_.find_prop("ballpoint_pen");
+                    score_float_ += static_cast<double>(pdef ? pdef->score_bonus : 150);
+                    style_.on_prop_bonus(pdef ? pdef->style_bonus : 8.0f, "style.pen_spin");
+                    cues.prop_pen_clack = true;
+                    pen_clack_cooldown_ = 0.65f;
+                    emit_banter((rng_.next_bounded(2u) == 0u) ? "banter.pen.0" : "banter.pen.1", false);
+                } else {
+                    score_float_ += 45.0 * dt;
+                    if (pen_clack_cooldown_ <= 0.0f) {
+                        cues.prop_pen_clack = true;
+                        pen_clack_cooldown_ = 0.85f;
+                    }
+                }
+            }
+        }
+
+        if (has_basin_prop(slot.basin_props, BasinPropBit::IceCubes) && snap_.ice_remaining > 0.0f) {
+            Vec3 hit_pt{};
+            if (test_stream_hit_near(active_sdf_.water_pit_center, 0.145f, hit_pt)) {
+                const float melt_rate = 0.28f * clamp_val(fout.pressure / 3.2f, 0.55f, 1.65f);
+                snap_.ice_remaining = std::fmax(0.0f, snap_.ice_remaining - melt_rate * dt);
+                if (ice_hiss_cooldown_ <= 0.0f) {
+                    cues.ice_hiss = true;
+                    ice_hiss_cooldown_ = 0.36f;
+                }
+                if (!ice_start_banter_done_ && snap_.ice_remaining <= 0.78f) {
+                    ice_start_banter_done_ = true;
+                    emit_banter("banter.ice.0", false);
+                }
+                if (snap_.ice_remaining <= 0.02f && !snap_.ice_melted_completely) {
+                    snap_.ice_remaining = 0.0f;
+                    snap_.ice_melted_completely = true;
+                    const auto* pdef = cfg_.find_prop("ice_cubes");
+                    score_float_ += static_cast<double>(pdef ? pdef->score_bonus : 180);
+                    style_.on_prop_bonus(pdef ? pdef->style_bonus : 9.0f, "style.ice_melt");
+                    emit_banter("banter.ice.1", false);
+                }
+            }
+        }
+
+        if (has_basin_prop(slot.basin_props, BasinPropBit::UrinalSticker)) {
+            const float sticker_x = (slot.style == UrinalStyle::StandardPorcelain && slot.porcelain_size == PorcelainSizeVariant::Compact)
+                ? 0.058f : 0.088f;
+            const Vec3 sticker_pos{
+                slot.sticker_side_sign * sticker_x,
+                active_sdf_.fly_center.y + 0.11f,
+                active_sdf_.back_wall_z + 0.044f
+            };
+            Vec3 hit_pt{};
+            if (test_stream_hit_near(sticker_pos, 0.072f, hit_pt)) {
+                snap_.sticker_flash = 1.0f;
+                if (!snap_.sticker_interacted) {
+                    snap_.sticker_interacted = true;
+                    const auto* pdef = cfg_.find_prop("urinal_sticker");
+                    score_float_ += static_cast<double>(pdef ? pdef->score_bonus : 120);
+                    style_.on_prop_bonus(pdef ? pdef->style_bonus : 6.0f, "style.sticker_hit");
+                    emit_banter((slot.sticker_side_sign > 0.0f) ? "banter.sticker.0" : "banter.sticker.1", false);
+                }
+            }
+        }
+
+        if (has_basin_prop(slot.basin_props, BasinPropBit::UrinalCake) && !snap_.cake_interacted) {
+            const Vec3 cake_pos{
+                (slot.pen_init_x >= 0.0f ? -0.055f : 0.055f),
+                active_sdf_.water_pit_y + 0.012f,
+                active_sdf_.water_pit_center.z - 0.02f
+            };
+            Vec3 hit_pt{};
+            if (test_stream_hit_near(cake_pos, 0.085f, hit_pt)) {
+                snap_.cake_interacted = true;
+                const auto* pdef = cfg_.find_prop("urinal_cake");
+                score_float_ += static_cast<double>(pdef ? pdef->score_bonus : 60);
+                style_.on_prop_bonus(pdef ? pdef->style_bonus : 3.0f, nullptr);
+                emit_banter("banter.cake.0", false);
+            }
+        }
 
         // 9. Evaluate Scoring, Style Meter, Drink Passives & Embarrassment
         const auto& p_hit = fluid_.primary_chain().impact;
@@ -1262,6 +1553,14 @@ private:
     float banter_cooldown_sec_{0.0f};
     int firehose_banter_count_{0};
     float fly_banter_cooldown_{2.0f};
+    float out_of_order_cooldown_{0.0f};
+    bool pending_out_of_order_cue_{false};
+    float pen_vel_x_{0.0f};
+    float pen_clack_cooldown_{0.0f};
+    float ice_hiss_cooldown_{0.0f};
+    bool ice_start_banter_done_{false};
+    int clogged_banter_stage_{0};
+    UrinalSdfParams active_sdf_{};
     InputMode last_input_mode_{InputMode::Desktop};
     GameBeat pre_pause_beat_{GameBeat::Lobby};
     GameBeat pre_modal_beat_{GameBeat::Lobby};

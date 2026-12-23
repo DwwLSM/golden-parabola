@@ -51,6 +51,23 @@ struct UrinalSlotSpec {
     AnomalyMask local_anomalies{0};
     float combined_multiplier{1.0f};
     std::vector<std::string> local_anomaly_ids;
+
+    // v0.1.4 Procedural Urinal Styles, Patchwork Replacements, Porcelain Sizes, Malfunctions & Props
+    UrinalStyle style{UrinalStyle::StandardPorcelain};
+    PorcelainSizeVariant porcelain_size{PorcelainSizeVariant::Classic};
+    float mount_y_offset{0.0f};
+    UrinalCondition condition{UrinalCondition::Working};
+    BasinPropMask basin_props{0};
+    float pen_init_x{0.0f};
+    float pen_init_yaw{0.35f};
+    float sticker_side_sign{1.0f};
+};
+
+struct FloorTissueSpec {
+    float x{0.0f};
+    float z{0.0f};
+    float yaw{0.0f};
+    float scale{1.0f};
 };
 
 struct GeneratedRound {
@@ -63,6 +80,8 @@ struct GeneratedRound {
     AnomalyMask global_anomalies{0};
     std::vector<std::string> global_anomaly_ids;
     std::vector<UrinalSlotSpec> urinals;
+    std::vector<FloorTissueSpec> floor_tissues;
+    std::string theme_id{"institutional_office_v1"};
     bool door_is_push{true};
     bool daily_challenge{false};
 };
@@ -169,12 +188,188 @@ namespace detail {
 
 } // namespace detail
 
+[[nodiscard]] inline uint64_t hash_theme_id_fnv1a(std::string_view id) noexcept {
+    uint64_t h = 14695981039346656037ULL;
+    for (char c : id) {
+        h ^= static_cast<uint64_t>(static_cast<unsigned char>(c));
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+// Deterministically rolls urinal styles, malfunctions, basin props & floor litter weighted by theme
+inline void populate_round_environment(
+    GeneratedRound& round,
+    const GameConfig& cfg,
+    std::string_view theme_id = "")
+{
+    const RestroomTheme* th = theme_id.empty()
+        ? (cfg.themes.empty() ? nullptr : &cfg.themes.front())
+        : cfg.find_theme(theme_id);
+    const ThemeEnvironmentWeights w = th ? th->env_weights : ThemeEnvironmentWeights{};
+    round.theme_id = th ? th->id : std::string("institutional_office_v1");
+
+    const uint64_t env_seed = splitmix64(
+        round.seed ^
+        (static_cast<uint64_t>(round.round_index) * 0x9E3779B97F4A7C15ULL) ^
+        (static_cast<uint64_t>(round.rule_version) << 48U) ^
+        hash_theme_id_fnv1a(round.theme_id) ^
+        0xE471B055ULL);
+    Pcg32 env_rng(env_seed, 0x900DF00DULL);
+
+    const float w_std = std::fmax(0.0f, w.style_standard_porcelain);
+    const float w_tr  = std::fmax(0.0f, w.style_vintage_trough);
+    const float w_tl  = std::fmax(0.0f, w.style_tall_or_low_mount);
+    const float w_ss  = std::fmax(0.0f, w.style_stainless_steel);
+    const float w_sum = w_std + w_tr + w_tl + w_ss;
+    const float tr_ratio = (w_sum > 1e-6f) ? (w_tr / w_sum) : 0.0f;
+
+    // 1. Coherent VintageTrough section: either full-row communal trough OR a contiguous left-side trough
+    //    section cleanly separated from wall-mounted individual units on the right!
+    uint8_t trough_span = 0u;
+    const uint8_t n_slots = static_cast<uint8_t>(round.urinals.size());
+    if (tr_ratio > 0.001f && n_slots > 0u) {
+        const float p_full = clamp_val(tr_ratio * 0.65f, 0.0f, 0.80f);
+        const float p_part = clamp_val(tr_ratio * 0.55f, 0.0f, 0.70f);
+        if (env_rng.next_bool(p_full)) {
+            trough_span = n_slots;
+        } else if (n_slots >= 3u && env_rng.next_bool(p_part)) {
+            // Contiguous 2..(n_slots-1) communal trough bay on the left + wall-mounted unit(s) on the right
+            trough_span = static_cast<uint8_t>(2u + env_rng.next_bounded(static_cast<uint32_t>(n_slots - 2u)));
+        }
+    }
+
+    // 2. Realistic "Patchwork Replacement" Wall Row:
+    //    Pick a dominant wall baseline (StandardPorcelain vs StainlessSteel), then let each individual
+    //    wall slot keep the baseline most of the time OR roll a mismatched repair replacement!
+    const float wall_base_sum = w_std + w_ss;
+    const UrinalStyle row_baseline = (wall_base_sum > 1e-6f && env_rng.next_float01() * wall_base_sum >= w_std)
+        ? UrinalStyle::StainlessSteel
+        : UrinalStyle::StandardPorcelain;
+
+    const float wall_all_sum = w_std + w_tl + w_ss;
+    auto roll_wall_slot_style = [&]() noexcept -> UrinalStyle {
+        if (wall_all_sum <= 1e-6f) return UrinalStyle::StandardPorcelain;
+        // ~68% chance this slot keeps the row's original model; ~32% chance it's a patchwork swap!
+        if (env_rng.next_bool(0.68f)) {
+            return row_baseline;
+        }
+        // Patchwork replacement weighted across the other wall-mounted styles (TallOrLowMount + alternate material)
+        const float alt_mat_w = (row_baseline == UrinalStyle::StandardPorcelain) ? w_ss : w_std;
+        const float swap_sum = w_tl + alt_mat_w;
+        if (swap_sum <= 1e-6f) return row_baseline;
+        if (env_rng.next_float01() * swap_sum < w_tl) {
+            return UrinalStyle::TallOrLowMount;
+        }
+        return (row_baseline == UrinalStyle::StandardPorcelain)
+            ? UrinalStyle::StainlessSteel
+            : UrinalStyle::StandardPorcelain;
+    };
+
+    // StandardPorcelain size sub-variant roll: mostly Classic (~72%), rare Compact (~14%), rare Oversized (~14%)
+    const float sz_c = std::fmax(0.0f, w.porcelain_classic_weight);
+    const float sz_s = std::fmax(0.0f, w.porcelain_compact_weight);
+    const float sz_l = std::fmax(0.0f, w.porcelain_oversized_weight);
+    const float sz_sum = sz_c + sz_s + sz_l;
+    auto roll_porcelain_size = [&]() noexcept -> PorcelainSizeVariant {
+        if (sz_sum <= 1e-6f) return PorcelainSizeVariant::Classic;
+        const float r = env_rng.next_float01() * sz_sum;
+        if (r < sz_c) return PorcelainSizeVariant::Classic;
+        if (r < sz_c + sz_s) return PorcelainSizeVariant::Compact;
+        return PorcelainSizeVariant::Oversized;
+    };
+
+    bool has_out_of_order = false;
+    for (uint8_t idx = 0u; idx < n_slots; ++idx) {
+        auto& slot = round.urinals[idx];
+        // Recompute base multiplier from anomalies before applying style/size/condition bonus
+        float mult = 1.0f;
+        for (const auto& gid : round.global_anomaly_ids) {
+            if (const auto* ga = cfg.find_anomaly(gid)) mult *= ga->score_multiplier;
+        }
+        for (const auto& lid : slot.local_anomaly_ids) {
+            if (const auto* la = cfg.find_anomaly(lid)) mult *= la->score_multiplier;
+        }
+
+        slot.style = (idx < trough_span) ? UrinalStyle::VintageTrough : roll_wall_slot_style();
+        slot.porcelain_size = PorcelainSizeVariant::Classic;
+        if (slot.style == UrinalStyle::StandardPorcelain) {
+            slot.porcelain_size = roll_porcelain_size();
+            if (slot.porcelain_size == PorcelainSizeVariant::Compact) {
+                mult *= 1.08f; // Extra precision reward for narrow/compact bowl!
+            }
+        }
+        if (slot.style == UrinalStyle::TallOrLowMount) {
+            slot.mount_y_offset = env_rng.next_bool(0.5f) ? 0.15f : -0.15f;
+            mult *= 1.12f;
+        } else {
+            slot.mount_y_offset = 0.0f;
+        }
+
+        slot.condition = UrinalCondition::Working;
+        if (!slot.is_safe_urinal) {
+            // At most 1 OutOfOrder slot per round so players always have >= 2 working stalls
+            if (!has_out_of_order && env_rng.next_bool(clamp_val(w.out_of_order_prob, 0.0f, 0.85f))) {
+                slot.condition = UrinalCondition::OutOfOrder;
+                has_out_of_order = true;
+            } else if (env_rng.next_bool(clamp_val(w.clogged_prob, 0.0f, 0.85f))) {
+                slot.condition = UrinalCondition::CloggedOverflow;
+                mult *= 1.25f;
+            }
+        }
+        slot.combined_multiplier = mult;
+
+        // Multi-prop basin combinations per working/clogged urinal slot
+        slot.basin_props = 0u;
+        if (slot.condition != UrinalCondition::OutOfOrder) {
+            if (env_rng.next_bool(clamp_val(w.prop_ballpoint_pen, 0.0f, 1.0f))) {
+                slot.basin_props = set_basin_prop(slot.basin_props, BasinPropBit::BallpointPen);
+            }
+            if (env_rng.next_bool(clamp_val(w.prop_urinal_sticker, 0.0f, 1.0f))) {
+                slot.basin_props = set_basin_prop(slot.basin_props, BasinPropBit::UrinalSticker);
+            }
+            if (env_rng.next_bool(clamp_val(w.prop_ice_cubes, 0.0f, 1.0f))) {
+                slot.basin_props = set_basin_prop(slot.basin_props, BasinPropBit::IceCubes);
+            }
+            if (env_rng.next_bool(clamp_val(w.prop_urinal_cake, 0.0f, 1.0f))) {
+                slot.basin_props = set_basin_prop(slot.basin_props, BasinPropBit::UrinalCake);
+            }
+        }
+        float pen_span = 0.07f;
+        if (slot.style == UrinalStyle::VintageTrough) pen_span = 0.16f;
+        else if (slot.style == UrinalStyle::StandardPorcelain && slot.porcelain_size == PorcelainSizeVariant::Compact) pen_span = 0.042f;
+        else if (slot.style == UrinalStyle::StandardPorcelain && slot.porcelain_size == PorcelainSizeVariant::Oversized) pen_span = 0.11f;
+        slot.pen_init_x = env_rng.next_range_f(-pen_span, pen_span);
+        slot.pen_init_yaw = env_rng.next_range_f(-0.95f, 0.95f);
+        slot.sticker_side_sign = env_rng.next_bool(0.5f) ? 1.0f : -1.0f;
+    }
+
+    // Room-wide stray floor tissues (higher density in 90s School; never obstructs movement)
+    round.floor_tissues.clear();
+    const float tissue_p = clamp_val(w.prop_floor_tissues, 0.0f, 1.0f);
+    if (env_rng.next_bool(tissue_p)) {
+        const uint32_t max_count = (tissue_p >= 0.55f) ? 7u : 3u;
+        const uint32_t min_count = (tissue_p >= 0.55f) ? 3u : 1u;
+        const uint32_t count = min_count + env_rng.next_bounded(max_count - min_count + 1u);
+        round.floor_tissues.reserve(count);
+        for (uint32_t i = 0; i < count; ++i) {
+            FloorTissueSpec ts{};
+            ts.x = env_rng.next_range_f(-2.45f, 2.45f);
+            ts.z = env_rng.next_range_f(-0.18f, 1.95f);
+            ts.yaw = env_rng.next_range_f(0.0f, kTwoPi);
+            ts.scale = env_rng.next_range_f(0.82f, 1.28f);
+            round.floor_tissues.push_back(ts);
+        }
+    }
+}
+
 [[nodiscard]] inline GeneratedRound generate_round(
     const GameConfig& cfg,
     uint64_t base_seed,
     uint32_t round_index,
     bool daily_challenge = false,
-    uint32_t rule_version = kCurrentRuleVersion)
+    uint32_t rule_version = kCurrentRuleVersion,
+    std::string_view theme_id = "")
 {
     GeneratedRound round{};
     round.rule_version = rule_version;
@@ -266,6 +461,7 @@ namespace detail {
         }
     }
 
+    populate_round_environment(round, cfg, theme_id);
     return round;
 }
 

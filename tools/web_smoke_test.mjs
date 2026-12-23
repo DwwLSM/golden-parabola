@@ -1,18 +1,22 @@
 #!/usr/bin/env node
 /**
- * Golden Parabola — End-to-End Headless Chromium WebAssembly / WebGL 2 Smoke & Visual Craft Test (v0.1.3)
+ * Golden Parabola — End-to-End Headless Chromium WebAssembly / WebGL 2 Smoke & Visual Craft Test (v0.1.4)
  *
  * Exercises:
  *   1. Push Door -> Canvas resize + localized HUD (zero raw IDs).
  *   2. P0 Clean HUD: assert #btn-portrait is ABSENT from DOM; verify quiet F9 toggles data.portrait cleanly.
  *   3. Real Browser Pointer Lock -> Lobby Modals (V / M / B) -> unconditional unlock + clickable buttons,
  *      plus live 3-Theme switching in Mirror Settings (retro_school_90s_v1, cyber_nightclub_v1, institutional_office_v1).
- *   4. Round 1 Aiming (clean zero-bottom-button HUD) -> SilentSide, intentional Floor/Rim misses verifying
- *      glossy wet splats (splat_count > 0), Acoustic Masking BonusRing, FinalDrop, and ExitFaucet animated
- *      sink water capture -> ExhibitionSummary pointer-lock release & next-round button click.
- *   5. Round 2 Aiming -> Pause/Resume bidirectional pointer-lock sync -> Non-safe urinal neighbor banter
- *      (banter_seq > 0) -> FloorOut until CringeEnding (beat 11) -> unconditional unlock & retry click.
- *   6. Asserts ZERO console.error, ZERO pageerror, and ZERO HTTP >= 400 responses.
+ *   4. Round 1 Aiming (clean zero-bottom-button HUD) -> SilentSide, ExitFaucet animated sink water ->
+ *      ExhibitionSummary pointer-lock release & next-round button click.
+ *   5. Round 2 Aiming -> Pause/Resume bidirectional pointer-lock sync -> Neighbor banter -> Wet Splats ->
+ *      CringeEnding (beat 11) unconditional unlock & retry click.
+ *   6. v0.1.4 Showcase (seed=107 Office patchwork mixed row; seed=267 90s School):
+ *      - Patchwork mixed row (TallOrLowMount + Compact/Classic Porcelain + StainlessSteel + OutOfOrder)
+ *      - P0 InvertedCeilingUrinal immediate +250 Lobby score sync & banter
+ *      - P1 OutOfOrder comedic rejection in Lobby
+ *      - P1/P2 VintageTrough + CloggedOverflow rising water + interactive BallpointPen spin + Floor Tissues
+ *   7. Asserts ZERO console.error, ZERO pageerror, and ZERO HTTP >= 400 responses.
  *
  * Usage:
  *   node tools/web_smoke_test.mjs <webDirOrUrl> [--capture-dir <outDir>]
@@ -514,11 +518,132 @@ try {
   if (splatsRound3 !== 0) throw new Error(`Expected splats to clear on Round 3, got ${splatsRound3}`);
   console.log('[smoke] 7b. CringeEnding (beat 11) pointer-lock release, #btn-cringe-retry click & splat reset PASSED');
 
+  // 8. v0.1.4 Showcase Verification: Patchwork Row, Ceiling Urinal +250, OutOfOrder, Clogged Water & Ballpoint Pen!
+  // 8a. Office Patchwork Mixed Row (seed=107): TallOrLowMount + Compact/Classic Porcelain + StainlessSteel + OutOfOrder
+  const patchworkUrl = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'v=1&seed=107&drink=tap_water';
+  await page.goto(patchworkUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForFunction(() => window.__gpReady === true, { timeout: 25000 });
+  await page.click('#btn-push-door');
+  await page.waitForTimeout(350);
+  // Ensure institutional_office_v1 theme is active
+  await page.click('#btn-mirror');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 1, { timeout: 4000 });
+  await page.click('.theme-btn[data-theme="institutional_office_v1"]');
+  await page.waitForFunction(() => window.__gpLastHud?.theme_id === 'institutional_office_v1', { timeout: 4000 });
+  await page.click('#btn-close-mirror');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 0, { timeout: 4000 });
+  await page.waitForTimeout(400);
+  const patchworkInfo = await page.evaluate(() => ({
+    theme: window.__gpLastHud?.theme_id,
+    urinals: window.__gpLastHud?.urinals || [],
+  }));
+  const stylesSet = new Set(patchworkInfo.urinals.map(u => u.style));
+  if (!stylesSet.has('standard_porcelain') || !stylesSet.has('stainless_steel') || !stylesSet.has('tall_or_low_mount')) {
+    throw new Error(`Expected patchwork mixed row on seed=107, got ${JSON.stringify(patchworkInfo.urinals)}`);
+  }
+  await maybeCapture(page, '09_v014_office_patchwork_lobby.png');
+  console.log('[smoke] 8a. Office patchwork mixed row verified:', JSON.stringify(patchworkInfo.urinals.map(u => `${u.style}/${u.porcelain_size}/${u.condition}`)));
+
+  // 8b. 90s Retro School Showcase (seed=267): InvertedCeilingUrinal, coherent Trough, OutOfOrder, CloggedOverflow, BallpointPen, FloorTissues
+  const schoolUrl = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'v=1&seed=267&drink=tap_water';
+  await page.goto(schoolUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForFunction(() => window.__gpReady === true, { timeout: 25000 });
+  await page.click('#btn-push-door');
+  await page.waitForTimeout(300);
+  await page.click('#btn-mirror');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 1, { timeout: 4000 });
+  await page.click('.theme-btn[data-theme="retro_school_90s_v1"]');
+  await page.waitForFunction(() => window.__gpLastHud?.theme_id === 'retro_school_90s_v1', { timeout: 4000 });
+  await page.click('#btn-close-mirror');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 0, { timeout: 4000 });
+  await page.waitForTimeout(450);
+
+  const schoolLobby = await page.evaluate(() => ({
+    tissues: window.__gpLastHud?.floor_tissue_count ?? 0,
+    score: window.__gpLastHud?.score ?? 0,
+    hold_it: window.__gpLastHud?.hold_it ?? 0,
+    urinals: window.__gpLastHud?.urinals || [],
+  }));
+  if (schoolLobby.tissues < 3) throw new Error(`Expected >= 3 floor tissues in 90s School seed=267, got ${schoolLobby.tissues}`);
+  await maybeCapture(page, '07_v014_school_lobby_trough_ooo.png');
+
+  // Test P0: Look upward in Lobby to spot InvertedCeilingUrinal -> immediate +250 score sync & banter!
+  await page.mouse.move(640, 500);
+  await page.mouse.down({ button: 'left' });
+  await page.mouse.move(640, 40, { steps: 12 });
+  await page.mouse.up({ button: 'left' });
+  await page.waitForFunction(() => window.__gpLastHud?.ceiling_spotted === true, { timeout: 4000 });
+  await page.waitForTimeout(180);
+  await maybeCapture(page, '10_v014_ceiling_spotted.png');
+  const afterCeiling = await page.evaluate(() => ({
+    beat: window.__gpLastHud?.beat,
+    score: window.__gpLastHud?.score,
+    ceiling_spotted: window.__gpLastHud?.ceiling_spotted,
+    banter_text: window.__gpLastHud?.banter_text,
+  }));
+  if (afterCeiling.beat !== 0 || afterCeiling.score !== schoolLobby.score + 250) {
+    throw new Error(`Expected immediate +250 Lobby score on ceiling discovery, got ${JSON.stringify(afterCeiling)}`);
+  }
+  console.log('[smoke] 8b. P0 InvertedCeilingUrinal instant +250 Lobby score & banter PASSED:', afterCeiling.banter_text);
+
+  // Test P1: Attempt OutOfOrder slot #3 (Digit3, slot index 2) -> rejected in Lobby with tension bump & banter!
+  const preOooHold = await page.evaluate(() => window.__gpLastHud?.hold_it ?? 0);
+  await page.keyboard.press('Digit3');
+  await page.waitForTimeout(260);
+  const afterOoo = await page.evaluate(() => ({
+    beat: window.__gpLastHud?.beat,
+    hold_it: window.__gpLastHud?.hold_it ?? 0,
+    banter_text: window.__gpLastHud?.banter_text ?? '',
+  }));
+  if (afterOoo.beat !== 0 || afterOoo.hold_it <= preOooHold + 0.03) {
+    throw new Error(`Expected OutOfOrder rejection in Lobby, got ${JSON.stringify(afterOoo)}`);
+  }
+  console.log('[smoke] 8c. P1 OutOfOrder comedic rejection PASSED:', afterOoo.banter_text);
+
+  // Test P1/P2: Enter slot #1 (Digit1, VintageTrough + CloggedOverflow + BallpointPen + UrinalSticker)
+  await page.keyboard.press('Digit1');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 5, { timeout: 10000 });
+  await page.waitForTimeout(220);
+  await acquireCanvasPointerLock(page, 'School-Pen-Clogged');
+  const startAim = await page.evaluate(() => ({
+    style: window.__gpLastHud?.urinal_style,
+    cond: window.__gpLastHud?.urinal_condition,
+    clogged: window.__gpLastHud?.clogged_level ?? 0,
+    has_pen: window.__gpLastHud?.has_pen,
+    pen_x: window.__gpLastHud?.pen_x ?? 0,
+    pen_yaw: window.__gpLastHud?.pen_yaw ?? 0,
+  }));
+  if (startAim.style !== 'vintage_trough' || startAim.cond !== 'clogged_overflow' || !startAim.has_pen) {
+    throw new Error(`Unexpected slot 0 state on seed=267: ${JSON.stringify(startAim)}`);
+  }
+
+  // Aim directly toward the Ballpoint Pen inside the VintageTrough basin and raise the clogged murky water!
+  const penAimYaw = Math.max(-0.68, Math.min(0.68, Math.atan2(startAim.pen_x, 0.23)));
+  await steerAimTo(page, penAimYaw, -1.04, 10);
+  await page.waitForTimeout(750);
+  await steerAimTo(page, penAimYaw * 0.85, -0.96, 6);
+  await page.waitForTimeout(950);
+
+  const afterPenClog = await page.evaluate(() => ({
+    clogged: window.__gpLastHud?.clogged_level ?? 0,
+    pen_interacted: window.__gpLastHud?.pen_interacted ?? false,
+    pen_yaw: window.__gpLastHud?.pen_yaw ?? 0,
+    banter_text: window.__gpLastHud?.banter_text ?? '',
+  }));
+  console.log('[smoke] 8d. Clogged water & Ballpoint Pen live state:', JSON.stringify(afterPenClog));
+  if (!afterPenClog.pen_interacted) {
+    throw new Error(`Expected ballpoint pen interaction on seed=267 slot 0, got ${JSON.stringify(afterPenClog)}`);
+  }
+  if (afterPenClog.clogged <= startAim.clogged + 0.04) {
+    throw new Error(`Expected clogged water level to rise above ${startAim.clogged}, got ${afterPenClog.clogged}`);
+  }
+  await maybeCapture(page, '08_v014_pen_clogged_aiming.png');
+
   if (badResponses.length > 0) throw new Error('HTTP errors detected: ' + badResponses.join('; '));
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s): ' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s): ' + consoleErrors.join('\n'));
 
-  console.log('[smoke] ALL v0.1.3 E2E, CLEAN HUD, SPLATS, THEME & POINTER-LOCK CHECKS PASSED WITH 0 ERRORS!');
+  console.log('[smoke] ALL v0.1.4 E2E, PATCHWORK ROWS, CEILING ANOMALY, OUT-OF-ORDER, CLOGGED WATER & PROP CHECKS PASSED WITH 0 ERRORS!');
 } finally {
   if (browser) await browser.close();
   if (server) server.close();

@@ -763,6 +763,10 @@
           else if (data.boss_qte) msg = data.locale === 'en-US' ? 'Chatty Boss! Press Space / Tap!' : '隔壁社牛老板搭话！按 Space / 轻拍敷衍！';
           else if (data.side_eye) msg = data.locale === 'en-US' ? 'Side-Eye Peeker! Stare straight ahead!' : '余光扫射者偷瞄中！死盯前方瓷砖缝！';
           else if (data.dark) msg = data.locale === 'en-US' ? 'Sound light died! Cough (Space) or Blind-Fire!' : '声控灯熄灭！按 Space 轻咳续亮或盲射加分！';
+          else if (data.beat === 5 && data.urinal_condition === 'clogged_overflow' && data.clogged_level >= 0.65) {
+            msg = data.locale === 'en-US' ? 'CLOGGED WATER RISING! Throttle down pressure!'
+                : (data.locale === 'zh-TW' ? '堵塞水位急升！快調低水壓防止溢出！' : '堵塞水位急升！快调低水压防止溢出！');
+          }
           else if (data.beat === 6) msg = data.locale === 'en-US' ? 'FINAL DROP: Press Space to shake!' : '最后一滴玄学：抓准余韵轻抖收尾！';
           else if (data.beat === 7) msg = data.locale === 'en-US' ? 'Sensor Faucet: Wave with Space!' : '傲娇感应水龙头：按 Space 晃手骗水！';
           else if (data.beat === 8) msg = data.locale === 'en-US' ? 'Phantom Handwash: Press Space while unobserved!' : '虚空洗手潜行：趁路人移开视线沾水！';

@@ -177,6 +177,15 @@ public:
         gauge_ = clamp_val(gauge_ + delta, 0.0f, 100.0f);
     }
 
+    void on_prop_bonus(float delta_gauge, const char* combo_loc_key) noexcept {
+        gauge_ = clamp_val(gauge_ + delta_gauge, 0.0f, 100.0f);
+        if (combo_loc_key && combo_loc_key[0] != '\0') {
+            latest_combo_key_ = combo_loc_key;
+            latest_combo_timer_ = 1.6f;
+            ++combo_event_seq_;
+        }
+    }
+
     [[nodiscard]] StyleRank rank() const noexcept {
         if (gauge_ >= 90.0f) return StyleRank::SSS;
         if (gauge_ >= 76.0f) return StyleRank::S;

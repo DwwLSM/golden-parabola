@@ -57,7 +57,11 @@ enum class OneShotKind : uint8_t {
     BulletTimePing,
     CringeTrombone,
     QteSuccess,
-    QteFail
+    QteFail,
+    AnomalyDiscover,
+    OutOfOrderBuzz,
+    PenClack,
+    IceHiss
 };
 
 class ProceduralAudioEngine {
@@ -119,6 +123,7 @@ public:
         masking_source_.store(static_cast<uint32_t>(snap.acoustics.active_source), std::memory_order_relaxed);
         dark_hum_.store(snap.sound_light_dark ? 1.0f : 0.0f, std::memory_order_relaxed);
         stereo_pan_.store(clamp_val(snap.aim_yaw * 0.9f, -0.75f, 0.75f), std::memory_order_relaxed);
+        urinal_style_.store(static_cast<uint32_t>(snap.active_urinal_style), std::memory_order_relaxed);
 
         if (cues.cough_triggered)          trigger(OneShotKind::Cough);
         if (cues.sneeze_telegraph_started) trigger(OneShotKind::SneezeTelegraph);
@@ -134,6 +139,10 @@ public:
         if (cues.cringe_triggered)         trigger(OneShotKind::CringeTrombone);
         if (cues.qte_success)              trigger(OneShotKind::QteSuccess);
         if (cues.qte_fail)                 trigger(OneShotKind::QteFail);
+        if (cues.ceiling_anomaly_discovered) trigger(OneShotKind::AnomalyDiscover);
+        if (cues.out_of_order_buzz)        trigger(OneShotKind::OutOfOrderBuzz);
+        if (cues.prop_pen_clack)           trigger(OneShotKind::PenClack);
+        if (cues.ice_hiss)                 trigger(OneShotKind::IceHiss);
     }
 
     void trigger(OneShotKind kind) noexcept {
@@ -173,6 +182,7 @@ private:
         const auto mask_src = static_cast<MaskingSource>(masking_source_.load(std::memory_order_relaxed));
         const float dark_t = dark_hum_.load(std::memory_order_relaxed);
         const float pan = stereo_pan_.load(std::memory_order_relaxed);
+        const auto style_val = static_cast<UrinalStyle>(urinal_style_.load(std::memory_order_relaxed));
 
         // Drain lock-free one-shot queue
         for (std::size_t i = 0; i < kMaxVoices; ++i) {
@@ -188,6 +198,10 @@ private:
                     case OneShotKind::SneezeFire:      v.duration = 0.42f; break;
                     case OneShotKind::SneezeTelegraph: v.duration = 0.35f; break;
                     case OneShotKind::BulletTimePing:  v.duration = 0.45f; break;
+                    case OneShotKind::AnomalyDiscover: v.duration = 0.56f; break;
+                    case OneShotKind::OutOfOrderBuzz:  v.duration = 0.34f; break;
+                    case OneShotKind::PenClack:        v.duration = 0.11f; break;
+                    case OneShotKind::IceHiss:         v.duration = 0.22f; break;
                     default:                           v.duration = 0.24f; break;
                 }
             }
@@ -217,12 +231,24 @@ private:
                                  0.5f * std::sin(bgm_time_ * 392.00f * kTwoPi));
             const float bus_bgm = (hum + muzak) * v_bgm;
 
-            // 2. Fluid Bus: high-passed porcelain hiss + low-passed water pit bubble splash
+            // 2. Fluid Bus: high-passed porcelain hiss + low-passed water pit bubble splash + style timbre
             lp_hiss_ += (n - lp_hiss_) * 0.28f;
             const float hp_hiss = (n - lp_hiss_) * 0.55f;
             lp_splash_ += (n - lp_splash_) * 0.075f;
             const float bubble_mod = 0.72f + 0.28f * std::sin(bgm_time_ * 34.0f + lp_splash_ * 9.0f);
-            const float bus_fluid = (hp_hiss * s_hiss_ * 0.42f + lp_splash_ * bubble_mod * s_splash_ * 0.85f) * v_sfx;
+            float style_timbre = 0.0f;
+            if (style_val == UrinalStyle::StainlessSteel) {
+                // Crisp metallic tin resonance on stainless steel basin impact
+                const float metal_ring =
+                    std::sin(bgm_time_ * 1940.0f * kTwoPi) * 0.55f +
+                    std::sin(bgm_time_ * 2890.0f * kTwoPi) * 0.45f;
+                style_timbre = metal_ring * (s_hiss_ * 0.14f + s_splash_ * 0.10f) * (0.65f + 0.35f * std::fabs(hp_hiss));
+            } else if (style_val == UrinalStyle::VintageTrough) {
+                // Wider resonant hollow trough bloom
+                const float trough_res = std::sin(bgm_time_ * 208.0f * kTwoPi) * 0.11f * (s_splash_ + s_hiss_ * 0.4f);
+                style_timbre = trough_res;
+            }
+            const float bus_fluid = (hp_hiss * s_hiss_ * 0.42f + lp_splash_ * bubble_mod * s_splash_ * 0.85f + style_timbre) * v_sfx;
 
             // 3. Masking Bus: dryer roar / flush / drill / Square-Dance lo-fi aerobics chiptune!
             float bus_mask = 0.0f;
@@ -293,6 +319,27 @@ private:
                     case OneShotKind::FizzPop:
                         sample = (n * 0.3f + std::sin(v.time * 1600.0f * kTwoPi) * 0.2f) * env * env * 0.22f;
                         break;
+                    case OneShotKind::AnomalyDiscover: {
+                        // Bright ascending 3-note crystalline discovery chime (E5 -> B5 -> E6)
+                        const float freq = (v.time < 0.14f) ? 659.25f : ((v.time < 0.28f) ? 987.77f : 1318.51f);
+                        sample = (std::sin(v.time * freq * kTwoPi) + 0.35f * std::sin(v.time * freq * 2.0f * kTwoPi)) * env * 0.26f;
+                        break;
+                    }
+                    case OneShotKind::OutOfOrderBuzz: {
+                        // Comedic dull double-buzz caution rejection
+                        const float gate = (v.time < 0.13f || v.time > 0.18f) ? 1.0f : 0.0f;
+                        const float sq = std::sin(v.time * 138.0f * kTwoPi) > 0.0f ? 0.24f : -0.24f;
+                        sample = sq * gate * env;
+                        break;
+                    }
+                    case OneShotKind::PenClack:
+                        // Crisp hollow plastic pen tumble tap on porcelain
+                        sample = (std::sin(v.time * 1480.0f * kTwoPi) * 0.5f + n * 0.35f) * env * env * 0.24f;
+                        break;
+                    case OneShotKind::IceHiss:
+                        // Soft warm-stream-on-ice steam hiss
+                        sample = hp_hiss * std::sin((v.time / v.duration) * kPi) * 0.28f;
+                        break;
                     default:
                         sample = std::sin(v.time * 520.0f * kTwoPi) * env * 0.18f;
                         break;
@@ -323,6 +370,7 @@ private:
     std::atomic<uint32_t> masking_source_{0};
     std::atomic<float> dark_hum_{0.0f};
     std::atomic<float> stereo_pan_{0.0f};
+    std::atomic<uint32_t> urinal_style_{0};
 
     std::atomic<uint32_t> trigger_cursor_{0};
     std::array<std::atomic<uint32_t>, kMaxVoices> pending_triggers_{};

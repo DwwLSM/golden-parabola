@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "themes": [
     {
       "id": "institutional_office_v1",
@@ -13,7 +13,29 @@
       "ambient_rgb": [0.26, 0.30, 0.28],
       "bg_clear_rgb": [0.14, 0.18, 0.16],
       "exit_emergency_rgb": [0.12, 0.92, 0.36],
-      "caution_sign_rgb": [0.98, 0.82, 0.12]
+      "caution_sign_rgb": [0.98, 0.82, 0.12],
+      "urinal_style_weights": {
+        "standard_porcelain": 0.62,
+        "vintage_trough": 0.06,
+        "tall_or_low_mount": 0.14,
+        "stainless_steel": 0.18
+      },
+      "porcelain_size_weights": {
+        "classic": 0.72,
+        "compact": 0.14,
+        "oversized": 0.14
+      },
+      "condition_weights": {
+        "out_of_order_prob": 0.14,
+        "clogged_prob": 0.14
+      },
+      "prop_weights": {
+        "ballpoint_pen": 0.14,
+        "urinal_sticker": 0.15,
+        "ice_cubes": 0.16,
+        "urinal_cake": 0.48,
+        "floor_tissues": 0.16
+      }
     },
     {
       "id": "retro_school_90s_v1",
@@ -27,7 +49,29 @@
       "ambient_rgb": [0.34, 0.28, 0.21],
       "bg_clear_rgb": [0.19, 0.15, 0.11],
       "exit_emergency_rgb": [0.18, 0.88, 0.34],
-      "caution_sign_rgb": [0.98, 0.76, 0.10]
+      "caution_sign_rgb": [0.98, 0.76, 0.10],
+      "urinal_style_weights": {
+        "standard_porcelain": 0.36,
+        "vintage_trough": 0.38,
+        "tall_or_low_mount": 0.18,
+        "stainless_steel": 0.08
+      },
+      "porcelain_size_weights": {
+        "classic": 0.70,
+        "compact": 0.16,
+        "oversized": 0.14
+      },
+      "condition_weights": {
+        "out_of_order_prob": 0.22,
+        "clogged_prob": 0.24
+      },
+      "prop_weights": {
+        "ballpoint_pen": 0.58,
+        "urinal_sticker": 0.56,
+        "ice_cubes": 0.06,
+        "urinal_cake": 0.22,
+        "floor_tissues": 0.78
+      }
     },
     {
       "id": "cyber_nightclub_v1",
@@ -41,7 +85,29 @@
       "ambient_rgb": [0.28, 0.15, 0.38],
       "bg_clear_rgb": [0.06, 0.05, 0.11],
       "exit_emergency_rgb": [0.98, 0.22, 0.72],
-      "caution_sign_rgb": [1.0, 0.86, 0.18]
+      "caution_sign_rgb": [1.0, 0.86, 0.18],
+      "urinal_style_weights": {
+        "standard_porcelain": 0.40,
+        "vintage_trough": 0.05,
+        "tall_or_low_mount": 0.15,
+        "stainless_steel": 0.40
+      },
+      "porcelain_size_weights": {
+        "classic": 0.74,
+        "compact": 0.13,
+        "oversized": 0.13
+      },
+      "condition_weights": {
+        "out_of_order_prob": 0.12,
+        "clogged_prob": 0.16
+      },
+      "prop_weights": {
+        "ballpoint_pen": 0.10,
+        "urinal_sticker": 0.24,
+        "ice_cubes": 0.56,
+        "urinal_cake": 0.42,
+        "floor_tissues": 0.26
+      }
     }
   ]
 }

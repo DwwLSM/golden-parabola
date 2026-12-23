@@ -58,6 +58,85 @@ struct UrinalSdfParams {
     float floor_y{0.0f};
 };
 
+// Pure analytic SDF transform for procedural UrinalStyle + PorcelainSizeVariant + vertical mount offset + CloggedOverflow water rise
+// Style indices: 0=StandardPorcelain, 1=VintageTrough, 2=TallOrLowMount, 3=StainlessSteel
+// Porcelain size indices: 0=Classic, 1=Compact, 2=Oversized
+[[nodiscard]] inline UrinalSdfParams make_styled_urinal_sdf(
+    const UrinalSdfParams& base,
+    uint8_t style_index,
+    float mount_y_offset,
+    float clogged_water_level,
+    uint8_t porcelain_size_index = 0u) noexcept
+{
+    UrinalSdfParams u = base;
+    if (style_index == 0u) {
+        if (porcelain_size_index == 1u) {
+            // Compact / Narrow StandardPorcelain: tighter aim corridor, narrower & shallower basin
+            u.bowl_center = {0.0f, 0.79f, -0.42f};
+            u.bowl_half_extents = {0.155f, 0.31f, 0.195f};
+            u.inner_cavity_center = {0.0f, 0.78f, -0.355f};
+            u.inner_cavity_radii = {0.122f, 0.255f, 0.180f};
+            u.water_pit_y = 0.52f;
+            u.water_pit_center = {0.0f, 0.52f, -0.38f};
+            u.water_pit_radius = 0.078f;
+            u.rim_y_min = 0.48f;
+            u.rim_y_max = 1.08f;
+            u.fly_center = {0.0f, 0.71f, -0.492f};
+            u.bonus_ring_center = {0.0f, 0.53f, -0.39f};
+            u.bonus_ring_radius = 0.064f;
+        } else if (porcelain_size_index == 2u) {
+            // Oversized / Wide-Deep StandardPorcelain: roomier basin, broader pit & forgiving side walls
+            u.bowl_center = {0.0f, 0.76f, -0.39f};
+            u.bowl_half_extents = {0.285f, 0.38f, 0.275f};
+            u.inner_cavity_center = {0.0f, 0.75f, -0.30f};
+            u.inner_cavity_radii = {0.238f, 0.33f, 0.260f};
+            u.water_pit_y = 0.46f;
+            u.water_pit_center = {0.0f, 0.46f, -0.33f};
+            u.water_pit_radius = 0.145f;
+            u.rim_y_min = 0.42f;
+            u.rim_y_max = 1.12f;
+            u.fly_center = {0.0f, 0.67f, -0.492f};
+            u.bonus_ring_center = {0.0f, 0.47f, -0.34f};
+            u.bonus_ring_radius = 0.102f;
+        }
+    } else if (style_index == 1u) {
+        // VintageTrough: wider communal school basin & broader target water channel
+        u.bowl_center.y = 0.74f;
+        u.bowl_half_extents = {0.38f, 0.36f, 0.24f};
+        u.inner_cavity_center.y = 0.73f;
+        u.inner_cavity_radii = {0.32f, 0.31f, 0.225f};
+        u.water_pit_y = 0.43f;
+        u.water_pit_center = {0.0f, 0.43f, -0.35f};
+        u.water_pit_radius = 0.19f;
+        u.rim_y_min = 0.39f;
+        u.rim_y_max = 1.08f;
+        u.fly_center.y = 0.66f;
+        u.bonus_ring_center = {0.0f, 0.44f, -0.37f};
+        u.bonus_ring_radius = 0.115f;
+    } else if (style_index == 2u) {
+        // TallOrLowMount: authentic vertical offset requiring genuine pitch adjustment
+        const float dy = clamp_val(mount_y_offset, -0.20f, 0.20f);
+        u.bowl_center.y += dy;
+        u.inner_cavity_center.y += dy;
+        u.water_pit_y += dy;
+        u.water_pit_center.y += dy;
+        u.rim_y_min += dy;
+        u.rim_y_max += dy;
+        u.fly_center.y += dy;
+        u.bonus_ring_center.y += dy;
+    }
+
+    // CloggedOverflow rising murky water pool dynamically elevates the SDF water plane
+    if (clogged_water_level > 0.001f) {
+        const float rise = clamp_val(clogged_water_level, 0.0f, 1.0f) * 0.135f;
+        u.water_pit_y += rise;
+        u.water_pit_center.y = u.water_pit_y;
+        u.water_pit_radius += clamp_val(clogged_water_level, 0.0f, 1.0f) * 0.045f;
+        u.bonus_ring_center.y = u.water_pit_y + 0.01f;
+    }
+    return u;
+}
+
 struct SdfHitResult {
     bool hit{false};
     float t{1.0f}; // Fraction along segment [p0, p1]

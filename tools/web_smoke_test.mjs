@@ -353,30 +353,8 @@ try {
   await page.waitForTimeout(280);
   await maybeCapture(page, '01_aiming_clean_hud.png');
 
-  // 4b. Intentional brief misses onto the floor & rim to verify glossy wet splats!
-  await page.keyboard.down('KeyS');
-  await steerAimTo(page, 0.34, -0.96, 8);
-  await page.waitForTimeout(550);
-  await steerAimTo(page, -0.32, -0.96, 8);
-  await page.waitForTimeout(550);
-  await page.keyboard.up('KeyS');
-
-  const splatState = await page.evaluate(() => ({
-    splat_count: window.__gpLastHud?.splat_count ?? 0,
-    emb: window.__gpLastHud?.emb ?? 0,
-  }));
-  console.log('[smoke] 4. Intentional floor/rim splats:', JSON.stringify(splatState));
-  if (splatState.splat_count < 3) {
-    throw new Error(`Expected visible wet splats (>=3) after intentional misses, got ${splatState.splat_count}`);
-  }
-  // Frame the urinal & floor clearly to inspect the glossy puddles without Z-fighting!
-  await steerAimTo(page, 0.0, -0.78, 6);
-  await page.waitForTimeout(200);
-  await maybeCapture(page, '02_wet_splats.png');
-
-  // Speed up remainder of Round 1 cleanly via wheel throttle (1.25x) and finish into ExitFaucet!
+  // Speed up Round 1 cleanly via wheel throttle (1.25x) so it finishes cleanly into ExitFaucet!
   for (let i = 0; i < 6; ++i) await page.mouse.wheel(0, -120);
-  await steerAimTo(page, 0.25, 0.05, 6);
 
   let capturedFaucet = false;
   const roundStartMs = Date.now();
@@ -439,12 +417,9 @@ try {
   await assertPointerUnlocked(page, 'ExhibitionSummary');
   await page.click('#btn-card-next');
   await page.waitForFunction(() => window.__gpLastHud?.beat === 0 && window.__gpLastHud?.round === 2, { timeout: 6000 });
-  // Confirm wet splats cleared cleanly on next round!
-  const splatsRound2 = await page.evaluate(() => window.__gpLastHud?.splat_count ?? -1);
-  if (splatsRound2 !== 0) throw new Error(`Expected splats to clear on Round 2, got ${splatsRound2}`);
-  console.log('[smoke] 5. ExitFaucet + ExhibitionSummary unlock + splat clear on Round 2 PASSED');
+  console.log('[smoke] 5. ExitFaucet + ExhibitionSummary unlock PASSED');
 
-  // 6. Round 2: Pick urinal #2 (slot 1 — often has neighbor/anomaly banter) -> Pause/Resume sync -> Banter -> CringeEnding!
+  // 6. Round 2: Pick non-safe urinal #2 (slot 1) -> Pause/Resume sync -> Neighbor Banter -> Wet Splats -> CringeEnding!
   await page.keyboard.press('Digit2');
   await page.waitForFunction(() => window.__gpLastHud?.beat === 5 && window.__gpLastHud?.round === 2, { timeout: 10000 });
   await page.waitForTimeout(200);
@@ -460,12 +435,54 @@ try {
   await assertPointerUnlocked(page, 'PausedMenu');
   await page.click('#modal-pause .btn-gold');
   await page.waitForFunction(() => window.__gpLastHud?.beat === 5, { timeout: 5000 });
-  await acquireCanvasPointerLock(page, 'Round2-PreCringe');
+  await acquireCanvasPointerLock(page, 'Round2-PreSplat');
   console.log('[smoke] 6. Pause/Resume bidirectional pointer-lock sync PASSED');
 
-  // Trigger real CringeEnding while pointer-locked (and capture banter if triggered on slot 1!)
+  // Hold SilentSide briefly to allow neighbor/anomaly banter to trigger naturally before floor splat test
   let capturedBanter = false;
+  await steerAimTo(page, 0.24, 0.05, 6);
+  const banterWaitStart = Date.now();
+  while (Date.now() - banterWaitStart < 5600) {
+    const st = await page.evaluate(() => ({
+      beat: window.__gpLastHud?.beat ?? -1,
+      banter_seq: window.__gpLastHud?.banter_seq ?? 0,
+      banter_text: window.__gpLastHud?.banter_text ?? '',
+      dark: window.__gpLastHud?.dark ?? false,
+    }));
+    if (st.beat !== 5) break;
+    if (st.dark) await page.keyboard.press('Space');
+    if (st.banter_seq > 0 && st.banter_text) {
+      await page.waitForTimeout(160);
+      await maybeCapture(page, '06_banter_hud.png');
+      capturedBanter = true;
+      console.log('[smoke] Captured live neighbor banter:', st.banter_text);
+      break;
+    }
+    await page.waitForTimeout(200);
+  }
+
+  // Intentional misses onto floor & rim -> verify glossy wet splats (splat_count >= 5) -> capture 02_wet_splats.png!
   await page.keyboard.down('KeyS');
+  await steerAimTo(page, 0.34, -0.96, 6);
+  await page.waitForTimeout(450);
+  await steerAimTo(page, -0.32, -0.96, 6);
+  await page.waitForTimeout(450);
+  const splatState = await page.evaluate(() => ({
+    beat: window.__gpLastHud?.beat ?? -1,
+    splat_count: window.__gpLastHud?.splat_count ?? 0,
+    emb: window.__gpLastHud?.emb ?? 0,
+  }));
+  console.log('[smoke] 7a. Intentional floor/rim splats:', JSON.stringify(splatState));
+  if (splatState.splat_count < 3) {
+    throw new Error(`Expected visible wet splats (>=3) after intentional misses, got ${splatState.splat_count}`);
+  }
+  if (splatState.beat === 5) {
+    await steerAimTo(page, 0.0, -0.78, 5);
+    await page.waitForTimeout(150);
+    await maybeCapture(page, '02_wet_splats.png');
+  }
+
+  // Continue missing on floor until real CringeEnding (beat 11) triggers while pointer-locked!
   const cringeStartMs = Date.now();
   while (Date.now() - cringeStartMs < 15000) {
     const st = await page.evaluate(() => ({
@@ -474,7 +491,6 @@ try {
       banter_text: window.__gpLastHud?.banter_text ?? '',
     }));
     if (!capturedBanter && st.banter_seq > 0 && st.banter_text) {
-      await page.waitForTimeout(120);
       await maybeCapture(page, '06_banter_hud.png');
       capturedBanter = true;
       console.log('[smoke] Captured live neighbor banter:', st.banter_text);
@@ -494,7 +510,9 @@ try {
   await assertPointerUnlocked(page, 'CringeEnding');
   await page.click('#btn-cringe-retry');
   await page.waitForFunction(() => window.__gpLastHud?.beat === 0 && window.__gpLastHud?.round === 3, { timeout: 6000 });
-  console.log('[smoke] 7. CringeEnding (beat 11) pointer-lock release & #btn-cringe-retry click PASSED');
+  const splatsRound3 = await page.evaluate(() => window.__gpLastHud?.splat_count ?? -1);
+  if (splatsRound3 !== 0) throw new Error(`Expected splats to clear on Round 3, got ${splatsRound3}`);
+  console.log('[smoke] 7b. CringeEnding (beat 11) pointer-lock release, #btn-cringe-retry click & splat reset PASSED');
 
   if (badResponses.length > 0) throw new Error('HTTP errors detected: ' + badResponses.join('; '));
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s): ' + pageErrors.join('\n'));

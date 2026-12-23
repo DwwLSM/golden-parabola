@@ -358,6 +358,7 @@ TEST_CASE("50-Round Automated Full State-Machine Stress Loop (Desktop + Touch + 
     std::set<std::string> seen_anomalies;
     uint32_t completed_exhibitions = 0;
     uint32_t cringe_endings = 0;
+    uint32_t wedding_endings = 0;
 
     for (uint32_t r = 0; r < 50u; ++r) {
         const gp::InputMode mode = (r % 2u == 0u) ? gp::InputMode::Desktop : gp::InputMode::Touch;
@@ -410,7 +411,11 @@ TEST_CASE("50-Round Automated Full State-Machine Stress Loop (Desktop + Touch + 
                 f.aim_delta_pitch = (desired_pitch - sn.aim_pitch) * 0.40f;
                 f.slip_counter_axis = -sn.lateral_slip_x * 4.5f;
                 f.split_steer_axis = -sn.split_yaw_offset * 2.5f;
-                if (sn.boss_qte_active || sn.sound_light_dark) {
+                if (sn.open_door_exposed_now || sn.clogged_water_level > 0.76f) {
+                    f.pressure_throttle = 0.65f;
+                    f.hold_breath = true;
+                }
+                if ((sn.boss_qte_active || sn.sound_light_dark) && !sn.gay_prompt_active) {
                     f.pulse_pressed = (tick % 12 == 0);
                 }
             } else if (sn.beat == gp::GameBeat::FinalDrop) {
@@ -432,6 +437,10 @@ TEST_CASE("50-Round Automated Full State-Machine Stress Loop (Desktop + Touch + 
                 ++cringe_endings;
                 reached_end = true;
                 break;
+            } else if (sn.beat == gp::GameBeat::WeddingEnding) {
+                ++wedding_endings;
+                reached_end = true;
+                break;
             }
 
             (void)sess.update(1.0f / 60.0f, f);
@@ -441,7 +450,7 @@ TEST_CASE("50-Round Automated Full State-Machine Stress Loop (Desktop + Touch + 
         sess.advance_to_next_round();
     }
 
-    CHECK(completed_exhibitions + cringe_endings == 50u);
+    CHECK(completed_exhibitions + cringe_endings + wedding_endings == 50u);
     CHECK(completed_exhibitions >= 38u);
     CHECK(seen_anomalies.size() == 15u);
 }
@@ -1152,6 +1161,325 @@ TEST_CASE("v0.1.4 SDF size/style sync, OutOfOrder rejection, Clogged water rise 
         auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
         REQUIRE(lr.has_value());
         for (const char* k : kV014Keys) {
+            CHECK(lr.value().get(k) != k);
+        }
+    }
+}
+
+TEST_CASE("v0.1.5 Reduced OutOfOrder rate, randomized brimming clogged pool & spillover splats") {
+    auto cfg_res = gp::load_game_config_from_dir(GP_ASSETS_DIR);
+    REQUIRE(cfg_res.has_value());
+    const auto& cfg = cfg_res.value();
+
+    // 1. Verify reduced out_of_order_prob & randomized clogged_init_level in [0.40, 0.78] across 500 rounds
+    int office_ooo = 0, office_nonsafe = 0;
+    int school_ooo = 0, school_nonsafe = 0;
+    int open_door_rounds = 0, auntie_rounds = 0;
+    float min_clog = 1.0f, max_clog = 0.0f;
+    int clog_count = 0;
+
+    for (uint32_t i = 0; i < 500u; ++i) {
+        const auto ro = gp::generate_round(cfg, 70000ULL + i * 3571ULL, 2u, false, 1u, "institutional_office_v1");
+        if (ro.open_door_event) ++open_door_rounds;
+        if (ro.mopping_auntie_event) ++auntie_rounds;
+        for (const auto& sl : ro.urinals) {
+            if (!sl.is_safe_urinal) {
+                ++office_nonsafe;
+                if (sl.condition == gp::UrinalCondition::OutOfOrder) ++office_ooo;
+            }
+            if (sl.condition == gp::UrinalCondition::CloggedOverflow) {
+                CHECK(sl.clogged_init_level >= 0.40f);
+                CHECK(sl.clogged_init_level <= 0.78f);
+                min_clog = std::fmin(min_clog, sl.clogged_init_level);
+                max_clog = std::fmax(max_clog, sl.clogged_init_level);
+                ++clog_count;
+            }
+        }
+        const auto rs = gp::generate_round(cfg, 70000ULL + i * 3571ULL, 2u, false, 1u, "retro_school_90s_v1");
+        for (const auto& sl : rs.urinals) {
+            if (!sl.is_safe_urinal) {
+                ++school_nonsafe;
+                if (sl.condition == gp::UrinalCondition::OutOfOrder) ++school_ooo;
+            }
+        }
+    }
+
+    // Halved OutOfOrder rate stays genuinely occasional (< 11% Office, < 14% School)
+    const double office_ooo_rate = static_cast<double>(office_ooo) / office_nonsafe;
+    const double school_ooo_rate = static_cast<double>(school_ooo) / school_nonsafe;
+    CHECK(office_ooo_rate > 0.02);
+    CHECK(office_ooo_rate < 0.11);
+    CHECK(school_ooo_rate > 0.03);
+    CHECK(school_ooo_rate < 0.14);
+
+    // Randomized clogged initial fill genuinely spans from ~40% mid-full up to ~78% brimming
+    REQUIRE(clog_count > 100);
+    CHECK(min_clog < 0.44f);
+    CHECK(max_clog > 0.74f);
+
+    // Both low-probability dynamic events appear occasionally (not 0%, not 100%)
+    CHECK(open_door_rounds >= 30);
+    CHECK(open_door_rounds <= 130);
+    CHECK(auntie_rounds >= 20);
+    CHECK(auntie_rounds <= 110);
+
+    // 2. High-fill clogged urinal crests >= 0.90 and spills automatic wet floor splats
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+    int high_clog_slot = -1;
+    for (uint64_t s = 1ULL; s < 500ULL && high_clog_slot < 0; ++s) {
+        sess.start_new_run(s, 2u, false, 1u);
+        for (const auto& sl : sess.current_round().urinals) {
+            if (sl.condition == gp::UrinalCondition::CloggedOverflow && sl.clogged_init_level >= 0.72f) {
+                high_clog_slot = sl.slot_index;
+                break;
+            }
+        }
+    }
+    REQUIRE(high_clog_slot >= 0);
+    REQUIRE(sess.trigger_approach_urinal(static_cast<uint8_t>(high_clog_slot), true));
+    for (int i = 0; i < 180 && sess.snapshot().beat != gp::GameBeat::Aiming; ++i) {
+        (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    REQUIRE(sess.snapshot().beat == gp::GameBeat::Aiming);
+    CHECK(sess.snapshot().clogged_water_level >= 0.72f);
+
+    // Stream straight into basin at full throttle until water crests >= 0.90 and spills onto floor!
+    for (int i = 0; i < 420 && sess.snapshot().beat == gp::GameBeat::Aiming; ++i) {
+        gp::SemanticInputFrame f{};
+        f.pressure_throttle = 1.25f;
+        f.aim_delta_pitch = (-0.95f - sess.snapshot().aim_pitch) * 0.4f;
+        (void)sess.update(1.0f / 60.0f, f);
+    }
+    CHECK(sess.snapshot().clogged_water_level >= 0.90f);
+    int active_splats = 0;
+    for (const auto& sp : sess.fluid().splats()) {
+        if (sp.active) ++active_splats;
+    }
+    CHECK(active_splats >= 1);
+}
+
+TEST_CASE("v0.1.5 OpenDoorPassersby exposure/stealth & MoppingAuntie double-splash mechanics") {
+    const gp::GameConfig cfg = gp::make_default_config();
+
+    // 1. OpenDoorPassersby: exposed urinal suffers embarrassment spike during passerby unless throttled/breath-held
+    gp::GameSession sess_exp, sess_shield;
+    sess_exp.init(cfg, gp::SaveData{});
+    sess_shield.init(cfg, gp::SaveData{});
+
+    uint64_t door_seed = 0;
+    int exp_slot = -1;
+    for (uint64_t s = 1ULL; s < 500ULL && exp_slot < 0; ++s) {
+        sess_exp.start_new_run(s, 1u, false, 1u);
+        if (!sess_exp.current_round().open_door_event) continue;
+        for (const auto& sl : sess_exp.current_round().urinals) {
+            if (sl.exposed_to_open_door && sl.condition == gp::UrinalCondition::Working) {
+                door_seed = s;
+                exp_slot = sl.slot_index;
+                break;
+            }
+        }
+    }
+    REQUIRE(exp_slot >= 0);
+
+    sess_exp.start_new_run(door_seed, 1u, false, 1u);
+    sess_shield.start_new_run(door_seed, 1u, false, 1u);
+    REQUIRE(sess_exp.trigger_approach_urinal(static_cast<uint8_t>(exp_slot), true));
+    REQUIRE(sess_shield.trigger_approach_urinal(static_cast<uint8_t>(exp_slot), true));
+    for (int i = 0; i < 180; ++i) {
+        if (sess_exp.snapshot().beat != gp::GameBeat::Aiming) (void)sess_exp.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+        if (sess_shield.snapshot().beat != gp::GameBeat::Aiming) (void)sess_shield.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    REQUIRE(sess_exp.snapshot().beat == gp::GameBeat::Aiming);
+    REQUIRE(sess_shield.snapshot().beat == gp::GameBeat::Aiming);
+
+    bool saw_passerby_exposure = false;
+    bool saw_hallway_cue = false;
+    for (int i = 0; i < 480 && sess_exp.snapshot().beat == gp::GameBeat::Aiming; ++i) {
+        gp::SemanticInputFrame f_exp{};
+        f_exp.aim_delta_yaw = (0.24f - sess_exp.snapshot().aim_yaw) * 0.4f;
+        f_exp.aim_delta_pitch = (0.04f - sess_exp.snapshot().aim_pitch) * 0.4f;
+        f_exp.pressure_throttle = 1.0f;
+        const auto c = sess_exp.update(1.0f / 60.0f, f_exp);
+        if (c.hallway_passerby) saw_hallway_cue = true;
+        if (sess_exp.snapshot().open_door_exposed_now) saw_passerby_exposure = true;
+
+        gp::SemanticInputFrame f_sh = f_exp;
+        f_sh.aim_delta_yaw = (0.24f - sess_shield.snapshot().aim_yaw) * 0.4f;
+        f_sh.aim_delta_pitch = (0.04f - sess_shield.snapshot().aim_pitch) * 0.4f;
+        f_sh.pressure_throttle = 0.65f; // Throttled down shields player during doorway pass!
+        (void)sess_shield.update(1.0f / 60.0f, f_sh);
+    }
+    CHECK(saw_passerby_exposure);
+    CHECK(saw_hallway_cue);
+    CHECK(sess_exp.snapshot().embarrassment > sess_shield.snapshot().embarrassment + 10.0f);
+
+    // 2. MoppingAuntie: patrols across floor and inflicts doubled floor-splash penalty + banter
+    gp::GameSession sess_auntie;
+    sess_auntie.init(cfg, gp::SaveData{});
+    bool found_auntie = false;
+    for (uint64_t s = 1ULL; s < 500ULL; ++s) {
+        sess_auntie.start_new_run(s, 1u, false, 1u);
+        if (sess_auntie.current_round().mopping_auntie_event) {
+            found_auntie = true;
+            break;
+        }
+    }
+    REQUIRE(found_auntie);
+    const float ax0 = sess_auntie.snapshot().auntie_x;
+    for (int i = 0; i < 60; ++i) (void)sess_auntie.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    CHECK(std::fabs(sess_auntie.snapshot().auntie_x - ax0) > 0.30f);
+
+    // Enter safe urinal and intentionally miss onto the floor -> double splash embarrassment triggers rapid escalation!
+    REQUIRE(sess_auntie.trigger_approach_urinal(sess_auntie.current_round().safe_urinal_index, true));
+    for (int i = 0; i < 180 && sess_auntie.snapshot().beat != gp::GameBeat::Aiming; ++i) {
+        (void)sess_auntie.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    REQUIRE(sess_auntie.snapshot().beat == gp::GameBeat::Aiming);
+    for (int i = 0; i < 60 && sess_auntie.snapshot().beat == gp::GameBeat::Aiming; ++i) {
+        gp::SemanticInputFrame miss{};
+        miss.aim_delta_yaw = (0.76f - sess_auntie.snapshot().aim_yaw) * 0.5f;
+        miss.aim_delta_pitch = (-0.92f - sess_auntie.snapshot().aim_pitch) * 0.5f;
+        miss.stance_lean_axis = 1.0f;
+        (void)sess_auntie.update(1.0f / 60.0f, miss);
+    }
+    // 1 second of floor splash with MoppingAuntie (>= ~48/s) drives embarrassment sharply higher than base 24/s!
+    CHECK(sess_auntie.snapshot().embarrassment > 35.0f);
+}
+
+TEST_CASE("v0.1.5 Crowded-stall 'Are you Gay?' prompt, WeddingEnding & 50/50 Funeral-to-Wedding March gag") {
+    const gp::GameConfig cfg = gp::make_default_config();
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+
+    bool saw_direct_wedding = false;
+    bool saw_funeral_gag = false;
+    bool saw_shrug_continue = false;
+    bool saw_ignore_no_penalty = false;
+
+    for (uint64_t s = 1ULL; s < 400ULL && !(saw_direct_wedding && saw_funeral_gag && saw_shrug_continue && saw_ignore_no_penalty); ++s) {
+        sess.start_new_run(s, 3u, false, 1u);
+        int crowded_slot = -1;
+        for (const auto& sl : sess.current_round().urinals) {
+            if (sl.condition == gp::UrinalCondition::Working && (sl.has_neighbor_left || sl.has_neighbor_right)) {
+                crowded_slot = sl.slot_index;
+                break;
+            }
+        }
+        if (crowded_slot < 0) continue;
+
+        REQUIRE(sess.trigger_approach_urinal(static_cast<uint8_t>(crowded_slot), true));
+        for (int i = 0; i < 180 && sess.snapshot().beat != gp::GameBeat::Aiming; ++i) {
+            (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+        }
+        if (sess.snapshot().beat != gp::GameBeat::Aiming) continue;
+
+        // Wait up to 4.8s for "Are you Gay?" prompt to trigger
+        bool prompted = false;
+        for (int i = 0; i < 300 && sess.snapshot().beat == gp::GameBeat::Aiming; ++i) {
+            gp::SemanticInputFrame aim{};
+            aim.aim_delta_yaw = (0.24f - sess.snapshot().aim_yaw) * 0.4f;
+            aim.aim_delta_pitch = (0.04f - sess.snapshot().aim_pitch) * 0.4f;
+            (void)sess.update(1.0f / 60.0f, aim);
+            if (sess.snapshot().gay_prompt_active) {
+                prompted = true;
+                break;
+            }
+        }
+        if (!prompted) continue;
+
+        if (!saw_ignore_no_penalty) {
+            // Test ignoring the prompt -> expires peacefully with zero penalty!
+            for (int i = 0; i < 340 && sess.snapshot().gay_prompt_active; ++i) {
+                (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+            }
+            CHECK(!sess.snapshot().gay_prompt_active);
+            CHECK(sess.snapshot().beat == gp::GameBeat::Aiming);
+            saw_ignore_no_penalty = true;
+            continue;
+        }
+
+        // Press [Space] Yes!
+        gp::SemanticInputFrame yes_in{};
+        yes_in.pulse_pressed = true;
+        (void)sess.update(1.0f / 60.0f, yes_in);
+
+        if (sess.snapshot().beat == gp::GameBeat::Aiming) {
+            CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.gay_shrug.0");
+            saw_shrug_continue = true;
+        } else if (sess.snapshot().beat == gp::GameBeat::WeddingEnding) {
+            // Check achievement unlocked
+            bool has_ach = false;
+            for (const auto& a : sess.save_data().unlocked_achievement_ids) {
+                if (a == "secret_wedding_restroom_romance") has_ach = true;
+            }
+            CHECK(has_ach);
+            CHECK(!sess.snapshot().wedding_in_chapel);
+
+            // Advance 3.0s -> enters Wedding Chapel!
+            for (int i = 0; i < 180; ++i) (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+            CHECK(sess.snapshot().wedding_in_chapel);
+
+            if (!sess.snapshot().wedding_funeral_gag) {
+                CHECK(sess.snapshot().wedding_music == gp::WeddingMusicState::WeddingMarch);
+                CHECK(!sess.snapshot().wedding_oops_caption);
+                saw_direct_wedding = true;
+            } else {
+                // First starts solemnly with Chopin Funeral March!
+                CHECK(sess.snapshot().wedding_music == gp::WeddingMusicState::FuneralMarch);
+                bool got_oops_cue = false;
+                bool saw_oops_pause = false;
+                // Advance another 4.0s -> abruptly halts with OopsPause + caption, then transitions to WeddingMarch!
+                for (int i = 0; i < 240; ++i) {
+                    const auto wc = sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+                    if (wc.wedding_organ_oops) got_oops_cue = true;
+                    if (sess.snapshot().wedding_music == gp::WeddingMusicState::OopsPause) saw_oops_pause = true;
+                }
+                CHECK(got_oops_cue);
+                CHECK(saw_oops_pause);
+                CHECK(sess.snapshot().wedding_oops_caption);
+                CHECK(sess.snapshot().wedding_music == gp::WeddingMusicState::WeddingMarch);
+                saw_funeral_gag = true;
+            }
+        }
+    }
+
+    CHECK(saw_ignore_no_penalty);
+    CHECK(saw_shrug_continue);
+    CHECK(saw_direct_wedding);
+    CHECK(saw_funeral_gag);
+
+    // Verify all v0.1.5 meshes, particle emitters & trilingual i18n keys
+    const auto& th = cfg.themes.front();
+    CHECK(!gp::app::build_exit_door_mesh(th).indices.empty());
+    CHECK(!gp::app::build_passerby_woman_mesh().indices.empty());
+    CHECK(!gp::app::build_mopping_auntie_mesh().indices.empty());
+    CHECK(!gp::app::build_mop_bucket_mesh().indices.empty());
+    CHECK(!gp::app::build_wedding_couple_mesh().indices.empty());
+    CHECK(!gp::app::build_wedding_chapel_mesh().indices.empty());
+
+    gp::app::FluidParticleSystem ps;
+    ps.emit_clogged_splash({0.0f, 0.55f, -0.35f}, {0.0f, 1.0f, 0.0f}, 0.85f, {0.96f, 0.78f, 0.16f, 0.94f});
+    ps.update_and_build(1.0f / 60.0f, {1, 0, 0}, {0, 1, 0}, {0, 0, -1});
+    CHECK(ps.vertices().size() >= 44u); // 10 droplets + 4 foam puffs = 56 verts!
+
+    ps.reset();
+    ps.emit_wedding_confetti({0.0f, 3.8f, -3.5f});
+    ps.update_and_build(1.0f / 60.0f, {1, 0, 0}, {0, 1, 0}, {0, 0, -1});
+    CHECK(ps.vertices().size() == 12u);
+
+    static constexpr const char* kV015Keys[] = {
+        "hud.open_door_exposed", "hud.gay_prompt", "hover.urinal_exposed_door",
+        "banter.open_door.0", "banter.open_door.1",
+        "banter.auntie.0", "banter.auntie.1", "banter.auntie.2",
+        "banter.gay_shrug.0", "banter.clogged_overflow.0",
+        "wedding.badge", "wedding.exit_caption", "wedding.chapel_caption",
+        "wedding.funeral_caption", "wedding.oops_caption", "wedding.next_round"
+    };
+    for (const char* loc_id : {"zh-CN", "zh-TW", "en-US"}) {
+        auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
+        REQUIRE(lr.has_value());
+        for (const char* k : kV015Keys) {
             CHECK(lr.value().get(k) != k);
         }
     }

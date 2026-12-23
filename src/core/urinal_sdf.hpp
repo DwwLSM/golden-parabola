@@ -126,12 +126,16 @@ struct UrinalSdfParams {
         u.bonus_ring_center.y += dy;
     }
 
-    // CloggedOverflow rising murky water pool dynamically elevates the SDF water plane
+    // CloggedOverflow brimming amber-yellow pool fills the full interior basin up to right beneath the front lip
     if (clogged_water_level > 0.001f) {
-        const float rise = clamp_val(clogged_water_level, 0.0f, 1.0f) * 0.135f;
+        const float lvl = clamp_val(clogged_water_level, 0.0f, 1.0f);
+        const float max_rise = (style_index == 1u) ? 0.082f : 0.086f;
+        const float rise = 0.008f + lvl * max_rise;
         u.water_pit_y += rise;
         u.water_pit_center.y = u.water_pit_y;
-        u.water_pit_radius += clamp_val(clogged_water_level, 0.0f, 1.0f) * 0.045f;
+        // Full-basin pool expands across the interior basin so hitting anywhere in the brimming pool splashes!
+        const float full_basin_r = std::fmax(u.water_pit_radius, u.inner_cavity_radii.x * 0.96f);
+        u.water_pit_radius = lerp_f(u.water_pit_radius + 0.025f, full_basin_r, clamp_val(lvl * 1.15f, 0.0f, 1.0f));
         u.bonus_ring_center.y = u.water_pit_y + 0.01f;
     }
     return u;

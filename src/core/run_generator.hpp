@@ -52,11 +52,13 @@ struct UrinalSlotSpec {
     float combined_multiplier{1.0f};
     std::vector<std::string> local_anomaly_ids;
 
-    // v0.1.4 Procedural Urinal Styles, Patchwork Replacements, Porcelain Sizes, Malfunctions & Props
+    // v0.1.4/v0.1.5 Procedural Urinal Styles, Patchwork Replacements, Porcelain Sizes, Malfunctions & Props
     UrinalStyle style{UrinalStyle::StandardPorcelain};
     PorcelainSizeVariant porcelain_size{PorcelainSizeVariant::Classic};
     float mount_y_offset{0.0f};
     UrinalCondition condition{UrinalCondition::Working};
+    float clogged_init_level{0.0f};
+    bool exposed_to_open_door{false};
     BasinPropMask basin_props{0};
     float pen_init_x{0.0f};
     float pen_init_yaw{0.35f};
@@ -84,6 +86,8 @@ struct GeneratedRound {
     std::string theme_id{"institutional_office_v1"};
     bool door_is_push{true};
     bool daily_challenge{false};
+    bool open_door_event{false};
+    bool mopping_auntie_event{false};
 };
 
 [[nodiscard]] constexpr int32_t compute_round_budget(uint32_t round_index) noexcept {
@@ -307,6 +311,7 @@ inline void populate_round_environment(
         }
 
         slot.condition = UrinalCondition::Working;
+        slot.clogged_init_level = 0.0f;
         if (!slot.is_safe_urinal) {
             // At most 1 OutOfOrder slot per round so players always have >= 2 working stalls
             if (!has_out_of_order && env_rng.next_bool(clamp_val(w.out_of_order_prob, 0.0f, 0.85f))) {
@@ -314,6 +319,7 @@ inline void populate_round_environment(
                 has_out_of_order = true;
             } else if (env_rng.next_bool(clamp_val(w.clogged_prob, 0.0f, 0.85f))) {
                 slot.condition = UrinalCondition::CloggedOverflow;
+                slot.clogged_init_level = env_rng.next_range_f(0.40f, 0.78f);
                 mult *= 1.25f;
             }
         }
@@ -377,6 +383,18 @@ inline void populate_round_environment(
             ts.scale = env_rng.next_range_f(0.82f, 1.28f);
             round.floor_tissues.push_back(ts);
         }
+    }
+
+    // Low-probability real-life social-cringe environmental events (OpenDoorPassersby & MoppingAuntie)
+    round.open_door_event = env_rng.next_bool(clamp_val(w.open_door_prob, 0.0f, 0.85f));
+    round.mopping_auntie_event = env_rng.next_bool(clamp_val(w.mopping_auntie_prob, 0.0f, 0.85f));
+
+    // Tag urinal slots directly within the propped-open doorway sightline (center slots vs wall-shielded corners)
+    const float spacing = 1.05f;
+    const float half_span = 0.5f * static_cast<float>(n_slots > 0u ? (n_slots - 1u) : 0u) * spacing;
+    for (uint8_t idx = 0u; idx < n_slots; ++idx) {
+        const float ux = static_cast<float>(idx) * spacing - half_span;
+        round.urinals[idx].exposed_to_open_door = round.open_door_event && (std::fabs(ux) <= 0.85f);
     }
 }
 

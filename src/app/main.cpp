@@ -74,6 +74,7 @@ struct AppState {
     gp::rhi::MeshHandle mesh_mirror{};
     gp::rhi::MeshHandle mesh_board{};
     gp::rhi::MeshHandle mesh_vending{};
+    gp::rhi::MeshHandle mesh_exit_door{};
     gp::rhi::MeshHandle mesh_door_sign_push{};
     gp::rhi::MeshHandle mesh_door_sign_pull{};
     gp::rhi::MeshHandle mesh_urinal{};
@@ -93,6 +94,11 @@ struct AppState {
     gp::rhi::MeshHandle mesh_prop_ice{};
     gp::rhi::MeshHandle mesh_prop_cake{};
     gp::rhi::MeshHandle mesh_floor_tissue{};
+    gp::rhi::MeshHandle mesh_passerby_woman{};
+    gp::rhi::MeshHandle mesh_mopping_auntie{};
+    gp::rhi::MeshHandle mesh_mop_bucket{};
+    gp::rhi::MeshHandle mesh_wedding_couple{};
+    gp::rhi::MeshHandle mesh_wedding_chapel{};
     gp::rhi::MeshHandle mesh_wet_sign{};
     gp::rhi::MeshHandle mesh_neighbor_boss{};
     gp::rhi::MeshHandle mesh_neighbor_fire{};
@@ -178,6 +184,7 @@ bool is_modal_or_pause_beat(gp::GameBeat b) noexcept {
            b == gp::GameBeat::VendingMachine ||
            b == gp::GameBeat::ExhibitionSummary ||
            b == gp::GameBeat::CringeEnding ||
+           b == gp::GameBeat::WeddingEnding ||
            b == gp::GameBeat::PausedMenu ||
            b == gp::GameBeat::PausedPointerLost;
 }
@@ -255,6 +262,7 @@ void apply_active_theme(AppState& app) {
     };
     replace(app.mesh_room, gp::app::build_restroom_room_mesh(theme));
     replace(app.mesh_mirror, gp::app::build_mirror_fixture_mesh(theme));
+    replace(app.mesh_exit_door, gp::app::build_exit_door_mesh(theme));
     replace(app.mesh_urinal, gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Classic));
     replace(app.mesh_urinal_compact, gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Compact));
     replace(app.mesh_urinal_oversized, gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Oversized));
@@ -338,6 +346,7 @@ void poll_events(AppState& app) {
                     if (!is_modal_or_pause_beat(cur_beat) ||
                         cur_beat == gp::GameBeat::ExhibitionSummary ||
                         cur_beat == gp::GameBeat::CringeEnding ||
+                        cur_beat == gp::GameBeat::WeddingEnding ||
                         cur_beat == gp::GameBeat::PausedPointerLost) {
                         app.frame_input.pulse_pressed = true;
                     }
@@ -652,6 +661,63 @@ void render_scene(AppState& app, int w, int h, float dt) {
     const auto& rnd = app.session.current_round();
     const auto& theme = app.session.current_theme();
 
+    // Special Scene Branch: Secret Low-Poly Wedding Chapel Ending (Phase 1 of WeddingEnding)!
+    if (sn.beat == gp::GameBeat::WeddingEnding && sn.wedding_in_chapel) {
+        const float ct = std::fmax(0.0f, sn.wedding_elapsed_sec - 2.8f);
+        app.rhi.begin_frame(w, h, {0.96f, 0.91f, 0.80f, 1.0f});
+
+        const gp::Vec3 chap_eye{0.0f, 1.88f, 1.95f - gp::clamp_val(ct * 0.14f, 0.0f, 1.05f)};
+        const gp::Vec3 chap_look{0.0f, 1.52f, -4.35f};
+        const gp::Vec3 cam_fwd = gp::normalize_safe(chap_look - chap_eye, {0.0f, 0.0f, -1.0f});
+        const gp::Vec3 cam_right = gp::normalize_safe(gp::cross(cam_fwd, {0.0f, 1.0f, 0.0f}), {1.0f, 0.0f, 0.0f});
+        const gp::Vec3 cam_up = gp::normalize_safe(gp::cross(cam_right, cam_fwd), {0.0f, 1.0f, 0.0f});
+
+        const float aspect = static_cast<float>(w) / static_cast<float>(h > 0 ? h : 1);
+        const gp::Mat4 proj = gp::Mat4::perspective(60.0f * gp::kDegToRad, aspect, 0.05f, 35.0f);
+        const gp::Mat4 view = gp::Mat4::look_at(chap_eye, chap_look, {0.0f, 1.0f, 0.0f});
+
+        gp::rhi::SceneUniforms u{};
+        u.view_proj = proj * view;
+        u.model = gp::Mat4::identity();
+        u.cam_pos = chap_eye;
+        u.light_color = {1.0f, 0.96f, 0.86f};
+        u.ambient_color = {0.42f, 0.37f, 0.33f};
+        u.emergency_green = {1.0f, 0.84f, 0.28f};
+        u.light_level = 1.0f;
+        u.time_sec = app.time_sec;
+        u.glossiness = 0.25f;
+        u.highlight_boost = 0.0f;
+
+        app.rhi.draw_scene_mesh(app.mesh_wedding_chapel, u);
+
+        // Happy couple standing hand-in-hand beneath the golden floral wedding arch!
+        const float happy_sway = 0.045f * std::sin(app.time_sec * 3.2f);
+        u.model = gp::Mat4::translate({0.0f, 0.24f, -4.35f}) * gp::Mat4::rotate_y(happy_sway);
+        app.rhi.draw_scene_mesh(app.mesh_wedding_couple, u);
+
+        // Continuously flutter celebratory confetti & rose petals through chapel air!
+        app.particle_emit_accum += dt;
+        if (app.particle_emit_accum >= 0.055f) {
+            app.particle_emit_accum = 0.0f;
+            app.particles.emit_wedding_confetti({0.0f, 3.85f, -3.55f});
+        }
+        app.particles.update_and_build(dt, cam_right, cam_up, cam_fwd);
+        if (!app.particles.indices().empty()) {
+            app.rhi.update_dynamic_mesh(app.mesh_particles, app.particles.vertices(), app.particles.indices());
+            u.model = gp::Mat4::identity();
+            app.rhi.draw_particle_mesh(app.mesh_particles, u);
+        }
+
+#if !defined(__EMSCRIPTEN__)
+        const auto ui_actions = app.desktop_ui.render(
+            app.rhi, app.session, app.loc, app.ui_ptr, w, h, app.fullscreen, app.time_sec);
+        process_desktop_ui_actions(app, ui_actions);
+#endif
+        app.rhi.end_frame();
+        SDL_GL_SwapWindow(app.window);
+        return;
+    }
+
     const gp::Vec4 bg_col = sn.sound_light_dark
         ? gp::Vec4{0.03f, 0.05f, 0.04f, 1.0f}
         : gp::Vec4{theme.bg_clear_rgb, 1.0f};
@@ -692,6 +758,11 @@ void render_scene(AppState& app, int w, int h, float dt) {
     } else if (sn.beat == gp::GameBeat::ExitDoor) {
         target_eye = {0.0f, 1.55f, 2.15f};
         target_look = {0.0f, 1.46f, 3.50f};
+        target_fov = 64.0f;
+    } else if (sn.beat == gp::GameBeat::WeddingEnding) {
+        // Phase 0: Camera watches the couple calmly holding hands walking out the restroom door!
+        target_eye = {0.0f, 1.68f, 0.25f};
+        target_look = {0.0f, 1.18f, 3.60f};
         target_fov = 64.0f;
     } else {
         const float cp = std::cos(sn.player_pitch);
@@ -741,14 +812,58 @@ void render_scene(AppState& app, int w, int h, float dt) {
     u.emergency_green = theme.exit_emergency_rgb;
     u.light_level = sn.light_level;
     u.time_sec = app.time_sec;
-    const bool wet_floor = gp::has_anomaly(sn.active_anomalies, gp::AnomalyBit::WetFreshTiles);
+    const bool wet_floor = gp::has_anomaly(sn.active_anomalies, gp::AnomalyBit::WetFreshTiles) || sn.auntie_active;
     u.glossiness = wet_floor ? 0.92f : 0.22f;
     u.highlight_boost = 0.0f;
 
-    // 1. Institutional Restroom Architecture + High-Contrast 3D PUSH/PULL Door Signage
+    // 1. Institutional Restroom Architecture + Hinged Exit Door (Swings Wide Open for OpenDoorPassersby / Wedding!)
     app.rhi.draw_scene_mesh(app.mesh_room, u);
-    u.glossiness = 0.15f;
-    app.rhi.draw_scene_mesh(sn.door_is_push ? app.mesh_door_sign_push : app.mesh_door_sign_pull, u);
+    const bool door_propped_open = sn.open_door_active || sn.beat == gp::GameBeat::WeddingEnding;
+    u.glossiness = 0.18f;
+    if (door_propped_open) {
+        // Swung ~96 degrees outward into the lit hallway around left hinge at (-0.55, 0, 3.56)
+        u.model = gp::Mat4::translate({-0.55f, 0.0f, 3.56f}) * gp::Mat4::rotate_y(1.68f);
+        app.rhi.draw_scene_mesh(app.mesh_exit_door, u);
+    } else {
+        u.model = gp::Mat4::translate({-0.55f, 0.0f, 3.56f});
+        app.rhi.draw_scene_mesh(app.mesh_exit_door, u);
+        u.model = gp::Mat4::identity();
+        app.rhi.draw_scene_mesh(sn.door_is_push ? app.mesh_door_sign_push : app.mesh_door_sign_pull, u);
+    }
+    u.model = gp::Mat4::identity();
+
+    // 1b. OpenDoorPassersby Hallway Woman Silhouette walking past the open doorway!
+    if (sn.open_door_active && std::fabs(sn.passerby_x) < 3.15f) {
+        const float bob = std::fabs(std::sin(app.time_sec * 8.2f)) * 0.035f;
+        const float face_yaw = (sn.passerby_x >= 0.0f) ? 0.25f : -0.25f;
+        u.glossiness = 0.22f;
+        u.model = gp::Mat4::translate({sn.passerby_x, bob, 4.32f}) * gp::Mat4::rotate_y(gp::kPi + face_yaw);
+        app.rhi.draw_scene_mesh(app.mesh_passerby_woman, u);
+        u.model = gp::Mat4::identity();
+    }
+
+    // 1c. Unfazed Mopping Cleaning Auntie patrolling with mop & yellow bucket!
+    if (sn.auntie_active) {
+        const float mop_swish = 0.26f * std::sin(sn.auntie_mop_phase);
+        const float base_yaw = (sn.auntie_dir >= 0.0f) ? 0.52f : -0.52f;
+        u.glossiness = 0.24f;
+        u.model = gp::Mat4::translate({sn.auntie_x, 0.0f, 1.06f}) * gp::Mat4::rotate_y(gp::kPi + base_yaw + mop_swish);
+        app.rhi.draw_scene_mesh(app.mesh_mopping_auntie, u);
+        u.model = gp::Mat4::translate({sn.auntie_x - sn.auntie_dir * 0.62f, 0.0f, 1.38f});
+        app.rhi.draw_scene_mesh(app.mesh_mop_bucket, u);
+        u.model = gp::Mat4::identity();
+    }
+
+    // 1d. WeddingEnding Phase 0: Hand-holding couple walking calmly out the open restroom door!
+    if (sn.beat == gp::GameBeat::WeddingEnding && !sn.wedding_in_chapel) {
+        const float walk_t = gp::clamp_val(sn.wedding_elapsed_sec / 2.8f, 0.0f, 1.0f);
+        const float walk_z = gp::lerp_f(0.90f, 4.05f, walk_t);
+        const float walk_bob = std::fabs(std::sin(app.time_sec * 7.5f)) * 0.038f;
+        u.glossiness = 0.20f;
+        u.model = gp::Mat4::translate({0.0f, walk_bob, walk_z});
+        app.rhi.draw_scene_mesh(app.mesh_wedding_couple, u);
+        u.model = gp::Mat4::identity();
+    }
 
     // 2. Highlightable Diegetic Lobby Fixtures (Mirror, Hygiene Board, Vending Machine)
     const float pulse_hl = 0.72f + 0.28f * std::sin(app.time_sec * 6.0f);
@@ -773,7 +888,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
         const bool is_active_aim = (i == sn.selected_urinal &&
                                     (sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::FinalDrop));
         const float clogged_lvl = (slot.condition == gp::UrinalCondition::CloggedOverflow)
-            ? (is_active_aim ? sn.clogged_water_level : 0.25f)
+            ? (is_active_aim ? sn.clogged_water_level : gp::clamp_val(slot.clogged_init_level, 0.40f, 0.78f))
             : 0.0f;
         const gp::UrinalSdfParams slot_sdf = gp::make_styled_urinal_sdf(
             app.session.config().urinal_sdf,
@@ -880,10 +995,15 @@ void render_scene(AppState& app, int w, int h, float dt) {
                     app.rhi.draw_scene_mesh(app.mesh_clogged_trough_water, u);
                 }
             } else {
-                const float pool_sx = gp::clamp_val(slot_sdf.water_pit_radius / 0.14f, 0.55f, 1.35f);
-                const float pool_sz = gp::clamp_val(pool_sx * 0.92f, 0.52f, 1.18f);
-                u.model = gp::Mat4::translate({ux, slot_sdf.water_pit_y + 0.004f, slot_sdf.water_pit_center.z}) *
-                          gp::Mat4::scale({pool_sx, 1.0f, pool_sz});
+                // Full-basin murky amber-yellow water slab scaled 1:1 to each urinal style/size inner walls!
+                float bx = 0.166f, bz = 0.155f, cz = -0.352f;
+                if (slot.style == gp::UrinalStyle::StandardPorcelain && slot.porcelain_size == gp::PorcelainSizeVariant::Compact) {
+                    bx = 0.114f; bz = 0.124f; cz = -0.382f;
+                } else if (slot.style == gp::UrinalStyle::StandardPorcelain && slot.porcelain_size == gp::PorcelainSizeVariant::Oversized) {
+                    bx = 0.220f; bz = 0.175f; cz = -0.326f;
+                }
+                u.model = gp::Mat4::translate({ux, slot_sdf.water_pit_y + 0.004f, cz}) *
+                          gp::Mat4::scale({bx, 1.0f, bz});
                 app.rhi.draw_scene_mesh(app.mesh_clogged_water, u);
             }
         }
@@ -1064,17 +1184,29 @@ void render_scene(AppState& app, int w, int h, float dt) {
             app.rhi.draw_fluid_mesh(app.mesh_stream_secondary, u, tint, sn.bullet_time_active, style_glow);
         }
 
-        // Emit fluid impact particles at ~45 Hz (zero heap allocation!)
+        // Emit fluid impact particles at ~45 Hz (with exaggerated full-pool amber splash on CloggedOverflow!)
         app.particle_emit_accum += dt;
         if (app.particle_emit_accum >= 0.022f) {
             app.particle_emit_accum = 0.0f;
+            const bool brimmed_clog = (sn.active_urinal_condition == gp::UrinalCondition::CloggedOverflow &&
+                                       sn.clogged_water_level >= 0.40f);
             const auto& p_imp = app.session.fluid().primary_chain().impact;
             if (p_imp.hit) {
-                app.particles.emit_impact(p_imp.point + gp::Vec3{ux, 0.0f, 0.0f}, p_imp.normal, p_imp.zone, tint);
+                const gp::Vec3 wpos = p_imp.point + gp::Vec3{ux, 0.0f, 0.0f};
+                if (brimmed_clog && (p_imp.zone == gp::HitZone::WaterPit || p_imp.zone == gp::HitZone::BonusRing)) {
+                    app.particles.emit_clogged_splash(wpos, p_imp.normal, sn.clogged_water_level, tint);
+                } else {
+                    app.particles.emit_impact(wpos, p_imp.normal, p_imp.zone, tint);
+                }
             }
             const auto& s_imp = app.session.fluid().secondary_chain().impact;
             if (s_imp.hit) {
-                app.particles.emit_impact(s_imp.point + gp::Vec3{ux, 0.0f, 0.0f}, s_imp.normal, s_imp.zone, tint);
+                const gp::Vec3 wpos = s_imp.point + gp::Vec3{ux, 0.0f, 0.0f};
+                if (brimmed_clog && (s_imp.zone == gp::HitZone::WaterPit || s_imp.zone == gp::HitZone::BonusRing)) {
+                    app.particles.emit_clogged_splash(wpos, s_imp.normal, sn.clogged_water_level, tint);
+                } else {
+                    app.particles.emit_impact(wpos, s_imp.normal, s_imp.zone, tint);
+                }
             }
         }
     } else if (sn.beat == gp::GameBeat::ExitFaucet || sn.beat == gp::GameBeat::ExitStealthWash) {
@@ -1215,7 +1347,8 @@ void tick_one_frame(void* arg) {
             set_pointer_lock(app, true);
         }
 
-        if ((sn.beat == gp::GameBeat::ExhibitionSummary || sn.beat == gp::GameBeat::CringeEnding) &&
+        if ((sn.beat == gp::GameBeat::ExhibitionSummary || sn.beat == gp::GameBeat::CringeEnding ||
+             sn.beat == gp::GameBeat::WeddingEnding) &&
             app.prev_beat != sn.beat) {
             gp::app::save_progress_platform(app.session.save_data());
         }
@@ -1483,6 +1616,9 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
             {"porcelain_size", gp::porcelain_size_id(sl.porcelain_size)},
             {"mount_y_offset", sl.mount_y_offset},
             {"condition", gp::urinal_condition_id(sl.condition)},
+            {"clogged_init_level", sl.clogged_init_level},
+            {"exposed_to_open_door", sl.exposed_to_open_door},
+            {"has_neighbor", sl.has_neighbor_left || sl.has_neighbor_right},
             {"has_pen", gp::has_basin_prop(sl.basin_props, gp::BasinPropBit::BallpointPen)},
             {"has_sticker", gp::has_basin_prop(sl.basin_props, gp::BasinPropBit::UrinalSticker)},
             {"has_ice", gp::has_basin_prop(sl.basin_props, gp::BasinPropBit::IceCubes)},
@@ -1557,6 +1693,18 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"pen_x", sn.pen_x},
         {"pen_yaw", sn.pen_yaw},
         {"ice_remaining", sn.ice_remaining},
+        {"open_door", sn.open_door_active},
+        {"passerby_x", sn.passerby_x},
+        {"passerby_in_doorway", sn.passerby_in_doorway},
+        {"open_door_exposed", sn.open_door_exposed_now},
+        {"auntie_active", sn.auntie_active},
+        {"auntie_x", sn.auntie_x},
+        {"gay_prompt", sn.gay_prompt_active},
+        {"wedding_in_chapel", sn.wedding_in_chapel},
+        {"wedding_funeral_gag", sn.wedding_funeral_gag},
+        {"wedding_music", static_cast<int>(sn.wedding_music)},
+        {"wedding_oops", sn.wedding_oops_caption},
+        {"wedding_elapsed", sn.wedding_elapsed_sec},
         {"portrait", g_app->portrait_preview},
         {"daily", sn.daily_challenge},
         {"hover_prompt", g_app->desktop_ui.build_hover_prompt(g_app->session, loc)},
@@ -1691,6 +1839,7 @@ int main(int argc, char* argv[]) {
     app.mesh_mirror = upload(gp::app::build_mirror_fixture_mesh(theme));
     app.mesh_board = upload(gp::app::build_hygiene_board_mesh());
     app.mesh_vending = upload(gp::app::build_vending_machine_mesh());
+    app.mesh_exit_door = upload(gp::app::build_exit_door_mesh(theme));
     app.mesh_door_sign_push = upload(gp::app::build_door_sign_mesh(true));
     app.mesh_door_sign_pull = upload(gp::app::build_door_sign_mesh(false));
     app.mesh_urinal = upload(gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Classic));
@@ -1710,6 +1859,11 @@ int main(int argc, char* argv[]) {
     app.mesh_prop_ice = upload(gp::app::build_ice_cubes_mesh());
     app.mesh_prop_cake = upload(gp::app::build_urinal_cake_mesh());
     app.mesh_floor_tissue = upload(gp::app::build_floor_tissue_mesh());
+    app.mesh_passerby_woman = upload(gp::app::build_passerby_woman_mesh());
+    app.mesh_mopping_auntie = upload(gp::app::build_mopping_auntie_mesh());
+    app.mesh_mop_bucket = upload(gp::app::build_mop_bucket_mesh());
+    app.mesh_wedding_couple = upload(gp::app::build_wedding_couple_mesh());
+    app.mesh_wedding_chapel = upload(gp::app::build_wedding_chapel_mesh());
     app.mesh_wet_sign = upload(gp::app::build_wet_floor_sign_mesh(theme));
     app.mesh_neighbor_boss = upload(gp::app::build_neighbor_mesh({0.26f, 0.30f, 0.38f, 1.0f}));
     app.mesh_neighbor_fire = upload(gp::app::build_neighbor_mesh({0.68f, 0.24f, 0.20f, 1.0f}));

@@ -231,9 +231,15 @@ public:
         // =====================================================================
         std::string_view banner_text;
         Vec4 banner_border{0.98f, 0.82f, 0.22f, 0.92f};
-        if (sn.sneeze_telegraphing) {
+        if (sn.beat == GameBeat::Aiming && sn.gay_prompt_active) {
+            banner_text = loc.get("hud.gay_prompt");
+            banner_border = {1.0f, 0.48f, 0.74f, 1.0f};
+        } else if (sn.sneeze_telegraphing) {
             banner_text = loc.get("hud.sneeze_telegraph");
             banner_border = {1.0f, 0.72f, 0.16f, 1.0f};
+        } else if (sn.beat == GameBeat::Aiming && sn.open_door_exposed_now) {
+            banner_text = loc.get("hud.open_door_exposed");
+            banner_border = {1.0f, 0.30f, 0.28f, 1.0f};
         } else if (sn.beat == GameBeat::Aiming && sn.acoustics.masking_phase == MaskingPhase::Telegraph) {
             banner_text = loc.get("hud.masking_incoming");
             banner_border = {0.36f, 0.88f, 0.98f, 0.95f};
@@ -344,6 +350,8 @@ public:
             draw_exhibition_panel(session, loc, ptr, w, h, card_x, card_y, card_w, card_h, act);
         } else if (sn.beat == GameBeat::CringeEnding) {
             draw_cringe_panel(session, loc, ptr, w, h, act);
+        } else if (sn.beat == GameBeat::WeddingEnding) {
+            draw_wedding_panel(session, loc, ptr, w, h, act);
         } else if (sn.beat == GameBeat::PausedMenu || sn.beat == GameBeat::PausedPointerLost) {
             draw_pause_panel(sn.beat == GameBeat::PausedPointerLost, loc, ptr, w, h, act);
         }
@@ -399,6 +407,10 @@ public:
             if (slot.condition == UrinalCondition::CloggedOverflow) {
                 if (!tag.empty()) tag += " / ";
                 tag += std::string(loc.get("urinal.condition.clogged"));
+            }
+            if (slot.exposed_to_open_door) {
+                if (!tag.empty()) tag += " / ";
+                tag += std::string(loc.get("hover.urinal_exposed_door"));
             }
 
             char mult_buf[32];
@@ -792,6 +804,36 @@ private:
             }
         }
         if (draw_button(px + 28.0f, py + ph - 54.0f, pw - 56.0f, 40.0f, loc.get("hud.cringe_retry"), ptr, true)) {
+            act.next_round_clicked = true;
+        }
+    }
+
+    void draw_wedding_panel(const GameSession& session, const LocalizationCatalog& loc,
+                            const UiPointerState& ptr, float w, float h, DesktopUiActions& act) {
+        // Bottom-docked plaque leaves the entire sunlit 3D Wedding Chapel & couple completely unobstructed!
+        const float pw = clamp_val(w * 0.62f, 520.0f, 700.0f);
+        const float ph = 156.0f;
+        const float px = (w - pw) * 0.5f;
+        const float py = h - ph - 22.0f;
+        add_panel(px, py, pw, ph, {0.10f, 0.08f, 0.11f, 0.90f}, {0.98f, 0.78f, 0.34f, 0.95f});
+
+        font_.draw_text_centered(w * 0.5f, py + 14.0f, 18.0f, loc.get("wedding.badge"), {1.0f, 0.84f, 0.34f, 1.0f});
+
+        const auto& sn = session.snapshot();
+        std::string_view cap = loc.get("wedding.chapel_caption");
+        Vec4 cap_col{0.97f, 0.95f, 0.96f, 1.0f};
+        if (!sn.wedding_in_chapel) {
+            cap = loc.get("wedding.exit_caption");
+        } else if (sn.wedding_oops_caption && (sn.wedding_music == WeddingMusicState::OopsPause || sn.wedding_elapsed_sec < 8.2f)) {
+            cap = loc.get("wedding.oops_caption");
+            cap_col = {1.0f, 0.86f, 0.30f, 1.0f};
+        } else if (sn.wedding_music == WeddingMusicState::FuneralMarch) {
+            cap = loc.get("wedding.funeral_caption");
+            cap_col = {0.82f, 0.86f, 0.96f, 1.0f};
+        }
+        font_.draw_text_centered(w * 0.5f, py + 52.0f, 17.0f, cap, cap_col);
+
+        if (draw_button(px + pw * 0.5f - 165.0f, py + ph - 54.0f, 330.0f, 40.0f, loc.get("wedding.next_round"), ptr, true)) {
             act.next_round_clicked = true;
         }
     }

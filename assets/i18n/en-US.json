@@ -192,6 +192,22 @@
     "style.ice_melt": "THERMAL ICE SCULPTOR!",
     "style.sticker_hit": "STICKER BULLSEYE!",
     "style.ceiling_spotted": "CEILING ANOMALY SPOTTED! +250",
-    "hud.clogged_warning": "CLOGGED WATER RISING! Throttle down pressure!"
+    "hud.clogged_warning": "CLOGGED WATER RISING! Throttle down pressure!",
+    "hud.open_door_exposed": "OPEN DOOR! Hallway passerby! Throttle down or hold breath!",
+    "hud.gay_prompt": "Neighbor: \"Are you Gay?\"   [Space] Yes",
+    "hover.urinal_exposed_door": "Open-Door Sightline",
+    "banter.open_door.0": "Hallway voices: \"Wait, why is the men's room door propped wide open?!\"",
+    "banter.open_door.1": "Propped door! Corner stalls offer sacred architectural cover.",
+    "banter.auntie.0": "Auntie: \"Lift your feet, young man! I literally just mopped there!\"",
+    "banter.auntie.1": "Auntie: \"You splashed right onto my fresh floor?! Hold still!\"",
+    "banter.auntie.2": "Auntie: \"Don't mind me, I've cleaned this restroom for 28 years.\"",
+    "banter.gay_shrug.0": "Neighbor: \"...Cool. Respect. Anyway, nice grout work today.\"",
+    "banter.clogged_overflow.0": "OVERFLOWING! Amber tide breaching the porcelain perimeter!",
+    "wedding.badge": "SECRET ENDING UNLOCKED · RESTROOM ROMANCE",
+    "wedding.exit_caption": "You take his hand and calmly walk straight out of the restroom together...",
+    "wedding.chapel_caption": "From porcelain proximity to eternal matrimony. Congratulations!",
+    "wedding.funeral_caption": "Organist solemnly begins playing... wait, is that Chopin?!",
+    "wedding.oops_caption": "Organist: \"Oops, wrong sheet music!\" (Switching to Wedding March!)",
+    "wedding.next_round": "[Space] Toss Bouquet & Next Round"
   }
 }

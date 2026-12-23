@@ -60,7 +60,8 @@ enum class GameBeat : uint8_t {
     ExhibitionSummary,  // CPU art card + share query + next seamless loop
     CringeEnding,       // 4 deadpan non-death social embarrassment freeze-frames
     PausedPointerLost,  // Auto-pause on Esc / Pointer Lock loss during Aiming
-    PausedMenu          // Cohesive Esc pause menu (Lobby or Aiming)
+    PausedMenu,         // Cohesive Esc pause menu (Lobby or Aiming)
+    WeddingEnding       // Secret "Restroom Romance" hand-holding exit & chapel ending
 };
 
 enum class LobbyTarget : uint8_t {
@@ -107,6 +108,8 @@ struct AudioCueEvents {
     bool out_of_order_buzz{false};
     bool prop_pen_clack{false};
     bool ice_hiss{false};
+    bool hallway_passerby{false};
+    bool wedding_organ_oops{false};
 };
 
 struct SessionSnapshot {
@@ -177,6 +180,23 @@ struct SessionSnapshot {
     float sticker_flash{0.0f};
     bool sticker_interacted{false};
     bool cake_interacted{false};
+
+    // v0.1.5 Dynamic Social-Cringe Events & Secret Wedding Ending State
+    bool open_door_active{false};
+    float passerby_x{3.4f};
+    bool passerby_in_doorway{false};
+    bool open_door_exposed_now{false};
+    bool auntie_active{false};
+    float auntie_x{-1.85f};
+    float auntie_dir{1.0f};
+    float auntie_mop_phase{0.0f};
+    bool gay_prompt_active{false};
+    float gay_prompt_timer{0.0f};
+    bool wedding_funeral_gag{false};
+    float wedding_elapsed_sec{0.0f};
+    bool wedding_in_chapel{false};
+    WeddingMusicState wedding_music{WeddingMusicState::Off};
+    bool wedding_oops_caption{false};
 };
 
 class GameSession {
@@ -199,6 +219,8 @@ public:
                 (snap_.beat == GameBeat::Lobby || snap_.beat == GameBeat::MirrorSettings ||
                  snap_.beat == GameBeat::HygieneBoard || snap_.beat == GameBeat::VendingMachine)) {
                 populate_round_environment(round_, cfg_, th->id);
+                snap_.open_door_active = round_.open_door_event;
+                snap_.auntie_active = round_.mopping_auntie_event;
             }
         }
     }
@@ -234,6 +256,12 @@ public:
         snap_.seed = round_.seed;
         snap_.daily_challenge = daily_challenge_;
         snap_.door_is_push = round_.door_is_push;
+        snap_.open_door_active = round_.open_door_event;
+        snap_.auntie_active = round_.mopping_auntie_event;
+        snap_.passerby_x = 3.4f;
+        snap_.auntie_x = -1.85f;
+        snap_.auntie_dir = 1.0f;
+        snap_.auntie_mop_phase = 0.0f;
         snap_.active_anomalies = round_.global_anomalies;
         snap_.selected_urinal = round_.safe_urinal_index;
         snap_.player_pos = {0.0f, 1.62f, 2.35f};
@@ -271,6 +299,17 @@ public:
         ice_hiss_cooldown_ = 0.0f;
         ice_start_banter_done_ = false;
         clogged_banter_stage_ = 0;
+        clogged_spill_timer_ = 0.0f;
+        clogged_overflow_banter_done_ = false;
+        passerby_cycle_t_ = 1.8f; // First passerby enters smoothly ~2s into round if OpenDoor active
+        passerby_dir_ = 1.0f;
+        passerby_cue_fired_ = false;
+        open_door_banter_done_ = false;
+        auntie_banter_cooldown_ = 2.0f;
+        gay_prompt_eligible_ = false;
+        gay_prompt_shown_ = false;
+        gay_prompt_trigger_sec_ = -1.0f;
+        wedding_oops_fired_ = false;
         active_sdf_ = cfg_.urinal_sdf;
         fluid_.clear_splats();
 
@@ -578,6 +617,9 @@ private:
                     advance_to_next_round();
                 }
                 break;
+            case GameBeat::WeddingEnding:
+                step_wedding_ending(dt, pulse, cues);
+                break;
             case GameBeat::PausedPointerLost:
             case GameBeat::PausedMenu:
                 break;
@@ -653,7 +695,69 @@ private:
         snap_.hovered_urinal_index = best_urinal;
     }
 
+    void step_dynamic_room_events(float dt, AudioCueEvents& cues) noexcept {
+        if (banter_cooldown_sec_ > 0.0f) {
+            banter_cooldown_sec_ = std::fmax(0.0f, banter_cooldown_sec_ - dt);
+        }
+
+        // 1. OpenDoorPassersby: lit exterior hallway passerby sweeps past the propped-open doorway
+        if (snap_.open_door_active) {
+            constexpr float kCycleSec = 7.0f;
+            constexpr float kWalkSec = 3.4f;
+            passerby_cycle_t_ += dt;
+            if (passerby_cycle_t_ >= kCycleSec) {
+                passerby_cycle_t_ -= kCycleSec;
+                passerby_dir_ = -passerby_dir_;
+                passerby_cue_fired_ = false;
+            }
+            if (passerby_cycle_t_ <= kWalkSec) {
+                const float u = passerby_cycle_t_ / kWalkSec;
+                snap_.passerby_x = lerp_f(-2.5f * passerby_dir_, 2.5f * passerby_dir_, u);
+                snap_.passerby_in_doorway = (std::fabs(snap_.passerby_x) <= 0.85f);
+                if (!passerby_cue_fired_ && std::fabs(snap_.passerby_x) <= 1.55f) {
+                    passerby_cue_fired_ = true;
+                    cues.hallway_passerby = true;
+                }
+            } else {
+                snap_.passerby_x = 3.4f * passerby_dir_;
+                snap_.passerby_in_doorway = false;
+            }
+        } else {
+            snap_.passerby_x = 3.4f;
+            snap_.passerby_in_doorway = false;
+        }
+
+        // 2. MoppingAuntie: unfazed cleaning auntie casually patrolling across z=1.05 with mop & bucket
+        if (snap_.auntie_active) {
+            snap_.auntie_x += snap_.auntie_dir * 0.56f * dt;
+            if (snap_.auntie_x > 2.15f) {
+                snap_.auntie_x = 2.15f;
+                snap_.auntie_dir = -1.0f;
+            } else if (snap_.auntie_x < -2.15f) {
+                snap_.auntie_x = -2.15f;
+                snap_.auntie_dir = 1.0f;
+            }
+            snap_.auntie_mop_phase += dt * 5.2f;
+            if (auntie_banter_cooldown_ > 0.0f) {
+                auntie_banter_cooldown_ = std::fmax(0.0f, auntie_banter_cooldown_ - dt);
+            } else {
+                const float ref_x = (snap_.beat == GameBeat::Aiming)
+                    ? urinal_world_x(snap_.selected_urinal) : snap_.player_pos.x;
+                if (std::fabs(snap_.auntie_x - ref_x) <= 1.25f) {
+                    const char* k = (rng_.next_bounded(2u) == 0u) ? "banter.auntie.0" : "banter.auntie.2";
+                    if (emit_banter(k, false)) {
+                        auntie_banter_cooldown_ = 8.5f;
+                    }
+                }
+            }
+        }
+    }
+
     void step_lobby(float dt, const SemanticInputFrame& in, bool pulse, bool interact, bool first_substep, AudioCueEvents& cues) {
+        step_dynamic_room_events(dt, cues);
+        if (snap_.open_door_active && !open_door_banter_done_ && snap_.passerby_in_doorway) {
+            if (emit_banter("banter.open_door.1", false)) open_door_banter_done_ = true;
+        }
         // Hold-It Tension climbs continuously in Lobby (INCLUDING while casually looking at mirror!)
         snap_.hold_it_tension = clamp_val(snap_.hold_it_tension + dt * 0.036f, 0.0f, 1.0f);
         if (snap_.hold_it_tension >= 1.0f) {
@@ -792,6 +896,7 @@ private:
     }
 
     void step_approach(float dt, const SemanticInputFrame& in, bool pulse, AudioCueEvents& cues) {
+        step_dynamic_room_events(dt, cues);
         if (pulse || in.rush_pressed) approach_rushing_ = true;
         snap_.hold_it_tension = clamp_val(snap_.hold_it_tension + dt * 0.024f, 0.0f, 1.0f);
         if (snap_.hold_it_tension >= 1.0f) {
@@ -825,13 +930,25 @@ private:
         const DrinkDef& drink = current_drink();
         const FeelProfile& feel = active_feel();
 
-        // Populate v0.1.4 Urinal Style, Porcelain Size, Condition & Interactive Basin Prop state
+        // Populate v0.1.4/v0.1.5 Urinal Style, Porcelain Size, Condition & Interactive Basin Prop state
         snap_.active_urinal_style = slot.style;
         snap_.active_porcelain_size = slot.porcelain_size;
         snap_.active_urinal_condition = slot.condition;
         snap_.active_mount_y_offset = slot.mount_y_offset;
-        snap_.clogged_water_level = (slot.condition == UrinalCondition::CloggedOverflow) ? 0.25f : 0.0f;
+        snap_.clogged_water_level = (slot.condition == UrinalCondition::CloggedOverflow)
+            ? clamp_val(slot.clogged_init_level, 0.40f, 0.78f) : 0.0f;
         snap_.active_basin_props = slot.basin_props;
+        snap_.open_door_exposed_now = false;
+        snap_.gay_prompt_active = false;
+        snap_.gay_prompt_timer = 0.0f;
+        clogged_spill_timer_ = 0.0f;
+        clogged_overflow_banter_done_ = false;
+
+        // Low-probability crowded/occupied stall "Are you Gay?" comedy prompt
+        const bool crowded_stall = slot.has_neighbor_left || slot.has_neighbor_right;
+        gay_prompt_eligible_ = crowded_stall && rng_.next_bool(0.28f);
+        gay_prompt_shown_ = false;
+        gay_prompt_trigger_sec_ = gay_prompt_eligible_ ? rng_.next_range_f(2.0f, 4.2f) : -1.0f;
 
         active_sdf_ = make_styled_urinal_sdf(
             cfg_.urinal_sdf, static_cast<uint8_t>(slot.style), slot.mount_y_offset,
@@ -886,6 +1003,7 @@ private:
 
     void step_aiming(float dt, const SemanticInputFrame& in, bool pulse, bool first_substep, AudioCueEvents& cues) {
         aim_elapsed_sec_ += dt;
+        step_dynamic_room_events(dt, cues);
         const FeelProfile& feel = active_feel();
         const DrinkDef& drink = current_drink();
         const auto& slot = round_.urinals[snap_.selected_urinal];
@@ -912,9 +1030,11 @@ private:
         }
         snap_.breath_remaining = breath_sec_ / std::fmax(0.1f, feel.breath_hold_max_sec);
 
-        // 2. Wet Fresh Tiles anomaly (low friction lateral drift; counter via A/D or touch damping/gyro)
-        if (has_anomaly(snap_.active_anomalies, AnomalyBit::WetFreshTiles)) {
-            const float drift_force = 0.42f * std::sin(aim_elapsed_sec_ * 1.1f + 0.7f);
+        // 2. Wet Fresh Tiles anomaly OR MoppingAuntie freshly-mopped floor (low friction lateral drift; counter via A/D)
+        const bool wet_anomaly = has_anomaly(snap_.active_anomalies, AnomalyBit::WetFreshTiles);
+        if (wet_anomaly || snap_.auntie_active) {
+            const float amp = wet_anomaly ? 0.42f : 0.30f;
+            const float drift_force = amp * std::sin(aim_elapsed_sec_ * 1.1f + 0.7f);
             const float counter_force = in.slip_counter_axis * 1.05f;
             slip_velocity_x_ += (drift_force + counter_force) * dt;
             slip_velocity_x_ *= (1.0f - (0.35f + feel.slip_auto_damping * 1.4f) * dt);
@@ -923,10 +1043,37 @@ private:
             snap_.lateral_slip_x = lerp_f(snap_.lateral_slip_x, 0.0f, clamp_val(dt * 4.0f, 0.0f, 1.0f));
         }
 
+        // 2b. Crowded/Occupied Urinal "Are you Gay?" -> [Space] Yes prompt (never overlaps Boss QTE, Sneeze, or Lights Out!)
+        bool pulse_consumed = false;
+        if (gay_prompt_eligible_ && !gay_prompt_shown_ && aim_elapsed_sec_ >= gay_prompt_trigger_sec_ &&
+            !snap_.boss_qte_active && !snap_.sneeze_telegraphing && !snap_.sound_light_dark && fluid_.tau_remaining() > 0.20f) {
+            gay_prompt_shown_ = true;
+            snap_.gay_prompt_active = true;
+            snap_.gay_prompt_timer = 5.0f;
+        }
+        if (snap_.gay_prompt_active) {
+            snap_.gay_prompt_timer -= dt;
+            if (pulse) {
+                snap_.gay_prompt_active = false;
+                pulse_consumed = true;
+                if (rng_.next_bool(0.60f)) {
+                    trigger_wedding_ending(cues);
+                    return;
+                } else {
+                    score_float_ += 100.0;
+                    snap_.score = static_cast<int64_t>(score_float_);
+                    emit_banter("banter.gay_shrug.0", true);
+                }
+            } else if (snap_.gay_prompt_timer <= 0.0f) {
+                snap_.gay_prompt_active = false;
+            }
+        }
+        const bool eff_pulse = pulse && !pulse_consumed;
+
         // 3. Faulty Sound-Sensor Light anomaly (blacks out; Space/tap coughs for 3s light, or blind-fire for extra mult)
         if (has_anomaly(snap_.active_anomalies, AnomalyBit::FaultySoundLight)) {
             sound_light_timer_ -= dt;
-            if (pulse && !snap_.boss_qte_active) {
+            if (eff_pulse && !snap_.boss_qte_active) {
                 sound_light_timer_ = 3.0f;
                 cues.cough_triggered = true;
             }
@@ -958,9 +1105,6 @@ private:
         }
 
         // 5. Chatty Boss Neighbor anomaly (2 harmless small-talk QTEs + deadpan banter)
-        if (banter_cooldown_sec_ > 0.0f) {
-            banter_cooldown_sec_ = std::fmax(0.0f, banter_cooldown_sec_ - dt);
-        }
         if (fly_banter_cooldown_ > 0.0f) {
             fly_banter_cooldown_ = std::fmax(0.0f, fly_banter_cooldown_ - dt);
         }
@@ -975,7 +1119,7 @@ private:
             }
             if (snap_.boss_qte_active) {
                 snap_.boss_qte_timer -= dt;
-                if (pulse) {
+                if (eff_pulse) {
                     snap_.boss_qte_active = false;
                     ++boss_qte_done_count_;
                     score_float_ += 180.0;
@@ -1037,7 +1181,7 @@ private:
             eff_acoustics.k_mat_silent_side *= 1.12f;
         }
         if (slot.condition == UrinalCondition::CloggedOverflow) {
-            eff_acoustics.k_mat_water_pit *= (1.0f + snap_.clogged_water_level * 0.95f);
+            eff_acoustics.k_mat_water_pit *= (1.0f + snap_.clogged_water_level * 1.55f);
         }
 
         FluidStepInput fin{};
@@ -1078,11 +1222,44 @@ private:
             if (snap_.clogged_water_level > 0.72f) {
                 snap_.embarrassment += dt * 14.0f * ((snap_.clogged_water_level - 0.72f) / 0.28f);
             }
-            if (clogged_banter_stage_ == 0 && snap_.clogged_water_level >= 0.50f) {
+            // Automatic floor wet-splat spillover when brimming water crests near overflow (>= 0.90)
+            if (snap_.clogged_water_level >= 0.90f && hitting_basin) {
+                clogged_spill_timer_ += dt;
+                if (clogged_spill_timer_ >= 0.36f) {
+                    clogged_spill_timer_ = 0.0f;
+                    const Vec3 spill_pt{
+                        rng_.next_range_f(-0.14f, 0.14f),
+                        0.004f,
+                        rng_.next_range_f(-0.08f, 0.10f)
+                    };
+                    fluid_.record_external_splat(spill_pt, {0.0f, 1.0f, 0.0f}, 0.068f, 0.88f);
+                    snap_.embarrassment += 4.5f;
+                    if (!clogged_overflow_banter_done_) {
+                        if (emit_banter("banter.clogged_overflow.0", true)) clogged_overflow_banter_done_ = true;
+                    }
+                }
+            }
+            if (clogged_banter_stage_ == 0 && snap_.clogged_water_level >= 0.56f) {
                 if (emit_banter("banter.clogged.0", false)) clogged_banter_stage_ = 1;
-            } else if (clogged_banter_stage_ < 2 && snap_.clogged_water_level >= 0.82f) {
+            } else if (clogged_banter_stage_ < 2 && snap_.clogged_water_level >= 0.84f) {
                 if (emit_banter("banter.clogged.1", true)) clogged_banter_stage_ = 2;
             }
+        }
+
+        // 8b2. OpenDoorPassersby exposure window (throttling down <= 0.72 or holding breath shields you!)
+        if (slot.exposed_to_open_door && snap_.passerby_in_doorway) {
+            const bool stealth_shielded = (in.pressure_throttle <= 0.72f) || holding_breath;
+            if (!stealth_shielded) {
+                snap_.open_door_exposed_now = true;
+                snap_.embarrassment += dt * 26.0f;
+                if (!open_door_banter_done_) {
+                    if (emit_banter("banter.open_door.0", true)) open_door_banter_done_ = true;
+                }
+            } else {
+                snap_.open_door_exposed_now = false;
+            }
+        } else {
+            snap_.open_door_exposed_now = false;
         }
 
         // 8c. Interactive Basin Props (Ballpoint Pen, Melting Ice Cubes, Cheeky Sticker, Deodorizer Cake)
@@ -1288,7 +1465,12 @@ private:
             snap_.embarrassment = std::fmax(0.0f, snap_.embarrassment - dt * 1.8f);
         }
         if (primary_floor || secondary_floor) {
-            snap_.embarrassment += dt * 24.0f;
+            snap_.embarrassment += dt * (snap_.auntie_active ? 48.0f : 24.0f);
+            if (snap_.auntie_active && auntie_banter_cooldown_ <= 2.5f) {
+                if (emit_banter("banter.auntie.1", true)) {
+                    auntie_banter_cooldown_ = 6.0f;
+                }
+            }
         }
         if (p_hit.hit && p_hit.zone == HitZone::RimLip) {
             snap_.embarrassment += dt * 9.0f;
@@ -1483,6 +1665,54 @@ private:
         card_ready_ = true;
     }
 
+    void trigger_wedding_ending(AudioCueEvents& cues) {
+        (void)cues;
+        snap_.beat = GameBeat::WeddingEnding;
+        snap_.gay_prompt_active = false;
+        snap_.sneeze_telegraphing = false;
+        snap_.boss_qte_active = false;
+        snap_.side_eye_active = false;
+        snap_.open_door_exposed_now = false;
+        snap_.wedding_elapsed_sec = 0.0f;
+        snap_.wedding_in_chapel = false;
+        snap_.wedding_funeral_gag = rng_.next_bool(0.50f);
+        snap_.wedding_music = WeddingMusicState::Off;
+        snap_.wedding_oops_caption = false;
+        wedding_oops_fired_ = false;
+        score_float_ += 1000.0;
+        snap_.score = static_cast<int64_t>(score_float_);
+        save_.unlock_achievement("secret_wedding_restroom_romance");
+    }
+
+    void step_wedding_ending(float dt, bool pulse, AudioCueEvents& cues) {
+        snap_.wedding_elapsed_sec += dt;
+        // Phase 0 (0.0..2.8s): Hand-holding walk out the restroom door
+        // Phase 1 (>= 2.8s): Low-poly Wedding Chapel with 50/50 Funeral-to-Wedding March gag!
+        if (snap_.wedding_elapsed_sec >= 2.8f) {
+            snap_.wedding_in_chapel = true;
+            if (!snap_.wedding_funeral_gag) {
+                snap_.wedding_music = WeddingMusicState::WeddingMarch;
+            } else {
+                const float ct = snap_.wedding_elapsed_sec - 2.8f;
+                if (ct < 2.8f) {
+                    snap_.wedding_music = WeddingMusicState::FuneralMarch;
+                } else if (ct < 3.6f) {
+                    snap_.wedding_music = WeddingMusicState::OopsPause;
+                    snap_.wedding_oops_caption = true;
+                    if (!wedding_oops_fired_) {
+                        wedding_oops_fired_ = true;
+                        cues.wedding_organ_oops = true;
+                    }
+                } else {
+                    snap_.wedding_music = WeddingMusicState::WeddingMarch;
+                }
+            }
+        }
+        if (pulse && snap_.wedding_elapsed_sec >= 3.2f) {
+            advance_to_next_round();
+        }
+    }
+
     void trigger_cringe(AudioCueEvents& cues) {
         pre_cringe_beat_ = snap_.beat;
         snap_.beat = GameBeat::CringeEnding;
@@ -1560,6 +1790,17 @@ private:
     float ice_hiss_cooldown_{0.0f};
     bool ice_start_banter_done_{false};
     int clogged_banter_stage_{0};
+    float clogged_spill_timer_{0.0f};
+    bool clogged_overflow_banter_done_{false};
+    float passerby_cycle_t_{1.8f};
+    float passerby_dir_{1.0f};
+    bool passerby_cue_fired_{false};
+    bool open_door_banter_done_{false};
+    float auntie_banter_cooldown_{2.0f};
+    bool gay_prompt_eligible_{false};
+    bool gay_prompt_shown_{false};
+    float gay_prompt_trigger_sec_{-1.0f};
+    bool wedding_oops_fired_{false};
     UrinalSdfParams active_sdf_{};
     InputMode last_input_mode_{InputMode::Desktop};
     GameBeat pre_pause_beat_{GameBeat::Lobby};

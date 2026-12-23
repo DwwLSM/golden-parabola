@@ -183,6 +183,13 @@ struct PropDef {
     bool interactive{true};
 };
 
+enum class WeddingMusicState : uint8_t {
+    Off = 0,
+    WeddingMarch,
+    FuneralMarch,
+    OopsPause
+};
+
 struct ThemeEnvironmentWeights {
     float style_standard_porcelain{0.62f};
     float style_vintage_trough{0.06f};
@@ -191,8 +198,10 @@ struct ThemeEnvironmentWeights {
     float porcelain_classic_weight{0.72f};
     float porcelain_compact_weight{0.14f};
     float porcelain_oversized_weight{0.14f};
-    float out_of_order_prob{0.14f};
-    float clogged_prob{0.14f};
+    float out_of_order_prob{0.06f};
+    float clogged_prob{0.16f};
+    float open_door_prob{0.14f};
+    float mopping_auntie_prob{0.10f};
     float prop_ballpoint_pen{0.14f};
     float prop_urinal_sticker{0.15f};
     float prop_ice_cubes{0.16f};

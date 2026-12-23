@@ -100,8 +100,23 @@ struct MeshData {
     m.add_quad({-3.4f, 3.0f, -0.62f}, {3.4f, 3.0f, -0.62f}, {3.4f, 3.0f, 3.6f}, {-3.4f, 3.0f, 3.6f}, ceil_c, 0.6f);
     // Back urinal wall (-Z)
     m.add_quad({-3.4f, 0.0f, -0.60f}, {3.4f, 0.0f, -0.60f}, {3.4f, 3.0f, -0.60f}, {-3.4f, 3.0f, -0.60f}, wall_a, 2.8f);
-    // Entrance/Exit wall (+Z)
-    m.add_quad({3.4f, 0.0f, 3.6f}, {-3.4f, 0.0f, 3.6f}, {-3.4f, 3.0f, 3.6f}, {3.4f, 3.0f, 3.6f}, wall_b, 2.8f);
+    // Entrance/Exit wall (+Z) with real doorway cutout at X in [-0.55, 0.55], Y in [0.0, 2.20]
+    m.add_quad({3.4f, 0.0f, 3.6f}, {0.55f, 0.0f, 3.6f}, {0.55f, 3.0f, 3.6f}, {3.4f, 3.0f, 3.6f}, wall_b, 2.8f);
+    m.add_quad({-0.55f, 0.0f, 3.6f}, {-3.4f, 0.0f, 3.6f}, {-3.4f, 3.0f, 3.6f}, {-0.55f, 3.0f, 3.6f}, wall_b, 2.8f);
+    m.add_quad({0.55f, 2.20f, 3.6f}, {-0.55f, 2.20f, 3.6f}, {-0.55f, 3.0f, 3.6f}, {0.55f, 3.0f, 3.6f}, wall_b, 2.8f);
+    // Door frame jambs & lintel
+    const Vec4 frame_c{0.26f, 0.30f, 0.28f, 1.0f};
+    m.add_box({-0.57f, 1.10f, 3.60f}, {0.03f, 1.12f, 0.07f}, frame_c);
+    m.add_box({ 0.57f, 1.10f, 3.60f}, {0.03f, 1.12f, 0.07f}, frame_c);
+    m.add_box({ 0.00f, 2.22f, 3.60f}, {0.60f, 0.04f, 0.07f}, frame_c);
+    // Brightly lit Exterior Hallway beyond the doorway (visible whenever OpenDoorPassersby or Wedding exit opens door!)
+    const Vec4 hall_wall{0.94f, 0.90f, 0.80f, 1.0f};
+    const Vec4 hall_floor{0.78f, 0.74f, 0.66f, 1.0f};
+    const Vec4 hall_ceil{0.96f, 0.95f, 0.92f, 1.0f};
+    m.add_quad({-3.4f, 0.0f, 5.45f}, {3.4f, 0.0f, 5.45f}, {3.4f, 0.0f, 3.60f}, {-3.4f, 0.0f, 3.60f}, hall_floor, 1.8f);
+    m.add_quad({-3.4f, 3.0f, 3.60f}, {3.4f, 3.0f, 3.60f}, {3.4f, 3.0f, 5.45f}, {-3.4f, 3.0f, 5.45f}, hall_ceil, 0.5f);
+    m.add_quad({3.4f, 0.0f, 5.45f}, {-3.4f, 0.0f, 5.45f}, {-3.4f, 3.0f, 5.45f}, {3.4f, 3.0f, 5.45f}, hall_wall, 1.5f);
+    m.add_box({0.0f, 2.94f, 4.45f}, {1.8f, 0.04f, 0.16f}, {1.0f, 0.98f, 0.90f, 1.0f});
     // Left wall (-X): Mirror + Sink + Hygiene Board
     m.add_quad({-3.4f, 0.0f, 3.6f}, {-3.4f, 0.0f, -0.62f}, {-3.4f, 3.0f, -0.62f}, {-3.4f, 3.0f, 3.6f}, wall_b, 2.8f);
     // Right wall (+X): Vending Machine + Hand Dryer + Stall Partitions
@@ -114,10 +129,8 @@ struct MeshData {
     // Overhead stainless water supply header pipe
     m.add_box({0.0f, 1.85f, -0.55f}, {3.1f, 0.03f, 0.03f}, chrome);
 
-    // Exit door + Glowing Green EXIT sign (+Z wall)
-    m.add_box({0.0f, 1.10f, 3.55f}, {0.55f, 1.10f, 0.05f}, {0.32f, 0.42f, 0.38f, 1.0f});
-    m.add_box({0.36f, 1.05f, 3.48f}, {0.03f, 0.14f, 0.04f}, chrome); // Door handle
-    m.add_box({0.0f, 2.42f, 3.52f}, {0.36f, 0.12f, 0.05f}, exit_g);  // Emergency EXIT lamp
+    // Glowing Green EXIT lamp above doorway (+Z wall) — door leaf itself is hinged separately via build_exit_door_mesh!
+    m.add_box({0.0f, 2.42f, 3.52f}, {0.36f, 0.12f, 0.05f}, exit_g);
 
     // Sink Counter, Recessed Ceramic Basin & Curved Sensor Faucet (Left wall, X = -3.10)
     const Vec4 counter_c{th.porcelain_rgb.x * 0.90f, th.porcelain_rgb.y * 0.92f, th.porcelain_rgb.z * 0.93f, 1.0f};
@@ -136,6 +149,16 @@ struct MeshData {
     // Hand Dryer (Right wall, X = +3.24, Z = 0.95)
     m.add_box({3.24f, 1.28f, 0.95f}, {0.14f, 0.22f, 0.18f}, {0.92f, 0.94f, 0.95f, 1.0f});
 
+    return m;
+}
+
+// Hinged Restroom Exit Door Leaf (local origin at left hinge X=0, swings open smoothly for OpenDoorPassersby / Wedding!)
+[[nodiscard]] inline MeshData build_exit_door_mesh(const RestroomTheme& th) {
+    MeshData m;
+    const Vec4 chrome{th.pipe_chrome_rgb, 1.0f};
+    m.add_box({0.55f, 1.10f, 0.0f}, {0.55f, 1.10f, 0.04f}, {0.32f, 0.42f, 0.38f, 1.0f});
+    m.add_box({0.91f, 1.05f, -0.06f}, {0.03f, 0.14f, 0.035f}, chrome); // Interior handle
+    m.add_box({0.91f, 1.05f,  0.06f}, {0.03f, 0.14f, 0.035f}, chrome); // Exterior handle
     return m;
 }
 
@@ -298,9 +321,9 @@ struct MeshData {
     // Left & right curved porcelain cheeks (framing silent side walls)
     m.add_box({-cheek_x, cheek_y, cheek_z}, {cheek_thick, cheek_h, cheek_dz}, porc_inner);
     m.add_box({ cheek_x, cheek_y, cheek_z}, {cheek_thick, cheek_h, cheek_dz}, porc_inner);
-    // Lower bowl basin & front porcelain rim lip
+    // Lower bowl basin & deeper front porcelain rim lip (gives unmistakable brimming reservoir for clogged water!)
     m.add_box({0.0f, base_y, cheek_z}, {half_w, 0.06f, base_dz}, porc_inner);
-    m.add_box({0.0f, front_lip_y, front_lip_z}, {half_w, 0.045f, 0.026f}, porc);
+    m.add_box({0.0f, front_lip_y + 0.020f, front_lip_z}, {half_w, 0.068f, 0.026f}, porc);
     if (size_variant == PorcelainSizeVariant::Oversized) {
         // Extra stately flared porcelain wing trim on Oversized basins for distinct silhouette
         m.add_box({0.0f, cap_y + 0.03f, -0.49f}, {half_w + 0.015f, 0.025f, 0.11f}, porc);
@@ -387,7 +410,7 @@ struct MeshData {
     m.add_cylinder_y({ 0.00f, 1.28f, -0.50f}, 0.020f, 0.020f, 0.56f, 8, chrome);
     // Deep communal floor-level trough basin + front kick curb (open ends bridged cleanly across multi-slot trough spans!)
     m.add_box({0.0f, 0.35f, -0.36f}, {0.38f, 0.065f, 0.21f}, inner);
-    m.add_box({0.0f, 0.435f, -0.17f}, {0.38f, 0.055f, 0.028f}, ceramic);
+    m.add_box({0.0f, 0.452f, -0.17f}, {0.38f, 0.072f, 0.028f}, ceramic);
     // Wide shallow drain channel water + stainless center grate
     m.add_box({0.0f, 0.422f, -0.35f}, {0.34f, 0.012f, 0.13f}, water);
     m.add_box({0.0f, 0.436f, -0.35f}, {0.28f, 0.005f, 0.032f}, chrome);
@@ -415,7 +438,7 @@ struct MeshData {
     m.add_box({-0.20f, 0.77f, -0.36f}, {0.032f, 0.32f, 0.19f}, steel_outer);
     m.add_box({ 0.20f, 0.77f, -0.36f}, {0.032f, 0.32f, 0.19f}, steel_outer);
     m.add_box({0.0f, 0.42f, -0.36f}, {0.22f, 0.06f, 0.21f}, steel_inner);
-    m.add_box({0.0f, 0.495f, -0.17f}, {0.22f, 0.045f, 0.025f}, steel_rim);
+    m.add_box({0.0f, 0.515f, -0.17f}, {0.22f, 0.068f, 0.025f}, steel_rim);
     m.add_box({0.0f, 1.15f, -0.48f}, {0.22f, 0.04f, 0.10f}, steel_rim);
     // Angular industrial sensor flush box
     m.add_cylinder_y({0.0f, 1.18f, -0.50f}, 0.024f, 0.024f, 0.36f, 8, chrome);
@@ -476,41 +499,192 @@ struct MeshData {
     return m;
 }
 
-// Murky Rising Clogged Water Slab for VintageTrough (fills communal trough wall-to-wall without oval gaps!)
-[[nodiscard]] inline MeshData build_clogged_trough_water_mesh() {
+// Unmistakably Brimming Full-Basin Murky Amber-Yellow Clogged Water Slab (unit [-1,1] X/Z scaled per urinal style/size!)
+[[nodiscard]] inline MeshData build_clogged_water_mesh() {
     MeshData m;
-    const Vec4 murky{0.56f, 0.62f, 0.22f, 0.94f};
-    const Vec4 foam{0.86f, 0.89f, 0.68f, 0.92f};
-    m.add_box({0.0f, -0.009f, 0.0f}, {0.365f, 0.009f, 0.165f}, murky);
-    m.add_box({-0.18f, 0.003f,  0.045f}, {0.032f, 0.004f, 0.020f}, foam);
-    m.add_box({ 0.14f, 0.003f, -0.038f}, {0.028f, 0.004f, 0.018f}, foam);
-    m.add_box({-0.02f, 0.003f,  0.070f}, {0.024f, 0.004f, 0.015f}, foam);
+    const Vec4 amber_top{0.94f, 0.76f, 0.14f, 0.96f};
+    const Vec4 amber_deep{0.78f, 0.58f, 0.08f, 0.96f};
+    const Vec4 foam{0.99f, 0.97f, 0.80f, 0.95f};
+    // Full-basin depth volume + bright murky amber-yellow top surface
+    m.add_box({0.0f, -0.022f, 0.0f}, {0.98f, 0.022f, 0.96f}, amber_deep);
+    m.add_quad({-0.98f, 0.001f,  0.96f}, { 0.98f, 0.001f,  0.96f},
+               { 0.98f, 0.001f, -0.96f}, {-0.98f, 0.001f, -0.96f}, amber_top);
+    // Frothy pale cream-yellow foam bubbles clustered along rim edges & surface
+    m.add_box({-0.56f, 0.006f,  0.48f}, {0.18f, 0.006f, 0.16f}, foam);
+    m.add_box({ 0.52f, 0.006f,  0.54f}, {0.16f, 0.006f, 0.14f}, foam);
+    m.add_box({ 0.18f, 0.006f, -0.46f}, {0.22f, 0.006f, 0.16f}, foam);
+    m.add_box({-0.36f, 0.006f, -0.52f}, {0.14f, 0.006f, 0.14f}, foam);
+    m.add_box({ 0.05f, 0.006f,  0.12f}, {0.12f, 0.006f, 0.10f}, foam);
     return m;
 }
 
-// Murky Rising Clogged Water Disk (unit-scaled around basin center so main.cpp elevates it dynamically!)
-[[nodiscard]] inline MeshData build_clogged_water_mesh() {
+// Murky Amber-Yellow Rising Clogged Water Slab for VintageTrough (fills communal trough wall-to-wall!)
+[[nodiscard]] inline MeshData build_clogged_trough_water_mesh() {
     MeshData m;
-    const Vec4 murky{0.56f, 0.62f, 0.22f, 0.94f};
-    const Vec4 foam{0.86f, 0.89f, 0.68f, 0.92f};
-    const float r = 0.155f;
-    m.add_cylinder_y({0.0f, -0.018f, 0.0f}, r, r, 0.018f, 16, murky);
-    const uint32_t center_idx = static_cast<uint32_t>(m.vertices.size());
-    m.vertices.push_back({{0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, murky, {}});
-    constexpr int kSegs = 16;
-    for (int i = 0; i <= kSegs; ++i) {
-        const float a = (static_cast<float>(i) / static_cast<float>(kSegs)) * kTwoPi;
-        m.vertices.push_back({{std::cos(a) * r, 0.0f, std::sin(a) * r}, {0.0f, 1.0f, 0.0f}, murky, {}});
+    const Vec4 amber_top{0.94f, 0.76f, 0.14f, 0.96f};
+    const Vec4 amber_deep{0.78f, 0.58f, 0.08f, 0.96f};
+    const Vec4 foam{0.99f, 0.97f, 0.80f, 0.95f};
+    m.add_box({0.0f, -0.022f, 0.0f}, {0.375f, 0.022f, 0.162f}, amber_deep);
+    m.add_quad({-0.375f, 0.001f,  0.162f}, { 0.375f, 0.001f,  0.162f},
+               { 0.375f, 0.001f, -0.162f}, {-0.375f, 0.001f, -0.162f}, amber_top);
+    m.add_box({-0.21f, 0.005f,  0.075f}, {0.048f, 0.005f, 0.028f}, foam);
+    m.add_box({ 0.18f, 0.005f, -0.055f}, {0.042f, 0.005f, 0.024f}, foam);
+    m.add_box({-0.02f, 0.005f,  0.088f}, {0.036f, 0.005f, 0.022f}, foam);
+    m.add_box({ 0.25f, 0.005f,  0.068f}, {0.032f, 0.005f, 0.020f}, foam);
+    return m;
+}
+
+// Low-Poly Female Hallway Passerby Silhouette (OpenDoorPassersby event)
+[[nodiscard]] inline MeshData build_passerby_woman_mesh() {
+    MeshData m;
+    const Vec4 dress{0.86f, 0.38f, 0.52f, 1.0f};
+    const Vec4 blazer{0.94f, 0.86f, 0.82f, 1.0f};
+    const Vec4 hair{0.20f, 0.14f, 0.12f, 1.0f};
+    const Vec4 skin{0.94f, 0.82f, 0.72f, 1.0f};
+    const Vec4 bag{0.54f, 0.28f, 0.18f, 1.0f};
+    // Legs / skirt / blouse / head / bob hair / handbag
+    m.add_box({-0.06f, 0.28f, 0.0f}, {0.042f, 0.28f, 0.045f}, skin);
+    m.add_box({ 0.06f, 0.28f, 0.0f}, {0.042f, 0.28f, 0.045f}, skin);
+    m.add_box({ 0.00f, 0.78f, 0.0f}, {0.16f, 0.28f, 0.11f}, dress);
+    m.add_box({ 0.00f, 1.22f, 0.0f}, {0.18f, 0.24f, 0.11f}, blazer);
+    m.add_box({ 0.00f, 1.58f, 0.0f}, {0.10f, 0.12f, 0.10f}, skin);
+    m.add_box({ 0.00f, 1.64f, -0.02f}, {0.115f, 0.11f, 0.115f}, hair);
+    m.add_box({ 0.00f, 1.49f, -0.09f}, {0.065f, 0.12f, 0.05f}, hair); // Ponytail
+    m.add_box({ 0.22f, 0.92f, 0.04f}, {0.045f, 0.12f, 0.09f}, bag);   // Shoulder handbag
+    return m;
+}
+
+// Unfazed Cleaning Auntie with Apron, Bun & Long Mop (MoppingAuntie event)
+[[nodiscard]] inline MeshData build_mopping_auntie_mesh() {
+    MeshData m;
+    const Vec4 pants{0.20f, 0.24f, 0.28f, 1.0f};
+    const Vec4 smock{0.18f, 0.56f, 0.64f, 1.0f};
+    const Vec4 apron{0.92f, 0.94f, 0.92f, 1.0f};
+    const Vec4 skin{0.92f, 0.80f, 0.70f, 1.0f};
+    const Vec4 hair{0.18f, 0.17f, 0.18f, 1.0f};
+    const Vec4 wood{0.72f, 0.54f, 0.30f, 1.0f};
+    const Vec4 mop_head{0.88f, 0.90f, 0.84f, 1.0f};
+    // Body
+    m.add_box({0.0f, 0.42f, 0.0f}, {0.14f, 0.42f, 0.10f}, pants);
+    m.add_box({0.0f, 1.08f, 0.0f}, {0.20f, 0.30f, 0.13f}, smock);
+    m.add_box({0.0f, 0.96f, 0.132f}, {0.15f, 0.26f, 0.015f}, apron);
+    m.add_box({0.0f, 1.52f, 0.0f}, {0.105f, 0.12f, 0.105f}, skin);
+    m.add_box({0.0f, 1.61f, -0.02f}, {0.11f, 0.07f, 0.11f}, hair);
+    m.add_box({0.0f, 1.66f, -0.12f}, {0.055f, 0.055f, 0.055f}, hair); // Hair bun
+    // Long wooden mop handle + fluffy mop head held casually in front!
+    m.add_cylinder_y({0.18f, 0.05f, 0.28f}, 0.016f, 0.016f, 1.38f, 8, wood);
+    m.add_box({0.18f, 0.05f, 0.28f}, {0.16f, 0.05f, 0.09f}, mop_head);
+    return m;
+}
+
+// Bright Yellow Commercial Mop Bucket with Wringer
+[[nodiscard]] inline MeshData build_mop_bucket_mesh() {
+    MeshData m;
+    const Vec4 yel{0.98f, 0.80f, 0.10f, 1.0f};
+    const Vec4 dark{0.18f, 0.20f, 0.22f, 1.0f};
+    const Vec4 suds{0.76f, 0.90f, 0.94f, 0.92f};
+    m.add_box({0.0f, 0.22f, 0.0f}, {0.19f, 0.20f, 0.16f}, yel);
+    m.add_box({0.0f, 0.42f, -0.08f}, {0.16f, 0.11f, 0.08f}, yel); // Wringer press
+    m.add_box({0.0f, 0.40f,  0.04f}, {0.16f, 0.012f, 0.10f}, suds);
+    m.add_box({-0.14f, 0.03f, -0.12f}, {0.03f, 0.03f, 0.03f}, dark);
+    m.add_box({ 0.14f, 0.03f, -0.12f}, {0.03f, 0.03f, 0.03f}, dark);
+    m.add_box({-0.14f, 0.03f,  0.12f}, {0.03f, 0.03f, 0.03f}, dark);
+    m.add_box({ 0.14f, 0.03f,  0.12f}, {0.03f, 0.03f, 0.03f}, dark);
+    return m;
+}
+
+// Hand-Holding Low-Poly Wedding Couple (used for both restroom hand-holding exit & Wedding Chapel altar!)
+[[nodiscard]] inline MeshData build_wedding_couple_mesh() {
+    MeshData m;
+    const Vec4 suit_a{0.16f, 0.18f, 0.22f, 1.0f};
+    const Vec4 suit_b{0.94f, 0.92f, 0.88f, 1.0f};
+    const Vec4 shirt{0.98f, 0.98f, 0.98f, 1.0f};
+    const Vec4 rose{0.95f, 0.28f, 0.44f, 1.0f};
+    const Vec4 skin_a{0.92f, 0.80f, 0.70f, 1.0f};
+    const Vec4 skin_b{0.88f, 0.76f, 0.66f, 1.0f};
+    // Partner A (left, -0.28): dark tuxedo + red bow tie
+    m.add_box({-0.28f, 0.44f, 0.0f}, {0.12f, 0.44f, 0.09f}, suit_a);
+    m.add_box({-0.28f, 1.12f, 0.0f}, {0.18f, 0.30f, 0.12f}, suit_a);
+    m.add_box({-0.28f, 1.24f, 0.122f}, {0.06f, 0.12f, 0.01f}, shirt);
+    m.add_box({-0.28f, 1.34f, 0.130f}, {0.045f, 0.022f, 0.01f}, rose);
+    m.add_box({-0.28f, 1.58f, 0.0f}, {0.105f, 0.12f, 0.105f}, skin_a);
+    // Partner B (right, +0.28): ivory suit + rose boutonniere
+    m.add_box({ 0.28f, 0.44f, 0.0f}, {0.12f, 0.44f, 0.09f}, suit_b);
+    m.add_box({ 0.28f, 1.12f, 0.0f}, {0.18f, 0.30f, 0.12f}, suit_b);
+    m.add_box({ 0.20f, 1.26f, 0.125f}, {0.028f, 0.028f, 0.015f}, rose);
+    m.add_box({ 0.28f, 1.58f, 0.0f}, {0.105f, 0.12f, 0.105f}, skin_b);
+    // Joined inward arms & holding hands right at X=0!
+    m.add_box({-0.11f, 0.96f, 0.05f}, {0.11f, 0.045f, 0.045f}, suit_a);
+    m.add_box({ 0.11f, 0.96f, 0.05f}, {0.11f, 0.045f, 0.045f}, suit_b);
+    m.add_box({ 0.00f, 0.96f, 0.06f}, {0.055f, 0.048f, 0.052f}, skin_a); // Clasped hands!
+    return m;
+}
+
+// Charming Sunlit Low-Poly Wedding Chapel (red velvet aisle, wooden pews, stained-glass window, floral arch, pipe organ!)
+[[nodiscard]] inline MeshData build_wedding_chapel_mesh() {
+    MeshData m;
+    const Vec4 wall{0.97f, 0.95f, 0.89f, 1.0f};
+    const Vec4 floor_oak{0.68f, 0.52f, 0.36f, 1.0f};
+    const Vec4 ceil_c{0.94f, 0.92f, 0.86f, 1.0f};
+    const Vec4 beam{0.46f, 0.30f, 0.18f, 1.0f};
+    const Vec4 carpet{0.82f, 0.16f, 0.24f, 1.0f};
+    const Vec4 gold{0.98f, 0.82f, 0.24f, 1.0f};
+    const Vec4 pew{0.56f, 0.36f, 0.20f, 1.0f};
+    const Vec4 rose{0.98f, 0.46f, 0.62f, 1.0f};
+    const Vec4 leaf{0.26f, 0.68f, 0.34f, 1.0f};
+
+    // Chapel Nave: X in [-4.8, 4.8], Y in [0, 4.8], Z in [-6.2, 4.0]
+    m.add_quad({-4.8f, 0.0f, 4.0f}, {4.8f, 0.0f, 4.0f}, {4.8f, 0.0f, -6.2f}, {-4.8f, 0.0f, -6.2f}, floor_oak, 1.2f);
+    m.add_quad({-4.8f, 4.8f, -6.2f}, {4.8f, 4.8f, -6.2f}, {4.8f, 4.8f, 4.0f}, {-4.8f, 4.8f, 4.0f}, ceil_c, 0.4f);
+    m.add_quad({-4.8f, 0.0f, -6.2f}, {4.8f, 0.0f, -6.2f}, {4.8f, 4.8f, -6.2f}, {-4.8f, 4.8f, -6.2f}, wall, 0.8f);
+    m.add_quad({-4.8f, 0.0f, 4.0f}, {-4.8f, 0.0f, -6.2f}, {-4.8f, 4.8f, -6.2f}, {-4.8f, 4.8f, 4.0f}, wall, 0.8f);
+    m.add_quad({ 4.8f, 0.0f, -6.2f}, {4.8f, 0.0f, 4.0f}, {4.8f, 4.8f, 4.0f}, {4.8f, 4.8f, -6.2f}, wall, 0.8f);
+
+    // Overhead wooden chapel rafters
+    for (int i = 0; i < 4; ++i) {
+        m.add_box({0.0f, 4.65f, -4.6f + static_cast<float>(i) * 2.2f}, {4.8f, 0.14f, 0.14f}, beam);
     }
-    for (int i = 0; i < kSegs; ++i) {
-        m.indices.push_back(center_idx);
-        m.indices.push_back(center_idx + static_cast<uint32_t>(i + 1));
-        m.indices.push_back(center_idx + static_cast<uint32_t>(i + 2));
+
+    // Crimson red velvet center aisle carpet with golden side borders + altar dais
+    m.add_box({0.0f, 0.01f, -0.4f}, {0.92f, 0.01f, 4.6f}, gold);
+    m.add_box({0.0f, 0.016f, -0.4f}, {0.82f, 0.012f, 4.6f}, carpet);
+    m.add_box({0.0f, 0.12f, -4.6f}, {3.2f, 0.12f, 1.3f}, {0.90f, 0.86f, 0.78f, 1.0f});
+
+    // Symmetrical wooden church pews (4 rows on left & right)
+    for (int i = 0; i < 4; ++i) {
+        const float pz = -2.2f + static_cast<float>(i) * 1.25f;
+        m.add_box({-2.45f, 0.42f, pz}, {1.25f, 0.08f, 0.26f}, pew);
+        m.add_box({-2.45f, 0.76f, pz + 0.22f}, {1.25f, 0.30f, 0.06f}, pew);
+        m.add_box({ 2.45f, 0.42f, pz}, {1.25f, 0.08f, 0.26f}, pew);
+        m.add_box({ 2.45f, 0.76f, pz + 0.22f}, {1.25f, 0.30f, 0.06f}, pew);
     }
-    // Cartoon floating foam flecks
-    m.add_box({ 0.055f, 0.005f,  0.030f}, {0.024f, 0.004f, 0.018f}, foam);
-    m.add_box({-0.062f, 0.005f, -0.025f}, {0.020f, 0.004f, 0.016f}, foam);
-    m.add_box({ 0.012f, 0.005f, -0.068f}, {0.018f, 0.004f, 0.014f}, foam);
+
+    // Radiant stained-glass rose/gold/sky altar window on back wall (-Z)
+    m.add_box({0.0f, 2.95f, -6.12f}, {1.25f, 1.35f, 0.05f}, beam);
+    m.add_box({-0.56f, 2.95f, -6.08f}, {0.48f, 1.18f, 0.03f}, {0.46f, 0.84f, 0.98f, 1.0f});
+    m.add_box({ 0.56f, 2.95f, -6.08f}, {0.48f, 1.18f, 0.03f}, {0.98f, 0.56f, 0.74f, 1.0f});
+    m.add_box({ 0.00f, 3.15f, -6.06f}, {0.42f, 0.42f, 0.03f}, gold);
+
+    // Golden Floral Wedding Arch framing the couple on the altar!
+    m.add_cylinder_y({-1.15f, 0.24f, -4.35f}, 0.07f, 0.07f, 2.55f, 10, gold);
+    m.add_cylinder_y({ 1.15f, 0.24f, -4.35f}, 0.07f, 0.07f, 2.55f, 10, gold);
+    m.add_box({0.0f, 2.78f, -4.35f}, {1.26f, 0.11f, 0.11f}, gold);
+    // Rose & leaf floral garlands along arch top
+    for (int i = -4; i <= 4; ++i) {
+        const float fx = static_cast<float>(i) * 0.28f;
+        m.add_box({fx, 2.86f, -4.25f}, {0.12f, 0.10f, 0.10f}, (i % 2 == 0) ? rose : leaf);
+    }
+
+    // Wooden Pipe Organ with gleaming golden pipes & tiny organist at left altar!
+    m.add_box({-3.15f, 1.05f, -4.55f}, {0.65f, 0.82f, 0.42f}, beam);
+    m.add_box({-3.15f, 1.06f, -4.12f}, {0.56f, 0.06f, 0.12f}, {0.98f, 0.98f, 0.95f, 1.0f}); // Keys
+    for (int p = -3; p <= 3; ++p) {
+        const float ph = 1.45f - std::fabs(static_cast<float>(p)) * 0.18f;
+        m.add_cylinder_y({-3.15f + static_cast<float>(p) * 0.16f, 1.85f, -4.60f}, 0.05f, 0.05f, ph, 8, gold);
+    }
+    // Organist seated at organ bench
+    m.add_box({-3.15f, 0.82f, -3.72f}, {0.18f, 0.28f, 0.14f}, {0.16f, 0.16f, 0.20f, 1.0f});
+    m.add_box({-3.15f, 1.24f, -3.72f}, {0.10f, 0.11f, 0.10f}, {0.90f, 0.78f, 0.68f, 1.0f});
     return m;
 }
 

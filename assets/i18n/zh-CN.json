@@ -192,6 +192,22 @@
     "style.ice_melt": "热力学大师 · 冰块全融！",
     "style.sticker_hit": "精准贴纸命中！",
     "style.ceiling_spotted": "发现倒挂异常！+250",
-    "hud.clogged_warning": "堵塞水位急升！快调低水压防止溢出！"
+    "hud.clogged_warning": "堵塞水位急升！快调低水压防止溢出！",
+    "hud.open_door_exposed": "门没关！走廊有人路过！快调低水压或屏息！",
+    "hud.gay_prompt": "隔壁大哥：“Are you Gay?”   [Space] Yes（是的）",
+    "hover.urinal_exposed_door": "门外视线暴露",
+    "banter.open_door.0": "走廊女声：“咦？男厕门怎么大敞着呀？！”",
+    "banter.open_door.1": "大门敞开中！选靠墙角落盲区坑位更安全。",
+    "banter.auntie.0": "保洁阿姨：“小伙子脚抬一下，这儿刚拖干的！”",
+    "banter.auntie.1": "保洁阿姨：“刚拖好的瓷砖就往外溅？别动，我再补两拖把！”",
+    "banter.auntie.2": "保洁阿姨：“别紧张，阿姨在这儿拖了二十八年地啥没见过。”",
+    "banter.gay_shrug.0": "隔壁大哥：“……行吧，尊重祝福。今天这瓷砖缝挺直哈。”",
+    "banter.clogged_overflow.0": "溢出来啦！满盆浑浊黄水正在突破瓷沿防线！",
+    "wedding.badge": "隐藏结局解锁 · 《男厕奇缘》",
+    "wedding.exit_caption": "你大方牵起他的手，两人面不改色地手拉手走出了男厕大门……",
+    "wedding.chapel_caption": "从隔一格定律到永结同心——祝二位百年好合！",
+    "wedding.funeral_caption": "管风琴师表情庄重地奏响了……等等，这曲子不对吧？！",
+    "wedding.oops_caption": "琴师：“哎呀，弹错了！”（手忙脚乱换回《婚礼进行曲》！）",
+    "wedding.next_round": "[Space] 抛捧花并进入下一轮"
   }
 }

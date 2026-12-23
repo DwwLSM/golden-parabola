@@ -1,22 +1,19 @@
 #!/usr/bin/env node
 /**
- * Golden Parabola — End-to-End Headless Chromium WebAssembly / WebGL 2 Smoke & Visual Craft Test (v0.1.4)
+ * Golden Parabola — End-to-End Headless Chromium WebAssembly / WebGL 2 Smoke & Visual Craft Test (v0.1.5)
  *
  * Exercises:
- *   1. Push Door -> Canvas resize + localized HUD (zero raw IDs).
- *   2. P0 Clean HUD: assert #btn-portrait is ABSENT from DOM; verify quiet F9 toggles data.portrait cleanly.
- *   3. Real Browser Pointer Lock -> Lobby Modals (V / M / B) -> unconditional unlock + clickable buttons,
- *      plus live 3-Theme switching in Mirror Settings (retro_school_90s_v1, cyber_nightclub_v1, institutional_office_v1).
- *   4. Round 1 Aiming (clean zero-bottom-button HUD) -> SilentSide, ExitFaucet animated sink water ->
- *      ExhibitionSummary pointer-lock release & next-round button click.
- *   5. Round 2 Aiming -> Pause/Resume bidirectional pointer-lock sync -> Neighbor banter -> Wet Splats ->
- *      CringeEnding (beat 11) unconditional unlock & retry click.
- *   6. v0.1.4 Showcase (seed=107 Office patchwork mixed row; seed=267 90s School):
- *      - Patchwork mixed row (TallOrLowMount + Compact/Classic Porcelain + StainlessSteel + OutOfOrder)
- *      - P0 InvertedCeilingUrinal immediate +250 Lobby score sync & banter
- *      - P1 OutOfOrder comedic rejection in Lobby
- *      - P1/P2 VintageTrough + CloggedOverflow rising water + interactive BallpointPen spin + Floor Tissues
- *   7. Asserts ZERO console.error, ZERO pageerror, and ZERO HTTP >= 400 responses.
+ *   1-7. Full v0.1.3/v0.1.4 regressions: clean HUD (#btn-portrait absent, F9 toggle), modals & pointer-lock
+ *        unlock, 3 themes, Round 1 ExitFaucet -> ExhibitionSummary, Round 2 wet splats & CringeEnding,
+ *        seed=107 Office patchwork row + OutOfOrder rejection, seed=238 90s School ceiling +250 & trough/pen.
+ *   8.   v0.1.5 Showcase & Verification:
+ *        - seed=1446 (Office): OpenDoorPassersby (propped-open door + hallway woman passerby capture),
+ *          MoppingAuntie (patrolling auntie + yellow bucket capture), and brimmed 0.73+ amber-yellow
+ *          CloggedOverflow pool + exaggerated splash burst capture!
+ *        - seed=38 (Office, Digit5): Crowded urinal "Are you Gay?" -> [Space] Yes -> secret WeddingEnding
+ *          (beat 14), asserting UNCONDITIONAL pointer-lock release, hand-holding exit, low-poly Wedding
+ *          Chapel with 50% Funeral-to-Wedding March "哎呀，弹错了！" caption, and Next Round button click!
+ *   9.   Asserts ZERO console.error, ZERO pageerror, and ZERO HTTP >= 400 responses.
  *
  * Usage:
  *   node tools/web_smoke_test.mjs <webDirOrUrl> [--capture-dir <outDir>]
@@ -544,8 +541,8 @@ try {
   await maybeCapture(page, '09_v014_office_patchwork_lobby.png');
   console.log('[smoke] 8a. Office patchwork mixed row verified:', JSON.stringify(patchworkInfo.urinals.map(u => `${u.style}/${u.porcelain_size}/${u.condition}`)));
 
-  // 8b. 90s Retro School Showcase (seed=267): InvertedCeilingUrinal, coherent Trough, OutOfOrder, CloggedOverflow, BallpointPen, FloorTissues
-  const schoolUrl = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'v=1&seed=267&drink=tap_water';
+  // 8b. 90s Retro School Showcase (seed=238): InvertedCeilingUrinal, full 5-bay Trough, OutOfOrder (slot 4), CloggedOverflow + BallpointPen (slot 1), FloorTissues
+  const schoolUrl = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'v=1&seed=238&drink=tap_water';
   await page.goto(schoolUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
   await page.waitForFunction(() => window.__gpReady === true, { timeout: 25000 });
   await page.click('#btn-push-door');
@@ -564,7 +561,7 @@ try {
     hold_it: window.__gpLastHud?.hold_it ?? 0,
     urinals: window.__gpLastHud?.urinals || [],
   }));
-  if (schoolLobby.tissues < 3) throw new Error(`Expected >= 3 floor tissues in 90s School seed=267, got ${schoolLobby.tissues}`);
+  if (schoolLobby.tissues < 3) throw new Error(`Expected >= 3 floor tissues in 90s School seed=238, got ${schoolLobby.tissues}`);
   await maybeCapture(page, '07_v014_school_lobby_trough_ooo.png');
 
   // Test P0: Look upward in Lobby to spot InvertedCeilingUrinal -> immediate +250 score sync & banter!
@@ -586,9 +583,9 @@ try {
   }
   console.log('[smoke] 8b. P0 InvertedCeilingUrinal instant +250 Lobby score & banter PASSED:', afterCeiling.banter_text);
 
-  // Test P1: Attempt OutOfOrder slot #3 (Digit3, slot index 2) -> rejected in Lobby with tension bump & banter!
+  // Test P1: Attempt OutOfOrder slot #5 (Digit5, slot index 4) -> rejected in Lobby with tension bump & banter!
   const preOooHold = await page.evaluate(() => window.__gpLastHud?.hold_it ?? 0);
-  await page.keyboard.press('Digit3');
+  await page.keyboard.press('Digit5');
   await page.waitForTimeout(260);
   const afterOoo = await page.evaluate(() => ({
     beat: window.__gpLastHud?.beat,
@@ -600,8 +597,8 @@ try {
   }
   console.log('[smoke] 8c. P1 OutOfOrder comedic rejection PASSED:', afterOoo.banter_text);
 
-  // Test P1/P2: Enter slot #1 (Digit1, VintageTrough + CloggedOverflow + BallpointPen + UrinalSticker)
-  await page.keyboard.press('Digit1');
+  // Test P1/P2: Enter slot #2 (Digit2, VintageTrough + CloggedOverflow 0.68 + BallpointPen)
+  await page.keyboard.press('Digit2');
   await page.waitForFunction(() => window.__gpLastHud?.beat === 5, { timeout: 10000 });
   await page.waitForTimeout(220);
   await acquireCanvasPointerLock(page, 'School-Pen-Clogged');
@@ -614,10 +611,10 @@ try {
     pen_yaw: window.__gpLastHud?.pen_yaw ?? 0,
   }));
   if (startAim.style !== 'vintage_trough' || startAim.cond !== 'clogged_overflow' || !startAim.has_pen) {
-    throw new Error(`Unexpected slot 0 state on seed=267: ${JSON.stringify(startAim)}`);
+    throw new Error(`Unexpected slot 1 state on seed=238: ${JSON.stringify(startAim)}`);
   }
 
-  // Aim directly toward the Ballpoint Pen inside the VintageTrough basin and raise the clogged murky water!
+  // Aim directly toward the Ballpoint Pen inside the brimming yellow VintageTrough basin!
   const penAimYaw = Math.max(-0.68, Math.min(0.68, Math.atan2(startAim.pen_x, 0.23)));
   await steerAimTo(page, penAimYaw, -1.04, 10);
   await page.waitForTimeout(750);
@@ -632,18 +629,102 @@ try {
   }));
   console.log('[smoke] 8d. Clogged water & Ballpoint Pen live state:', JSON.stringify(afterPenClog));
   if (!afterPenClog.pen_interacted) {
-    throw new Error(`Expected ballpoint pen interaction on seed=267 slot 0, got ${JSON.stringify(afterPenClog)}`);
+    throw new Error(`Expected ballpoint pen interaction on seed=238 slot 1, got ${JSON.stringify(afterPenClog)}`);
   }
   if (afterPenClog.clogged <= startAim.clogged + 0.04) {
     throw new Error(`Expected clogged water level to rise above ${startAim.clogged}, got ${afterPenClog.clogged}`);
   }
   await maybeCapture(page, '08_v014_pen_clogged_aiming.png');
 
+  // 9. v0.1.5 Showcase: OpenDoorPassersby, MoppingAuntie & Brimming Yellow Clogged Splash (seed=1446, Office)
+  const v015Url = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'v=1&seed=1446&drink=tap_water';
+  await page.goto(v015Url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForFunction(() => window.__gpReady === true, { timeout: 25000 });
+  await page.click('#btn-push-door');
+  await page.waitForTimeout(300);
+  await page.click('#btn-mirror');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 1, { timeout: 4000 });
+  await page.click('.theme-btn[data-theme="institutional_office_v1"]');
+  await page.waitForFunction(() => window.__gpLastHud?.theme_id === 'institutional_office_v1', { timeout: 4000 });
+  await page.click('#btn-close-mirror');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 0, { timeout: 4000 });
+  await page.waitForTimeout(450);
+
+  const v015Lobby = await page.evaluate(() => ({
+    open_door: window.__gpLastHud?.open_door,
+    auntie_active: window.__gpLastHud?.auntie_active,
+    urinals: window.__gpLastHud?.urinals || [],
+  }));
+  if (!v015Lobby.open_door || !v015Lobby.auntie_active) {
+    throw new Error(`Expected OpenDoorPassersby + MoppingAuntie on seed=1446, got ${JSON.stringify(v015Lobby)}`);
+  }
+  // 9a. Capture Mopping Auntie with mop & yellow bucket + brimming amber-yellow clogged urinal (slot 3) in Lobby!
+  await maybeCapture(page, '13_v015_mopping_auntie.png');
+
+  // 9b. Turn around 180 deg in Lobby to face the propped-open Exit Door & wait for hallway woman passerby!
+  await page.mouse.move(200, 360);
+  await page.mouse.down({ button: 'left' });
+  await page.mouse.move(1456, 360, { steps: 16 });
+  await page.mouse.up({ button: 'left' });
+  await page.waitForFunction(() => window.__gpLastHud?.passerby_in_doorway === true, { timeout: 9000 });
+  await page.waitForTimeout(140);
+  await maybeCapture(page, '12_v015_open_door_passerby.png');
+  console.log('[smoke] 9a/9b. OpenDoorPassersby + MoppingAuntie verified & captured');
+
+  // 9c. Enter slot #4 (Digit4, brimming 0.73 amber-yellow clogged StandardPorcelain) and blast for exaggerated splash!
+  await page.keyboard.press('Digit4');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 5, { timeout: 10000 });
+  await page.waitForTimeout(220);
+  await acquireCanvasPointerLock(page, 'v015-Brimmed-Clogged');
+  await steerAimTo(page, 0.0, -0.96, 8);
+  await page.waitForTimeout(850);
+  await maybeCapture(page, '11_v015_clogged_yellow_splash.png');
+  console.log('[smoke] 9c. Brimming amber-yellow clogged pool & splash captured');
+
+  // 10. v0.1.5 Secret Wedding Ending + 50% Funeral-to-Wedding March Gag + Unconditional Pointer-Lock Release (seed=38, Digit5)
+  const wedUrl = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'v=1&seed=38&drink=tap_water';
+  await page.goto(wedUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForFunction(() => window.__gpReady === true, { timeout: 25000 });
+  await page.click('#btn-push-door');
+  await page.waitForTimeout(300);
+  await page.keyboard.press('Digit5');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 5, { timeout: 10000 });
+  await page.waitForTimeout(200);
+  await acquireCanvasPointerLock(page, 'v015-Crowded-Wedding');
+
+  // Hold clean silent aim until "Are you Gay?" [Space] Yes prompt pops!
+  await steerAimTo(page, 0.24, 0.04, 6);
+  await page.waitForFunction(() => window.__gpLastHud?.gay_prompt === true, { timeout: 8000 });
+  await page.waitForTimeout(120);
+  await page.keyboard.press('Space');
+
+  // Verify WeddingEnding (beat 14) + UNCONDITIONAL cursor / pointer-lock release!
+  await page.waitForFunction(
+    () => window.__gpLastHud?.beat === 14 && getComputedStyle(document.getElementById('modal-wedding')).display === 'flex',
+    { timeout: 5000 }
+  );
+  await assertPointerUnlocked(page, 'WeddingEnding');
+  await page.waitForTimeout(850);
+  await maybeCapture(page, '14_v015_wedding_exit.png');
+
+  // Wait for Chapel transition + 50% Funeral March -> "Oops, wrong sheet music!" caption -> Wedding March!
+  await page.waitForFunction(
+    () => window.__gpLastHud?.wedding_in_chapel === true && window.__gpLastHud?.wedding_oops === true,
+    { timeout: 10000 }
+  );
+  await page.waitForTimeout(220);
+  await maybeCapture(page, '15_v015_wedding_chapel_oops.png');
+
+  // Click Next Round button on bottom wedding plaque (verifies cursor & modal clicks work cleanly!)
+  await page.click('#btn-wedding-next');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 0 && window.__gpLastHud?.round === 2, { timeout: 6000 });
+  console.log('[smoke] 10. Secret WeddingEnding (cursor unlock, hand-holding exit, Chapel + Funeral-to-Wedding Oops gag & Next Round) PASSED!');
+
   if (badResponses.length > 0) throw new Error('HTTP errors detected: ' + badResponses.join('; '));
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s): ' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s): ' + consoleErrors.join('\n'));
 
-  console.log('[smoke] ALL v0.1.4 E2E, PATCHWORK ROWS, CEILING ANOMALY, OUT-OF-ORDER, CLOGGED WATER & PROP CHECKS PASSED WITH 0 ERRORS!');
+  console.log('[smoke] ALL v0.1.5 E2E, BRIMMING CLOGGED, OPEN DOOR, AUNTIE & SECRET WEDDING CHECKS PASSED WITH 0 ERRORS!');
 } finally {
   if (browser) await browser.close();
   if (server) server.close();

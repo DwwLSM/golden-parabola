@@ -61,7 +61,9 @@ enum class OneShotKind : uint8_t {
     AnomalyDiscover,
     OutOfOrderBuzz,
     PenClack,
-    IceHiss
+    IceHiss,
+    HallwayPasserby,
+    OrganOops
 };
 
 class ProceduralAudioEngine {
@@ -124,6 +126,10 @@ public:
         dark_hum_.store(snap.sound_light_dark ? 1.0f : 0.0f, std::memory_order_relaxed);
         stereo_pan_.store(clamp_val(snap.aim_yaw * 0.9f, -0.75f, 0.75f), std::memory_order_relaxed);
         urinal_style_.store(static_cast<uint32_t>(snap.active_urinal_style), std::memory_order_relaxed);
+        wedding_music_.store(static_cast<uint32_t>(snap.wedding_music), std::memory_order_relaxed);
+        const float clog_boost = (aiming && snap.active_urinal_condition == UrinalCondition::CloggedOverflow)
+            ? clamp_val(snap.clogged_water_level, 0.0f, 1.0f) : 0.0f;
+        clogged_splash_boost_.store(clog_boost, std::memory_order_relaxed);
 
         if (cues.cough_triggered)          trigger(OneShotKind::Cough);
         if (cues.sneeze_telegraph_started) trigger(OneShotKind::SneezeTelegraph);
@@ -143,6 +149,8 @@ public:
         if (cues.out_of_order_buzz)        trigger(OneShotKind::OutOfOrderBuzz);
         if (cues.prop_pen_clack)           trigger(OneShotKind::PenClack);
         if (cues.ice_hiss)                 trigger(OneShotKind::IceHiss);
+        if (cues.hallway_passerby)         trigger(OneShotKind::HallwayPasserby);
+        if (cues.wedding_organ_oops)       trigger(OneShotKind::OrganOops);
     }
 
     void trigger(OneShotKind kind) noexcept {
@@ -183,6 +191,13 @@ private:
         const float dark_t = dark_hum_.load(std::memory_order_relaxed);
         const float pan = stereo_pan_.load(std::memory_order_relaxed);
         const auto style_val = static_cast<UrinalStyle>(urinal_style_.load(std::memory_order_relaxed));
+        const auto wed_mode = static_cast<WeddingMusicState>(wedding_music_.load(std::memory_order_relaxed));
+        const float clog_boost = clogged_splash_boost_.load(std::memory_order_relaxed);
+
+        if (wed_mode != prev_wedding_music_) {
+            prev_wedding_music_ = wed_mode;
+            wedding_music_time_ = 0.0f;
+        }
 
         // Drain lock-free one-shot queue
         for (std::size_t i = 0; i < kMaxVoices; ++i) {
@@ -202,6 +217,8 @@ private:
                     case OneShotKind::OutOfOrderBuzz:  v.duration = 0.34f; break;
                     case OneShotKind::PenClack:        v.duration = 0.11f; break;
                     case OneShotKind::IceHiss:         v.duration = 0.22f; break;
+                    case OneShotKind::HallwayPasserby: v.duration = 1.15f; break;
+                    case OneShotKind::OrganOops:       v.duration = 0.52f; break;
                     default:                           v.duration = 0.24f; break;
                 }
             }
@@ -220,35 +237,79 @@ private:
             s_splash_ += (splash_t - s_splash_) * 0.004f;
             s_mask_ += (mask_t - s_mask_) * 0.003f;
 
-            // 1. BGM Bus: institutional fluorescent 60Hz/120Hz hum + calm minimalist elevator chord
-            const float hum = (0.014f + 0.018f * dark_t) *
-                              (std::sin(bgm_time_ * 60.0f * kTwoPi) * 0.6f +
-                               std::sin(bgm_time_ * 120.0f * kTwoPi) * 0.4f);
-            const float chord_env = 0.5f + 0.5f * std::sin(bgm_time_ * 0.45f);
-            const float muzak = 0.016f * chord_env *
-                                (std::sin(bgm_time_ * 261.63f * kTwoPi) +
-                                 0.7f * std::sin(bgm_time_ * 329.63f * kTwoPi) +
-                                 0.5f * std::sin(bgm_time_ * 392.00f * kTwoPi));
-            const float bus_bgm = (hum + muzak) * v_bgm;
+            // 1. BGM Bus: Wedding Chapel Pipe Organ (Mendelssohn Wedding March / 50% Chopin Funeral March) OR Restroom Muzak
+            float bus_bgm = 0.0f;
+            if (wed_mode != WeddingMusicState::Off) {
+                wedding_music_time_ += inv_sr;
+                if (wed_mode == WeddingMusicState::WeddingMarch) {
+                    // Cheerful Mendelssohn-style Wedding March (triplets + bright celebratory pipe organ!)
+                    static constexpr float kWedMel[16] = {
+                        523.25f, 523.25f, 523.25f, 698.46f, 698.46f, 698.46f, 523.25f, 659.25f,
+                        783.99f, 880.00f, 783.99f, 659.25f, 587.33f, 523.25f, 392.00f, 523.25f
+                    };
+                    static constexpr float kWedBass[4] = {130.81f, 174.61f, 130.81f, 196.00f};
+                    const float beat_pos = wedding_music_time_ * 4.2f;
+                    const std::size_t idx = static_cast<std::size_t>(beat_pos) & 15u;
+                    const float frac = beat_pos - std::floor(beat_pos);
+                    const float note_env = (frac < 0.05f ? (frac / 0.05f) : 1.0f) * (1.0f - frac * 0.28f);
+                    const float f = kWedMel[idx];
+                    const float fb = kWedBass[(idx >> 2u) & 3u];
+                    const float organ =
+                        0.50f * std::sin(wedding_music_time_ * f * kTwoPi) +
+                        0.28f * std::sin(wedding_music_time_ * f * 2.0f * kTwoPi) +
+                        0.14f * std::sin(wedding_music_time_ * f * 3.0f * kTwoPi) +
+                        0.34f * std::sin(wedding_music_time_ * fb * kTwoPi) +
+                        0.20f * std::sin(wedding_music_time_ * fb * 1.5f * kTwoPi);
+                    bus_bgm = organ * note_env * 0.16f * std::fmax(0.45f, v_bgm);
+                } else if (wed_mode == WeddingMusicState::FuneralMarch) {
+                    // Solemn Chopin-style Funeral March dirge in A minor (plodding somber pipe organ!)
+                    static constexpr float kFunMel[12] = {
+                        220.00f, 220.00f, 220.00f, 220.00f,
+                        261.63f, 246.94f, 246.94f, 220.00f,
+                        220.00f, 207.65f, 220.00f, 220.00f
+                    };
+                    const float beat_pos = wedding_music_time_ * 2.15f;
+                    const std::size_t idx = static_cast<std::size_t>(beat_pos) % 12u;
+                    const float frac = beat_pos - std::floor(beat_pos);
+                    const float note_env = (frac < 0.07f ? (frac / 0.07f) : 1.0f) * (1.0f - frac * 0.35f);
+                    const float f = kFunMel[idx];
+                    const float organ =
+                        0.55f * std::sin(wedding_music_time_ * f * kTwoPi) +
+                        0.24f * std::sin(wedding_music_time_ * f * 0.5f * kTwoPi) +
+                        0.16f * std::sin(wedding_music_time_ * f * 3.0f * kTwoPi) +
+                        0.32f * std::sin(wedding_music_time_ * 110.0f * kTwoPi);
+                    bus_bgm = organ * note_env * 0.17f * std::fmax(0.45f, v_bgm);
+                }
+                // OopsPause leaves bus_bgm cleanly silent so OrganOops clunk pops comedically!
+            } else {
+                const float hum = (0.014f + 0.018f * dark_t) *
+                                  (std::sin(bgm_time_ * 60.0f * kTwoPi) * 0.6f +
+                                   std::sin(bgm_time_ * 120.0f * kTwoPi) * 0.4f);
+                const float chord_env = 0.5f + 0.5f * std::sin(bgm_time_ * 0.45f);
+                const float muzak = 0.016f * chord_env *
+                                    (std::sin(bgm_time_ * 261.63f * kTwoPi) +
+                                     0.7f * std::sin(bgm_time_ * 329.63f * kTwoPi) +
+                                     0.5f * std::sin(bgm_time_ * 392.00f * kTwoPi));
+                bus_bgm = (hum + muzak) * v_bgm;
+            }
 
-            // 2. Fluid Bus: high-passed porcelain hiss + low-passed water pit bubble splash + style timbre
+            // 2. Fluid Bus: high-passed porcelain hiss + low-passed water pit bubble splash + style/clogged timbre
             lp_hiss_ += (n - lp_hiss_) * 0.28f;
             const float hp_hiss = (n - lp_hiss_) * 0.55f;
             lp_splash_ += (n - lp_splash_) * 0.075f;
             const float bubble_mod = 0.72f + 0.28f * std::sin(bgm_time_ * 34.0f + lp_splash_ * 9.0f);
             float style_timbre = 0.0f;
             if (style_val == UrinalStyle::StainlessSteel) {
-                // Crisp metallic tin resonance on stainless steel basin impact
                 const float metal_ring =
                     std::sin(bgm_time_ * 1940.0f * kTwoPi) * 0.55f +
                     std::sin(bgm_time_ * 2890.0f * kTwoPi) * 0.45f;
                 style_timbre = metal_ring * (s_hiss_ * 0.14f + s_splash_ * 0.10f) * (0.65f + 0.35f * std::fabs(hp_hiss));
             } else if (style_val == UrinalStyle::VintageTrough) {
-                // Wider resonant hollow trough bloom
                 const float trough_res = std::sin(bgm_time_ * 208.0f * kTwoPi) * 0.11f * (s_splash_ + s_hiss_ * 0.4f);
                 style_timbre = trough_res;
             }
-            const float bus_fluid = (hp_hiss * s_hiss_ * 0.42f + lp_splash_ * bubble_mod * s_splash_ * 0.85f + style_timbre) * v_sfx;
+            const float heavy_clog_mult = 1.0f + clog_boost * 0.75f;
+            const float bus_fluid = (hp_hiss * s_hiss_ * 0.42f + lp_splash_ * bubble_mod * s_splash_ * 0.85f * heavy_clog_mult + style_timbre) * v_sfx;
 
             // 3. Masking Bus: dryer roar / flush / drill / Square-Dance lo-fi aerobics chiptune!
             float bus_mask = 0.0f;
@@ -340,6 +401,22 @@ private:
                         // Soft warm-stream-on-ice steam hiss
                         sample = hp_hiss * std::sin((v.time / v.duration) * kPi) * 0.28f;
                         break;
+                    case OneShotKind::HallwayPasserby: {
+                        // Soft heel footsteps + distant muffled hallway chatter
+                        const float step_p = std::fmod(v.time, 0.28f);
+                        const float click = (step_p < 0.035f) ? (n * (1.0f - step_p / 0.035f) * 0.22f) : 0.0f;
+                        const float chatter = std::sin(v.time * (340.0f + 95.0f * std::sin(v.time * 17.0f)) * kTwoPi) * 0.055f;
+                        sample = (click + chatter) * std::sin((v.time / v.duration) * kPi);
+                        break;
+                    }
+                    case OneShotKind::OrganOops: {
+                        // Comical record-scratch / discordant organ key clunk!
+                        const float glide = 290.0f - v.time * 420.0f;
+                        const float clunk = std::sin(v.time * std::fmax(65.0f, glide) * kTwoPi) +
+                                            0.7f * std::sin(v.time * std::fmax(72.0f, glide * 1.07f) * kTwoPi);
+                        sample = (clunk * 0.24f + n * 0.18f) * env * env;
+                        break;
+                    }
                     default:
                         sample = std::sin(v.time * 520.0f * kTwoPi) * env * 0.18f;
                         break;
@@ -371,6 +448,8 @@ private:
     std::atomic<float> dark_hum_{0.0f};
     std::atomic<float> stereo_pan_{0.0f};
     std::atomic<uint32_t> urinal_style_{0};
+    std::atomic<uint32_t> wedding_music_{0};
+    std::atomic<float> clogged_splash_boost_{0.0f};
 
     std::atomic<uint32_t> trigger_cursor_{0};
     std::array<std::atomic<uint32_t>, kMaxVoices> pending_triggers_{};
@@ -378,6 +457,8 @@ private:
 
     uint32_t noise_state_{0x12345678u};
     float bgm_time_{0.0f};
+    float wedding_music_time_{0.0f};
+    WeddingMusicState prev_wedding_music_{WeddingMusicState::Off};
     float s_hiss_{0.0f};
     float s_splash_{0.0f};
     float s_mask_{0.0f};

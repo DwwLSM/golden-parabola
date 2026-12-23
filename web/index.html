@@ -326,6 +326,15 @@
     </div>
   </div>
 
+  <!-- Secret Wedding Ending Bottom Plaque (beat === 14 — keeps full 3D Wedding Chapel visible!) -->
+  <div id="modal-wedding" class="modal" style="background:transparent;backdrop-filter:none;align-items:flex-end;padding-bottom:20px;pointer-events:none;">
+    <div class="card-box" style="text-align:center;max-width:620px;pointer-events:auto;border-color:#ff94ba;background:rgba(24,18,26,0.92);">
+      <h3 id="wedding-badge" style="color:var(--gold);justify-content:center;font-size:16px;margin-bottom:8px;">隐藏结局解锁 · 《男厕奇缘》</h3>
+      <p id="wedding-caption" style="font-size:15px;line-height:1.55;color:#fff4f8;margin:0 0 12px 0;font-weight:600;"></p>
+      <button id="btn-wedding-next" class="btn btn-gold" onclick="nextRound()">抛捧花并进入下一轮</button>
+    </div>
+  </div>
+
   <script>
     ['gesturestart', 'gesturechange', 'gestureend'].forEach(evt => {
       document.addEventListener(evt, e => e.preventDefault(), { passive: false });
@@ -404,7 +413,7 @@
     }
     window.__gpOnEngineReady = markEngineReady;
 
-    const MODAL_OR_PAUSE_BEATS = new Set([1, 2, 3, 10, 11, 12, 13]);
+    const MODAL_OR_PAUSE_BEATS = new Set([1, 2, 3, 10, 11, 12, 13, 14]);
 
     function releaseBrowserPointerLockIfNeeded() {
       if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
@@ -541,6 +550,7 @@
     function nextRound() {
       document.getElementById('modal-card').style.display = 'none';
       document.getElementById('modal-cringe').style.display = 'none';
+      document.getElementById('modal-wedding').style.display = 'none';
       cardRenderedRound = -1;
       gpCall('gp_web_restart_next_round');
     }
@@ -756,7 +766,15 @@
           // Event Banner
           const banner = document.getElementById('hud-banner');
           let msg = '';
-          if (data.sneeze) msg = data.locale === 'en-US' ? 'Ah... ah... CHOO!! (Counter-flick!)' : '阿……阿……嚏！！（快预甩压枪！）';
+          if (data.beat === 5 && data.gay_prompt) {
+            msg = data.locale === 'en-US' ? 'Neighbor: "Are you Gay?"   [Space] Yes'
+                : '隔壁大哥：“Are you Gay?”   [Space] Yes（是的）';
+          }
+          else if (data.sneeze) msg = data.locale === 'en-US' ? 'Ah... ah... CHOO!! (Counter-flick!)' : '阿……阿……嚏！！（快预甩压枪！）';
+          else if (data.beat === 5 && data.open_door_exposed) {
+            msg = data.locale === 'en-US' ? 'OPEN DOOR! Hallway passerby! Throttle down or hold breath!'
+                : (data.locale === 'zh-TW' ? '門沒關！走廊有人路過！快調低水壓或屏息！' : '门没关！走廊有人路过！快调低水压或屏息！');
+          }
           else if (data.mask_phase === 1) msg = data.locale === 'en-US' ? 'Acoustic cover incoming...' : '噪音掩护即将到来…';
           else if (data.mask_phase === 2) msg = data.locale === 'en-US' ? 'ACOUSTIC MASKING! BLAST THE GOLD RING!' : '借声掩护！放飞狂轰黄金环！';
           else if (data.mask_phase === 3) msg = data.locale === 'en-US' ? 'Noise fading! Snap back to wall!' : '掩护即将消退！快拉回侧壁！';
@@ -820,6 +838,34 @@
             cringeModal.style.display = 'flex';
           } else {
             cringeModal.style.display = 'none';
+          }
+
+          const weddingModal = document.getElementById('modal-wedding');
+          if (data.beat === 14) {
+            const isEn = (data.locale === 'en-US');
+            const isTw = (data.locale === 'zh-TW');
+            document.getElementById('wedding-badge').textContent = isEn
+              ? 'SECRET ENDING UNLOCKED · RESTROOM ROMANCE'
+              : (isTw ? '隱藏結局解鎖 · 《男廁奇緣》' : '隐藏结局解锁 · 《男厕奇缘》');
+            document.getElementById('btn-wedding-next').textContent = isEn
+              ? '[Space] Toss Bouquet & Next Round'
+              : (isTw ? '[Space] 拋捧花並進入下一輪' : '[Space] 抛捧花并进入下一轮');
+            let wcap = isEn ? 'From porcelain proximity to eternal matrimony. Congratulations!'
+              : (isTw ? '從隔一格定律到永結同心——祝二位百年好合！' : '从隔一格定律到永结同心——祝二位百年好合！');
+            if (!data.wedding_in_chapel) {
+              wcap = isEn ? 'You take his hand and calmly walk straight out of the restroom together...'
+                : (isTw ? '你大方牽起他的手，兩人面不改色地手拉手走出了男廁大門……' : '你大方牵起他的手，两人面不改色地手拉手走出了男厕大门……');
+            } else if (data.wedding_oops && (data.wedding_music === 3 || data.wedding_elapsed < 8.2)) {
+              wcap = isEn ? 'Organist: "Oops, wrong sheet music!" (Switching to Wedding March!)'
+                : (isTw ? '琴師：「哎呀，彈錯譜了！」（手忙腳亂換回《婚禮進行曲》！）' : '琴师：“哎呀，弹错了！”（手忙脚乱换回《婚礼进行曲》！）');
+            } else if (data.wedding_music === 2) {
+              wcap = isEn ? 'Organist solemnly begins playing... wait, is that Chopin?!'
+                : (isTw ? '管風琴師神情莊重地奏響了……等等，這曲子不對吧？！' : '管风琴师表情庄重地奏响了……等等，这曲子不对吧？！');
+            }
+            document.getElementById('wedding-caption').textContent = wcap;
+            weddingModal.style.display = 'flex';
+          } else {
+            weddingModal.style.display = 'none';
           }
 
           lastModalBeat = data.beat;

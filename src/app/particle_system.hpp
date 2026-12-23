@@ -176,6 +176,84 @@ public:
         }
     }
 
+    // Exaggerated brimming-pool splash burst for high CloggedOverflow amber-yellow water!
+    void emit_clogged_splash(Vec3 world_pos, Vec3 normal, float clogged_level, Vec4 stream_tint) noexcept {
+        const Vec3 n = normalize_safe(normal, {0.0f, 1.0f, 0.0f});
+        const Vec3 ref = (std::fabs(n.y) < 0.9f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+        const Vec3 t1 = normalize_safe(cross(n, ref), {1.0f, 0.0f, 0.0f});
+        const Vec3 t2 = cross(n, t1);
+        const float intensity = 0.75f + clamp_val(clogged_level, 0.0f, 1.0f) * 0.85f;
+
+        const Vec4 amber_drop{
+            lerp_f(0.95f, stream_tint.x, 0.35f),
+            lerp_f(0.76f, stream_tint.y, 0.35f),
+            lerp_f(0.16f, stream_tint.z, 0.35f),
+            0.94f
+        };
+        const int drop_count = (clogged_level >= 0.72f) ? 10 : 7;
+        for (int i = 0; i < drop_count; ++i) {
+            Particle& pt = pool_[cursor_];
+            cursor_ = (cursor_ + 1u) % kMaxParticles;
+            const float ang = rng_.next_range_f(0.0f, kTwoPi);
+            const float spread = rng_.next_range_f(0.28f, 0.96f);
+            const Vec3 dir = normalize_safe(n * 1.25f + (t1 * std::cos(ang) + t2 * std::sin(ang)) * spread, n);
+            pt.pos = world_pos + n * 0.012f;
+            pt.vel = dir * rng_.next_range_f(0.95f, 2.35f) * intensity;
+            pt.color = amber_drop;
+            pt.size = rng_.next_range_f(0.015f, 0.023f);
+            pt.max_life = rng_.next_range_f(0.36f, 0.56f);
+            pt.life = pt.max_life;
+            pt.grav_scale = 1.05f;
+            pt.kind = ParticleKind::LiquidDroplet;
+        }
+        // Pale frothy foam splashes bursting outward along surface
+        const Vec4 foam_col{0.99f, 0.96f, 0.78f, 0.62f};
+        for (int i = 0; i < 4; ++i) {
+            Particle& pt = pool_[cursor_];
+            cursor_ = (cursor_ + 1u) % kMaxParticles;
+            const float ang = rng_.next_range_f(0.0f, kTwoPi);
+            const Vec3 dir = normalize_safe(n * 0.65f + (t1 * std::cos(ang) + t2 * std::sin(ang)) * 0.95f, n);
+            pt.pos = world_pos + n * 0.010f;
+            pt.vel = dir * rng_.next_range_f(0.45f, 1.15f);
+            pt.color = foam_col;
+            pt.size = rng_.next_range_f(0.022f, 0.034f);
+            pt.max_life = rng_.next_range_f(0.28f, 0.42f);
+            pt.life = pt.max_life;
+            pt.grav_scale = 0.45f;
+            pt.kind = ParticleKind::PorcelainMist;
+        }
+    }
+
+    // Celebratory slow-fluttering confetti & rose petals for the secret Wedding Chapel ending!
+    void emit_wedding_confetti(Vec3 center) noexcept {
+        static constexpr Vec4 kPalette[4] = {
+            {1.00f, 0.52f, 0.68f, 0.96f}, // Rose pink
+            {1.00f, 0.86f, 0.28f, 0.96f}, // Celebration gold
+            {0.99f, 0.97f, 0.92f, 0.95f}, // Bridal ivory
+            {0.58f, 0.88f, 1.00f, 0.95f}  // Sky blue
+        };
+        for (int i = 0; i < 3; ++i) {
+            Particle& pt = pool_[cursor_];
+            cursor_ = (cursor_ + 1u) % kMaxParticles;
+            pt.pos = {
+                center.x + rng_.next_range_f(-2.6f, 2.6f),
+                center.y + rng_.next_range_f(0.0f, 1.2f),
+                center.z + rng_.next_range_f(-2.2f, 2.2f)
+            };
+            pt.vel = {
+                rng_.next_range_f(-0.35f, 0.35f),
+                rng_.next_range_f(-0.55f, -0.18f),
+                rng_.next_range_f(-0.25f, 0.25f)
+            };
+            pt.color = kPalette[rng_.next_bounded(4u)];
+            pt.size = rng_.next_range_f(0.034f, 0.056f);
+            pt.max_life = rng_.next_range_f(2.2f, 3.6f);
+            pt.life = pt.max_life;
+            pt.grav_scale = 0.045f;
+            pt.kind = ParticleKind::RewardSpark;
+        }
+    }
+
     void update_and_build(float dt, Vec3 cam_right, Vec3 cam_up, Vec3 cam_fwd = {0.0f, 0.0f, -1.0f}) noexcept {
         vertex_count_ = 0;
         index_count_ = 0;

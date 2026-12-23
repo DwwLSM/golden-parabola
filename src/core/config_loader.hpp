@@ -165,21 +165,21 @@ inline T read_or(const nlohmann::json& j, const char* key, T def) {
             {0.76f, 0.84f, 0.78f}, {0.68f, 0.77f, 0.71f}, {0.58f, 0.62f, 0.60f},
             {0.95f, 0.96f, 0.97f}, {0.78f, 0.82f, 0.86f}, {0.93f, 0.97f, 1.0f},
             {0.26f, 0.30f, 0.28f}, {0.14f, 0.18f, 0.16f}, {0.12f, 0.92f, 0.36f}, {0.98f, 0.82f, 0.12f},
-            ThemeEnvironmentWeights{0.62f, 0.06f, 0.14f, 0.18f, 0.72f, 0.14f, 0.14f, 0.14f, 0.14f, 0.14f, 0.15f, 0.16f, 0.48f, 0.16f}
+            ThemeEnvironmentWeights{0.62f, 0.06f, 0.14f, 0.18f, 0.72f, 0.14f, 0.14f, 0.06f, 0.16f, 0.14f, 0.10f, 0.14f, 0.15f, 0.16f, 0.48f, 0.16f}
         },
         RestroomTheme{
             "retro_school_90s_v1", "theme.retro_school_90s_v1.name",
             {0.91f, 0.84f, 0.64f}, {0.64f, 0.77f, 0.66f}, {0.66f, 0.58f, 0.48f},
             {0.96f, 0.94f, 0.88f}, {0.74f, 0.72f, 0.66f}, {1.0f, 0.92f, 0.74f},
             {0.34f, 0.28f, 0.21f}, {0.19f, 0.15f, 0.11f}, {0.18f, 0.88f, 0.34f}, {0.98f, 0.76f, 0.10f},
-            ThemeEnvironmentWeights{0.36f, 0.38f, 0.18f, 0.08f, 0.70f, 0.16f, 0.14f, 0.22f, 0.24f, 0.58f, 0.56f, 0.06f, 0.22f, 0.78f}
+            ThemeEnvironmentWeights{0.36f, 0.38f, 0.18f, 0.08f, 0.70f, 0.16f, 0.14f, 0.09f, 0.24f, 0.22f, 0.14f, 0.58f, 0.56f, 0.06f, 0.22f, 0.78f}
         },
         RestroomTheme{
             "cyber_nightclub_v1", "theme.cyber_nightclub_v1.name",
             {0.24f, 0.27f, 0.44f}, {0.18f, 0.36f, 0.46f}, {0.15f, 0.17f, 0.26f},
             {0.86f, 0.92f, 0.99f}, {0.64f, 0.78f, 0.94f}, {0.64f, 0.90f, 1.0f},
             {0.28f, 0.15f, 0.38f}, {0.06f, 0.05f, 0.11f}, {0.98f, 0.22f, 0.72f}, {1.0f, 0.86f, 0.18f},
-            ThemeEnvironmentWeights{0.40f, 0.05f, 0.15f, 0.40f, 0.74f, 0.13f, 0.13f, 0.12f, 0.16f, 0.10f, 0.24f, 0.56f, 0.42f, 0.26f}
+            ThemeEnvironmentWeights{0.40f, 0.05f, 0.15f, 0.40f, 0.74f, 0.13f, 0.13f, 0.06f, 0.18f, 0.18f, 0.08f, 0.10f, 0.24f, 0.56f, 0.42f, 0.26f}
         }
     };
     cfg.props = {
@@ -358,6 +358,8 @@ inline T read_or(const nlohmann::json& j, const char* key, T def) {
                     const auto& cw = t["condition_weights"];
                     th.env_weights.out_of_order_prob = detail::read_or<float>(cw, "out_of_order_prob", th.env_weights.out_of_order_prob);
                     th.env_weights.clogged_prob = detail::read_or<float>(cw, "clogged_prob", th.env_weights.clogged_prob);
+                    th.env_weights.open_door_prob = detail::read_or<float>(cw, "open_door_prob", th.env_weights.open_door_prob);
+                    th.env_weights.mopping_auntie_prob = detail::read_or<float>(cw, "mopping_auntie_prob", th.env_weights.mopping_auntie_prob);
                 }
                 if (t.contains("prop_weights") && t["prop_weights"].is_object()) {
                     const auto& pw = t["prop_weights"];

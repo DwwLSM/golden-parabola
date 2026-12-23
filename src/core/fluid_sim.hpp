@@ -318,6 +318,16 @@ public:
         for (auto& s : splats_) s.active = false;
     }
 
+    void record_external_splat(Vec3 position, Vec3 normal = {0.0f, 1.0f, 0.0f}, float radius = 0.064f, float alpha = 0.86f) noexcept {
+        SplatMark& m = splats_[splat_cursor_];
+        m.position = position;
+        m.normal = normalize_safe(normal, {0.0f, 1.0f, 0.0f});
+        m.radius = clamp_val(radius, 0.015f, 0.12f);
+        m.alpha = clamp_val(alpha, 0.20f, 0.96f);
+        m.active = true;
+        splat_cursor_ = (splat_cursor_ + 1u) % kMaxSplats;
+    }
+
     void set_urinal_sdf(const UrinalSdfParams& sdf_params) noexcept {
         sdf_ = sdf_params;
     }

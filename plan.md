@@ -1,64 +1,55 @@
-# `plan.md` — 《黄金抛物线》（Golden Parabola）动态工程计划（`v0.1.4` Ceiling Feedback, Urinal Styles, Malfunctions & Theme-Weighted Props）
+# `plan.md` — 《黄金抛物线》（Golden Parabola）动态工程计划（`v0.1.5` Brimming Yellow Clogged Splashes, Open-Door Passersby, Mopping Auntie & Secret Wedding Ending）
 
 > [!IMPORTANT]
 > **动态工作假设与严苛熔断治理声明**
-> 本文件是面向 `PROPOSAL.md`、`v0.1.1`、`v0.1.2`、`v0.1.3` 与 **`PROPOSAL v0.1.4 — Interactive Ceiling Anomaly, Urinal Variants, Clogged/Out-of-Order States & Theme-Weighted Basin Props`** 的动态工作计划，**不是 100% 机械履约的刚性合同**。
+> 本文件是面向 `PROPOSAL.md`、`v0.1.1`～`v0.1.4` 与 **`PROPOSAL v0.1.5 — Brimming Yellow Clogged Splashes, Open-Door Passersby, Mopping Auntie & Secret Wedding Ending`** 的动态工作计划，**不是 100% 机械履约的刚性合同**。
 > **熔断红线（Raised Bar）**：仅允许内部架构优化与根因重构，**严禁以熔断为由降级、延迟或省略任何 P0/P1/P2 玩家可见需求**。
 
 ---
 
-## 1. `v0.1.4` 目标架构与核心不变量
+## 1. `v0.1.5` 目标架构与核心不变量
 
-### 1.1 P0 — `InvertedCeilingUrinal` 即时反馈与互动完善
-- **零帧延迟分数同步（[src/core/game_session.hpp](src/core/game_session.hpp)）**：大厅抬头发现 `InvertedCeilingUrinal` 时，立即执行 `snap_.score = static_cast<int64_t>(score_float_)`，确保大厅 HUD 当帧跳增 `+250`。
-- **视听与喜剧反馈闭环**：新增 `AudioCueEvents::ceiling_anomaly_discovered` 驱动专属亮晶发现和弦（[src/audio/audio_engine.hpp](src/audio/audio_engine.hpp)）、触发高优先级三语吐槽气泡、轻柔手柄触觉提示，并驱动 `SessionSnapshot::ceiling_urinal_flash` 令天花板倒挂小便池暖金闪光、轻幅喜剧摆动并滴落一缕小水滴粒子。
+### 1.1 P0 — 降低停用概率 & 满溢琥珀黄堵塞积水与夸张飞溅
+- **停用率减半（[assets/data/themes.json](assets/data/themes.json)、[src/core/config_loader.hpp](src/core/config_loader.hpp)）**：将 `out_of_order_prob` 降至写字楼 `0.06`、90 年代学校 `0.09`、赛博夜店 `0.06`，让黄黑封条坑位成为恰到好处的偶发喜剧点缀。
+- **全盆满溢浑浊黄水 + 随机初始水位（[src/core/run_generator.hpp](src/core/run_generator.hpp)、[src/core/urinal_sdf.hpp](src/core/urinal_sdf.hpp)、[src/app/mesh_builder.hpp](src/app/mesh_builder.hpp)）**：
+  - 每个 `CloggedOverflow` 坑位由确定性 `Pcg32` 掷出 `clogged_init_level ∈ [0.40, 0.78]`（约半满至逼近前唇边缘），在大厅远观即清晰可见；
+  - 积水网格铺满小便池/通槽内壁全宽全深，采用醒目的**浑浊琥珀黄 + 表面浅奶油泡沫粒**，随冲水实时上涨；
+  - 冲击高水位积水时触发**夸张水花爆发**（[src/app/particle_system.hpp](src/app/particle_system.hpp) `emit_clogged_splash()` 发射更大更高初速的琥珀水滴与泡沫飞沫）、更沉重的声学溅射增益，水位突破 `0.90` 时自动向池前地面溢出卡通黄色水渍（`FluidSimulator::record_external_splat()`）。
 
-### 1.2 P1 — 确定性小便池款式（`UrinalStyle`）与故障状态（`UrinalCondition`）
-- **独立子随机流保障两级确定性（[src/core/run_generator.hpp](src/core/run_generator.hpp)）**：沿用自研 `Pcg32` 派生独立环境子流生成款式、安装高度偏移、故障状态、池内道具组合与地面散落纸团；既确保同种子/同主题 100% 逐 bit 一致，又允许在大厅镜子切换主题时即时重掷场景环境而不破坏原定异常种子。
-- **4 种小便池款式（物理 SDF 与 3D 网格严格同源）+ 真实混装补丁行 + 白瓷尺寸亚型**：
-  - **补丁式混装排布（Patchwork Replacement Rows）**：非通槽排位先掷整行主导壁挂款，再对单坑按低概率掷出“维修临时换装”的异款（如 3 个白瓷混 1 个不锈钢或超高/超低位）；`VintageTrough` 则以连贯整排或左侧连续多坑通槽段出现（相邻通槽间以无缝槽桥连通、仅在与壁挂单坑交界处保留隔板）。
-  - `StandardPorcelain`（配 3 种尺寸/轮廓亚型，非均匀三分：**72% 经典中号 `Classic`、14% 窄小紧凑 `Compact`、14% 宽深大盆 `Oversized`**，SDF 静音区/水池/盆沿与 3D 网格严格一致，小盆确实更考准头、大盆更宽裕）；
-  - `VintageTrough`：宽体怀旧通槽（90 年代学校高概率，横向盆腔/水池/奖励环更宽、混响更深）；
-  - `TallOrLowMount`：反人类超高（`+0.15m`）或超低（`-0.15m`）安装位（SDF 与 3D 网格同步垂直偏移，配伸长金属供水管，迫使玩家真实调整俯仰角）；
-  - `StainlessSteel`：拉丝不锈钢金属盆（高镜面反光 `glossiness=0.92` + 专属金属敲击/擦壁高频共振音色，赛博夜店与写字楼高概率）。
-- **2 种故障状态（安全位永保 `Working` 且每轮至多 1 个停用位）**：
-  - `OutOfOrder`：塑料袋罩体 + 黄黑 X 型封条 + 醒目停用牌；尝试走近或点击触发喜剧拒入吐槽、小幅憋意惩罚、屏幕微震与低沉拒入音效，迫使改选可用坑位。
-  - `CloggedOverflow`：起始即带偏高浑浊积水；瞄准冲水期间随流量实时抬升 SDF 水位与 3D 积水液面（低水压可减缓上涨），抬高溅射分贝并在高水位拉升社死风险与吐槽。
+### 1.2 P1 — 低概率现实男厕社死动态事件
+1. **大门敞开与走廊路过女性（`OpenDoorPassersby`）**：
+   - 按主题低概率确定性触发（`open_door_prob`: 写字楼 `0.14`、学校 `0.22`、夜店 `0.18`）；出口门敞开约 100° 并露出明亮的走廊外景，低多边形女性路人剪影周期性走过门外，伴随走廊脚步声与模糊交谈音效；
+   - 位于门口直视视线的居中坑位标记 `exposed_to_open_door`：路人经过门框期间若未主动降压（`pressure_throttle <= 0.72`）或屏息（`hold_breath`），社死值急剧攀升；选择靠墙遮挡盲区坑位或及时收压屏息可完美规避。
+2. **淡定拖地的保洁阿姨（`MoppingAuntie`）**：
+   - 极低概率确定性触发（`mopping_auntie_prob`: 写字楼 `0.10`、学校 `0.14`、夜店 `0.08`）；低多边形保洁阿姨拎着拖把与黄色水桶淡定巡逻在小便池后方，地面切为刚拖完的湿滑高光（激活轻度侧滑重心微操），周期弹出三语冷幽默叮嘱，若此时往地上溅水将触发**双倍社死惩罚与升级版吐槽**。
 
-### 1.3 P1/P2 — 主题加权池内互动道具与地面纸团
-- **全数据驱动配置（[assets/data/themes.json](assets/data/themes.json) + [assets/data/props.json](assets/data/props.json)）**：带 `schema_version`，声明各主题的款式权重、故障概率与道具组合概率（90 年代学校大幅倾向圆珠笔、恶搞贴纸、地面纸团与通槽；赛博夜店偏向不锈钢与冰块；写字楼保持白瓷 + 除臭香饼基线）。
-- **5 类道具与真实互动**：
-  - `ballpoint_pen`：经典蓝白圆珠笔横卧盆底，水流命中附近时真实旋转与滑动、触发塑料脆响与冷幽默吐槽并加风格分；
-  - `urinal_sticker`：瓷壁靶标贴纸，命中闪光并弹出吐槽与小额加分；
-  - `ice_cubes`：盆底冰块堆，受热流冲刷肉眼可见地逐渐融化缩小、伴随轻柔蒸汽嘶声与融化完毕奖励；
-  - `urinal_cake`：除臭香饼与滤网，支持与圆珠笔/冰块同盆组合；
-  - `floor_tissues`：确定性散落低多边形揉皱地面纸团，纯氛围叙事不阻挡走位。
-- **三语本地化与子集字体零缺字**：补充 `en-US` / `zh-CN` / `zh-TW` 全量文案并重新运行 [tools/subset_fonts.py](tools/subset_fonts.py) 验证 `0 missing`。
+### 1.3 P2 — 拥挤坑位 `"Are you Gay?"` 提示 & 隐藏《男厕奇缘》教堂婚礼结局
+1. **拥挤坑位低概率对话提示**：在存在邻位 NPC 的坑位进入 `Aiming` 后，按低概率（确定性 `Pcg32`）于无 QTE/喷嚏冲突时段弹出 **`"Are you Gay?"  [Space] Yes`**（不按自动和平消失且零惩罚）。
+2. **手拉手出男厕 → 低多边形婚礼教堂（`GameBeat::WeddingEnding = 14`）**：
+   - 按 `Space` 响应后，按配置概率触发**隐藏结局 `WeddingEnding`**（其余概率触发冷幽默耸肩吐槽并继续本局），解锁稳定语义成就 ID `"secret_wedding_restroom_romance"`；
+   - 两阶段演出：① `0.0–2.8s` 与邻位大哥手拉手冷静走出男厕大门；② `>= 2.8s` 切换至暖阳洒入的低多边形**婚礼教堂**（红毯、木长椅、花环拱门、管风琴、彩纸花瓣粒子飘落）；
+   - `WeddingEnding` 纳入无条件释放指针锁/光标清单（Desktop + Web 双向同步），底部卡片不遮挡教堂主景，支持一键继续下一轮。
+3. **程序化音频 50/50《葬礼进行曲》弹错谱恶搞（[src/audio/audio_engine.hpp](src/audio/audio_engine.hpp)）**：
+   - 进教堂时由确定性 PRNG 掷 50/50 硬币：50% 直接奏响欢快合成版门德尔松《婚礼进行曲》；50% 先奏响约 `2.7s` 庄严肃穆的肖邦《葬礼进行曲》→ 骤停伴随弹错杂音与三语字幕（*"Oops, wrong sheet music!"* / *"哎呀，弹错了！"* / *"哎呀，彈錯譜了！"*）→ 丝滑切入欢快《婚礼进行曲》！
 
 ---
 
 ## 2. 迭代阶段状态
 
-- [x] **v0.1.0 ~ v0.1.3 历史里程碑**：核心底座、旗舰桌面内视口 UI、液体与光标大修、精简 HUD/湿水渍/吐槽/活水/3 主题全部交付并验收。
-- [x] **v0.1.4 Stage 1 — 更新 `plan.md`、主题权重与 `props.json` 配置、三语本地化文案与字体重新抽子集（`1,135` 码位，`0 missing`）**。
-- [x] **v0.1.4 Stage 2 — 核心层：`InvertedCeilingUrinal` 即时反馈、补丁混装排布与白瓷尺寸亚型 SDF/物理、堵塞涨水与圆珠笔/冰块/贴纸互动**。
-- [x] **v0.1.4 Stage 3 — 音频与几何：发现和弦/金属音色/圆珠笔脆响/冰块嘶声 + 通槽/槽桥/端盖/3 尺寸白瓷/不锈钢/斜纹封条/浑浊水位/圆珠笔/冰块/贴纸/纸团 3D 网格**。
-- [x] **v0.1.4 Stage 4 — 应用层与双端同步：3D 动态渲染、桌面悬停提示升级、Web HUD JSON 字段扩展与版本号升至 `0.1.4`**。
-- [x] **v0.1.4 Stage 5 — 测试闭环：新增 C++ 14 套件 / 16,269 断言单测（含 500 轮主题权重与白瓷尺寸统计验证）+ 扩展 Playwright E2E 与多主题实机抓帧**。
-- [x] **v0.1.4 Stage 6 — 本地零警告验证、四端 CI/Pages 全绿、实机渲染帧逐帧验收精修并发布 `v0.1.4`**。
+- [x] **v0.1.0 ~ v0.1.4 历史里程碑**：基础底座、旗舰桌面内视口 UI、液体与光标大修、精简 HUD/湿水渍/吐槽/活水/3 主题、倒挂池即时反馈/混装补丁行/白瓷尺寸/故障坑位/互动道具全部交付并验收。
+- [ ] **v0.1.5 Stage 1 — 更新 `plan.md`、主题概率、版本号、三语本地化与子集字体**。
+- [ ] **v0.1.5 Stage 2 — 核心层：满溢随机初始水位与溢出水渍、`OpenDoorPassersby`、`MoppingAuntie`、`"Are you Gay?"` 提示与 `WeddingEnding` 状态机（含 50/50 葬礼/婚礼乐章调度）**。
+- [ ] **v0.1.5 Stage 3 — 音频、粒子与几何：走廊脚步声、管风琴葬礼/婚礼进行曲合成器、高水位夸张水花/婚礼彩纸粒子、全盆满溢黄水/敞开门与走廊/女路人/保洁阿姨与拖把水桶/手拉手情侣/婚礼教堂 3D 网格**。
+- [ ] **v0.1.5 Stage 4 — 应用层与双端同步：3D 场景与教堂切换渲染、无条件光标释放、Desktop 与 Web 底部婚礼卡片及新事件横幅对等**。
+- [ ] **v0.1.5 Stage 5 — 测试闭环：扩展 C++ 无头单测 + Playwright E2E（验证 `WeddingEnding` 指针锁释放并抓取 4 组 `v0.1.5` 实机渲染帧）**。
+- [ ] **v0.1.5 Stage 6 — 本地零警告编译测试、四端 CI/Pages 全绿、实机渲染帧逐帧验收精修并发布 `v0.1.5`**。
 
 ---
 
-## 3. 实机渲染帧验收捕获的细微瑕疵与根治（零功能降级）
+## 3. 根因记录与熔断日志
 
-1. **`OutOfOrder` 黄黑封条局部埋入塑料袋正面（[src/app/mesh_builder.hpp](src/app/mesh_builder.hpp)）**：首轮审视 `07_v014_school_lobby_trough_ooo.png` 发现原先用轴对齐方块拼出的斜线被塑料袋前表面截断；改为前移且真实倾斜的连续黄黑斜纹胶带 `X` 双丝带，视觉一目了然。
-2. **双联 `VintageTrough` 堵塞水位呈椭圆孤岛（[src/app/mesh_builder.hpp](src/app/mesh_builder.hpp)、[src/app/main.cpp](src/app/main.cpp)）**：首轮审视 `08_v014_pen_clogged_aiming.png` 发现圆形积水盘在通槽里像两片绿荷叶；新增通槽专用矩形浑浊积水液面 `build_clogged_trough_water_mesh()` 与相邻堵塞通槽桥接水面，整条通槽无缝漫涨。
-3. **邻位 NPC 站立在停用封条小便池前（[src/core/run_generator.hpp](src/core/run_generator.hpp)）**：首轮审视 `09_v014_office_patchwork_lobby.png` 发现邻位剪影会挡在 `OutOfOrder` 坑位前；在 `populate_round_environment()` 中自动将邻位避开停用坑位，既合理又让封条完全可见。
+- （执行期间如发现任何视觉/物理/音频根因问题，将在此如实记录，零功能降级。）
 
 ---
 
-## 4. `v0.1.4` Post-Run Review（供最终体验复核）
-
-1. **`InvertedCeilingUrinal` 即时反馈**：大厅抬头发现天花板倒挂小便池时，确认左上角分数当帧 `+250`、浮现黄金提示与右上吐槽气泡、触发亮晶发现和弦并伴随倒挂池暖金闪光轻摆与滴水粒子。
-2. **补丁混装排布与白瓷尺寸亚型**：在写字楼与夜店主题中观察现实感混装行（主白瓷行偶见单个不锈钢或超高/超低位补丁替换，白瓷大概率为标准中号、低概率出现窄口紧凑或宽深大盆且物理判定同步），在 90 年代学校中观察无缝多联怀旧通槽与散落地面纸团。
-3. **故障坑位与互动道具**：尝试点击或靠近贴满黄黑斜纹封条的 `OutOfOrder` 坑位体验喜剧拒入与憋意惩罚；在堵塞坑位中调节水压应对实时上涨的浑浊积水；用抛物线冲刷盆底掉落圆珠笔（看其旋转滑动）与冰块（看其滋滋融化缩小）。
+## 4. `v0.1.5` Post-Run Review（待全部阶段完成后汇总）

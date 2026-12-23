@@ -192,6 +192,22 @@
     "style.ice_melt": "熱力學大師 · 冰塊全融！",
     "style.sticker_hit": "精準貼紙命中！",
     "style.ceiling_spotted": "發現倒掛異常！+250",
-    "hud.clogged_warning": "堵塞水位急升！快調低水壓防止溢出！"
+    "hud.clogged_warning": "堵塞水位急升！快調低水壓防止溢出！",
+    "hud.open_door_exposed": "門沒關！走廊有人路過！快調低水壓或屏息！",
+    "hud.gay_prompt": "隔壁大哥：「Are you Gay?」   [Space] Yes（是的）",
+    "hover.urinal_exposed_door": "門外視線暴露",
+    "banter.open_door.0": "走廊女聲：「咦？男廁門怎麼大敞著呀？！」",
+    "banter.open_door.1": "大門敞開中！選靠牆角落盲區坑位更安全。",
+    "banter.auntie.0": "清潔阿姨：「年輕人腳抬一下，這兒剛拖乾的！」",
+    "banter.auntie.1": "清潔阿姨：「剛拖好的磁磚就往外濺？別動，我再補兩拖把！」",
+    "banter.auntie.2": "清潔阿姨：「別緊張，阿姨在這兒拖了二十八年地啥沒見過。」",
+    "banter.gay_shrug.0": "隔壁大哥：「……行吧，尊重祝福。今天這磁磚縫挺直哈。」",
+    "banter.clogged_overflow.0": "溢出來啦！滿盆渾濁黃水正在突破瓷沿防線！",
+    "wedding.badge": "隱藏結局解鎖 · 《男廁奇緣》",
+    "wedding.exit_caption": "你大方牽起他的手，兩人面不改色地手拉手走出了男廁大門……",
+    "wedding.chapel_caption": "從隔一格定律到永結同心——祝二位百年好合！",
+    "wedding.funeral_caption": "管風琴師神情莊重地奏響了……等等，這曲子不對吧？！",
+    "wedding.oops_caption": "琴師：「哎呀，彈錯譜了！」（手忙腳亂換回《婚禮進行曲》！）",
+    "wedding.next_round": "[Space] 拋捧花並進入下一輪"
   }
 }

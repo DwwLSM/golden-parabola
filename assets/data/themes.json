@@ -26,8 +26,10 @@
         "oversized": 0.14
       },
       "condition_weights": {
-        "out_of_order_prob": 0.14,
-        "clogged_prob": 0.14
+        "out_of_order_prob": 0.06,
+        "clogged_prob": 0.16,
+        "open_door_prob": 0.14,
+        "mopping_auntie_prob": 0.10
       },
       "prop_weights": {
         "ballpoint_pen": 0.14,
@@ -62,8 +64,10 @@
         "oversized": 0.14
       },
       "condition_weights": {
-        "out_of_order_prob": 0.22,
-        "clogged_prob": 0.24
+        "out_of_order_prob": 0.09,
+        "clogged_prob": 0.24,
+        "open_door_prob": 0.22,
+        "mopping_auntie_prob": 0.14
       },
       "prop_weights": {
         "ballpoint_pen": 0.58,
@@ -98,8 +102,10 @@
         "oversized": 0.13
       },
       "condition_weights": {
-        "out_of_order_prob": 0.12,
-        "clogged_prob": 0.16
+        "out_of_order_prob": 0.06,
+        "clogged_prob": 0.18,
+        "open_door_prob": 0.18,
+        "mopping_auntie_prob": 0.08
       },
       "prop_weights": {
         "ballpoint_pen": 0.10,

@@ -66,7 +66,7 @@ struct MeshData {
         add_quad({x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}, {x0, y0, z1}, col, uv_scale);
     }
 
-    void add_cylinder_y(Vec3 base_center, float r_bottom, float r_top, float height, int segs, Vec4 col) {
+    void add_cylinder_y(Vec3 base_center, float r_bottom, float r_top, float height, int segs, Vec4 col, bool capped = true) {
         const uint32_t start = static_cast<uint32_t>(vertices.size());
         for (int i = 0; i <= segs; ++i) {
             const float a = (static_cast<float>(i) / static_cast<float>(segs)) * kTwoPi;
@@ -79,6 +79,36 @@ struct MeshData {
             const uint32_t b = start + static_cast<uint32_t>(i * 2);
             indices.push_back(b + 0); indices.push_back(b + 2); indices.push_back(b + 3);
             indices.push_back(b + 0); indices.push_back(b + 3); indices.push_back(b + 1);
+        }
+        if (capped && segs >= 3) {
+            // Solid top disk (+Y normal)
+            if (r_top > 1e-4f) {
+                const uint32_t tc = static_cast<uint32_t>(vertices.size());
+                vertices.push_back({{base_center.x, base_center.y + height, base_center.z}, {0.0f, 1.0f, 0.0f}, col, {}});
+                for (int i = 0; i <= segs; ++i) {
+                    const float a = (static_cast<float>(i) / static_cast<float>(segs)) * kTwoPi;
+                    vertices.push_back({{base_center.x + std::cos(a) * r_top, base_center.y + height, base_center.z + std::sin(a) * r_top}, {0.0f, 1.0f, 0.0f}, col, {}});
+                }
+                for (int i = 0; i < segs; ++i) {
+                    indices.push_back(tc);
+                    indices.push_back(tc + 1u + static_cast<uint32_t>(i + 1));
+                    indices.push_back(tc + 1u + static_cast<uint32_t>(i));
+                }
+            }
+            // Solid bottom disk (-Y normal)
+            if (r_bottom > 1e-4f) {
+                const uint32_t bc = static_cast<uint32_t>(vertices.size());
+                vertices.push_back({{base_center.x, base_center.y, base_center.z}, {0.0f, -1.0f, 0.0f}, col, {}});
+                for (int i = 0; i <= segs; ++i) {
+                    const float a = (static_cast<float>(i) / static_cast<float>(segs)) * kTwoPi;
+                    vertices.push_back({{base_center.x + std::cos(a) * r_bottom, base_center.y, base_center.z + std::sin(a) * r_bottom}, {0.0f, -1.0f, 0.0f}, col, {}});
+                }
+                for (int i = 0; i < segs; ++i) {
+                    indices.push_back(bc);
+                    indices.push_back(bc + 1u + static_cast<uint32_t>(i));
+                    indices.push_back(bc + 1u + static_cast<uint32_t>(i + 1));
+                }
+            }
         }
     }
     void add_quad_pose(Pose2D pose, Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec4 col, float uv_scale = 0.0f) {

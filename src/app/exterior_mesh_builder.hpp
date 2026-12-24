@@ -48,13 +48,23 @@ inline void add_schoolyard_vista(MeshData& m, float x0, float x1, float z_base) 
     const Vec4 leaf_a{0.22f, 0.64f, 0.28f, 1.0f};
     const Vec4 leaf_b{0.34f, 0.78f, 0.36f, 1.0f};
 
-    // Sunlit sky dome backdrop & schoolyard ground below corridor level
-    m.add_quad({xm - hw, -1.6f, z_far}, {xm + hw, -1.6f, z_far},
-               {xm + hw,  3.2f, z_far}, {xm - hw,  3.2f, z_far}, sky_lo);
-    m.add_quad({xm - hw,  3.2f, z_far}, {xm + hw,  3.2f, z_far},
-               {xm + hw,  7.5f, z_far}, {xm - hw,  7.5f, z_far}, sky_hi);
-    m.add_quad({xm - hw, -1.6f, z_base + 0.15f}, {xm + hw, -1.6f, z_base + 0.15f},
-               {xm + hw, -1.6f, z_far}, {xm - hw, -1.6f, z_far}, grass);
+    // Sunlit 3-sided + overhead sky dome backdrop (inward normals facing the corridor/balcony viewer!)
+    // Prevents any dark background void from ever peeking past window mullions or balcony edges!
+    const float sx0 = xm - hw - 3.5f;
+    const float sx1 = xm + hw + 3.5f;
+    const float sz0 = z_base - 0.6f;
+    // Far sky backdrop facing -Z toward viewer
+    m.add_quad({sx1, -1.6f, z_far}, {sx0, -1.6f, z_far},
+               {sx0,  3.2f, z_far}, {sx1,  3.2f, z_far}, sky_lo);
+    m.add_quad({sx1,  3.2f, z_far}, {sx0,  3.2f, z_far},
+               {sx0,  7.5f, z_far}, {sx1,  7.5f, z_far}, sky_hi);
+    // Left & right enclosing sky walls (facing inward) + bright overhead sky ceiling
+    m.add_quad({sx0, -1.6f, z_far}, {sx0, -1.6f, sz0}, {sx0, 7.5f, sz0}, {sx0, 7.5f, z_far}, sky_lo);
+    m.add_quad({sx1, -1.6f, sz0},   {sx1, -1.6f, z_far}, {sx1, 7.5f, z_far}, {sx1, 7.5f, sz0}, sky_lo);
+    m.add_quad({sx0,  7.5f, sz0},   {sx1,  7.5f, sz0}, {sx1, 7.5f, z_far}, {sx0, 7.5f, z_far}, sky_hi);
+    // Sunlit schoolyard grass ground facing +Y
+    m.add_quad({sx0, -1.6f, z_far}, {sx1, -1.6f, z_far},
+               {sx1, -1.6f, sz0},   {sx0, -1.6f, sz0}, grass);
 
     // Red running track strip & basketball court + hoop visible from hallway windows & balcony!
     m.add_box({xm + 0.5f, -1.56f, z_base + 5.2f}, {hw * 0.72f, 0.03f, 1.35f}, track);
@@ -246,8 +256,8 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
         // TUCK SHOP / CANTEEN COUNTER WINDOW (小卖部, x in [1.45, 4.55], z in [0.06, 0.80])
         m.add_box({3.00f, 0.46f, 0.42f}, {1.54f, 0.46f, 0.36f}, {0.88f, 0.78f, 0.56f, 1.0f}); // Counter base
         m.add_box({3.00f, 0.94f, 0.44f}, {1.58f, 0.035f, 0.40f}, wood);                         // Counter ledge (top y=0.975)
-        // Recessed interior display back + shelves with colorful retro snack jars
-        m.add_box({3.00f, 1.62f, 0.14f}, {1.46f, 0.66f, 0.06f}, {0.28f, 0.22f, 0.18f, 1.0f});
+        // Recessed warm-lit Tuck Shop interior display back + shelves with colorful retro snack jars
+        m.add_box({3.00f, 1.62f, 0.14f}, {1.46f, 0.66f, 0.06f}, {0.56f, 0.44f, 0.30f, 1.0f});
         m.add_box({3.00f, 1.48f, 0.24f}, {1.42f, 0.025f, 0.12f}, wood);
         m.add_box({3.00f, 1.84f, 0.24f}, {1.42f, 0.025f, 0.12f}, wood);
         const Vec4 jar_cols[6] = {
@@ -378,11 +388,11 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
         // Glowing Liquor Bottle Display Shelves along back wall behind Bar Counter (z = 6.86)
         m.add_box({3.55f, 1.45f, 6.94f}, {1.50f, 0.95f, 0.14f}, {0.10f, 0.11f, 0.20f, 1.0f});
         for (float sy : {1.15f, 1.62f, 2.08f}) {
-            m.add_box({3.55f, sy, 6.86f}, {1.44f, 0.025f, 0.14f}, neon_cy);
+            m.add_box({3.55f, sy, 6.86f}, {1.44f, 0.028f, 0.14f}, neon_cy);
             for (int k = 0; k < 8; ++k) {
                 const float kx = 2.25f + static_cast<float>(k) * 0.36f;
                 const Vec4 bc = (k % 3 == 0) ? neon_gd : ((k % 3 == 1) ? neon_pk : neon_cy);
-                m.add_cylinder_y({kx, sy + 0.02f, 6.84f}, 0.045f, 0.032f, 0.26f, 8, bc);
+                m.add_cylinder_y({kx, sy + 0.025f, 6.84f}, 0.064f, 0.044f, 0.32f, 10, bc);
             }
         }
         // Neon "BAR" glow header plaque above shelves
@@ -542,7 +552,8 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
     m.add_box({0.0f, 0.84f, 0.00f}, {0.155f, 0.13f, 0.095f}, suit_blk);         // Hips
     m.add_box({0.0f, 1.01f, 0.00f}, {0.118f, 0.10f, 0.082f}, suit_blk);         // Waist
     m.add_box({0.0f, 1.17f, 0.01f}, {0.152f, 0.11f, 0.098f}, suit_blk);         // Sweetheart corset bodice
-    m.add_box({0.0f, 1.24f, 0.102f}, {0.125f, 0.022f, 0.012f}, velvet_trim);    // Low-cut trim accent
+    m.add_box({0.0f, 1.24f, 0.102f}, {0.128f, 0.024f, 0.012f}, neon_drink);     // Vibrant pink sweetheart trim
+    m.add_box({0.0f, 0.96f, 0.092f}, {0.122f, 0.016f, 0.010f}, velvet_trim);    // Waist cinch highlight
     m.add_box({0.0f, 1.31f, 0.00f}, {0.115f, 0.065f, 0.075f}, skin);            // Upper chest / collarbone
     m.add_box({0.0f, 1.38f, 0.00f}, {0.050f, 0.045f, 0.050f}, skin);            // Neck
     // Crisp white collar & bright red bowtie!

@@ -461,8 +461,8 @@ try {
   await moveDoorFrame(0.55, 2.05, -2.12, -0.18);
   await maybeCapture(page, '02_v019_school_hallway_tuckshop.png');
 
-  // Frame: Inside the Enterable School Classroom (Chalkboard, Podium & Student Desks)
-  await moveDoorFrame(-0.35, 4.55, 1.425, -0.14);
+  // Frame: Inside the Enterable School Classroom (wide open center aisle looking at Chalkboard, Podium & Student Desks!)
+  await moveDoorFrame(-1.78, 5.10, 1.54, -0.10);
   await maybeCapture(page, '03_v019_school_classroom.png');
 
   // Collect Hold-It Extension (Comic Book pause) + Wild Drink (Orange Soda +40% DUR) + Deep-Breath Poster (0.70x slow)
@@ -529,7 +529,8 @@ try {
 
   // 3b-3. Institutional Office: Corporate Hallway, Pantry, Cubicle Edge & Hovered Wild Drink Highlight!
   await forcePlan(page, 0, 303, 'institutional_office_v1', 'classic');
-  await moveDoorFrame(2.05, 3.85, -1.383, -0.58);
+  await page.evaluate(() => document.getElementById('banter-toast')?.classList.remove('show'));
+  await moveDoorFrame(1.90, 3.70, -1.288, -0.50);
   await page.waitForFunction(
     () => window.__gpLastHud?.hovered_target === 13 && (window.__gpLastHud?.hover_prompt || '').length > 4,
     null,

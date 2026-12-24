@@ -200,10 +200,51 @@ public:
             font_.draw_text(pad + 12.0f, pad + 84.0f, 14.0f, buf, {1.0f, 0.28f * p, 0.24f, 1.0f});
         } else {
             const std::string_view hold_lbl = loc.get("hud.hold_it");
-            std::snprintf(buf, sizeof(buf), "%.*s: %d%%",
-                          static_cast<int>(hold_lbl.size()), hold_lbl.data(), static_cast<int>(sn.hold_it_tension * 100.0f));
-            const Vec4 hc = sn.hold_it_tension > 0.75f ? Vec4{0.98f, 0.32f, 0.26f, 1.0f} : Vec4{0.98f, 0.84f, 0.30f, 0.95f};
-            font_.draw_text(pad + 12.0f, pad + 84.0f, 14.0f, buf, hc);
+            if (sn.hold_it_pause_remaining > 0.05f) {
+                const std::string fmt(loc.get("hud.hold_paused_short"));
+                std::snprintf(buf, sizeof(buf), fmt.c_str(), sn.hold_it_pause_remaining);
+                font_.draw_text(pad + 12.0f, pad + 84.0f, 14.0f, buf, {0.32f, 0.94f, 0.98f, 1.0f});
+            } else {
+                std::snprintf(buf, sizeof(buf), "%.*s: %d%%",
+                              static_cast<int>(hold_lbl.size()), hold_lbl.data(), static_cast<int>(sn.hold_it_tension * 100.0f));
+                const Vec4 hc = sn.hold_it_tension > 0.75f ? Vec4{0.98f, 0.32f, 0.26f, 1.0f} : Vec4{0.98f, 0.84f, 0.30f, 0.95f};
+                font_.draw_text(pad + 12.0f, pad + 84.0f, 14.0f, buf, hc);
+            }
+        }
+
+        // Compact Unobstructed Active Exterior Buffs Badge (directly below top-left pill!)
+        if (sn.ext_wild_drinks_count > 0u || sn.hold_it_pause_remaining > 0.05f || sn.hold_it_rate_scale < 0.99f) {
+            std::string btxt;
+            char bb[64];
+            if (sn.ext_duration_bonus > 0.01f) {
+                std::snprintf(bb, sizeof(bb), "+%d%% %.*s",
+                              static_cast<int>(std::round(sn.ext_duration_bonus * 100.0f)),
+                              static_cast<int>(loc.get("hud.buff_dur").size()), loc.get("hud.buff_dur").data());
+                btxt += bb;
+            }
+            if (sn.ext_score_mult_bonus > 0.01f) {
+                if (!btxt.empty()) btxt += " · ";
+                std::snprintf(bb, sizeof(bb), "+%.2fx", sn.ext_score_mult_bonus);
+                btxt += bb;
+            }
+            if (sn.hold_it_pause_remaining > 0.05f) {
+                if (!btxt.empty()) btxt += " · ";
+                std::snprintf(bb, sizeof(bb), "%.*s %.1fs",
+                              static_cast<int>(loc.get("hud.buff_pause").size()), loc.get("hud.buff_pause").data(),
+                              sn.hold_it_pause_remaining);
+                btxt += bb;
+            } else if (sn.hold_it_rate_scale < 0.99f) {
+                if (!btxt.empty()) btxt += " · ";
+                std::snprintf(bb, sizeof(bb), "%.*s %.2fx",
+                              static_cast<int>(loc.get("hud.buff_slow").size()), loc.get("hud.buff_slow").data(),
+                              sn.hold_it_rate_scale);
+                btxt += bb;
+            }
+            if (!btxt.empty()) {
+                const float bw = std::fmax(180.0f, font_.measure_width(btxt, 13.5f) + 24.0f);
+                add_panel(pad, pad + 116.0f, bw, 28.0f, {0.06f, 0.12f, 0.11f, 0.86f}, {0.34f, 0.94f, 0.86f, 0.78f});
+                font_.draw_text(pad + 11.0f, pad + 123.0f, 13.5f, btxt, {0.72f, 0.98f, 0.94f, 1.0f});
+            }
         }
 
         // Top-Right Pill: Score + Reactive Style Rank Badge + Live dB
@@ -255,6 +296,9 @@ public:
             dyn_banner = tbuf;
             banner_text = dyn_banner;
             banner_border = {1.0f, 0.26f, 0.22f, 1.0f};
+        } else if (sn.beat == GameBeat::Lobby && sn.bunny_girl_reply_active) {
+            banner_text = loc.get("hud.bunny_reply_prompt");
+            banner_border = {1.0f, 0.44f, 0.78f, 1.0f};
         } else if (sn.beat == GameBeat::Lobby && sn.auntie_reply_active) {
             banner_text = loc.get("hud.auntie_reply_prompt");
             banner_border = {0.42f, 0.94f, 0.72f, 1.0f};
@@ -517,6 +561,20 @@ public:
         }
         if (sn.hovered_target == LobbyTarget::CleaningAuntie) {
             return std::string(loc.get("hover.auntie_chat"));
+        }
+        if (sn.hovered_target == LobbyTarget::BunnyGirlNpc) {
+            return std::string(loc.get(sn.bunny_girl_drink_claimed ? "hover.bunny_chat" : "hover.bunny_drink"));
+        }
+        if (sn.hovered_target == LobbyTarget::ExteriorPickup && sn.hovered_pickup_index >= 0 &&
+            sn.hovered_pickup_index < static_cast<int8_t>(session.current_round().exterior_venue.pickup_count)) {
+            const auto& pk = session.current_round().exterior_venue.pickups[static_cast<std::size_t>(sn.hovered_pickup_index)];
+            const std::string_view pname = loc.get(pk.name_key);
+            const char* fmt_key = (pk.category == ExteriorPickupCategory::WildDrink)
+                ? "hover.pickup_drink" : "hover.pickup_extension";
+            char pbuf[256];
+            const std::string fmt(loc.get(fmt_key));
+            std::snprintf(pbuf, sizeof(pbuf), fmt.c_str(), static_cast<int>(pname.size()), pname.data());
+            return std::string(pbuf);
         }
         if (sn.hovered_target == LobbyTarget::StallDoor && sn.hovered_stall_index >= 0 && sn.hovered_stall_index < 3) {
             return std::string(loc.get(

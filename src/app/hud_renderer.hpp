@@ -91,11 +91,18 @@ public:
             if (snap.hold_it_stage == HoldItStage::WetPants) {
                 fill = {0.32f, 0.84f, 0.96f, 0.94f};
                 frac = 1.0f;
+            } else if (snap.hold_it_pause_remaining > 0.05f) {
+                fill = {0.26f, 0.92f, 0.96f, 0.95f};
+                if (snap.hold_it_stage == HoldItStage::Trembling) {
+                    frac = clamp_val(snap.tremble_remaining_sec / 10.0f, 0.0f, 1.0f);
+                }
             } else if (snap.hold_it_stage == HoldItStage::Trembling) {
                 fill = {1.0f, 0.18f, 0.16f, 0.65f + 0.35f * pulse};
                 frac = clamp_val(snap.tremble_remaining_sec / 10.0f, 0.0f, 1.0f);
             } else if (snap.hold_it_tension > 0.75f) {
                 fill = {0.98f, 0.24f * pulse, 0.18f, 0.96f};
+            } else if (snap.hold_it_rate_scale < 0.99f) {
+                fill = {0.42f, 0.92f, 0.62f, 0.94f};
             }
             add_rect(pad, bar_top, bar_w, bar_h, bg);
             add_rect(pad + 2, bar_top + 2, (bar_w - 4) * frac, bar_h - 4, fill);

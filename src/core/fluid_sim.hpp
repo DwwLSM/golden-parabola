@@ -84,6 +84,7 @@ struct FluidStepInput {
     float sneeze_pitch_kick{0.0f};  // Instantaneous sneeze pitch surge (rad)
     bool holding_breath{false};
     bool firing{true};
+    bool force_split_stream{false}; // Temporary wild-drink gamble split-stream quirk
 };
 
 struct FluidStepOutput {
@@ -229,7 +230,7 @@ public:
         tau_ = std::fmax(0.0f, tau_ - actual_d_tau);
         total_volume_emitted_ += actual_d_tau;
 
-        const bool split_active = has_anomaly(anomalies_, AnomalyBit::MorningSplitStream);
+        const bool split_active = has_anomaly(anomalies_, AnomalyBit::MorningSplitStream) || in.force_split_stream;
         // Volume conservation across split streams: 55% primary + 45% secondary == 100%
         const float primary_share = split_active ? 0.55f : 1.0f;
         const float secondary_share = split_active ? 0.45f : 0.0f;

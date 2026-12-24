@@ -81,12 +81,16 @@
     }
     #hud-hold-wrap.danger { animation: holdPulse 0.72s ease-in-out infinite; }
     #hud-hold-wrap.wet { border-color: var(--cyan); }
+    #hud-hold-wrap.paused { border-color: #4af2ff; box-shadow: 0 0 12px rgba(74, 242, 255, 0.35); }
+    #hud-hold-wrap.slowed { border-color: var(--green); }
     #hud-hold-label {
       display: flex; justify-content: space-between; align-items: center;
       font-size: 12px; font-weight: 700; color: #f6e7a8;
     }
     #hud-hold-wrap.danger #hud-hold-label { color: #ff8c86; }
     #hud-hold-wrap.wet #hud-hold-label { color: var(--cyan); }
+    #hud-hold-wrap.paused #hud-hold-label { color: #6ef6ff; }
+    #hud-hold-wrap.slowed #hud-hold-label { color: #78f5a8; }
     #hud-hold-track {
       width: 100%; height: 8px; border-radius: 99px;
       background: rgba(255, 255, 255, 0.12); overflow: hidden;
@@ -102,6 +106,24 @@
     #hud-hold-wrap.wet #hud-hold-fill {
       background: linear-gradient(90deg, #4ae2f5 0%, #38b8e0 100%);
     }
+    #hud-hold-wrap.paused #hud-hold-fill {
+      background: linear-gradient(90deg, #52f0ff 0%, #24b8e8 100%);
+    }
+    #hud-hold-wrap.slowed #hud-hold-fill {
+      background: linear-gradient(90deg, #48e688 0%, #d8c838 100%);
+    }
+    #hud-buff-bar {
+      position: fixed; top: max(112px, calc(env(safe-area-inset-top) + 102px)); left: 16px;
+      display: none; flex-wrap: wrap; gap: 6px; max-width: 340px;
+      z-index: 15; pointer-events: none;
+    }
+    .buff-chip {
+      background: rgba(12, 26, 24, 0.88); border: 1px solid rgba(82, 229, 245, 0.72);
+      border-radius: 99px; padding: 3px 10px; font-size: 11.5px; font-weight: 700;
+      color: #c8fbff; backdrop-filter: blur(5px); white-space: nowrap;
+    }
+    .buff-chip.drink { border-color: rgba(245, 200, 56, 0.80); color: #ffe89a; }
+    .buff-chip.slow { border-color: rgba(56, 224, 120, 0.78); color: #b8ffd2; }
     #hud-tissue-pill {
       position: fixed; bottom: max(70px, calc(env(safe-area-inset-bottom) + 56px)); right: 16px;
       background: var(--panel); border: 1px solid rgba(250, 250, 245, 0.75);
@@ -291,6 +313,7 @@
     <div id="hud-hold-label"><span id="hud-hold-text">憋意张力</span><span id="hud-hold-pct">0%</span></div>
     <div id="hud-hold-track"><div id="hud-hold-fill"></div></div>
   </div>
+  <div id="hud-buff-bar"></div>
 
   <div id="hud-banner"></div>
   <div id="final-drop-verdict"></div>
@@ -741,6 +764,7 @@
         doorOpen: '推开大门', doorClose: '关上大门', doorJammed: '试着关门',
         grabTissue: '抽干纸巾', dropTissue: '放下纸巾', wetTissue: '浸湿纸巾', stickDry: '贴干纸巾', stickWet: '啪叽贴湿纸巾',
         holdLbl: '憋意张力', tremblingLbl: '发抖硬撑', wetPantsLbl: '尿裤子了！去洗手盆',
+        holdPausedLbl: '憋意已暂停', buffDur: '时长', buffPause: '暂停', buffSlow: '降速',
         holdDry: '手持：干纸巾（点洗手盆浸湿 / 点表面贴上）', holdWet: '手持：湿纸巾（点任意表面啪叽贴上！）',
         cringeHead: '社死定格', coverUpHead: '洗手台紧急善后',
         fdPerfect: '完美收尾！+450', fdSlap: '滴鞋上了！-80',
@@ -758,6 +782,7 @@
         doorOpen: '推開大門', doorClose: '關上大門', doorJammed: '試著關門',
         grabTissue: '抽乾紙巾', dropTissue: '放下紙巾', wetTissue: '浸濕紙巾', stickDry: '貼乾紙巾', stickWet: '啪嘰貼濕紙巾',
         holdLbl: '憋意張力', tremblingLbl: '發抖硬撐', wetPantsLbl: '尿褲子了！去洗手盆',
+        holdPausedLbl: '憋意已暫停', buffDur: '時長', buffPause: '暫停', buffSlow: '降速',
         holdDry: '手持：乾紙巾（點洗手盆浸濕 / 點表面貼上）', holdWet: '手持：濕紙巾（點任意表面啪嘰貼上！）',
         cringeHead: '社死定格', coverUpHead: '洗手台緊急善後',
         fdPerfect: '完美收尾！+450', fdSlap: '滴鞋上了！-80',
@@ -775,6 +800,7 @@
         doorOpen: 'Open Door', doorClose: 'Close Door', doorJammed: 'Try Close Door',
         grabTissue: 'Grab Tissue', dropTissue: 'Drop Tissue', wetTissue: 'Wet at Sink', stickDry: 'Stick Dry', stickWet: 'Slap Wet Tissue',
         holdLbl: 'HOLD-IT', tremblingLbl: 'TREMBLING', wetPantsLbl: 'WET PANTS · SINK!',
+        holdPausedLbl: 'HOLD-IT PAUSED', buffDur: 'DUR', buffPause: 'PAUSED', buffSlow: 'SLOW',
         holdDry: 'Holding: DRY TISSUE (Wet at sink / Click surface)', holdWet: 'Holding: WET TISSUE (Click any surface to stick!)',
         cringeHead: 'SOCIAL CRINGE FREEZE-FRAME', coverUpHead: 'SINK SPLASH COVER-UP',
         fdPerfect: 'PERFECT FINAL DROP! +450', fdSlap: 'SHOE SLAP! -80',
@@ -944,15 +970,25 @@
             holdWrap.style.display = 'flex';
             const stage = data.hold_it_stage || 0;
             const holdPct = Math.round((data.hold_it || 0) * 100);
-            const isDanger = (stage === 1) || (stage === 0 && (data.hold_it || 0) > 0.75);
+            const isPaused = (data.hold_it_pause || 0) > 0.05;
+            const isSlowed = !isPaused && (data.hold_it_rate_scale || 1.0) < 0.99;
+            const isDanger = !isPaused && ((stage === 1) || (stage === 0 && (data.hold_it || 0) > 0.75));
             const isWet = (stage === 2);
             holdWrap.classList.toggle('danger', isDanger);
             holdWrap.classList.toggle('wet', isWet);
+            holdWrap.classList.toggle('paused', isPaused && !isWet);
+            holdWrap.classList.toggle('slowed', isSlowed && !isDanger && !isWet);
             const fill = document.getElementById('hud-hold-fill');
             if (isWet) {
               document.getElementById('hud-hold-text').textContent = s.wetPantsLbl;
               document.getElementById('hud-hold-pct').textContent = '100%';
               fill.style.width = '100%';
+            } else if (isPaused) {
+              document.getElementById('hud-hold-text').textContent = s.holdPausedLbl;
+              document.getElementById('hud-hold-pct').textContent = (data.hold_it_pause || 0).toFixed(1) + 's';
+              fill.style.width = (stage === 1
+                ? Math.max(0, Math.min(100, ((data.tremble_sec || 0) / 10.0) * 100))
+                : Math.max(0, Math.min(100, (data.hold_it || 0) * 100))).toFixed(1) + '%';
             } else if (stage === 1) {
               document.getElementById('hud-hold-text').textContent = s.tremblingLbl;
               document.getElementById('hud-hold-pct').textContent = (data.tremble_sec || 0).toFixed(1) + 's';
@@ -964,6 +1000,30 @@
             }
           } else {
             holdWrap.style.display = 'none';
+          }
+
+          // Compact Unobstructed Exterior Buff Badges (positioned cleanly below Hold-It bar!)
+          const buffBar = document.getElementById('hud-buff-bar');
+          const showBuffs = doorOpen && (data.beat === 0 || data.beat === 4 || data.beat === 5) &&
+            ((data.ext_wild_drinks || 0) > 0 || (data.hold_it_pause || 0) > 0.05 || (data.hold_it_rate_scale || 1.0) < 0.99);
+          if (showBuffs) {
+            const chips = [];
+            if ((data.ext_duration_bonus || 0) > 0.01) {
+              chips.push(`<span class="buff-chip drink">+${Math.round(data.ext_duration_bonus * 100)}% ${s.buffDur}</span>`);
+            }
+            if ((data.ext_score_mult_bonus || 0) > 0.01) {
+              chips.push(`<span class="buff-chip drink">+${data.ext_score_mult_bonus.toFixed(2)}x</span>`);
+            }
+            if ((data.hold_it_pause || 0) > 0.05) {
+              chips.push(`<span class="buff-chip">${s.buffPause} ${data.hold_it_pause.toFixed(1)}s</span>`);
+            }
+            if ((data.hold_it_rate_scale || 1.0) < 0.99) {
+              chips.push(`<span class="buff-chip slow">${s.buffSlow} ${data.hold_it_rate_scale.toFixed(2)}x</span>`);
+            }
+            buffBar.innerHTML = chips.join('');
+            buffBar.style.display = chips.length > 0 ? 'flex' : 'none';
+          } else {
+            buffBar.style.display = 'none';
           }
 
           // Held Dry / Wet Tissue HUD Pill (Lobby)
@@ -995,6 +1055,10 @@
             const ts = (data.tremble_sec || 0).toFixed(1);
             msg = data.locale === 'en-US' ? `LEGS SHAKING! ${ts}s LEFT — GET TO A URINAL!`
                 : (data.locale === 'zh-TW' ? `腿開始發抖了！還能硬撐 ${ts} 秒，快衝小便池！` : `腿开始发抖了！还能硬撑 ${ts} 秒，快冲小便池！`);
+          }
+          else if (data.beat === 0 && data.bunny_reply) {
+            msg = data.locale === 'en-US' ? '[Space] "Cheers! Save me a seat!" (-8% Tension +10 Coins)'
+                : (data.locale === 'zh-TW' ? '[Space] 「謝啦！先幫我留個位！」（緩解憋意 +10 體面幣）' : '[Space] “谢啦！先帮我留个位！”（缓解憋意 +10 体面币）');
           }
           else if (data.beat === 0 && data.auntie_reply) {
             msg = data.locale === 'en-US' ? '[Space] "Sorry, Auntie!" (Defuse Cringe +10 Coins)'

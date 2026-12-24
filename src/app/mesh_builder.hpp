@@ -170,23 +170,12 @@ struct MeshData {
             m.add_quad_pose(ws.pose, {u0, oy1, 0.0f}, {u1, oy1, 0.0f}, {u1, H, 0.0f}, {u0, H, 0.0f}, wc, 2.8f);
 
             // Door frame jambs, lintel & glowing green EXIT sign on interior face (+Z)
+            // (Exterior venue architecture mounts seamlessly in door_pose local z >= 0.06 via build_exterior_venue_mesh!)
             const Vec4 frame_c{0.26f, 0.30f, 0.28f, 1.0f};
             m.add_box_pose(ws.pose, {u0 - 0.02f, oy1 * 0.5f, 0.0f}, {0.03f, oy1 * 0.51f, 0.07f}, frame_c);
             m.add_box_pose(ws.pose, {u1 + 0.02f, oy1 * 0.5f, 0.0f}, {0.03f, oy1 * 0.51f, 0.07f}, frame_c);
             m.add_box_pose(ws.pose, {ws.open_u_center, oy1 + 0.02f, 0.0f}, {ws.open_u_half + 0.05f, 0.04f, 0.07f}, frame_c);
             m.add_box_pose(ws.pose, {ws.open_u_center, oy1 + 0.22f, 0.08f}, {0.36f, 0.12f, 0.05f}, exit_g);
-
-            // Brightly lit Exterior Hallway extending outward into wall-local -Z [0 .. -1.85]
-            const float hw_l = ws.open_u_center - 3.2f;
-            const float hw_r = ws.open_u_center + 3.2f;
-            const float hz = -1.85f;
-            const Vec4 hall_wall{0.94f, 0.90f, 0.80f, 1.0f};
-            const Vec4 hall_floor{0.78f, 0.74f, 0.66f, 1.0f};
-            const Vec4 hall_ceil{0.96f, 0.95f, 0.92f, 1.0f};
-            m.add_quad_pose(ws.pose, {hw_l, 0.0f, 0.0f}, {hw_r, 0.0f, 0.0f}, {hw_r, 0.0f, hz}, {hw_l, 0.0f, hz}, hall_floor, 1.8f);
-            m.add_quad_pose(ws.pose, {hw_l, H, hz}, {hw_r, H, hz}, {hw_r, H, 0.0f}, {hw_l, H, 0.0f}, hall_ceil, 0.5f);
-            m.add_quad_pose(ws.pose, {hw_l, 0.0f, hz}, {hw_r, 0.0f, hz}, {hw_r, H, hz}, {hw_l, H, hz}, hall_wall, 1.5f);
-            m.add_box_pose(ws.pose, {ws.open_u_center, H - 0.06f, -0.85f}, {1.8f, 0.04f, 0.16f}, {1.0f, 0.98f, 0.90f, 1.0f});
         } else if (ws.opening == WallOpeningKind::ScenicWindow) {
             const float uc = ws.open_u_center;
             const float uh = ws.open_u_half;

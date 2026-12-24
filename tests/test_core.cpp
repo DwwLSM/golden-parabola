@@ -1,6 +1,7 @@
 #define DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS
 #include <doctest.h>
 
+#include "app/exterior_mesh_builder.hpp"
 #include "app/mesh_builder.hpp"
 #include "app/particle_system.hpp"
 #include "core/acoustics.hpp"
@@ -2436,6 +2437,297 @@ TEST_CASE("v0.1.8 P2 Talkable Cleaning Auntie: Raycast, Patrol Pause, Context-Aw
         auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
         REQUIRE(lr.has_value());
         for (const char* k : kV018Keys) {
+            CHECK(lr.value().get(k) != k);
+        }
+    }
+}
+
+TEST_CASE("v0.1.9 P0 Doorway Crossing, Topology-Agnostic Exterior Walkability (All 9 Plans x 3 Themes) & School Classroom Bounds") {
+    const gp::GameConfig cfg = gp::make_default_config();
+    const char* themes[3] = {
+        "institutional_office_v1",
+        "retro_school_90s_v1",
+        "cyber_nightclub_v1"
+    };
+
+    for (const char* th_id : themes) {
+        const gp::ExteriorVenueSpec ev = gp::build_exterior_venue_spec(th_id);
+        CHECK(ev.zone_count >= 1u);
+        CHECK(ev.pickup_count >= 6u);
+        CHECK(!gp::app::build_exterior_venue_mesh(ev).indices.empty());
+
+        for (int pk = 0; pk < static_cast<int>(gp::FloorPlanKind::Count); ++pk) {
+            gp::Pcg32 rng(9001ULL + static_cast<uint64_t>(pk) * 131ULL, 0x1901ULL);
+            const gp::FloorPlanSpec fp = gp::build_floor_plan_spec(static_cast<gp::FloorPlanKind>(pk), rng, 4u);
+
+            // 1. Doorway arrival right outside door (0, 1.0) is ALWAYS walkable when door is open!
+            const gp::Vec3 inside_pt  = fp.door_pose.to_world({0.0f, 1.62f, -0.45f});
+            const gp::Vec3 thresh_pt  = fp.door_pose.to_world({0.0f, 1.62f,  0.15f});
+            const gp::Vec3 outside_pt = fp.door_pose.to_world({0.0f, 1.62f,  1.25f});
+            CHECK(ev.is_world_walkable(fp, true, inside_pt.x, inside_pt.z));
+            CHECK(ev.is_world_walkable(fp, true, thresh_pt.x, thresh_pt.z));
+            CHECK(ev.is_world_walkable(fp, true, outside_pt.x, outside_pt.z));
+
+            // 2. Closed door strictly blocks crossing from inside -> outside!
+            const gp::Vec3 blocked = ev.resolve_combined_walk(fp, false, inside_pt, thresh_pt);
+            CHECK(fp.door_pose.to_local(blocked).z <= 0.02f);
+
+            // 3. Open door allows smooth crossing from inside -> outside -> back inside!
+            const gp::Vec3 crossed = ev.resolve_combined_walk(fp, true, inside_pt, thresh_pt);
+            CHECK(fp.door_pose.to_local(crossed).z > 0.02f);
+            const gp::Vec3 returned = ev.resolve_combined_walk(fp, true, thresh_pt, inside_pt);
+            CHECK(fp.door_pose.to_local(returned).z < 0.0f);
+        }
+    }
+
+    // 4. 90s School Classroom entry/exit bounds & non-penetrating desk/wall/counter collisions!
+    const gp::ExteriorVenueSpec school = gp::build_exterior_venue_spec("retro_school_90s_v1");
+    CHECK(school.kind == gp::ExteriorVenueKind::School90s);
+    CHECK(school.zone_count == 3u); // Hallway + Classroom + Balcony/Stairwell
+    CHECK(school.is_local_walkable(-2.75f, 2.80f));  // Classroom open doorway portal
+    CHECK(school.is_local_walkable(-2.75f, 3.45f));  // Inside Classroom front aisle
+    CHECK(school.is_local_walkable(-3.80f, 5.10f));  // Between Podium and Student Desks
+    CHECK(school.is_local_walkable( 7.20f, 2.35f));  // Balcony Overlook
+    // Solid obstacles & outer walls strictly block penetration!
+    CHECK(!school.is_local_walkable(-2.75f, 4.18f)); // Inside Student Desk 0A
+    CHECK(!school.is_local_walkable(-4.80f, 5.20f)); // Inside Teacher's Podium
+    CHECK(!school.is_local_walkable( 3.00f, 0.45f)); // Inside Tuck Shop counter
+    CHECK(!school.is_local_walkable( 8.50f, 0.80f)); // Inside Stairwell down-shaft guardrail
+    CHECK(!school.is_local_walkable(-1.00f, 2.80f)); // Solid classroom partition wall away from doorway
+    CHECK(!school.is_local_walkable(-2.75f, 8.20f)); // Beyond Classroom outer window wall!
+    CHECK(!school.is_local_walkable( 3.00f, 3.60f)); // Beyond Hallway outer window wall!
+
+    // 5. Verify rushing back from School Classroom on rotated SideDoorRightUrinals cleanly reaches Aiming!
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+    sess.select_theme("retro_school_90s_v1");
+    sess.start_new_run(42ULL, 1u, false, 1u, static_cast<int>(gp::FloorPlanKind::SideDoorRightUrinals));
+    sess.debug_move_in_door_frame(-2.75f, 5.10f, 0.0f, 0.0f, true);
+    CHECK(sess.snapshot().player_outside_restroom);
+    CHECK(sess.trigger_approach_urinal(sess.current_round().safe_urinal_index, true));
+    for (int i = 0; i < 420 && sess.snapshot().beat != gp::GameBeat::Aiming; ++i) {
+        (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    CHECK(sess.snapshot().beat == gp::GameBeat::Aiming);
+    CHECK(!sess.snapshot().player_outside_restroom);
+
+    // 6. Verify all 10 pickup mesh kinds & both Bunny Girl meshes build non-empty geometry!
+    for (int mk = 0; mk <= static_cast<int>(gp::ExteriorPickupMeshKind::BeltRoll); ++mk) {
+        const auto md = gp::app::build_exterior_pickup_mesh(
+            static_cast<gp::ExteriorPickupMeshKind>(mk), {0.9f, 0.7f, 0.2f, 1.0f}, {1.0f, 1.0f, 1.0f, 1.0f});
+        CHECK(!md.indices.empty());
+    }
+    CHECK(!gp::app::build_bunny_girl_npc_mesh(true).indices.empty());
+    CHECK(!gp::app::build_bunny_girl_npc_mesh(false).indices.empty());
+}
+
+TEST_CASE("v0.1.9 P1 Hold-It Extension Pickups (Relief, Pause, Slowdown) & Exterior Wet-Pants Comedy") {
+    const gp::GameConfig cfg = gp::make_default_config();
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+    sess.select_theme("retro_school_90s_v1");
+    sess.start_new_run(77ULL, 1u, false, 1u, static_cast<int>(gp::FloorPlanKind::Classic));
+
+    // Find School pickup indices by ID
+    auto find_pk = [&](std::string_view id) -> uint8_t {
+        const auto& ev = sess.current_round().exterior_venue;
+        for (uint8_t i = 0; i < ev.pickup_count; ++i) {
+            if (id == ev.pickups[i].id) return i;
+        }
+        return 255u;
+    };
+    const uint8_t idx_ice    = find_pk("ext_ice_pack");
+    const uint8_t idx_comic  = find_pk("ext_comic_book");
+    const uint8_t idx_poster = find_pk("ext_breath_poster");
+    REQUIRE(idx_ice < 10u);
+    REQUIRE(idx_comic < 10u);
+    REQUIRE(idx_poster < 10u);
+
+    // 1. Climb Hold-It for 12s (baseline 0.036/s -> ~0.432)
+    for (int i = 0; i < 720; ++i) (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    const float t_before_ice = sess.snapshot().hold_it_tension;
+    CHECK(t_before_ice > 0.38f);
+
+    // 2. Instant Relief (Cold Ice Pack): immediately drops Hold-It tension by ~0.26!
+    gp::AudioCueEvents cues{};
+    CHECK(sess.collect_exterior_pickup(idx_ice, &cues));
+    CHECK(cues.pickup_extension);
+    CHECK(sess.snapshot().hold_it_tension < t_before_ice - 0.22f);
+    CHECK(!sess.collect_exterior_pickup(idx_ice)); // Cannot double-collect!
+
+    // 3. Mental Distraction (Desk Comic Book): pauses Hold-It climb completely for 6.5s!
+    const float t_before_pause = sess.snapshot().hold_it_tension;
+    CHECK(sess.collect_exterior_pickup(idx_comic));
+    CHECK(sess.snapshot().hold_it_pause_remaining >= 6.4f);
+    for (int i = 0; i < 180; ++i) (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{}); // 3.0s elapsed
+    CHECK(std::fabs(sess.snapshot().hold_it_tension - t_before_pause) < 0.001f);
+    CHECK(sess.snapshot().hold_it_pause_remaining > 3.0f);
+
+    // Let pause expire, then grab Deep-Breath Poster -> slows climb rate to 0.70x!
+    for (int i = 0; i < 240; ++i) (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{}); // 4.0s -> pause done
+    CHECK(sess.snapshot().hold_it_pause_remaining <= 0.01f);
+    CHECK(sess.collect_exterior_pickup(idx_poster));
+    CHECK(sess.snapshot().hold_it_rate_scale == doctest::Approx(0.70f).epsilon(0.01f));
+    const float t_slow_start = sess.snapshot().hold_it_tension;
+    for (int i = 0; i < 300; ++i) (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{}); // 5.0s elapsed
+    const float slow_gain = sess.snapshot().hold_it_tension - t_slow_start;
+    CHECK(slow_gain == doctest::Approx(5.0f * 0.036f * 0.70f).epsilon(0.015f));
+
+    // 4. Exterior Wet-Pants Comedy: stepping outside & expiring Stage 2 triggers school-specific banter
+    //    + embarrassment bump (< 95, never soft-locks), and player can still return to Sink Cover-Up!
+    sess.debug_move_in_door_frame(0.0f, 1.50f, 0.0f, 0.0f, true);
+    CHECK(sess.snapshot().player_outside_restroom);
+    for (int i = 0; i < 3600 && sess.snapshot().hold_it_stage != gp::HoldItStage::WetPants; ++i) {
+        (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    REQUIRE(sess.snapshot().hold_it_stage == gp::HoldItStage::WetPants);
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.wet_pants_school");
+    CHECK(sess.snapshot().embarrassment >= 20.0f);
+    CHECK(sess.snapshot().embarrassment < 95.0f);
+    CHECK(sess.snapshot().beat == gp::GameBeat::Lobby); // Still free to walk back to sink!
+    sess.interact_sink();
+    CHECK(sess.snapshot().beat == gp::GameBeat::CringeEnding);
+    CHECK(sess.snapshot().cringe_type == gp::CringeEndingType::SinkCoverUp);
+}
+
+TEST_CASE("v0.1.9 P1 Wild Drinks: Measurable tau Playtime Extension, Score Multiplier, Hold-It Bump, Caps & Round Reset") {
+    const gp::GameConfig cfg = gp::make_default_config();
+
+    // Helper: run Aiming for 10.0s on identical seed & return tau_remaining
+    auto run_aim_10s = [&](bool drink_beer_and_cocktail) -> std::pair<float, float> {
+        gp::GameSession s;
+        s.init(cfg, gp::SaveData{});
+        s.select_theme("cyber_nightclub_v1");
+        s.start_new_run(303ULL, 1u, false, 1u, static_cast<int>(gp::FloorPlanKind::Classic));
+        if (drink_beer_and_cocktail) {
+            const float h0 = s.snapshot().hold_it_tension;
+            // Pickup 0 = club_craft_beer (+0.50 duration, +0.20x score, +0.18 hold_it_bump)
+            // Pickup 1 = club_neon_cocktail (+0.24 duration, +0.34x score, 1.35x rhythm, +0.12 hold_it_bump)
+            REQUIRE(s.collect_exterior_pickup(0u));
+            CHECK(s.snapshot().hold_it_tension >= h0 + 0.17f);
+            REQUIRE(s.collect_exterior_pickup(1u));
+            CHECK(s.snapshot().ext_duration_bonus == doctest::Approx(0.74f).epsilon(0.01f));
+            CHECK(s.snapshot().ext_score_mult_bonus == doctest::Approx(0.54f).epsilon(0.01f));
+            CHECK(s.effective_drink().duration_scale > 1.70f);
+            CHECK(s.effective_drink().score_multiplier > 1.50f);
+        }
+        const float eff_dur = s.effective_drink().duration_scale;
+        REQUIRE(s.trigger_approach_urinal(s.current_round().safe_urinal_index, true));
+        for (int i = 0; i < 240 && s.snapshot().beat != gp::GameBeat::Aiming; ++i) {
+            (void)s.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+        }
+        REQUIRE(s.snapshot().beat == gp::GameBeat::Aiming);
+        for (int i = 0; i < 600; ++i) {
+            (void)s.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+        }
+        return {s.snapshot().tau_remaining, eff_dur};
+    };
+
+    const auto [tau_base, dur_base] = run_aim_10s(false);
+    const auto [tau_buff, dur_buff] = run_aim_10s(true);
+    CHECK(dur_buff > dur_base + 0.65f);
+    // With +74% duration extension, significantly MORE bladder volume (tau) remains after 10s of firing!
+    CHECK(tau_buff > tau_base + 0.14f);
+
+    // Bounded stacking & clean reset on advance_to_next_round()
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+    sess.select_theme("retro_school_90s_v1");
+    sess.start_new_run(404ULL, 1u, false, 1u, static_cast<int>(gp::FloorPlanKind::Classic));
+    for (uint8_t i = 0; i < 4u; ++i) (void)sess.collect_exterior_pickup(i);
+    CHECK(sess.snapshot().ext_duration_bonus <= 1.201f);
+    CHECK(sess.effective_drink().duration_scale <= 2.501f);
+    CHECK(sess.effective_drink().score_multiplier <= 3.001f);
+    sess.advance_to_next_round();
+    CHECK(sess.snapshot().ext_duration_bonus == doctest::Approx(0.0f));
+    CHECK(sess.snapshot().ext_score_mult_bonus == doctest::Approx(0.0f));
+    CHECK(sess.snapshot().ext_wild_drinks_count == 0u);
+    CHECK(sess.snapshot().hold_it_pause_remaining == doctest::Approx(0.0f));
+    CHECK(sess.snapshot().hold_it_rate_scale == doctest::Approx(1.0f));
+}
+
+TEST_CASE("v0.1.9 P0/P2 Nightclub Bunny Girl Server NPC: Raycast, Tray Drink (Once/Round), Stage-2/3 Dialogue, [Space] Reply & i18n") {
+    const gp::GameConfig cfg = gp::make_default_config();
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+    sess.select_theme("cyber_nightclub_v1");
+    sess.start_new_run(505ULL, 1u, false, 1u, static_cast<int>(gp::FloorPlanKind::SideDoorRightUrinals));
+
+    REQUIRE(sess.snapshot().bunny_girl_present);
+    REQUIRE(!sess.snapshot().bunny_girl_drink_claimed);
+
+    // 1. Walk outside on rotated SideDoorRightUrinals and aim right at the Bunny Girl NPC!
+    sess.debug_move_in_door_frame(1.10f, 2.20f, 0.0f, -0.10f, true);
+    CHECK(sess.snapshot().player_outside_restroom);
+    CHECK(sess.snapshot().hovered_target == gp::LobbyTarget::BunnyGirlNpc);
+
+    // 2. First interaction via E: claims complimentary House Special once/round, boosts duration+score, opens [Space] reply!
+    gp::SemanticInputFrame talk{};
+    talk.interact_pressed = true;
+    const auto c1 = sess.update(1.0f / 60.0f, talk);
+    CHECK(c1.bunny_girl_chime);
+    CHECK(sess.snapshot().bunny_girl_talking);
+    CHECK(sess.snapshot().bunny_girl_drink_claimed);
+    CHECK(sess.snapshot().bunny_girl_reply_active);
+    CHECK(sess.snapshot().ext_duration_bonus >= 0.40f);
+    CHECK(sess.snapshot().ext_score_mult_bonus >= 0.35f);
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.bunny.drink_gift");
+
+    // 3. Pressing Space triggers quick-reply (stays cleanly in Lobby, NEVER triggers Rush!, awards +10 Coins once!)
+    const int32_t coins0 = sess.save_data().dignity_coins;
+    gp::SemanticInputFrame rep{};
+    rep.pulse_pressed = true;
+    const auto c2 = sess.update(1.0f / 60.0f, rep);
+    CHECK(c2.bunny_girl_chime);
+    CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+    CHECK(!sess.snapshot().bunny_girl_reply_active);
+    CHECK(sess.save_data().dignity_coins == coins0 + 10);
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.bunny.reply.0");
+
+    // Second talk does NOT grant a second tray drink!
+    const float dur_after_first = sess.snapshot().ext_duration_bonus;
+    CHECK(sess.interact_bunny_girl());
+    CHECK(sess.snapshot().ext_duration_bonus == doctest::Approx(dur_after_first));
+    CHECK(sess.reply_to_bunny_girl());
+    CHECK(sess.save_data().dignity_coins == coins0 + 10);
+
+    // 4. Dedicated Stage-2 (Trembling) and Stage-3 (Wet Pants) reactive lines!
+    for (int i = 0; i < 2000 && sess.snapshot().hold_it_stage != gp::HoldItStage::Trembling; ++i) {
+        (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    REQUIRE(sess.snapshot().hold_it_stage == gp::HoldItStage::Trembling);
+    CHECK(sess.interact_bunny_girl());
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.bunny.trembling");
+
+    for (int i = 0; i < 720 && sess.snapshot().hold_it_stage != gp::HoldItStage::WetPants; ++i) {
+        (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    REQUIRE(sess.snapshot().hold_it_stage == gp::HoldItStage::WetPants);
+    CHECK(sess.interact_bunny_girl());
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.bunny.wet_pants");
+
+    // 5. All new v0.1.9 localization keys present across zh-CN, zh-TW, and en-US!
+    static constexpr const char* kV019Keys[] = {
+        "hud.hold_paused_short", "hud.buff_dur", "hud.buff_pause", "hud.buff_slow",
+        "hud.bunny_reply_prompt", "hover.pickup_drink", "hover.pickup_extension",
+        "hover.bunny_drink", "hover.bunny_chat",
+        "pickup.school_orange_soda.name", "pickup.school_plum_juice.name",
+        "pickup.school_milk_tea.name", "pickup.school_mystery_thermos.name",
+        "pickup.club_craft_beer.name", "pickup.club_neon_cocktail.name",
+        "pickup.club_booth_energy.name", "pickup.club_bunny_special.name",
+        "pickup.office_iced_americano.name", "pickup.office_instant_coffee.name",
+        "pickup.office_sparkling_can.name", "pickup.office_boss_thermos.name",
+        "pickup.ext_ice_pack.name", "pickup.ext_wet_towel.name", "pickup.ext_mint_tin.name",
+        "pickup.ext_comic_book.name", "pickup.ext_math_quiz.name", "pickup.ext_club_flyer.name",
+        "pickup.ext_tight_belt.name", "pickup.ext_breath_poster.name",
+        "banter.bunny.drink_gift", "banter.bunny.trembling", "banter.bunny.wet_pants",
+        "banter.bunny.wet_tissue", "banter.bunny.chat.0", "banter.bunny.reply.0",
+        "banter.wet_pants_school", "banter.wet_pants_nightclub", "banter.wet_pants_office"
+    };
+    for (const char* loc_id : {"zh-CN", "zh-TW", "en-US"}) {
+        auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
+        REQUIRE(lr.has_value());
+        for (const char* k : kV019Keys) {
             CHECK(lr.value().get(k) != k);
         }
     }

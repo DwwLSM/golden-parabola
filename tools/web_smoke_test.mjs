@@ -436,6 +436,109 @@ try {
   console.log('[smoke] 3. All 9 World Restroom Topologies spawned, walked & captured PASSED');
 
   // =========================================================================
+  // 3b. v0.1.9 Explorable Exterior Venues (School, Nightclub w/ Bunny Girl, Office),
+  //     Rotated Doorway Crossing, Wild Drinks & Hold-It Extension Pickups!
+  // =========================================================================
+  async function moveDoorFrame(lx, lz, yawOff, pitch) {
+    await page.evaluate(({ x, z, y, p }) => {
+      window.Module._gp_web_debug_move_door_frame(x, z, y, p);
+    }, { x: lx, z: lz, y: yawOff, p: pitch });
+    await waitFrames(page, 3);
+  }
+
+  // 3b-1. Rotated Topology (side_door_right_urinals) + 90s School: Open doorway view, Tuck Shop, Classroom, Balcony & Buffs!
+  await forcePlan(page, 1, 101, 'retro_school_90s_v1', 'side_door_right_urinals');
+  // Open entrance door & verify player can step straight outside across rotated doorway!
+  await moveDoorFrame(0.0, -1.25, 0.0, -0.05);
+  await maybeCapture(page, '01_v019_rotated_doorway_exit.png');
+
+  // Walk forward with KeyW straight through the open rotated doorway into the 90s School Hallway!
+  await page.keyboard.down('KeyW');
+  await page.waitForFunction(() => window.__gpLastHud?.player_outside === true, null, { timeout: 6000 });
+  await page.keyboard.up('KeyW');
+
+  // Frame: 90s School Hallway & Tuck Shop Counter Window
+  await moveDoorFrame(0.55, 2.05, -2.12, -0.18);
+  await maybeCapture(page, '02_v019_school_hallway_tuckshop.png');
+
+  // Frame: Inside the Enterable School Classroom (Chalkboard, Podium & Student Desks)
+  await moveDoorFrame(-0.35, 4.55, 1.425, -0.14);
+  await maybeCapture(page, '03_v019_school_classroom.png');
+
+  // Collect Hold-It Extension (Comic Book pause) + Wild Drink (Orange Soda +40% DUR) + Deep-Breath Poster (0.70x slow)
+  await page.evaluate(() => {
+    window.Module._gp_web_collect_exterior_pickup(5); // ext_comic_book (Pause 6.5s)
+    window.Module._gp_web_collect_exterior_pickup(0); // school_orange_soda (+40% DUR, +0.18x)
+    window.Module._gp_web_collect_exterior_pickup(7); // ext_breath_poster (0.70x slow)
+  });
+  await page.waitForFunction(
+    () => (window.__gpLastHud?.hold_it_pause ?? 0) > 4.0 &&
+          (window.__gpLastHud?.ext_duration_bonus ?? 0) >= 0.39 &&
+          (window.__gpLastHud?.hold_it_rate_scale ?? 1.0) < 0.80,
+    null,
+    { timeout: 5000 }
+  );
+  await moveDoorFrame(7.10, 1.65, -0.15, -0.08);
+  const schoolBuffAudit = await page.evaluate(() => {
+    const holdRect = document.getElementById('hud-hold-wrap').getBoundingClientRect();
+    const buffEl = document.getElementById('hud-buff-bar');
+    const buffRect = buffEl.getBoundingClientRect();
+    return {
+      venue: window.__gpLastHud?.exterior_venue,
+      outside: window.__gpLastHud?.player_outside,
+      dur: window.__gpLastHud?.ext_duration_bonus,
+      pause: window.__gpLastHud?.hold_it_pause,
+      rate: window.__gpLastHud?.hold_it_rate_scale,
+      buffVisible: getComputedStyle(buffEl).display === 'flex',
+      buffNoOverlap: buffRect.top >= holdRect.bottom - 2,
+      buffText: buffEl.textContent,
+    };
+  });
+  if (!schoolBuffAudit.buffVisible || !schoolBuffAudit.buffNoOverlap || schoolBuffAudit.venue !== 'school_90s') {
+    throw new Error('School exterior buff HUD failed: ' + JSON.stringify(schoolBuffAudit));
+  }
+  await maybeCapture(page, '04_v019_school_balcony_buffs.png');
+
+  // 3b-2. Cyber Nightclub: Neon Foyer, Bar Counter, VIP Booths & Interactive Bunny Girl Server NPC!
+  await forcePlan(page, 0, 202, 'cyber_nightclub_v1', 'classic');
+  await moveDoorFrame(0.65, 2.05, -0.27, -0.14);
+  const preBunnyCoins = await page.evaluate(() => window.__gpLastHud?.dignity_coins ?? 0);
+  await page.evaluate(() => window.Module._gp_web_talk_bunny_girl());
+  await page.waitForFunction(
+    () => window.__gpLastHud?.bunny_talking === true &&
+          window.__gpLastHud?.bunny_drink_claimed === true &&
+          window.__gpLastHud?.bunny_reply === true &&
+          (window.__gpLastHud?.ext_duration_bonus ?? 0) >= 0.40,
+    null,
+    { timeout: 5000 }
+  );
+  await waitFrames(page, 2);
+  await maybeCapture(page, '05_v019_nightclub_bunny_girl.png');
+
+  // Press Space -> quick-reply to Bunny Girl (must STAY in Lobby, NOT Rush, and award +10 Coins!)
+  await page.keyboard.press('Space');
+  await page.waitForFunction(
+    (c0) => window.__gpLastHud?.beat === 0 &&
+            window.__gpLastHud?.bunny_reply === false &&
+            window.__gpLastHud?.dignity_coins === c0 + 10,
+    preBunnyCoins,
+    { timeout: 5000 }
+  );
+  await moveDoorFrame(0.20, 1.50, 0.52, -0.12);
+  await maybeCapture(page, '06_v019_nightclub_bar_vip.png');
+
+  // 3b-3. Institutional Office: Corporate Hallway, Pantry, Cubicle Edge & Hovered Wild Drink Highlight!
+  await forcePlan(page, 0, 303, 'institutional_office_v1', 'classic');
+  await moveDoorFrame(2.05, 3.85, -1.383, -0.58);
+  await page.waitForFunction(
+    () => window.__gpLastHud?.hovered_target === 13 && (window.__gpLastHud?.hover_prompt || '').length > 4,
+    null,
+    { timeout: 5000 }
+  );
+  await maybeCapture(page, '07_v019_office_pantry_pickup.png');
+  console.log('[smoke] 3b. v0.1.9 All 3 Exterior Venues (School/Nightclub/Office), Bunny Girl NPC, Pickups & Buffs PASSED');
+
+  // =========================================================================
   // 4. v0.1.8 Privacy Divider States (Broken / None) & Ultra-Dense Micro-Urinal Row
   // =========================================================================
   await forcePlan(page, 0, 17, 'institutional_office_v1');
@@ -717,7 +820,7 @@ try {
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s): ' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s): ' + consoleErrors.join('\n'));
 
-  console.log('[smoke] ALL v0.1.8 MULTI-TOPOLOGY, DIVIDERS, ULTRA-DENSE, CLEAN HUD & TALKABLE AUNTIE CHECKS PASSED WITH 0 ERRORS!');
+  console.log('[smoke] ALL v0.1.9 EXTERIOR VENUES, WILD DRINKS, HOLD-IT EXTENSIONS, BUNNY GIRL NPC & CLEAN HUD CHECKS PASSED WITH 0 ERRORS!');
 } finally {
   if (browser) await browser.close();
   if (server) server.close();

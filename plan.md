@@ -1,77 +1,58 @@
-# `plan.md` — 《黄金抛物线》（Golden Parabola）动态工程计划（`v0.1.8` World Restroom Topologies, Divider/Density Variations, Diegetic Interaction Cleanup & Talkable Cleaning Auntie）
+# `plan.md` — 《黄金抛物线》（Golden Parabola）动态工程计划（`v0.1.9` Explorable Exterior Venues, Hold-It Extension Pickups & Wild Drink Buffs）
 
 > [!IMPORTANT]
 > **动态工作假设与严苛熔断治理声明**
-> 本文件是面向 `PROPOSAL.md`、`v0.1.1`～`v0.1.7` 与 **`PROPOSAL v0.1.8 — World Restroom Topologies, Divider/Density Variations, Diegetic Interaction Cleanup & Talkable Cleaning Auntie`** 的动态工作计划，**不是 100% 机械履约的刚性合同**。
-> **熔断红线（Raised Bar）**：仅允许内部数学或网格构建优化，**严禁以熔断为由将多拓扑建筑退回单一矩形、省略真多 AABB L 形拐角碰撞、省略破损/缺失隔板或超高密度微间距小便池、在 `web/index.html` 残留已删除底栏按钮或跳过可对话保洁阿姨**。
+> 本文件是面向 `PROPOSAL.md`、`v0.1.1`～`v0.1.8` 与 **`PROPOSAL v0.1.9 — Explorable Exterior Venues (Full School, Nightclub w/ Bunny Girl NPC & Office), Hold-It Extension Pickups & Wild Drink Buffs`** 的动态工作计划，**不是 100% 机械履约的刚性合同**。
+> **熔断红线（Raised Bar）**：仅允许内部网格批处理、碰撞分区与渲染实现优化，**严禁以熔断为由将室外场景退化为不可行走的小走廊、省略 90 年代校园多区探索（走廊+可进教室+小卖部+阳台楼梯间）、省略三大主题任一室外场馆、省略延憋道具或野饮料实战数值增益（延长 `tau` 游玩时长+倍率/词条）、省略夜店可交互兔女郎服务员 NPC、破坏 9 种拓扑大门对齐或往 `#hud-actions` 回塞设施快捷按钮**。
 
 ---
 
-## 1. `v0.1.8` 目标架构与核心不变量
+## 1. `v0.1.9` 目标架构与核心不变量
 
-### 1.1 P0 — 单一事实来源 `FloorPlanSpec`（[src/core/floor_plan.hpp](src/core/floor_plan.hpp)）
-- **统一局部坐标系 `Pose2D{pos, yaw}`**：
-  - 彻底解除对“小便池必在 `-Z`、大门必在 `+Z`、洗手台必在 `-X`、售货机必在 `+X`”的硬编码假设；
-  - 所有设施（每个小便池槽位、大门+走廊、洗手台/镜子/纸巾盒、自动售货机、卫生评比表、隔间马桶排、烘手机、外景窗、立式/三角钢琴）均通过 `Pose2D` 定义规范局部帧与碰撞体；
-  - 房间建筑由 `floor_zones`（支持 1～2 个多 AABB 联合，用于真实 L 形拐角）、`walls`（带门洞/外景窗洞口与朝向法线）、`obstacles`（中心岛、隔间、柜体、钢琴）驱动，**漫游碰撞、射线拾取、流体瞄准、水渍投影、湿纸巾贴合、邻居站位、走廊路人视线、保洁阿姨巡逻与 3D 渲染 100% 同源**。
+### 1.1 P0 — 门控室外穿行 & 基于 `door_pose` 的拓扑无关挂载（[src/core/exterior_venue.hpp](src/core/exterior_venue.hpp)）
+- **规范外向局部坐标系**：所有室外场馆几何、可行走多 AABB 区域、内部门洞桥、静态碰撞障碍、可拾取物与室外 NPC 全部定义在 `FloorPlanSpec::door_pose` 局部空间（`z = 0` 为男厕门框，`+Z` 朝室外延伸，室外墙起始于 `z = 0.06` 杜绝与内墙 Z-fighting）。
+- **9 种拓扑 100% 自动对齐**：包括 90° 旋转的 `side_door_right_urinals`、镜像 `mirrored_classic`、双翼盲角 `l_shaped`、`narrow_corridor`、`center_island`、`compact_mixed`、`grand_hall`、`open_scenic` 与 `classic`，全部通过 `door_pose.to_local / to_world` 零偏差衔接。
+- **门控通行与无缝返回**：`lobby_door_open == false` 时大门严格阻挡穿行；`Click / E` 打开大门后，穿过门洞桥（`|dl.x| <= 0.36, dl.z in [-0.55, +0.55]`）自由进出室外；从室外触发 Rush 或回厕瞄准均先经门洞回室不穿墙。
 
-### 1.2 P1 — 9 种世界男厕建筑平面图（`classic` 保持最高单概率）
-- 确定性按权重从 9 种真实差异拓扑抽取（`Classic` 占 `32%` 最高，其余 8 种 `7%～10%`）：
-  1. `classic`（32%）：经典矩形男厕基准；
-  2. `side_door_right_urinals`（10%）：左侧墙进门、右侧 `+X` 墙小便池，进门立刻 90° 空间转角；
-  3. `mirrored_classic`（9%）：左右完整镜像布局；
-  4. `l_shaped`（10%）：真双翼 2-AABB L 形平面，存在真实盲区拐角（阻挡穿入缺角、允许绕弯进入小便池翼）；
-  5. `narrow_corridor`（9%）：狭长地铁/旧商场窄巷男厕，配高混响瓷砖回声（`reverb_scale = 1.48`）；
-  6. `center_island`（8%）：带独立中岛双面背靠背小便池的宽敞大厅，支持绕中岛 360° 环行；
-  7. `compact_mixed`（7%）：紧凑咖啡馆/校园小隔间，1～2 个小便池紧邻单间马桶；
-  8. `grand_hall`（8%）：宽敞钢琴沙龙厅，固定配备三角钢琴；
-  9. `open_scenic`（7%）：大跨度全景窗/半开放观景廊，必带主题匹配外景。
-- **可组合修饰符**：兼容隔间马桶（0～3 间）、外景窗、开着的大门、立式/三角钢琴、按房型缩放的瓷砖混响；玩家出生恒面向室内方向；`InvertedCeilingUrinal` 候选点严格约束在有效天花板投影区内。
+### 1.2 P0 — 三大主题完整可探索室外场馆
+1. **90 年代校园（`retro_school_90s_v1`）**：
+   - 主教学走廊（绿白墙裙、走廊储物柜、黑板报、饮水机、外墙大窗）；
+   - **可进入教室**（1.40m 敞开门洞、黑板、讲台、课桌椅与宽敞过道、窗外校园树影）；
+   - **小卖部窗口**（条纹遮阳篷、柜台罐装零食、可抓取饮料与道具）；
+   - **楼梯间 & 走廊阳台眺望台**（下行楼梯护栏、外眺操场跑道/篮球场/教学楼远景）。
+2. **赛博夜店（`cyber_nightclub_v1`）**：
+   - 霓虹门厅、发光吧台与酒架、吧凳、紫色/洋红卡座沙发与发光玻璃桌、DJ 均衡器背景墙、室外低沉夜店节拍混响；
+   - **可交互兔女郎服务员 NPC（PG-13 轻喜剧风）**：兔耳发箍、红领结、低领马甲/紧身礼服轮廓、淡定俏皮像素表情与发光托盘特调；`Click / E` 转身面对玩家，首次对话赠予托盘特调（每轮一次），对 Stage 2 发抖 / Stage 3 尿裤子 / 湿纸巾有专属台词，并提供非阻塞 `[Space]` 互动回复（不误触 Rush）。
+3. **写字楼（`institutional_office_v1`）**：
+   - 日光灯办公走廊、总经理办公室门牌与盆栽、开放式茶水间（饮水机、咖啡台、室外售货机、圆桌）与开放工位隔断区（电脑显示器、办公桌与“老板的枸杞保温杯”）。
 
-### 1.3 P1 — 隐私隔板工况 & 超高密度肩并肩微间距小便池
-- **`DividerState`（`Normal` ~72% / `Broken` ~14% / `None` ~14%）**：
-  - `Broken` 渲染明显歪斜/脱落挂架的破损隔板；
-  - `None` 完全移除所有隔板，在有邻位 NPC 时略微放大社恐尴尬上升倍率并触发吐槽。
-- **`ultra_dense_urinals`（低概率 ~13%）**：
-  - 在兼容墙面紧贴塞入 `5～6` 个迷你紧凑型小便池（`0.46m` 间距、无隔板），网格、SDF 命中区、逐槽射线盒与邻位站位严格同步，触发“这间距连胳膊肘都架不开……”吐槽。
+### 1.3 P1 — 主题野饮料实战增益 & 延憋道具（全量有界、每轮重置）
+- **12 种主题野饮料（每场馆 4 种，0 体面币）**：
+  - 校园：玻璃瓶橘子汽水、冰袋酸梅汤、小卖部冲泡奶茶、课桌神秘保温杯（免费赌博）；
+  - 夜店：扎啤大杯、霓虹特调鸡尾酒、卡座半罐能量饮料（免费赌博）、兔女郎特调赠饮（托盘领取）；
+  - 写字楼：冰美式外带杯、气泡水易拉罐、茶水间免费速溶、老板的枸杞保温杯（免费赌博）。
+  - **实战机制**：显著提升 `duration_scale`（实测延长 `Aiming` 的 `tau` 持续时间，上限 `+1.20`）+ 提升分数/节奏倍率或咖啡因微抖或炫彩水色或短时分叉奇效，同时带来即时的憋意张力抬升（激励限时冲刺回厕！）。
+- **延憋道具（3 类机制）**：
+  - 即时降压（冰敷袋 / 冰凉湿毛巾 / 强效薄荷糖盒）：直接降低 `hold_it_tension`（发抖初期还可拉回 Stage 1）；
+  - 分心暂停（课桌漫画书 / 数学小测卷 / 夜店演出传单）：暂停憋意攀升数秒并点亮暂停指示；
+  - 耐力慢攀（勒紧皮带 / 深呼吸海报）：降低本轮大厅剩余时间憋意攀升速率（下限 `0.45x`）。
+- **室外尿裤子喜剧**：在室外触发 Stage 3 尿裤子时播放场馆专属社死台词并附加适度尴尬惩罚（`< 95` 永不软锁），仍可跑回室内洗手盆假装洗手溅湿善后。
 
-### 1.4 P0/P1 — 回归纯粹场景化交互（清理 `web/index.html` 冗余底栏按钮）
-- 从 `web/index.html` 的 `#hud-actions` 彻底移除 `#btn-door`、`#btn-piano`、`#btn-tissue`、`#btn-wet-tissue`、`#btn-stick-tissue`、`#btn-wash-hands`、`#btn-exit-door`、`#btn-sink-cover`；
-- 仅保留精简的顶层大厅快捷项（Rush / 售货机 / 镜子设置 / 评比表图鉴），所有 3D 设施交互完全回归走近瞄准准星提示 + `Click / E`（88 键琴键直点弹音、琴体或 `E` 进 4 轨音游）。
-
-### 1.5 P2 — 可对话保洁阿姨（`MoppingAuntie`）
-- 大厅中可用射线直接瞄准保洁阿姨（`LobbyTarget::CleaningAuntie`）并按 `Click / E` 搭话；
-- 搭话暂停拖地步态并转身面向玩家，根据当前战况（尿裤子 / 墙面湿纸巾 / 地上溅射水渍 / 三角钢琴 / 天花板倒挂尿兜 / 无隔板 / 日常寒暄）输出情境化冷幽默台词；
-- 弹出非阻塞 `[Space] 不好意思阿姨！` 快速回复提示，按 `Space` 可缓和尴尬值并获得单轮一次 `+10` 体面币奖励与暖心回话。
-
----
-
-## 2. 迭代阶段状态
-
-- [x] **v0.1.0 ~ v0.1.7 历史里程碑**：全部验收发布。
-- [x] **v0.1.8 Stage 1 — `FloorPlanSpec` 与 9 种建筑拓扑核心**（`floor_plan.hpp`、`math.hpp`、`data_models.hpp`、`piano.hpp`）。
-- [x] **v0.1.8 Stage 2 — 生成器、会话状态机、隔板/高密度与可对话阿姨整合**（`run_generator.hpp`、`game_session.hpp`、`audio_engine.hpp`）。
-- [x] **v0.1.8 Stage 3 — 通用平面 3D 网格/渲染、破损隔板与 Desktop UI 适配**（`mesh_builder.hpp`、`ui_overlay.hpp`、`main.cpp`）。
-- [x] **v0.1.8 Stage 4 — Web 底栏瘦身、三语本地化与子集字体重建**（`web/index.html`、`assets/i18n/*.json`、`gp_ui_subset.ttf` `1,388` 字形 `0` 缺失、`CMakeLists.txt`、`release.yml`）。
-- [x] **v0.1.8 Stage 5 — C++23 全拓扑无头单元测试（`-Wall -Wextra -Werror`）**（`tests/test_core.cpp`：`26 / 26` 用例、`21,358 / 21,358` 断言全绿、`0` 警告）。
-- [x] **v0.1.8 Stage 6 — Web E2E 回归扩展、四端 CI / Pages 全绿、多拓扑实机帧审计与 `v0.1.8` 发布**。
+### 1.4 P2 — 纯净场景化交互、HUD 增益徽章与三语全覆盖
+- `web/index.html` `#hud-actions` 严格保持 4 键（`#btn-rush`、`#btn-vending`、`#btn-mirror`、`#btn-board`），**零室外设施快捷按钮**；
+- 顶部憋意条下方紧贴渲染精简非遮挡增益胶囊（时长加成 / 倍率 / 暂停倒计时 / 减速倍率），不遮挡顶栏与憋意条；
+- 完整补齐 `zh-CN` / `zh-TW` / `en-US` 本地化词条，重建 `assets/fonts/gp_ui_subset.ttf` 并确保 `0` 缺失字形。
 
 ---
 
-## 3. `v0.1.8` 实机视觉帧审计与根因修复记录
+## 2. 迭代阶段清单
 
-通过 Playwright 无头 Chromium（WebGL 2）采集并逐帧肉眼审计了 **13 张 `v0.1.8` 实机渲染帧**：
-- **6 种独立世界男厕拓扑首帧验证**：`classic`、`side_door_right_urinals`（侧门进门即见右侧 `+X` 墙小便池 + 立式钢琴/售货机）、`l_shaped`（真实双翼盲角 + 外景窗 + 隔间）、`narrow_corridor`（复古窄巷地铁男厕 + 远端双隔间 + `1.48x` 强瓷砖混响）、`center_island`（赛博夜店双面背靠背中岛 + 左右环行通道）、`open_scenic`（大跨度落地窗 + 城市天际线）、`grand_hall`（宽敞三角钢琴沙龙）。
-- **隔板工况、高密度微间距与可对话阿姨验证**：倾斜挂架破损隔板（`08_v018_broken_dividers.png`）、无隔板（`09_v018_no_dividers.png`）、6 槽肩并肩超高密度迷你小便池（`10_v018_ultra_dense_urinals.png`）、90° 旋转房间实战瞄准黄金环（`10b_v018_rotated_room_aiming.png`）、精简 4 键底栏无冗余快捷按钮（`01_v018_clean_hud_classic.png`）以及可对话保洁阿姨与 `[Space] “不好意思阿姨！”` `+10` 体面币反馈（`11_v018_talkable_auntie.png`、`12_v018_auntie_replied.png`）。
-- **实机视觉审计当场揪出并修复的 3 项细节缺陷（`3f8b66a`）**：
-  1. **中岛/内墙射线遮挡**：首轮审计发现 `CenterIsland` 出生直视中岛时会穿透中岛高亮背面隔间门；已在 `GameSession::update_lobby_raycast()` 顶部加入 `fp.island_box` 与 `fp.walls` 遮挡深度截断，二轮实机帧确认彻底消除穿墙悬停；
-  2. **倒挂天花板尿兜贴顶高度**：首轮审计发现倒挂尿兜在 `y=3.05` 直接绕 Z 翻 180° 后下沿低至 `y=1.55m`（接近视线高度）；改为贴顶挂载（`y = cu_pos.y + 0.42f`，下沿稳居 `1.97m..3.02m`），二轮帧视野清爽无遮挡；
-  3. **保洁阿姨淡定正脸细节**：在 `build_mopping_auntie_mesh()` 正面 `+Z` 新增淡定像素双眼、平眉与嘴型，搭话转身面对玩家时喜剧表现力拉满。
-
----
-
-## 4. `Post-Run Review`（`v0.1.8` 总结与取舍说明）
-
-1. **零熔断降级承诺兑现**：`PROPOSAL v0.1.8` 全部 P0/P1/P2 玩家可见需求 100% 完整落地——单一事实来源 `FloorPlanSpec`、9 种差异世界男厕平面图（`classic` 32% 最高单概率）、真 2-AABB L 形盲角阻挡、破损/缺失隔板与 5～6 槽超高密度微间距小便池、`web/index.html` 8 个冗余底栏快捷按钮彻底移除、以及可射线交互+情境台词+`[Space]` 快速道歉的保洁阿姨。
-2. **房间混响比例**：`AudioEngine` 通过无锁原子 `room_reverb_scale_` 实时驱动双声道瓷砖延迟混响，使 `narrow_corridor`（`1.48x`）与 `open_scenic`（`0.78x`）具有清晰可辨的空间声学反差。
-3. **测试与字库覆盖**：26 组无头 C++23 单元测试（`21,358` 断言，`-Wall -Wextra -Werror` 零警告）、`assets/fonts/gp_ui_subset.ttf`（`1,388` 字形、`654.4 KB`、`0` 缺失）与四端 CI / GitHub Pages / GitHub Releases 流水线全链路绿灯验证。
+- [x] **v0.1.0 ~ v0.1.8 历史里程碑**：全部验收发布。
+- [ ] **v0.1.9 Stage 1 — `ExteriorVenueSpec` 与数据模型核心**（`exterior_venue.hpp`、`data_models.hpp`）。
+- [ ] **v0.1.9 Stage 2 — 门控穿行、室外碰撞/射线、野饮料/延憋道具增益与兔女郎 NPC 状态机**（`game_session.hpp`、`fluid_sim.hpp`、`run_generator.hpp`）。
+- [ ] **v0.1.9 Stage 3 — 三大主题室外场馆 3D 建筑、拾取物与兔女郎 NPC 网格构建**（`mesh_builder.hpp`）。
+- [ ] **v0.1.9 Stage 4 — 室外渲染、增益 HUD 徽章、夜店/室外环境音效与 Web C ABI 整合**（`main.cpp`、`hud_renderer.hpp`、`ui_overlay.hpp`、`audio_engine.hpp`、`web/index.html`、`CMakeLists.txt`）。
+- [ ] **v0.1.9 Stage 5 — 三语本地化词条补全与 `gp_ui_subset.ttf` 子集字库重建**（`assets/i18n/*.json`、`assets/fonts/gp_ui_subset.ttf`）。
+- [ ] **v0.1.9 Stage 6 — C++23 无头全拓扑/全主题/道具/兔女郎单元测试（`-Wall -Wextra -Werror`）**（`tests/test_core.cpp`）。
+- [ ] **v0.1.9 Stage 7 — Web E2E 全流程扩展、四端 CI 实机渲染帧采集与视觉审计修缮**（`tools/web_smoke_test.mjs`）。
+- [ ] **v0.1.9 Stage 8 — `Post-Run Review` 更新、Pages / Release 绿灯验收与 `v0.1.9` 发布**。

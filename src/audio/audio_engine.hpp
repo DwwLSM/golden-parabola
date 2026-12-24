@@ -74,7 +74,10 @@ enum class OneShotKind : uint8_t {
     GestureGreat,
     GestureMiss,
     SpeakerKickIn,
-    PianoMiss
+    PianoMiss,
+    PickupDrink,
+    PickupExtension,
+    BunnyGirlChime
 };
 
 class ProceduralAudioEngine {
@@ -144,6 +147,12 @@ public:
         speaker_music_on_.store(snap.speaker_music_active ? 1u : 0u, std::memory_order_relaxed);
         speaker_track_.store(snap.speaker_track_id, std::memory_order_relaxed);
         room_reverb_scale_.store(clamp_val(snap.room_reverb_scale, 0.55f, 1.65f), std::memory_order_relaxed);
+        float club_bass = 0.0f;
+        if (snap.exterior_venue_kind == ExteriorVenueKind::Nightclub) {
+            if (snap.player_outside_restroom) club_bass = 1.0f;
+            else if (snap.lobby_door_open) club_bass = 0.34f;
+        }
+        nightclub_bass_.store(club_bass, std::memory_order_relaxed);
 
         if (cues.cough_triggered)          trigger(OneShotKind::Cough);
         if (cues.sneeze_telegraph_started) trigger(OneShotKind::SneezeTelegraph);
@@ -176,6 +185,9 @@ public:
         if (cues.gesture_miss)             trigger(OneShotKind::GestureMiss);
         if (cues.speaker_music_kicked_in)  trigger(OneShotKind::SpeakerKickIn);
         if (cues.piano_rhythm_miss)        trigger(OneShotKind::PianoMiss);
+        if (cues.pickup_drink)             trigger(OneShotKind::PickupDrink);
+        if (cues.pickup_extension)         trigger(OneShotKind::PickupExtension);
+        if (cues.bunny_girl_chime)         trigger(OneShotKind::BunnyGirlChime);
         if (cues.piano_note_midi >= static_cast<uint8_t>(kPianoMidiMin) &&
             cues.piano_note_midi <= static_cast<uint8_t>(kPianoMidiMax)) {
             trigger_piano_note(cues.piano_note_midi, cues.piano_note_velocity > 0u ? cues.piano_note_velocity : 110u);
@@ -244,6 +256,7 @@ private:
         const bool speaker_on = (speaker_music_on_.load(std::memory_order_relaxed) != 0u);
         const uint32_t speaker_trk = speaker_track_.load(std::memory_order_relaxed) % 3u;
         const float rev_scale = room_reverb_scale_.load(std::memory_order_relaxed);
+        const float club_bass_t = nightclub_bass_.load(std::memory_order_relaxed);
 
         if (wed_mode != prev_wedding_music_) {
             prev_wedding_music_ = wed_mode;
@@ -299,6 +312,9 @@ private:
                     case OneShotKind::GestureMiss:     v.duration = 0.18f; break;
                     case OneShotKind::SpeakerKickIn:   v.duration = 0.42f; break;
                     case OneShotKind::PianoMiss:       v.duration = 0.16f; break;
+                    case OneShotKind::PickupDrink:     v.duration = 0.34f; break;
+                    case OneShotKind::PickupExtension: v.duration = 0.38f; break;
+                    case OneShotKind::BunnyGirlChime:  v.duration = 0.36f; break;
                     default:                           v.duration = 0.24f; break;
                 }
             }
@@ -408,7 +424,18 @@ private:
                                     (std::sin(bgm_time_ * 261.63f * kTwoPi) +
                                      0.7f * std::sin(bgm_time_ * 329.63f * kTwoPi) +
                                      0.5f * std::sin(bgm_time_ * 392.00f * kTwoPi));
-                bus_bgm = (hum + muzak) * v_bgm;
+                float club_leak = 0.0f;
+                if (club_bass_t > 0.01f) {
+                    // Pulsing muffled Cyber Nightclub house bass leaking from the Neon Lounge!
+                    const float cbeat = bgm_time_ * (126.0f / 60.0f);
+                    const float cfrac = cbeat - std::floor(cbeat);
+                    const float sub = std::sin(bgm_time_ * 64.0f * kTwoPi) * std::exp(-cfrac * 6.5f) * 0.22f;
+                    const std::size_t cstep = static_cast<std::size_t>(cbeat) & 3u;
+                    static constexpr float kClubNotes[4] = {110.0f, 130.81f, 146.83f, 98.0f};
+                    const float pad = std::sin(bgm_time_ * kClubNotes[cstep] * kTwoPi) * 0.07f;
+                    club_leak = (sub + pad) * club_bass_t;
+                }
+                bus_bgm = (hum + muzak + club_leak) * v_bgm;
             }
 
             // 2. Fluid Bus: high-passed porcelain hiss + low-passed water pit bubble splash + style/clogged timbre
@@ -590,6 +617,24 @@ private:
                         sample = (std::sin(v.time * sw * kTwoPi) * 0.24f + n * (v.time < 0.04f ? 0.30f : 0.02f)) * env;
                         break;
                     }
+                    case OneShotKind::PickupDrink: {
+                        // Fizzy gulp + bright ascending refreshment pop!
+                        const float f = 460.0f + v.time * 1100.0f;
+                        sample = (std::sin(v.time * f * kTwoPi) * 0.24f + n * 0.14f * (v.time < 0.08f ? 1.0f : 0.15f)) * env;
+                        break;
+                    }
+                    case OneShotKind::PickupExtension: {
+                        // Cool minty relief chime (G5 -> C6)
+                        const float f = (v.time < 0.14f) ? 783.99f : 1046.50f;
+                        sample = (std::sin(v.time * f * kTwoPi) * 0.24f + 0.12f * std::sin(v.time * f * 2.0f * kTwoPi)) * env;
+                        break;
+                    }
+                    case OneShotKind::BunnyGirlChime: {
+                        // Playful cocktail-glass clink + sparkle bell (A5 -> E6)
+                        const float f = (v.time < 0.12f) ? 880.00f : 1318.51f;
+                        sample = (std::sin(v.time * f * kTwoPi) * 0.22f + 0.14f * std::sin(v.time * f * 2.5f * kTwoPi)) * env;
+                        break;
+                    }
                     default:
                         sample = std::sin(v.time * 520.0f * kTwoPi) * env * 0.18f;
                         break;
@@ -661,6 +706,7 @@ private:
     std::atomic<uint32_t> speaker_music_on_{0};
     std::atomic<uint32_t> speaker_track_{0};
     std::atomic<float> room_reverb_scale_{1.0f};
+    std::atomic<float> nightclub_bass_{0.0f};
 
     std::atomic<uint32_t> trigger_cursor_{0};
     std::array<std::atomic<uint32_t>, kMaxVoices> pending_triggers_{};

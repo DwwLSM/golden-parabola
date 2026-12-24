@@ -13,6 +13,7 @@
 //     flash, SDL3 gamepad haptics, F11/Alt+Enter fullscreen, and full Web C ABI.
 // =============================================================================
 
+#include "app/exterior_mesh_builder.hpp"
 #include "app/hud_renderer.hpp"
 #include "app/mesh_builder.hpp"
 #include "app/particle_system.hpp"
@@ -73,6 +74,10 @@ struct AppState {
 
     // Static & dynamic GPU meshes
     gp::rhi::MeshHandle mesh_room{};
+    gp::rhi::MeshHandle mesh_exterior_venue{};
+    gp::rhi::MeshHandle mesh_bunny_girl_tray{};
+    gp::rhi::MeshHandle mesh_bunny_girl_empty{};
+    std::array<gp::rhi::MeshHandle, gp::ExteriorVenueSpec::kMaxPickups> mesh_ext_pickups{};
     gp::rhi::MeshHandle mesh_stall_enclosure{};
     gp::rhi::MeshHandle mesh_stall_door{};
     gp::rhi::MeshHandle mesh_toilet{};
@@ -311,6 +316,12 @@ void apply_active_theme(AppState& app) {
         replace(app.mesh_stall_enclosure, gp::app::build_stall_enclosure_mesh(theme, fp.stall_count));
     }
     if (theme_changed) {
+        replace(app.mesh_exterior_venue, gp::app::build_exterior_venue_mesh(rnd.exterior_venue));
+        for (uint8_t pi = 0; pi < rnd.exterior_venue.pickup_count && pi < gp::ExteriorVenueSpec::kMaxPickups; ++pi) {
+            const auto& pk = rnd.exterior_venue.pickups[pi];
+            replace(app.mesh_ext_pickups[pi],
+                    gp::app::build_exterior_pickup_mesh(pk.mesh_kind, pk.primary_color, pk.accent_color));
+        }
         replace(app.mesh_stall_door, gp::app::build_stall_door_mesh(theme));
         replace(app.mesh_toilet, gp::app::build_toilet_mesh(theme));
         replace(app.mesh_tissue_dispenser, gp::app::build_tissue_dispenser_mesh(theme));
@@ -896,7 +907,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
     const gp::Vec3 cam_up = gp::normalize_safe(gp::cross(cam_right, cam_fwd), {0.0f, 1.0f, 0.0f});
 
     const float aspect = static_cast<float>(w) / static_cast<float>(h > 0 ? h : 1);
-    const gp::Mat4 proj = gp::Mat4::perspective(app.fov_deg_smooth * gp::kDegToRad, aspect, 0.05f, 25.0f);
+    const gp::Mat4 proj = gp::Mat4::perspective(app.fov_deg_smooth * gp::kDegToRad, aspect, 0.05f, 48.0f);
     const gp::Mat4 view = gp::Mat4::look_at(app.cam_eye_smooth, app.cam_target_smooth, {0.0f, 1.0f, 0.0f});
 
     gp::rhi::SceneUniforms u{};
@@ -912,9 +923,75 @@ void render_scene(AppState& app, int w, int h, float dt) {
     u.glossiness = wet_floor ? 0.92f : 0.22f;
     u.highlight_boost = 0.0f;
 
-    // 1. Institutional Restroom Architecture + Interactive Hinged Exit Door (driven by FloorPlanSpec!)
+    // 1. Institutional Restroom Architecture + Explorable Exterior Venue + Interactive Hinged Exit Door!
     app.rhi.draw_scene_mesh(app.mesh_room, u);
     const float pulse_hl = 0.72f + 0.28f * std::sin(app.time_sec * 6.0f);
+
+    // 1x. Transform-Anchored Explorable Exterior Venue (mounted strictly in fp.door_pose local frame!)
+    {
+        const gp::Vec3 saved_amb = u.ambient_color;
+        const gp::Vec3 saved_lcol = u.light_color;
+        const float saved_lvl = u.light_level;
+        const auto& ev = rnd.exterior_venue;
+        if (ev.kind == gp::ExteriorVenueKind::Nightclub) {
+            // Vivid neon ambiance so bar, velvet VIP booths & Bunny Girl NPC pop cleanly!
+            u.ambient_color = {0.42f, 0.34f, 0.56f};
+            u.light_color = {0.86f, 0.88f, 1.00f};
+            u.light_level = 1.0f;
+            u.glossiness = 0.42f;
+        } else if (ev.kind == gp::ExteriorVenueKind::School90s) {
+            u.ambient_color = {0.44f, 0.42f, 0.36f};
+            u.light_color = {1.00f, 0.96f, 0.84f};
+            u.light_level = 1.0f;
+            u.glossiness = 0.16f;
+        } else {
+            u.ambient_color = {0.38f, 0.41f, 0.40f};
+            u.light_color = {0.96f, 0.99f, 1.00f};
+            u.light_level = 1.0f;
+            u.glossiness = 0.20f;
+        }
+        const gp::Mat4 door_frame_mat = fp.door_pose.to_mat4();
+        u.model = door_frame_mat;
+        u.highlight_boost = 0.0f;
+        app.rhi.draw_scene_mesh(app.mesh_exterior_venue, u);
+
+        // Render uncollected Wild Drinks & Hold-It Extension Pickups with crisp hover highlight!
+        for (uint8_t pi = 0; pi < ev.pickup_count && pi < gp::ExteriorVenueSpec::kMaxPickups; ++pi) {
+            const auto& pk = ev.pickups[pi];
+            if (pk.collected || !app.mesh_ext_pickups[pi].valid()) continue;
+            const bool hov = (sn.beat == gp::GameBeat::Lobby &&
+                              sn.hovered_target == gp::LobbyTarget::ExteriorPickup &&
+                              sn.hovered_pickup_index == static_cast<int8_t>(pi));
+            const float hover_bob = hov ? (0.025f + 0.012f * std::sin(app.time_sec * 8.0f)) : 0.0f;
+            const float spin = hov ? (app.time_sec * 1.4f) : (static_cast<float>(pi) * 0.55f);
+            u.glossiness = (pk.category == gp::ExteriorPickupCategory::WildDrink) ? 0.72f : 0.36f;
+            u.highlight_boost = hov ? (pulse_hl * 1.15f) : 0.18f;
+            u.model = door_frame_mat *
+                      gp::Mat4::translate({pk.local_pos.x, pk.local_pos.y + hover_bob, pk.local_pos.z}) *
+                      gp::Mat4::rotate_y(spin);
+            app.rhi.draw_scene_mesh(app.mesh_ext_pickups[pi], u);
+        }
+        u.highlight_boost = 0.0f;
+
+        // Render Interactive Nightclub Bunny Girl Server NPC (faces player when talking, updates tray on gift!)
+        if (sn.bunny_girl_present && sn.beat != gp::GameBeat::WeddingEnding) {
+            const bool bhov = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::BunnyGirlNpc);
+            const float idle_sway = sn.bunny_girl_talking ? 0.0f : (0.06f * std::sin(app.time_sec * 2.4f));
+            const float idle_bob  = 0.012f * std::sin(app.time_sec * 3.8f);
+            u.glossiness = 0.38f;
+            u.highlight_boost = bhov ? (pulse_hl * 0.60f) : 0.10f;
+            u.model = gp::Mat4::translate({sn.bunny_girl_pos.x, sn.bunny_girl_pos.y + idle_bob, sn.bunny_girl_pos.z}) *
+                      gp::Mat4::rotate_y(sn.bunny_girl_yaw + idle_sway);
+            app.rhi.draw_scene_mesh(
+                sn.bunny_girl_drink_claimed ? app.mesh_bunny_girl_empty : app.mesh_bunny_girl_tray, u);
+        }
+
+        u.ambient_color = saved_amb;
+        u.light_color = saved_lcol;
+        u.light_level = saved_lvl;
+        u.highlight_boost = 0.0f;
+        u.model = gp::Mat4::identity();
+    }
     const bool door_target_open = sn.lobby_door_open || sn.beat == gp::GameBeat::WeddingEnding;
     const float door_target_ang = door_target_open ? 1.68f : 0.0f;
     app.lobby_door_angle_smooth = gp::lerp_f(app.lobby_door_angle_smooth, door_target_ang, gp::clamp_val(dt * 9.0f, 0.0f, 1.0f));
@@ -1337,9 +1414,10 @@ void render_scene(AppState& app, int w, int h, float dt) {
     }
 
     // 5. Glossy Cartoon Wet Splats (transformed by selected urinal Pose2D!)
-    const gp::Vec4 drink_col = app.session.current_drink().stream_color_rgba;
+    const gp::DrinkDef eff_d = app.session.effective_drink();
+    const gp::Vec4 drink_col = eff_d.stream_color_rgba;
     const gp::Vec4 skin_col = gp::stream_skin_color(app.equipped_skin, app.time_sec);
-    const gp::Vec4 tint = (app.session.current_drink().id == "tap_water") ? skin_col : drink_col;
+    const gp::Vec4 tint = (app.session.current_drink().id == "tap_water" && !sn.ext_has_tint_override) ? skin_col : drink_col;
     float style_glow = 0.0f;
     if (sn.style_rank == gp::StyleRank::SSS) style_glow = 0.85f;
     else if (sn.style_rank == gp::StyleRank::S) style_glow = 0.35f;
@@ -1833,6 +1911,31 @@ EMSCRIPTEN_KEEPALIVE void gp_web_reply_auntie() {
     (void)g_app->session.reply_to_cleaning_auntie();
 }
 
+EMSCRIPTEN_KEEPALIVE void gp_web_debug_move_door_frame(float lx, float lz, float yaw_off, float pitch) {
+    if (!g_app) return;
+    g_app->cam_initialized = false;
+    g_app->lobby_door_angle_smooth = 1.68f;
+    g_app->session.debug_move_in_door_frame(lx, lz, yaw_off, pitch, true);
+}
+
+EMSCRIPTEN_KEEPALIVE int gp_web_collect_exterior_pickup(int idx) {
+    if (!g_app || idx < 0) return 0;
+    g_app->audio.resume_from_user_gesture();
+    return g_app->session.collect_exterior_pickup(static_cast<uint8_t>(idx)) ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE int gp_web_talk_bunny_girl() {
+    if (!g_app) return 0;
+    g_app->audio.resume_from_user_gesture();
+    return g_app->session.interact_bunny_girl() ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE int gp_web_reply_bunny_girl() {
+    if (!g_app) return 0;
+    g_app->audio.resume_from_user_gesture();
+    return g_app->session.reply_to_bunny_girl() ? 1 : 0;
+}
+
 EMSCRIPTEN_KEEPALIVE void gp_web_select_drink(const char* drink_id) {
     if (!g_app || !drink_id) return;
     g_app->session.select_drink(drink_id);
@@ -2029,6 +2132,19 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         });
     }
 
+    nlohmann::json pickups_arr = nlohmann::json::array();
+    const auto& ev_j = g_app->session.current_round().exterior_venue;
+    for (uint8_t pi = 0; pi < ev_j.pickup_count; ++pi) {
+        const auto& pk = ev_j.pickups[pi];
+        pickups_arr.push_back({
+            {"index", pi},
+            {"id", pk.id},
+            {"name", std::string(loc.get(pk.name_key))},
+            {"category", static_cast<int>(pk.category)},
+            {"collected", pk.collected}
+        });
+    }
+
     const auto& p_imp = g_app->session.fluid().primary_chain().impact;
     const int hit_zone_i = p_imp.hit ? static_cast<int>(p_imp.zone) : 0;
     const bool auth_locked = is_pointer_locked_authoritative(*g_app);
@@ -2162,6 +2278,20 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"piano_rhythm_verdict_timer", sn.piano_rhythm_verdict_timer},
         {"piano_lane_flash", {sn.piano_lane_flash[0], sn.piano_lane_flash[1], sn.piano_lane_flash[2], sn.piano_lane_flash[3]}},
         {"piano_notes", piano_notes_arr},
+        {"exterior_venue", gp::exterior_venue_id(sn.exterior_venue_kind)},
+        {"player_outside", sn.player_outside_restroom},
+        {"hovered_pickup", sn.hovered_pickup_index},
+        {"ext_duration_bonus", sn.ext_duration_bonus},
+        {"ext_score_mult_bonus", sn.ext_score_mult_bonus},
+        {"ext_wild_drinks", sn.ext_wild_drinks_count},
+        {"ext_hold_items", sn.ext_hold_items_count},
+        {"hold_it_pause", sn.hold_it_pause_remaining},
+        {"hold_it_rate_scale", sn.hold_it_rate_scale},
+        {"bunny_present", sn.bunny_girl_present},
+        {"bunny_talking", sn.bunny_girl_talking},
+        {"bunny_reply", sn.bunny_girl_reply_active},
+        {"bunny_drink_claimed", sn.bunny_girl_drink_claimed},
+        {"pickups", pickups_arr},
         {"drinks", drinks_arr},
         {"anomalies", anom_arr}
     };
@@ -2287,6 +2417,18 @@ int main(int argc, char* argv[]) {
         return app.rhi.create_static_mesh(md.vertices, md.indices);
     };
     app.mesh_room = upload(gp::app::build_floor_plan_room_mesh(theme, init_fp));
+    app.mesh_exterior_venue = upload(gp::app::build_exterior_venue_mesh(init_rnd.exterior_venue));
+    app.mesh_bunny_girl_tray = upload(gp::app::build_bunny_girl_npc_mesh(true));
+    app.mesh_bunny_girl_empty = upload(gp::app::build_bunny_girl_npc_mesh(false));
+    for (uint8_t pi = 0; pi < gp::ExteriorVenueSpec::kMaxPickups; ++pi) {
+        if (pi < init_rnd.exterior_venue.pickup_count) {
+            const auto& pk = init_rnd.exterior_venue.pickups[pi];
+            app.mesh_ext_pickups[pi] = upload(gp::app::build_exterior_pickup_mesh(pk.mesh_kind, pk.primary_color, pk.accent_color));
+        } else {
+            app.mesh_ext_pickups[pi] = upload(gp::app::build_exterior_pickup_mesh(
+                gp::ExteriorPickupMeshKind::SodaCan, {0.8f, 0.8f, 0.8f, 1.0f}, {1.0f, 1.0f, 1.0f, 1.0f}));
+        }
+    }
     app.mesh_stall_enclosure = upload(gp::app::build_stall_enclosure_mesh(theme, init_fp.stall_count > 0u ? init_fp.stall_count : 1u));
     app.mesh_stall_door = upload(gp::app::build_stall_door_mesh(theme));
     app.mesh_toilet = upload(gp::app::build_toilet_mesh(theme));

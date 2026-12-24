@@ -22,6 +22,7 @@
 
 #include "compat.hpp"
 #include "data_models.hpp"
+#include "exterior_venue.hpp"
 #include "floor_plan.hpp"
 #include "prng.hpp"
 
@@ -90,8 +91,9 @@ struct GeneratedRound {
     bool open_door_event{false};
     bool mopping_auntie_event{false};
 
-    // v0.1.6/v0.1.8 Architectural Floor Plan & Weighted Randomized Ceiling Urinal Placement
+    // v0.1.6/v0.1.8/v0.1.9 Architectural Floor Plan, Explorable Exterior Venue & Weighted Ceiling Placement
     FloorPlanSpec floor_plan{};
+    ExteriorVenueSpec exterior_venue{};
     RestroomLayout layout{RestroomLayout::Classic};
     uint8_t stall_count{0};
     bool has_window{false};
@@ -264,6 +266,7 @@ inline void populate_round_environment(
     const RestroomTheme* th = cfg.find_theme(resolved_id);
     const ThemeEnvironmentWeights w = th ? th->env_weights : ThemeEnvironmentWeights{};
     round.theme_id = th ? th->id : std::string("institutional_office_v1");
+    round.exterior_venue = build_exterior_venue_spec(round.theme_id);
 
     const auto& fp = round.floor_plan;
     round.stall_count = fp.stall_count;

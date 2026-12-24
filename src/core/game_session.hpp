@@ -80,7 +80,9 @@ enum class LobbyTarget : uint8_t {
     TissueDispenser,
     PianoKey,
     PianoBody,
-    CleaningAuntie
+    CleaningAuntie,
+    ExteriorPickup,
+    BunnyGirlNpc
 };
 
 enum class CringeEndingType : uint8_t {
@@ -136,6 +138,9 @@ struct AudioCueEvents {
     uint8_t piano_note_midi{0};     // 21..108 = exact 88-key MIDI pitch played this frame
     uint8_t piano_note_velocity{0};
     bool piano_rhythm_miss{false};
+    bool pickup_drink{false};
+    bool pickup_extension{false};
+    bool bunny_girl_chime{false};
 };
 
 struct SessionSnapshot {
@@ -286,6 +291,32 @@ struct SessionSnapshot {
     std::array<float, 4> piano_lane_flash{0.0f, 0.0f, 0.0f, 0.0f};
     std::array<VisiblePianoNote, PianoRhythmGame::kMaxVisible> piano_visible_notes{};
     uint8_t piano_visible_note_count{0};
+
+    // v0.1.9 Explorable Exterior Venues, Wild Drinks, Hold-It Extension Pickups & Bunny Girl NPC
+    ExteriorVenueKind exterior_venue_kind{ExteriorVenueKind::Office};
+    bool player_outside_restroom{false};
+    int8_t hovered_pickup_index{-1};
+    float ext_duration_bonus{0.0f};
+    float ext_score_mult_bonus{0.0f};
+    float ext_recoil_scatter_bonus{0.0f};
+    float ext_oscillation_bonus{0.0f};
+    float ext_rhythm_combo_mult{1.0f};
+    bool ext_has_tint_override{false};
+    Vec4 ext_tint_override{0.96f, 0.85f, 0.28f, 0.92f};
+    bool ext_wild_split_queued{false};
+    uint8_t ext_wild_drinks_count{0};
+    uint8_t ext_hold_items_count{0};
+    float hold_it_pause_remaining{0.0f};
+    float hold_it_rate_scale{1.0f};
+    const char* last_pickup_name_key{""};
+
+    bool bunny_girl_present{false};
+    Vec3 bunny_girl_pos{0.0f, 0.0f, 0.0f};
+    float bunny_girl_yaw{0.0f};
+    bool bunny_girl_talking{false};
+    bool bunny_girl_reply_active{false};
+    float bunny_girl_reply_timer{0.0f};
+    bool bunny_girl_drink_claimed{false};
 };
 
 class GameSession {
@@ -331,6 +362,7 @@ public:
             snap_.has_window = round_.has_window;
             snap_.ceiling_urinal_pos = round_.ceiling_urinal_pos;
             snap_.piano_style = round_.piano_style;
+            sync_exterior_venue_snapshot();
         }
     }
 
@@ -410,6 +442,16 @@ public:
         snap_.player_pos = fp.spawn_pos;
         snap_.player_yaw = fp.spawn_yaw;
         snap_.player_pitch = 0.0f;
+
+        sync_exterior_venue_snapshot();
+        bunny_talking_timer_ = 0.0f;
+        bunny_replied_this_round_ = false;
+        bunny_talk_count_ = 0u;
+        wild_split_timer_ = 0.0f;
+        pending_pickup_drink_cue_ = false;
+        pending_pickup_ext_cue_ = false;
+        pending_bunny_chime_cue_ = false;
+        effective_drink_ = current_drink();
 
         placed_tissues_ = {};
         placed_tissue_cursor_ = 0u;
@@ -745,6 +787,154 @@ public:
         auntie_patrol_t_ = 0.45f;
         snap_.auntie_pos = lerp_v3(round_.floor_plan.auntie_patrol_a, round_.floor_plan.auntie_patrol_b, auntie_patrol_t_);
         snap_.auntie_x = snap_.auntie_pos.x;
+    }
+
+    // =========================================================================
+    // v0.1.9 Exterior Venue Wild Drinks, Hold-It Extension Pickups & Bunny Girl NPC
+    // =========================================================================
+    [[nodiscard]] DrinkDef effective_drink() const noexcept {
+        DrinkDef d = current_drink();
+        d.duration_scale = clamp_val(d.duration_scale + snap_.ext_duration_bonus, 0.75f, 2.50f);
+        d.score_multiplier = clamp_val(d.score_multiplier + snap_.ext_score_mult_bonus, 1.0f, 3.00f);
+        d.recoil_scatter = clamp_val(d.recoil_scatter + snap_.ext_recoil_scatter_bonus, 0.0f, 0.045f);
+        d.oscillation_amp = clamp_val(d.oscillation_amp + snap_.ext_oscillation_bonus, 0.0f, 0.16f);
+        if (snap_.ext_has_tint_override) {
+            d.stream_color_rgba = snap_.ext_tint_override;
+        }
+        return d;
+    }
+
+    bool collect_exterior_pickup(uint8_t idx, AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby || idx >= round_.exterior_venue.pickup_count) return false;
+        auto& p = round_.exterior_venue.pickups[idx];
+        if (p.collected) return false;
+
+        p.collected = true;
+        snap_.last_pickup_name_key = p.name_key;
+
+        if (p.category == ExteriorPickupCategory::WildDrink) {
+            apply_wild_drink_effects(
+                p.add_duration_scale, p.add_score_mult, p.add_recoil_scatter,
+                p.add_oscillation_amp, p.rhythm_combo_mult, p.hold_it_bump,
+                p.has_tint_override, p.stream_tint, p.is_gamble, p.banter_key, out_cues);
+        } else if (p.category == ExteriorPickupCategory::HoldItRelief) {
+            ++snap_.ext_hold_items_count;
+            if (snap_.hold_it_stage == HoldItStage::Climbing) {
+                snap_.hold_it_tension = clamp_val(snap_.hold_it_tension - p.relief_drop, 0.0f, 1.0f);
+            } else if (snap_.hold_it_stage == HoldItStage::Trembling) {
+                // Instant Relief rescues player out of early Stage 2 trembling back to Climbing!
+                if (snap_.tremble_remaining_sec >= 2.5f) {
+                    snap_.hold_it_stage = HoldItStage::Climbing;
+                    snap_.hold_it_tension = clamp_val(1.0f - p.relief_drop, 0.55f, 0.86f);
+                    snap_.tremble_remaining_sec = 0.0f;
+                    tremble_half_banter_done_ = false;
+                } else {
+                    snap_.tremble_remaining_sec = clamp_val(snap_.tremble_remaining_sec + 4.5f, 0.0f, 10.0f);
+                }
+            }
+            if (out_cues) out_cues->pickup_extension = true;
+            else pending_pickup_ext_cue_ = true;
+            emit_banter(p.banter_key, true);
+        } else if (p.category == ExteriorPickupCategory::HoldItPause) {
+            ++snap_.ext_hold_items_count;
+            snap_.hold_it_pause_remaining = clamp_val(snap_.hold_it_pause_remaining + p.pause_seconds, 0.0f, 14.0f);
+            if (out_cues) out_cues->pickup_extension = true;
+            else pending_pickup_ext_cue_ = true;
+            emit_banter(p.banter_key, true);
+        } else if (p.category == ExteriorPickupCategory::HoldItEndurance) {
+            ++snap_.ext_hold_items_count;
+            snap_.hold_it_rate_scale = clamp_val(snap_.hold_it_rate_scale * p.rate_multiplier, 0.45f, 1.0f);
+            if (out_cues) out_cues->pickup_extension = true;
+            else pending_pickup_ext_cue_ = true;
+            emit_banter(p.banter_key, true);
+        }
+        return true;
+    }
+
+    // Interactive Nightclub Bunny Girl Server NPC: turns to player, grants complimentary House Special once/round,
+    // delivers context-aware Stage-2/Stage-3/wet-tissue dialogue, and opens non-blocking [Space] quick-reply!
+    bool interact_bunny_girl(AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby || !snap_.bunny_girl_present) return false;
+
+        bunny_talking_timer_ = 6.0f;
+        snap_.bunny_girl_talking = true;
+        const Vec3 to_p = snap_.player_pos - snap_.bunny_girl_pos;
+        if (length_sq({to_p.x, 0.0f, to_p.z}) > 1e-4f) {
+            snap_.bunny_girl_yaw = std::atan2(to_p.x, to_p.z);
+        }
+
+        const char* line_key = "banter.bunny.chat.0";
+        if (snap_.hold_it_stage == HoldItStage::WetPants || snap_.wet_pants) {
+            line_key = "banter.bunny.wet_pants";
+        } else if (snap_.hold_it_stage == HoldItStage::Trembling) {
+            line_key = "banter.bunny.trembling";
+        } else if (snap_.held_tissue == HeldTissueState::Wet || snap_.placed_wet_tissue_count > 0u) {
+            line_key = "banter.bunny.wet_tissue";
+        } else if (!snap_.bunny_girl_drink_claimed) {
+            snap_.bunny_girl_drink_claimed = true;
+            snap_.last_pickup_name_key = "pickup.club_bunny_special.name";
+            apply_wild_drink_effects(
+                0.42f, 0.38f, 0.0f, 0.015f, 1.35f, 0.10f,
+                true, {1.00f, 0.54f, 0.78f, 0.94f}, false, "banter.bunny.drink_gift", out_cues);
+            line_key = nullptr; // Already emitted gift banter!
+        } else {
+            line_key = ((bunny_talk_count_ & 1u) == 0u) ? "banter.bunny.chat.0" : "banter.bunny.chat.1";
+        }
+
+        // Also allow claiming the complimentary tray drink on a follow-up talk if player wasn't WetPants
+        if (!snap_.bunny_girl_drink_claimed &&
+            snap_.hold_it_stage != HoldItStage::WetPants &&
+            snap_.hold_it_stage != HoldItStage::Trembling &&
+            line_key != nullptr) {
+            snap_.bunny_girl_drink_claimed = true;
+            snap_.last_pickup_name_key = "pickup.club_bunny_special.name";
+            apply_wild_drink_effects(
+                0.42f, 0.38f, 0.0f, 0.015f, 1.35f, 0.10f,
+                true, {1.00f, 0.54f, 0.78f, 0.94f}, false, nullptr, out_cues);
+        }
+
+        ++bunny_talk_count_;
+        if (line_key) emit_banter(line_key, true);
+
+        snap_.bunny_girl_reply_active = true;
+        snap_.bunny_girl_reply_timer = 5.5f;
+        if (out_cues) out_cues->bunny_girl_chime = true;
+        else pending_bunny_chime_cue_ = true;
+        return true;
+    }
+
+    // Quick [Space] comedic exchange with Bunny Girl NPC (stays cleanly in Lobby — never triggers Rush!)
+    bool reply_to_bunny_girl(AudioCueEvents* out_cues = nullptr) {
+        if (!snap_.bunny_girl_reply_active || !snap_.bunny_girl_present) return false;
+        snap_.bunny_girl_reply_active = false;
+        snap_.bunny_girl_reply_timer = 0.0f;
+        snap_.embarrassment = std::fmax(0.0f, snap_.embarrassment - 15.0f);
+        if (snap_.hold_it_stage == HoldItStage::Climbing) {
+            snap_.hold_it_tension = std::fmax(0.0f, snap_.hold_it_tension - 0.08f);
+        }
+        if (!bunny_replied_this_round_) {
+            bunny_replied_this_round_ = true;
+            save_.dignity_coins += 10;
+            emit_banter("banter.bunny.reply.0", true);
+        } else {
+            emit_banter("banter.bunny.reply.1", true);
+        }
+        bunny_talking_timer_ = std::fmin(bunny_talking_timer_, 1.5f);
+        if (out_cues) out_cues->bunny_girl_chime = true;
+        else pending_bunny_chime_cue_ = true;
+        return true;
+    }
+
+    // Deterministic helper for tests & visual frame capture: opens door & moves player into door_pose local coords
+    void debug_move_in_door_frame(float lx, float lz, float yaw_from_door_outward, float pitch = 0.0f, bool open_door = true) noexcept {
+        if (open_door) snap_.lobby_door_open = true;
+        const auto& fp = round_.floor_plan;
+        snap_.player_pos = fp.door_pose.to_world({lx, 1.62f, lz});
+        // player_yaw = -fp.door_pose.yaw faces local -Z (into restroom); adding kPi faces local +Z (outward into venue!)
+        snap_.player_yaw = -fp.door_pose.yaw + kPi + yaw_from_door_outward;
+        snap_.player_pitch = clamp_val(pitch, -1.15f, 1.25f);
+        snap_.player_outside_restroom = (lz > 0.06f);
+        update_lobby_raycast();
     }
 
     // Interactive Sink:
@@ -1089,6 +1279,18 @@ private:
             cues.piano_note_velocity = 112u;
             pending_piano_midi_ = 0u;
         }
+        if (pending_pickup_drink_cue_) {
+            cues.pickup_drink = true;
+            pending_pickup_drink_cue_ = false;
+        }
+        if (pending_pickup_ext_cue_) {
+            cues.pickup_extension = true;
+            pending_pickup_ext_cue_ = false;
+        }
+        if (pending_bunny_chime_cue_) {
+            cues.bunny_girl_chime = true;
+            pending_bunny_chime_cue_ = false;
+        }
 
         switch (snap_.beat) {
             case GameBeat::Lobby:
@@ -1280,13 +1482,44 @@ private:
             found = true;
         }
 
-        // 3. Exit Door Leaf (hinged in door_pose local frame) + Exterior Hallway Far Wall
+        // 3. Exit Door Leaf (hinged in door_pose local frame) + Exterior Venue Floors, Ceilings, Walls & Obstacles
         {
             const float ang = snap_.lobby_door_open ? 1.68f : 0.0f;
             const Pose2D leaf_pose{fp.door_pose.to_world({-0.55f, 0.0f, -0.04f}), fp.door_pose.yaw + ang};
             test_box_oriented(leaf_pose, {0.0f, 0.0f, -0.04f}, {1.10f, 2.20f, 0.04f}, 0);
-            if (snap_.lobby_door_open) {
-                test_box_oriented(fp.door_pose, {-2.6f, 0.0f, 1.82f}, {2.6f, 3.0f, 1.92f}, -1);
+            if (snap_.lobby_door_open || snap_.player_outside_restroom) {
+                const auto& ev = round_.exterior_venue;
+                const Vec3 lo = fp.door_pose.to_local(origin);
+                const Vec3 ld = fp.door_pose.dir_to_local(dir);
+                if (std::fabs(ld.y) > 1e-6f) {
+                    const float tf = (0.0f - lo.y) / ld.y;
+                    if (tf >= 0.12f && tf < best_t) {
+                        const Vec3 lp = lo + ld * tf;
+                        for (uint8_t zi = 0; zi < ev.zone_count; ++zi) {
+                            if (ev.zones[zi].contains_xz(lp.x, lp.z, -0.04f)) {
+                                best_t = tf; best_n = {0.0f, 1.0f, 0.0f}; best_door = -1; found = true;
+                                break;
+                            }
+                        }
+                    }
+                    const float tc = (ev.ceiling_y - lo.y) / ld.y;
+                    if (tc >= 0.12f && tc < best_t) {
+                        const Vec3 lp = lo + ld * tc;
+                        for (uint8_t zi = 0; zi < ev.zone_count; ++zi) {
+                            if (ev.zones[zi].contains_xz(lp.x, lp.z, -0.04f)) {
+                                best_t = tc; best_n = {0.0f, -1.0f, 0.0f}; best_door = -1; found = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                for (uint8_t wi = 0; wi < ev.wall_box_count; ++wi) {
+                    test_box_oriented(fp.door_pose, ev.wall_boxes[wi].bmin, ev.wall_boxes[wi].bmax);
+                }
+                for (uint8_t oi = 0; oi < ev.obstacle_count; ++oi) {
+                    const auto& ob = ev.obstacles[oi];
+                    test_box_oriented(fp.door_pose, {ob.min_x, 0.0f, ob.min_z}, {ob.max_x, ob.y_max, ob.max_z});
+                }
             }
         }
 
@@ -1358,7 +1591,9 @@ private:
         int8_t best_urinal = -1;
         int8_t best_stall = -1;
         int8_t best_piano_key = -1;
+        int8_t best_pickup = -1;
         const auto& fp = round_.floor_plan;
+        const auto& ev = round_.exterior_venue;
 
         // Occlude lobby hover raycast against solid architectural walls & CenterIsland core
         // so players never highlight a stall door or fixture through a solid wall or central island!
@@ -1391,7 +1626,19 @@ private:
             }
         }
 
-        auto test_box_world = [&](Vec3 bmin, Vec3 bmax, LobbyTarget kind, int8_t u_idx, int8_t s_idx = -1) {
+        // Also occlude against exterior venue solid partition walls so classroom/corridor pickups don't highlight through walls!
+        {
+            const Vec3 elo = fp.door_pose.to_local(snap_.player_pos);
+            const Vec3 eld = fp.door_pose.dir_to_local(dir);
+            for (uint8_t wi = 0; wi < ev.wall_box_count; ++wi) {
+                float wt = 0.0f;
+                if (ray_hits_aabb(elo, eld, ev.wall_boxes[wi].bmin, ev.wall_boxes[wi].bmax, wt) && wt < best_t) {
+                    best_t = wt;
+                }
+            }
+        }
+
+        auto test_box_world = [&](Vec3 bmin, Vec3 bmax, LobbyTarget kind, int8_t u_idx, int8_t s_idx = -1, int8_t p_idx = -1) {
             float t = 0.0f;
             if (ray_hits_aabb(snap_.player_pos, dir, bmin, bmax, t) && t < best_t) {
                 best_t = t;
@@ -1399,10 +1646,11 @@ private:
                 best_urinal = u_idx;
                 best_stall = s_idx;
                 best_piano_key = -1;
+                best_pickup = p_idx;
             }
         };
 
-        auto test_box_oriented = [&](Pose2D pose, Vec3 bmin, Vec3 bmax, LobbyTarget kind, int8_t u_idx, int8_t s_idx = -1) {
+        auto test_box_oriented = [&](Pose2D pose, Vec3 bmin, Vec3 bmax, LobbyTarget kind, int8_t u_idx, int8_t s_idx = -1, int8_t p_idx = -1) {
             const Vec3 lo = pose.to_local(snap_.player_pos);
             const Vec3 ld = pose.dir_to_local(dir);
             float t = 0.0f;
@@ -1412,6 +1660,7 @@ private:
                 best_urinal = u_idx;
                 best_stall = s_idx;
                 best_piano_key = -1;
+                best_pickup = p_idx;
             }
         };
 
@@ -1482,15 +1731,59 @@ private:
                 LobbyTarget::CleaningAuntie, -1);
         }
 
+        // 7. v0.1.9 Exterior Venue Wild Drinks & Hold-It Extension Pickups (within comfortable 4.2m reach)
+        for (uint8_t pi = 0; pi < ev.pickup_count; ++pi) {
+            const auto& pk = ev.pickups[pi];
+            if (pk.collected) continue;
+            const Vec3 p = pk.local_pos;
+            const Vec3 lo = fp.door_pose.to_local(snap_.player_pos);
+            const Vec3 ld = fp.door_pose.dir_to_local(dir);
+            float t = 0.0f;
+            if (ray_hits_aabb(lo, ld,
+                              {p.x - 0.26f, p.y - 0.04f, p.z - 0.26f},
+                              {p.x + 0.26f, p.y + 0.36f, p.z + 0.26f}, t) &&
+                t < best_t && t <= 4.2f) {
+                best_t = t;
+                best = LobbyTarget::ExteriorPickup;
+                best_urinal = -1;
+                best_stall = -1;
+                best_piano_key = -1;
+                best_pickup = static_cast<int8_t>(pi);
+            }
+        }
+
+        // 8. v0.1.9 Nightclub Interactive Bunny Girl Server NPC (within comfortable 4.8m reach)
+        if (snap_.bunny_girl_present) {
+            float t = 0.0f;
+            if (ray_hits_aabb(snap_.player_pos, dir,
+                              {snap_.bunny_girl_pos.x - 0.34f, 0.00f, snap_.bunny_girl_pos.z - 0.34f},
+                              {snap_.bunny_girl_pos.x + 0.34f, 1.82f, snap_.bunny_girl_pos.z + 0.34f}, t) &&
+                t < best_t && t <= 4.8f) {
+                best_t = t;
+                best = LobbyTarget::BunnyGirlNpc;
+                best_urinal = -1;
+                best_stall = -1;
+                best_piano_key = -1;
+                best_pickup = -1;
+            }
+        }
+
         snap_.hovered_target = best;
         snap_.hovered_urinal_index = best_urinal;
         snap_.hovered_stall_index = best_stall;
         snap_.hovered_piano_key = best_piano_key;
+        snap_.hovered_pickup_index = best_pickup;
     }
 
     void advance_hold_it_tension(float dt, float rate, AudioCueEvents& cues) noexcept {
+        // Mental Distraction Hold-It Pause (e.g. Comic Book / Math Quiz / Club Flyer) pauses climb & trembling!
+        if (snap_.hold_it_pause_remaining > 0.0f) {
+            snap_.hold_it_pause_remaining = std::fmax(0.0f, snap_.hold_it_pause_remaining - dt);
+            return;
+        }
+        const float eff_rate = rate * clamp_val(snap_.hold_it_rate_scale, 0.45f, 1.0f);
         if (snap_.hold_it_stage == HoldItStage::Climbing) {
-            snap_.hold_it_tension = clamp_val(snap_.hold_it_tension + dt * rate, 0.0f, 1.0f);
+            snap_.hold_it_tension = clamp_val(snap_.hold_it_tension + dt * eff_rate, 0.0f, 1.0f);
             if (snap_.hold_it_tension >= 1.0f) {
                 snap_.hold_it_stage = HoldItStage::Trembling;
                 snap_.tremble_remaining_sec = 10.0f;
@@ -1509,7 +1802,16 @@ private:
                 snap_.wet_pants_puddle_pos = {snap_.player_pos.x, 0.005f, snap_.player_pos.z};
                 snap_.screen_shake = std::fmax(snap_.screen_shake, 0.42f);
                 cues.wet_pants_splash = true;
-                emit_banter("banter.wet_pants.0", true);
+                if (snap_.player_outside_restroom) {
+                    // Extra-embarrassing exterior venue Wet Pants comedy (never soft-locks; hurry back inside to sink!)
+                    snap_.embarrassment = clamp_val(snap_.embarrassment + 22.0f, 0.0f, 92.0f);
+                    const char* vk = "banter.wet_pants_office";
+                    if (snap_.exterior_venue_kind == ExteriorVenueKind::School90s) vk = "banter.wet_pants_school";
+                    else if (snap_.exterior_venue_kind == ExteriorVenueKind::Nightclub) vk = "banter.wet_pants_nightclub";
+                    emit_banter(vk, true);
+                } else {
+                    emit_banter("banter.wet_pants.0", true);
+                }
                 if (snap_.beat == GameBeat::Approach) {
                     snap_.beat = GameBeat::Lobby;
                     snap_.approach_rushing = false;
@@ -1599,6 +1901,31 @@ private:
                 }
             }
         }
+
+        // 3. Nightclub Bunny Girl Server NPC dialogue & smooth player-facing update
+        if (snap_.bunny_girl_present) {
+            if (snap_.bunny_girl_reply_active) {
+                snap_.bunny_girl_reply_timer = std::fmax(0.0f, snap_.bunny_girl_reply_timer - dt);
+                if (snap_.bunny_girl_reply_timer <= 0.0f) {
+                    snap_.bunny_girl_reply_active = false;
+                }
+            }
+            if (bunny_talking_timer_ > 0.0f) {
+                bunny_talking_timer_ = std::fmax(0.0f, bunny_talking_timer_ - dt);
+                snap_.bunny_girl_talking = (bunny_talking_timer_ > 0.0f);
+                const Vec3 to_p = snap_.player_pos - snap_.bunny_girl_pos;
+                if (length_sq({to_p.x, 0.0f, to_p.z}) > 1e-4f) {
+                    snap_.bunny_girl_yaw = std::atan2(to_p.x, to_p.z);
+                }
+            } else {
+                snap_.bunny_girl_talking = false;
+                const float def_yaw = round_.floor_plan.door_pose.yaw + round_.exterior_venue.bunny_girl_default_yaw;
+                float dy = def_yaw - snap_.bunny_girl_yaw;
+                while (dy >  kPi) dy -= kTwoPi;
+                while (dy < -kPi) dy += kTwoPi;
+                snap_.bunny_girl_yaw += dy * clamp_val(dt * 3.5f, 0.0f, 1.0f);
+            }
+        }
     }
 
     void step_lobby(float dt, const SemanticInputFrame& in, bool pulse, bool secondary, bool interact, bool primary_click, bool first_substep, AudioCueEvents& cues) {
@@ -1653,12 +1980,18 @@ private:
         const Vec3 fwd{sy, 0.0f, -cy};
         const Vec3 right{cy, 0.0f, sy};
         const Vec3 desired_pos = snap_.player_pos + (fwd * in.move_forward + right * in.move_strafe) * (walk_speed * dt);
-        snap_.player_pos = fp.resolve_walk_position(snap_.player_pos, desired_pos);
+        snap_.player_pos = round_.exterior_venue.resolve_combined_walk(
+            fp, snap_.lobby_door_open, snap_.player_pos, desired_pos);
+        snap_.player_outside_restroom = (fp.door_pose.to_local(snap_.player_pos).z > 0.06f);
 
         // Update contextual diegetic raycast hover target
         update_lobby_raycast();
 
-        // Quick [Space] apology/reply to Talkable Cleaning Auntie takes clean priority over Rush!
+        // Quick [Space] replies to Talkable Cleaning Auntie OR Nightclub Bunny Girl take clean priority over Rush!
+        if (pulse && snap_.bunny_girl_reply_active) {
+            (void)reply_to_bunny_girl(&cues);
+            return;
+        }
         if (pulse && snap_.auntie_reply_active) {
             (void)reply_to_cleaning_auntie(&cues);
             return;
@@ -1713,11 +2046,19 @@ private:
         // Contextual [E / Click] interact with hovered diegetic station OR stick held Dry/Wet tissue onto any surface!
         if (interact || primary_click) {
             if (snap_.held_tissue != HeldTissueState::None) {
+                if (snap_.hovered_target == LobbyTarget::BunnyGirlNpc) {
+                    (void)interact_bunny_girl(&cues);
+                    return;
+                }
                 if (snap_.hovered_target == LobbyTarget::CleaningAuntie) {
-                (void)interact_cleaning_auntie(&cues);
-                return;
-            }
-            if (snap_.hovered_target == LobbyTarget::Sink) {
+                    (void)interact_cleaning_auntie(&cues);
+                    return;
+                }
+                if (snap_.hovered_target == LobbyTarget::ExteriorPickup && snap_.hovered_pickup_index >= 0) {
+                    (void)collect_exterior_pickup(static_cast<uint8_t>(snap_.hovered_pickup_index), &cues);
+                    return;
+                }
+                if (snap_.hovered_target == LobbyTarget::Sink) {
                     if (snap_.hold_it_stage == HoldItStage::WetPants || snap_.held_tissue == HeldTissueState::Dry) {
                         interact_sink(&cues);
                         return;
@@ -1735,6 +2076,14 @@ private:
                 }
             }
 
+            if (snap_.hovered_target == LobbyTarget::BunnyGirlNpc) {
+                (void)interact_bunny_girl(&cues);
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::ExteriorPickup && snap_.hovered_pickup_index >= 0) {
+                (void)collect_exterior_pickup(static_cast<uint8_t>(snap_.hovered_pickup_index), &cues);
+                return;
+            }
             if (snap_.hovered_target == LobbyTarget::CleaningAuntie) {
                 (void)interact_cleaning_auntie(&cues);
                 return;
@@ -1861,11 +2210,38 @@ private:
         if (snap_.beat != GameBeat::Approach) return; // WetPants gracefully returns player to Lobby!
 
         const auto& fp = round_.floor_plan;
+        const float speed = approach_rushing_ ? 4.8f : 2.2f;
+
+        // If rushing back from the exterior venue, route cleanly through open doorway(s) first (never clip walls!)
+        const Vec3 dl = fp.door_pose.to_local(snap_.player_pos);
+        if (dl.z > -0.15f) {
+            snap_.lobby_door_open = true;
+            Vec3 door_way = (dl.z > 0.35f)
+                ? fp.door_pose.to_world({0.0f, 1.62f, 0.15f})
+                : fp.door_pose.to_world({0.0f, 1.62f, -0.45f});
+            if (round_.exterior_venue.kind == ExteriorVenueKind::School90s && dl.z > 2.95f) {
+                door_way = fp.door_pose.to_world({-2.75f, 1.62f, 2.45f});
+            }
+            const Vec3 d = door_way - snap_.player_pos;
+            const float dd = length(d);
+            if (dd > 0.05f) {
+                const Vec3 step_v = normalize_safe(d) * std::fmin(dd, speed * dt);
+                snap_.player_pos += step_v;
+                snap_.player_outside_restroom = (fp.door_pose.to_local(snap_.player_pos).z > 0.06f);
+                const float wyaw = std::atan2(d.x, -d.z);
+                float dyaw = wyaw - snap_.player_yaw;
+                while (dyaw >  kPi) dyaw -= kTwoPi;
+                while (dyaw < -kPi) dyaw += kTwoPi;
+                snap_.player_yaw += dyaw * clamp_val(dt * 8.0f, 0.0f, 1.0f);
+                return;
+            }
+        }
+        snap_.player_outside_restroom = false;
+
         const Vec3 target = fp.urinal_stand_pos(snap_.selected_urinal, 0.28f, 1.62f);
         const float target_yaw = fp.urinal_look_yaw(snap_.selected_urinal);
         const Vec3 delta = target - snap_.player_pos;
         const float dist = length(delta);
-        const float speed = approach_rushing_ ? 4.4f : 2.1f;
 
         if (dist <= speed * dt + 0.05f) {
             snap_.player_pos = target;
@@ -1888,8 +2264,13 @@ private:
         snap_.active_anomalies = round_.global_anomalies | slot.local_anomalies;
         discover_round_anomalies_in_codex(slot.local_anomaly_ids);
 
-        const DrinkDef& drink = current_drink();
+        effective_drink_ = effective_drink();
+        const DrinkDef& drink = effective_drink_;
         const FeelProfile& feel = active_feel();
+        wild_split_timer_ = snap_.ext_wild_split_queued ? 4.5f : 0.0f;
+        snap_.player_outside_restroom = false;
+        snap_.bunny_girl_reply_active = false;
+        snap_.bunny_girl_reply_timer = 0.0f;
 
         // Populate v0.1.4/v0.1.5 Urinal Style, Porcelain Size, Condition & Interactive Basin Prop state
         snap_.active_urinal_style = slot.style;
@@ -1994,8 +2375,11 @@ private:
         aim_elapsed_sec_ += dt;
         step_dynamic_room_events(dt, cues);
         const FeelProfile& feel = active_feel();
-        const DrinkDef& drink = current_drink();
+        const DrinkDef& drink = effective_drink_;
         const auto& slot = round_.urinals[snap_.selected_urinal];
+        if (wild_split_timer_ > 0.0f) {
+            wild_split_timer_ = std::fmax(0.0f, wild_split_timer_ - dt);
+        }
 
         // 1. Primary aim + Desktop stance lean + Breath Hold
         if (first_substep) {
@@ -2201,6 +2585,7 @@ private:
         fin.sneeze_pitch_kick = sneeze_kick_rad_;
         fin.holding_breath = holding_breath;
         fin.firing = true;
+        fin.force_split_stream = (wild_split_timer_ > 0.0f);
 
         const FluidStepOutput fout = fluid_.step(fin, eff_acoustics, mq);
         snap_.tau_remaining = fout.tau_remaining;
@@ -2395,8 +2780,9 @@ private:
             const auto gr = gesture_track_.tick(dt, aim_elapsed_sec_, gdx, gdy);
             if (gr.hit) {
                 const bool perf = (gr.verdict == RhythmVerdict::Perfect);
-                score_float_ += perf ? 320.0 : 180.0;
-                style_.on_prop_bonus(perf ? 10.0f : 6.0f, perf ? "style.gesture_perfect" : "style.gesture_great");
+                const float rmult = clamp_val(snap_.ext_rhythm_combo_mult, 1.0f, 1.65f);
+                score_float_ += (perf ? 320.0 : 180.0) * static_cast<double>(rmult);
+                style_.on_prop_bonus((perf ? 10.0f : 6.0f) * rmult, perf ? "style.gesture_perfect" : "style.gesture_great");
                 if (perf) cues.gesture_hit_perfect = true;
                 else cues.gesture_hit_great = true;
                 snap_.screen_shake = std::fmax(snap_.screen_shake, perf ? 0.16f : 0.09f);
@@ -2425,7 +2811,7 @@ private:
         const bool primary_bonus = (p_hit.hit && p_hit.zone == HitZone::BonusRing && mq.phase == MaskingPhase::Active);
         const bool primary_floor = (p_hit.hit && p_hit.zone == HitZone::FloorOut);
 
-        const bool split_on = has_anomaly(snap_.active_anomalies, AnomalyBit::MorningSplitStream);
+        const bool split_on = has_anomaly(snap_.active_anomalies, AnomalyBit::MorningSplitStream) || (wild_split_timer_ > 0.0f);
         const bool secondary_clean = split_on && s_hit.hit &&
             ((s_hit.zone == HitZone::SilentSide && s_hit.incidence_deg <= silent_max_deg + 4.0f) ||
              s_hit.zone == HitZone::TargetFly || s_hit.zone == HitZone::BonusRing);
@@ -2909,6 +3295,85 @@ private:
         return true;
     }
 
+    void sync_exterior_venue_snapshot() noexcept {
+        const auto& fp = round_.floor_plan;
+        const auto& ev = round_.exterior_venue;
+        snap_.exterior_venue_kind = ev.kind;
+        snap_.player_outside_restroom = (fp.door_pose.to_local(snap_.player_pos).z > 0.06f);
+        snap_.hovered_pickup_index = -1;
+        snap_.ext_duration_bonus = 0.0f;
+        snap_.ext_score_mult_bonus = 0.0f;
+        snap_.ext_recoil_scatter_bonus = 0.0f;
+        snap_.ext_oscillation_bonus = 0.0f;
+        snap_.ext_rhythm_combo_mult = 1.0f;
+        snap_.ext_has_tint_override = false;
+        snap_.ext_wild_split_queued = false;
+        snap_.ext_wild_drinks_count = 0u;
+        snap_.ext_hold_items_count = 0u;
+        snap_.hold_it_pause_remaining = 0.0f;
+        snap_.hold_it_rate_scale = 1.0f;
+        snap_.last_pickup_name_key = "";
+        snap_.bunny_girl_present = ev.has_bunny_girl;
+        snap_.bunny_girl_pos = ev.has_bunny_girl ? fp.door_pose.to_world(ev.bunny_girl_local_pos) : Vec3{};
+        snap_.bunny_girl_yaw = fp.door_pose.yaw + ev.bunny_girl_default_yaw;
+        snap_.bunny_girl_talking = false;
+        snap_.bunny_girl_reply_active = false;
+        snap_.bunny_girl_reply_timer = 0.0f;
+        snap_.bunny_girl_drink_claimed = false;
+    }
+
+    void apply_wild_drink_effects(
+        float add_dur,
+        float add_score,
+        float add_recoil,
+        float add_osc,
+        float rhythm_mult,
+        float hold_bump,
+        bool has_tint,
+        Vec4 tint,
+        bool is_gamble,
+        const char* banter_key,
+        AudioCueEvents* out_cues) noexcept
+    {
+        ++snap_.ext_wild_drinks_count;
+        const char* final_banter = banter_key;
+        if (is_gamble) {
+            // Deterministic 50/50 freebie gamble: either huge duration+score jackpots OR quirky 4.5s split-stream + score!
+            if (rng_.next_bool(0.50f)) {
+                snap_.ext_duration_bonus = clamp_val(snap_.ext_duration_bonus + add_dur, 0.0f, 1.20f);
+                snap_.ext_score_mult_bonus = clamp_val(snap_.ext_score_mult_bonus + add_score, 0.0f, 1.15f);
+            } else {
+                snap_.ext_duration_bonus = clamp_val(snap_.ext_duration_bonus + add_dur * 0.45f, 0.0f, 1.20f);
+                snap_.ext_score_mult_bonus = clamp_val(snap_.ext_score_mult_bonus + add_score * 0.78f, 0.0f, 1.15f);
+                snap_.ext_wild_split_queued = true;
+                final_banter = "banter.pickup.gamble_split";
+            }
+        } else {
+            snap_.ext_duration_bonus = clamp_val(snap_.ext_duration_bonus + add_dur, 0.0f, 1.20f);
+            snap_.ext_score_mult_bonus = clamp_val(snap_.ext_score_mult_bonus + add_score, 0.0f, 1.15f);
+        }
+        snap_.ext_recoil_scatter_bonus = clamp_val(snap_.ext_recoil_scatter_bonus + add_recoil, 0.0f, 0.025f);
+        snap_.ext_oscillation_bonus = clamp_val(snap_.ext_oscillation_bonus + add_osc, 0.0f, 0.06f);
+        if (rhythm_mult > 1.0f) {
+            snap_.ext_rhythm_combo_mult = clamp_val(snap_.ext_rhythm_combo_mult * rhythm_mult, 1.0f, 1.65f);
+        }
+        if (has_tint) {
+            snap_.ext_has_tint_override = true;
+            snap_.ext_tint_override = tint;
+        }
+        // Immediate Hold-It tension bump (risk-reward for foraging!)
+        if (hold_bump > 0.0f && !snap_.post_aim_phase) {
+            if (snap_.hold_it_stage == HoldItStage::Climbing) {
+                snap_.hold_it_tension = clamp_val(snap_.hold_it_tension + hold_bump, 0.0f, 0.99f);
+            } else if (snap_.hold_it_stage == HoldItStage::Trembling) {
+                snap_.tremble_remaining_sec = std::fmax(0.5f, snap_.tremble_remaining_sec - hold_bump * 8.0f);
+            }
+        }
+        if (out_cues) out_cues->pickup_drink = true;
+        else pending_pickup_drink_cue_ = true;
+        if (final_banter) emit_banter(final_banter, true);
+    }
+
     void discover_round_anomalies_in_codex(const std::vector<std::string>& ids) {
         for (const auto& id : ids) {
             if (id != "inverted_ceiling_urinal") { // Ceiling urinal discovered by looking up!
@@ -3002,6 +3467,14 @@ private:
     bool speaker_sudden_fired_{false};
     float est_aim_duration_{24.0f};
     UrinalSdfParams active_sdf_{};
+    DrinkDef effective_drink_{};
+    float wild_split_timer_{0.0f};
+    float bunny_talking_timer_{0.0f};
+    bool bunny_replied_this_round_{false};
+    uint32_t bunny_talk_count_{0};
+    bool pending_pickup_drink_cue_{false};
+    bool pending_pickup_ext_cue_{false};
+    bool pending_bunny_chime_cue_{false};
     InputMode last_input_mode_{InputMode::Desktop};
     GameBeat pre_pause_beat_{GameBeat::Lobby};
     GameBeat pre_modal_beat_{GameBeat::Lobby};

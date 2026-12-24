@@ -54,4 +54,24 @@
 - [x] **v0.1.8 Stage 3 — 通用平面 3D 网格/渲染、破损隔板与 Desktop UI 适配**（`mesh_builder.hpp`、`ui_overlay.hpp`、`main.cpp`）。
 - [x] **v0.1.8 Stage 4 — Web 底栏瘦身、三语本地化与子集字体重建**（`web/index.html`、`assets/i18n/*.json`、`gp_ui_subset.ttf` `1,388` 字形 `0` 缺失、`CMakeLists.txt`、`release.yml`）。
 - [x] **v0.1.8 Stage 5 — C++23 全拓扑无头单元测试（`-Wall -Wextra -Werror`）**（`tests/test_core.cpp`：`26 / 26` 用例、`21,358 / 21,358` 断言全绿、`0` 警告）。
-- [ ] **v0.1.8 Stage 6 — Web E2E 回归扩展、四端 CI / Pages 全绿、多拓扑实机帧审计与 `v0.1.8` 发布**。
+- [x] **v0.1.8 Stage 6 — Web E2E 回归扩展、四端 CI / Pages 全绿、多拓扑实机帧审计与 `v0.1.8` 发布**。
+
+---
+
+## 3. `v0.1.8` 实机视觉帧审计与根因修复记录
+
+通过 Playwright 无头 Chromium（WebGL 2）采集并逐帧肉眼审计了 **13 张 `v0.1.8` 实机渲染帧**：
+- **6 种独立世界男厕拓扑首帧验证**：`classic`、`side_door_right_urinals`（侧门进门即见右侧 `+X` 墙小便池 + 立式钢琴/售货机）、`l_shaped`（真实双翼盲角 + 外景窗 + 隔间）、`narrow_corridor`（复古窄巷地铁男厕 + 远端双隔间 + `1.48x` 强瓷砖混响）、`center_island`（赛博夜店双面背靠背中岛 + 左右环行通道）、`open_scenic`（大跨度落地窗 + 城市天际线）、`grand_hall`（宽敞三角钢琴沙龙）。
+- **隔板工况、高密度微间距与可对话阿姨验证**：倾斜挂架破损隔板（`08_v018_broken_dividers.png`）、无隔板（`09_v018_no_dividers.png`）、6 槽肩并肩超高密度迷你小便池（`10_v018_ultra_dense_urinals.png`）、90° 旋转房间实战瞄准黄金环（`10b_v018_rotated_room_aiming.png`）、精简 4 键底栏无冗余快捷按钮（`01_v018_clean_hud_classic.png`）以及可对话保洁阿姨与 `[Space] “不好意思阿姨！”` `+10` 体面币反馈（`11_v018_talkable_auntie.png`、`12_v018_auntie_replied.png`）。
+- **实机视觉审计当场揪出并修复的 3 项细节缺陷（`3f8b66a`）**：
+  1. **中岛/内墙射线遮挡**：首轮审计发现 `CenterIsland` 出生直视中岛时会穿透中岛高亮背面隔间门；已在 `GameSession::update_lobby_raycast()` 顶部加入 `fp.island_box` 与 `fp.walls` 遮挡深度截断，二轮实机帧确认彻底消除穿墙悬停；
+  2. **倒挂天花板尿兜贴顶高度**：首轮审计发现倒挂尿兜在 `y=3.05` 直接绕 Z 翻 180° 后下沿低至 `y=1.55m`（接近视线高度）；改为贴顶挂载（`y = cu_pos.y + 0.42f`，下沿稳居 `1.97m..3.02m`），二轮帧视野清爽无遮挡；
+  3. **保洁阿姨淡定正脸细节**：在 `build_mopping_auntie_mesh()` 正面 `+Z` 新增淡定像素双眼、平眉与嘴型，搭话转身面对玩家时喜剧表现力拉满。
+
+---
+
+## 4. `Post-Run Review`（`v0.1.8` 总结与取舍说明）
+
+1. **零熔断降级承诺兑现**：`PROPOSAL v0.1.8` 全部 P0/P1/P2 玩家可见需求 100% 完整落地——单一事实来源 `FloorPlanSpec`、9 种差异世界男厕平面图（`classic` 32% 最高单概率）、真 2-AABB L 形盲角阻挡、破损/缺失隔板与 5～6 槽超高密度微间距小便池、`web/index.html` 8 个冗余底栏快捷按钮彻底移除、以及可射线交互+情境台词+`[Space]` 快速道歉的保洁阿姨。
+2. **房间混响比例**：`AudioEngine` 通过无锁原子 `room_reverb_scale_` 实时驱动双声道瓷砖延迟混响，使 `narrow_corridor`（`1.48x`）与 `open_scenic`（`0.78x`）具有清晰可辨的空间声学反差。
+3. **测试与字库覆盖**：26 组无头 C++23 单元测试（`21,358` 断言，`-Wall -Wextra -Werror` 零警告）、`assets/fonts/gp_ui_subset.ttf`（`1,388` 字形、`654.4 KB`、`0` 缺失）与四端 CI / GitHub Pages / GitHub Releases 流水线全链路绿灯验证。

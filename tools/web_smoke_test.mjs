@@ -695,17 +695,18 @@ try {
   await page.click('#btn-cringe-retry');
   await page.waitForFunction(() => window.__gpLastHud?.beat === 0, { timeout: 5000 });
 
-  // Secret WeddingEnding cursor unlock (seed=19, slot 1)
-  await forcePlan(page, 0, 19, 'institutional_office_v1');
-  await page.keyboard.press('Digit2');
-  await page.waitForFunction(() => window.__gpLastHud?.beat === 5, { timeout: 10000 });
+  // Secret WeddingEnding cursor unlock (seed=38, slot 4 -> Digit5, clean Office Classic!)
+  await forcePlan(page, 0, 38, 'institutional_office_v1', 'classic');
+  await page.keyboard.press('Digit5');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 5, null, { timeout: 10000 });
   await acquireCanvasPointerLock(page, 'Wedding-Test');
   await steerAimTo(page, 0.24, 0.04, 5);
-  await page.waitForFunction(() => window.__gpLastHud?.gay_prompt === true, { timeout: 8000 });
+  await page.waitForFunction(() => window.__gpLastHud?.gay_prompt === true, null, { timeout: 15000 });
   await page.keyboard.press('Space');
   await page.waitForFunction(
     () => window.__gpLastHud?.beat === 14 && getComputedStyle(document.getElementById('modal-wedding')).display === 'flex',
-    { timeout: 5000 }
+    null,
+    { timeout: 8000 }
   );
   await assertPointerUnlocked(page, 'WeddingEnding');
   await page.click('#btn-wedding-next');

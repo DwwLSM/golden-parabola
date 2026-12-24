@@ -48,11 +48,29 @@
 ## 2. 迭代阶段清单
 
 - [x] **v0.1.0 ~ v0.1.8 历史里程碑**：全部验收发布。
-- [ ] **v0.1.9 Stage 1 — `ExteriorVenueSpec` 与数据模型核心**（`exterior_venue.hpp`、`data_models.hpp`）。
-- [ ] **v0.1.9 Stage 2 — 门控穿行、室外碰撞/射线、野饮料/延憋道具增益与兔女郎 NPC 状态机**（`game_session.hpp`、`fluid_sim.hpp`、`run_generator.hpp`）。
-- [ ] **v0.1.9 Stage 3 — 三大主题室外场馆 3D 建筑、拾取物与兔女郎 NPC 网格构建**（`mesh_builder.hpp`）。
-- [ ] **v0.1.9 Stage 4 — 室外渲染、增益 HUD 徽章、夜店/室外环境音效与 Web C ABI 整合**（`main.cpp`、`hud_renderer.hpp`、`ui_overlay.hpp`、`audio_engine.hpp`、`web/index.html`、`CMakeLists.txt`）。
-- [ ] **v0.1.9 Stage 5 — 三语本地化词条补全与 `gp_ui_subset.ttf` 子集字库重建**（`assets/i18n/*.json`、`assets/fonts/gp_ui_subset.ttf`）。
-- [ ] **v0.1.9 Stage 6 — C++23 无头全拓扑/全主题/道具/兔女郎单元测试（`-Wall -Wextra -Werror`）**（`tests/test_core.cpp`）。
-- [ ] **v0.1.9 Stage 7 — Web E2E 全流程扩展、四端 CI 实机渲染帧采集与视觉审计修缮**（`tools/web_smoke_test.mjs`）。
-- [ ] **v0.1.9 Stage 8 — `Post-Run Review` 更新、Pages / Release 绿灯验收与 `v0.1.9` 发布**。
+- [x] **v0.1.9 Stage 1 — `ExteriorVenueSpec` 与数据模型核心**（`exterior_venue.hpp`、`data_models.hpp`）。
+- [x] **v0.1.9 Stage 2 — 门控穿行、室外碰撞/射线、野饮料/延憋道具增益与兔女郎 NPC 状态机**（`game_session.hpp`、`fluid_sim.hpp`、`run_generator.hpp`）。
+- [x] **v0.1.9 Stage 3 — 三大主题室外场馆 3D 建筑、拾取物与兔女郎 NPC 网格构建**（`exterior_mesh_builder.hpp`、`mesh_builder.hpp`）。
+- [x] **v0.1.9 Stage 4 — 室外渲染、增益 HUD 徽章、夜店/室外环境音效与 Web C ABI 整合**（`main.cpp`、`hud_renderer.hpp`、`ui_overlay.hpp`、`audio_engine.hpp`、`web/index.html`、`CMakeLists.txt`、`release.yml`）。
+- [x] **v0.1.9 Stage 5 — 三语本地化词条补全与 `gp_ui_subset.ttf` 子集字库重建**（`assets/i18n/*.json`、`gp_ui_subset.ttf` `1,528` 字形 `722.3 KB` `0` 缺失）。
+- [x] **v0.1.9 Stage 6 — C++23 无头全拓扑/全主题/道具/兔女郎单元测试（`-Wall -Wextra -Werror`）**（`tests/test_core.cpp`：`30 / 30` 用例、`21,746 / 21,746` 断言全绿、`0` 警告）。
+- [x] **v0.1.9 Stage 7 — Web E2E 全流程扩展、四端 CI 实机渲染帧采集与双轮视觉审计修缮**（`tools/web_smoke_test.mjs`、`48d29ec` → `d92c7cb`）。
+- [x] **v0.1.9 Stage 8 — `Post-Run Review` 更新、Pages / Release 绿灯验收与 `v0.1.9` 发布**。
+
+---
+
+## 3. `v0.1.9` 实机视觉帧双轮审计与根因修复记录
+
+通过 Playwright 无头 Chromium（WebGL 2）采集并逐帧肉眼审计了两轮共 **14 张 `v0.1.9` 实机渲染帧**：
+- **首轮审计（`48d29ec`）当场发现并根治的 4 项视觉缺陷（`d92c7cb`）**：
+  1. **圆柱体缺少顶/底封盖**：`MeshData::add_cylinder_y()` 原仅绘制侧壁导致圆桌、兔女郎银色托盘、吧凳坐垫与饮水机桶顶呈现中空环状；已为 `add_cylinder_y()` 增加精确法线与绕序的顶/底封盖圆盘，二轮实机帧全部呈现饱满实体质感；
+  2. **校园外景天空穹顶缺侧壁 & 法线反向**：原外景仅铺设远端单一蓝天平面且法线背向走廊，导致窗外斜视角与阳台边角漏出深棕清屏底色；已升级为内向法线三面环绕+顶盖蓝天穹顶并提亮小卖部内壁，二轮实机帧窗外全角度均为晴朗校园蓝天与操场绿树；
+  3. **教室首帧采样坐标擦碰课桌 `obs_pad`**：原测试脚本坐标 `(-0.35, 4.55)` 紧贴课桌 `1A` 的碰撞边距触发回退；已移至教室中央宽敞十字过道 `(-1.78, 5.10)`，二轮帧清晰呈现黑板、标语横幅、讲台神秘保温杯、课桌漫画书与窗外树影；
+  4. **夜店酒架发光酒瓶可读性 & 办公室茶水间构图**：加粗夜店吧台后墙三层发光酒瓶轮廓并微调茶水间俯角，二轮帧中气泡水易拉罐高亮与悬停提示、水机、咖啡台与自动售货机层次分明。
+
+---
+
+## 4. `Post-Run Review`（`v0.1.9` 总结与取舍说明）
+
+1. **零熔断降级承诺兑现**：`PROPOSAL v0.1.9` 全部 P0/P1/P2 玩家可见需求 100% 落地——基于 `door_pose` 的 9 拓扑无缝门控室外穿行、完整多区可进 90 年代校园（走廊+可进入教室+小卖部+阳台楼梯间）、赛博夜店（霓虹门厅+发光吧台+VIP 卡座+可交互 PG-13 兔女郎服务员 NPC 赠饮与情境台词）、写字楼（走廊+茶水间+开放工位）、12 种主题野饮料实战延长 `tau` 时长与倍率增益、8 种延憋道具（即时降压/分心暂停/耐力降速）、室外尿裤子喜剧，以及严格保持 4 键纯净的 `#hud-actions`。
+2. **跨平台工程纪律**：纯无头确定性核心零堆分配、`-fno-exceptions`、`-Wall -Wextra -Werror` 零警告、`30 / 30` C++23 单元测试（`21,746` 断言）、`1,528` 字形 `0` 缺失子集字库，与四端 CI / Pages / `v0.1.9` Release 流水线全链路绿灯。

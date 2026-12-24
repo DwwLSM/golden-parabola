@@ -202,7 +202,18 @@ async function maybeCapture(page, filename) {
   console.log(`[smoke] Captured visual craft frame -> ${outPath}`);
 }
 
-async function forcePlan(page, planKind, seed, themeId = '') {
+async function waitFrames(page, n = 2) {
+  await page.evaluate((count) => new Promise((resolve) => {
+    let left = count;
+    function step() {
+      if (--left <= 0) resolve();
+      else requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }), n);
+}
+
+async function forcePlan(page, planKind, seed, themeId = '', expectedId = '') {
   await page.evaluate(({ k, s, t }) => {
     if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
     if (t && window.Module) {
@@ -210,7 +221,18 @@ async function forcePlan(page, planKind, seed, themeId = '') {
     }
     window.Module._gp_web_force_floor_plan(k, s);
   }, { k: planKind, s: seed, t: themeId });
-  await page.waitForTimeout(260);
+  await page.waitForFunction(
+    ({ s, exp, th }) => {
+      const h = window.__gpLastHud;
+      if (!h || h.seed !== s) return false;
+      if (exp && h.floor_plan !== exp) return false;
+      if (th && h.theme_id !== th) return false;
+      return true;
+    },
+    { s: seed, exp: expectedId, th: themeId },
+    { timeout: 8000 }
+  );
+  await waitFrames(page, 2);
 }
 
 let browser;
@@ -382,7 +404,7 @@ try {
   ];
 
   for (const p of planChecks) {
-    await forcePlan(page, p.kind, p.seed, p.theme);
+    await forcePlan(page, p.kind, p.seed, p.theme, p.id);
     const st = await page.evaluate(() => ({
       floor_plan: window.__gpLastHud?.floor_plan,
       floor_plan_name: window.__gpLastHud?.floor_plan_name,
@@ -469,8 +491,9 @@ try {
   }
 
   // Verify jammed propped-open door resists closing (via direct C ABI since #btn-door was removed!)
+  const prevBanterSeq = await page.evaluate(() => window.__gpLastHud?.banter_seq ?? 0);
   await page.evaluate(() => window.Module._gp_web_interact_door());
-  await page.waitForTimeout(180);
+  await page.waitForFunction((prev) => (window.__gpLastHud?.banter_seq ?? 0) > prev, prevBanterSeq, { timeout: 5000 });
   const jammedSt = await page.evaluate(() => ({
     open: window.__gpLastHud?.lobby_door_open,
     banter: window.__gpLastHud?.banter_text || '',
@@ -483,9 +506,9 @@ try {
   await page.evaluate(() => window.Module._gp_web_talk_auntie());
   await page.waitForFunction(
     () => window.__gpLastHud?.auntie_talking === true && window.__gpLastHud?.auntie_reply === true,
-    { timeout: 4000 }
+    { timeout: 5000 }
   );
-  await page.waitForTimeout(220);
+  await waitFrames(page, 2);
   const talkSt = await page.evaluate(() => ({
     banter: window.__gpLastHud?.banter_text || '',
     banner: document.getElementById('hud-banner').textContent || '',
@@ -502,9 +525,9 @@ try {
   await page.waitForFunction(
     (prevCoins) => window.__gpLastHud?.auntie_reply === false && window.__gpLastHud?.dignity_coins === prevCoins + 10,
     talkSt.coins,
-    { timeout: 4000 }
+    { timeout: 5000 }
   );
-  await page.waitForTimeout(180);
+  await waitFrames(page, 2);
   const afterReply = await page.evaluate(() => ({
     beat: window.__gpLastHud?.beat,
     banter: window.__gpLastHud?.banter_text || '',
@@ -517,9 +540,9 @@ try {
   // =========================================================================
   // 6. Grand Piano 88-Key Free-Play vs 4-Lane PianoRhythm + Top Gesture Rhythm Track
   // =========================================================================
-  await forcePlan(page, 7, 3, 'institutional_office_v1');
+  await forcePlan(page, 7, 3, 'institutional_office_v1', 'grand_hall');
   await page.evaluate(() => window.Module._gp_web_click_piano_key(39)); // C4 = MIDI 60 = 261.63 Hz
-  await page.waitForTimeout(120);
+  await page.waitForFunction(() => window.__gpLastHud?.last_piano_midi === 60, { timeout: 5000 });
   const keyClick = await page.evaluate(() => ({
     beat: window.__gpLastHud?.beat,
     midi: window.__gpLastHud?.last_piano_midi,

@@ -450,7 +450,7 @@ struct FloorPlanSpec {
                 Vec3{-1.35f, 3.05f, 0.55f},
                 Vec3{ 1.35f, 3.05f, 0.55f},
                 Vec3{-1.75f, 3.05f, 1.65f},
-                Vec3{ 0.00f, 3.05f, 2.55f}
+                Vec3{ 0.00f, 3.05f, 2.85f}
             };
             fp.ceiling_spot_count = 5u;
             break;
@@ -548,7 +548,7 @@ struct FloorPlanSpec {
                 Vec3{ 1.35f, 3.05f, 0.55f},
                 Vec3{-1.35f, 3.05f, 0.55f},
                 Vec3{ 1.75f, 3.05f, 1.65f},
-                Vec3{ 0.45f, 3.05f, 2.55f}
+                Vec3{ 0.45f, 3.05f, 2.85f}
             };
             fp.ceiling_spot_count = 5u;
             break;
@@ -596,8 +596,8 @@ struct FloorPlanSpec {
             fp.ceiling_spots = {
                 Vec3{-1.40f, 3.05f, 1.10f},
                 Vec3{ 1.15f, 3.05f, 0.85f},
-                Vec3{-1.40f, 3.05f, 3.55f},
-                Vec3{-1.40f, 3.05f, 4.95f},
+                Vec3{-1.40f, 3.05f, 3.15f},
+                Vec3{-1.40f, 3.05f, 3.85f},
                 Vec3{ 0.00f, 3.05f, 0.65f}
             };
             fp.ceiling_spot_count = 5u;
@@ -640,7 +640,7 @@ struct FloorPlanSpec {
                 Vec3{0.0f, 3.05f, -1.35f},
                 Vec3{0.0f, 3.05f,  1.45f},
                 Vec3{0.0f, 3.05f, -2.10f},
-                Vec3{0.0f, 3.05f,  2.25f}
+                Vec3{0.0f, 3.05f,  3.15f}
             };
             fp.ceiling_spot_count = 5u;
             break;
@@ -694,7 +694,7 @@ struct FloorPlanSpec {
                 Vec3{-2.85f, 3.05f,  0.30f},
                 Vec3{ 2.85f, 3.05f,  0.30f},
                 Vec3{ 0.00f, 3.05f, -1.45f},
-                Vec3{ 0.00f, 3.05f,  2.65f}
+                Vec3{ 0.00f, 3.05f,  2.95f}
             };
             fp.ceiling_spot_count = 5u;
             break;
@@ -737,8 +737,8 @@ struct FloorPlanSpec {
                 Vec3{-0.35f, 3.05f, 0.90f},
                 Vec3{-0.95f, 3.05f, 0.20f},
                 Vec3{ 0.35f, 3.05f, 0.35f},
-                Vec3{-0.95f, 3.05f, 1.65f},
-                Vec3{ 0.25f, 3.05f, 1.40f}
+                Vec3{-0.95f, 3.05f, 1.95f},
+                Vec3{ 0.25f, 3.05f, 1.95f}
             };
             fp.ceiling_spot_count = 5u;
             break;
@@ -786,7 +786,7 @@ struct FloorPlanSpec {
                 Vec3{-2.65f, 3.05f, 1.10f},
                 Vec3{ 1.35f, 3.05f, 0.55f},
                 Vec3{-2.90f, 3.05f, 3.15f},
-                Vec3{ 0.00f, 3.05f, 3.05f}
+                Vec3{ 0.00f, 3.05f, 3.55f}
             };
             fp.ceiling_spot_count = 5u;
             break;
@@ -836,7 +836,7 @@ struct FloorPlanSpec {
                 Vec3{-1.60f, 3.05f, 0.55f},
                 Vec3{ 1.60f, 3.05f, 0.55f},
                 Vec3{-2.05f, 3.05f, 1.65f},
-                Vec3{ 0.00f, 3.05f, 2.55f}
+                Vec3{ 0.00f, 3.05f, 2.85f}
             };
             fp.ceiling_spot_count = 5u;
             break;

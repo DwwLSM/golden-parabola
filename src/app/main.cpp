@@ -1305,7 +1305,8 @@ void render_scene(AppState& app, int w, int h, float dt) {
         const gp::Vec3 cu_pos = rnd.ceiling_urinal_pos;
         u.glossiness = 0.68f;
         u.highlight_boost = sn.ceiling_urinal_flash * 1.6f;
-        u.model = gp::Mat4::translate(cu_pos) * gp::Mat4::rotate_z(gp::kPi + sway);
+        // Mount flush against y=3.0m ceiling (mesh_urinal spans local y=0.45..1.50 -> hangs cleanly at y=1.97..3.02m)
+        u.model = gp::Mat4::translate({cu_pos.x, cu_pos.y + 0.42f, cu_pos.z}) * gp::Mat4::rotate_z(gp::kPi + sway);
         app.rhi.draw_scene_mesh(app.mesh_urinal, u);
         u.highlight_boost = 0.0f;
         u.model = gp::Mat4::translate({cu_pos.x, 0.0f, cu_pos.z});

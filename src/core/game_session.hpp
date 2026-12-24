@@ -1360,6 +1360,37 @@ private:
         int8_t best_piano_key = -1;
         const auto& fp = round_.floor_plan;
 
+        // Occlude lobby hover raycast against solid architectural walls & CenterIsland core
+        // so players never highlight a stall door or fixture through a solid wall or central island!
+        if (fp.has_center_island) {
+            float it = 0.0f;
+            if (ray_hits_aabb(snap_.player_pos, dir,
+                              {fp.island_box.min_x, 0.0f, fp.island_box.min_z},
+                              {fp.island_box.max_x, fp.island_box.y_max, fp.island_box.max_z}, it) &&
+                it < best_t) {
+                best_t = it;
+            }
+        }
+        for (uint8_t wi = 0; wi < fp.wall_count; ++wi) {
+            const auto& ws = fp.walls[wi];
+            const Vec3 lo = ws.pose.to_local(snap_.player_pos);
+            const Vec3 ld = ws.pose.dir_to_local(dir);
+            if (std::fabs(ld.z) > 1e-6f) {
+                const float tw = -lo.z / ld.z;
+                if (tw >= 0.08f && tw < best_t - 0.05f) {
+                    const Vec3 lp = lo + ld * tw;
+                    if (std::fabs(lp.x) <= ws.half_len && lp.y >= 0.0f && lp.y <= fp.ceiling_y) {
+                        const bool in_door = (ws.opening == WallOpeningKind::Doorway &&
+                            std::fabs(lp.x - ws.open_u_center) <= ws.open_u_half &&
+                            lp.y >= ws.open_y0 && lp.y <= ws.open_y1);
+                        if (!in_door) {
+                            best_t = tw + 0.04f; // Allows surface-mounted fixtures on this wall, blocks behind it!
+                        }
+                    }
+                }
+            }
+        }
+
         auto test_box_world = [&](Vec3 bmin, Vec3 bmax, LobbyTarget kind, int8_t u_idx, int8_t s_idx = -1) {
             float t = 0.0f;
             if (ray_hits_aabb(snap_.player_pos, dir, bmin, bmax, t) && t < best_t) {

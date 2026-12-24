@@ -890,6 +890,12 @@ struct MeshData {
     m.add_box({0.0f, 1.08f, 0.0f}, {0.20f, 0.30f, 0.13f}, smock);
     m.add_box({0.0f, 0.96f, 0.132f}, {0.15f, 0.26f, 0.015f}, apron);
     m.add_box({0.0f, 1.52f, 0.0f}, {0.105f, 0.12f, 0.105f}, skin);
+    // Unfazed deadpan eyes & flat brows on +Z face so she visibly stares at the player when talking!
+    m.add_box({-0.036f, 1.535f, 0.107f}, {0.015f, 0.012f, 0.005f}, hair);
+    m.add_box({ 0.036f, 1.535f, 0.107f}, {0.015f, 0.012f, 0.005f}, hair);
+    m.add_box({-0.036f, 1.562f, 0.107f}, {0.022f, 0.006f, 0.005f}, hair);
+    m.add_box({ 0.036f, 1.562f, 0.107f}, {0.022f, 0.006f, 0.005f}, hair);
+    m.add_box({ 0.000f, 1.482f, 0.107f}, {0.026f, 0.006f, 0.005f}, {0.58f, 0.36f, 0.34f, 1.0f});
     m.add_box({0.0f, 1.61f, -0.02f}, {0.11f, 0.07f, 0.11f}, hair);
     m.add_box({0.0f, 1.66f, -0.12f}, {0.055f, 0.055f, 0.055f}, hair); // Hair bun
     // Long wooden mop handle + fluffy mop head held casually in front!

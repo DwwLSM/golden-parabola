@@ -667,8 +667,15 @@ try {
   await page.evaluate(() => window.Module._gp_web_stick_tissue());
   await page.waitForFunction(() => window.__gpLastHud?.placed_wet_tissues === 1, { timeout: 3000 });
 
-  // Wet splats + CringeEnding unconditional cursor unlock
-  await page.keyboard.press('Digit2');
+  // Wet splats + CringeEnding unconditional cursor unlock (pick a working non-OutOfOrder urinal!)
+  const workingIdx = await page.evaluate(() => {
+    const us = window.__gpLastHud?.urinals || [];
+    const risky = us.findIndex((u) => u.condition !== 'out_of_order' && !u.safe);
+    if (risky >= 0) return risky;
+    const anyOk = us.findIndex((u) => u.condition !== 'out_of_order');
+    return anyOk >= 0 ? anyOk : 0;
+  });
+  await page.keyboard.press('Digit' + (workingIdx + 1));
   await page.waitForFunction(() => window.__gpLastHud?.beat === 5, { timeout: 10000 });
   await acquireCanvasPointerLock(page, 'Cringe-Test');
   await page.keyboard.down('KeyS');

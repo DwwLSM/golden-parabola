@@ -80,42 +80,51 @@ struct PianoKeyBounds {
     uint8_t midi{21};  // 21..108
 };
 
-// Shared placement frame for both Upright and Grand pianos (both face -Z so player looking +Z
-// sees A0 bass on their LEFT (+X) and C8 treble on their RIGHT (-X)!)
+// Shared placement frame for both Upright and Grand pianos.
+// In piano-local coordinates (transformed to world via `pose`), the keyboard faces local -Z
+// so a player standing in front of it looking +Z sees A0 bass on their LEFT (+X) and C8 treble on their RIGHT (-X).
 struct PianoPlacement {
     PianoStyle style{PianoStyle::None};
-    Vec3 keybed_center{-1.92f, 0.74f, 3.04f}; // Center of keyboard along X, bottom of keys along Y, front lip of white keys along Z
-    Vec3 body_min{-2.70f, 0.0f, 2.94f};
-    Vec3 body_max{-1.14f, 1.24f, 3.58f};
-    Vec3 bench_min{-2.32f, 0.0f, 2.60f};
-    Vec3 bench_max{-1.52f, 0.48f, 2.86f};
+    Pose2D pose{{0.0f, 0.0f, 0.0f}, 0.0f};
+    Vec3 keybed_center{0.0f, 0.74f, 0.0f}; // Piano-local center of keyboard front lip
+    Vec3 body_min{-0.76f, 0.0f, -0.06f};
+    Vec3 body_max{ 0.76f, 1.24f,  0.54f};
+    Vec3 bench_min{-0.40f, 0.0f, -0.38f};
+    Vec3 bench_max{ 0.40f, 0.48f, -0.12f};
 };
 
-[[nodiscard]] constexpr PianoPlacement make_piano_placement(PianoStyle style, float room_front_z = 3.60f) noexcept {
+[[nodiscard]] constexpr PianoPlacement make_piano_placement_at(PianoStyle style, Pose2D pose) noexcept {
     PianoPlacement p{};
     p.style = style;
+    p.pose = pose;
     if (style == PianoStyle::Upright) {
-        // Compact wall-hugging upright piano along the front-left entrance wall (facing -Z into restroom)
-        // Zero overlap with Hygiene Board (X=-3.35), Exit Door (X=-0.57), or player spawn (Z=2.35)
-        const float fz = room_front_z;
-        p.keybed_center = {-1.92f, 0.74f, fz - 0.56f};
-        p.body_min      = {-2.68f, 0.00f, fz - 0.62f};
-        p.body_max      = {-1.16f, 1.24f, fz - 0.02f};
-        p.bench_min     = {-2.32f, 0.00f, fz - 0.94f};
-        p.bench_max     = {-1.52f, 0.48f, fz - 0.68f};
+        p.keybed_center = {0.0f, 0.74f, 0.0f};
+        p.body_min      = {-0.76f, 0.00f, -0.06f};
+        p.body_max      = { 0.76f, 1.24f,  0.54f};
+        p.bench_min     = {-0.40f, 0.00f, -0.38f};
+        p.bench_max     = { 0.40f, 0.48f, -0.12f};
     } else if (style == PianoStyle::Grand) {
-        // Dignified Concert Grand Piano in the spacious GrandHall left salon alcove (facing -Z into restroom)
-        // Spacious walkway clearance on ALL 4 sides: left to sink 0.94m, right to door 1.61m, back 0.45m, front 2.30m!
-        p.keybed_center = {-2.92f, 0.74f, 2.25f};
-        p.body_min      = {-3.68f, 0.00f, 2.18f};
-        p.body_max      = {-2.16f, 1.68f, 3.94f};
-        p.bench_min     = {-3.34f, 0.00f, 1.76f};
-        p.bench_max     = {-2.50f, 0.48f, 2.04f};
+        p.keybed_center = {0.0f, 0.74f, 0.0f};
+        p.body_min      = {-0.76f, 0.00f, -0.07f};
+        p.body_max      = { 0.76f, 1.68f,  1.69f};
+        p.bench_min     = {-0.42f, 0.00f, -0.49f};
+        p.bench_max     = { 0.42f, 0.48f, -0.21f};
     }
     return p;
 }
 
-// Compute exact world-space AABB for any of the 88 individual keys (0=A0 on player's left/+X .. 87=C8 on player's right/-X)
+[[nodiscard]] constexpr PianoPlacement make_piano_placement(PianoStyle style, float room_front_z = 3.60f) noexcept {
+    if (style == PianoStyle::Upright) {
+        return make_piano_placement_at(style, {{-1.92f, 0.0f, room_front_z - 0.56f}, 0.0f});
+    }
+    if (style == PianoStyle::Grand) {
+        return make_piano_placement_at(style, {{-2.92f, 0.0f, 2.25f}, 0.0f});
+    }
+    return PianoPlacement{};
+}
+
+// Compute exact piano-local AABB for any of the 88 individual keys (0=A0 on player's left/+X .. 87=C8 on player's right/-X)
+// World-space bounds are obtained via pl.pose.to_world().
 [[nodiscard]] constexpr PianoKeyBounds compute_piano_key_bounds(const PianoPlacement& pl, int key_idx) noexcept {
     constexpr float kWhiteW = 0.024f;      // 52 * 0.024 = 1.248 m authentic full-size keyboard width
     constexpr float kWhiteGap = 0.0014f;
@@ -212,18 +221,22 @@ namespace piano_detail {
 
 } // namespace piano_detail
 
-// Exact 88-Key Piano Raycaster:
-//   1. Quick broad-phase test on piano envelope (allows player camera standing inside envelope!)
-//   2. Test ALL 36 BLACK keys first (raised upper keys always win cleanly over underlying white keys!)
-//   3. Test ALL 52 WHITE keys next
-//   4. Test non-key piano body & bench last -> triggers PianoRhythm mini-game on click!
+// Exact 88-Key Piano Raycaster (supports arbitrary Pose2D orientation!):
+//   1. Transform world ray into piano-local space via pl.pose
+//   2. Quick broad-phase test on piano envelope (allows player camera standing inside envelope!)
+//   3. Test ALL 36 BLACK keys first (raised upper keys always win cleanly over underlying white keys!)
+//   4. Test ALL 52 WHITE keys next
+//   5. Test non-key piano body & bench last -> triggers PianoRhythm mini-game on click!
 [[nodiscard]] inline PianoRaycastResult raycast_piano(
     const PianoPlacement& pl,
-    Vec3 origin,
-    Vec3 dir) noexcept
+    Vec3 world_origin,
+    Vec3 world_dir) noexcept
 {
     PianoRaycastResult res{};
     if (pl.style == PianoStyle::None) return res;
+
+    const Vec3 origin = pl.pose.to_local(world_origin);
+    const Vec3 dir = pl.pose.dir_to_local(world_dir);
 
     // Broad-phase outer envelope spanning cabinet, bench, and keys
     const Vec3 env_min{

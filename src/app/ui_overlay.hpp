@@ -165,11 +165,13 @@ public:
 
         char buf[256];
         const std::string_view drink_name = loc.get(session.current_drink().name_key);
-        std::snprintf(buf, sizeof(buf), "R%u · %.*s%s",
+        const std::string_view plan_name = loc.get(floor_plan_loc_key(sn.floor_plan_kind));
+        std::snprintf(buf, sizeof(buf), "R%u · %.*s · %.*s%s",
                       sn.round_index,
+                      static_cast<int>(plan_name.size()), plan_name.data(),
                       static_cast<int>(drink_name.size()), drink_name.data(),
                       sn.daily_challenge ? " [DAILY]" : "");
-        font_.draw_text(pad + 12.0f, pad + 34.0f, 18.0f, buf, {0.96f, 0.98f, 0.96f, 1.0f});
+        font_.draw_text(pad + 12.0f, pad + 34.0f, 17.0f, buf, {0.96f, 0.98f, 0.96f, 1.0f});
 
         const std::string_view coins_lbl = loc.get("hud.coins");
         const std::string_view codex_lbl = loc.get("hud.codex");
@@ -253,6 +255,9 @@ public:
             dyn_banner = tbuf;
             banner_text = dyn_banner;
             banner_border = {1.0f, 0.26f, 0.22f, 1.0f};
+        } else if (sn.beat == GameBeat::Lobby && sn.auntie_reply_active) {
+            banner_text = loc.get("hud.auntie_reply_prompt");
+            banner_border = {0.42f, 0.94f, 0.72f, 1.0f};
         } else if (sn.beat == GameBeat::Lobby && sn.hold_it_stage == HoldItStage::WetPants) {
             banner_text = loc.get("hud.wet_pants_banner");
             banner_border = {0.38f, 0.90f, 0.98f, 1.0f};
@@ -510,7 +515,10 @@ public:
             return std::string(loc.get(
                 sn.piano_style == PianoStyle::Grand ? "hover.piano_grand_body" : "hover.piano_upright_body"));
         }
-        if (sn.hovered_target == LobbyTarget::StallDoor && sn.hovered_stall_index >= 0 && sn.hovered_stall_index < 2) {
+        if (sn.hovered_target == LobbyTarget::CleaningAuntie) {
+            return std::string(loc.get("hover.auntie_chat"));
+        }
+        if (sn.hovered_target == LobbyTarget::StallDoor && sn.hovered_stall_index >= 0 && sn.hovered_stall_index < 3) {
             return std::string(loc.get(
                 sn.stall_door_open[static_cast<std::size_t>(sn.hovered_stall_index)] ? "hover.stall_close" : "hover.stall_open"));
         }

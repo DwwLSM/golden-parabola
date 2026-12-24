@@ -143,6 +143,7 @@ public:
         clogged_splash_boost_.store(clog_boost, std::memory_order_relaxed);
         speaker_music_on_.store(snap.speaker_music_active ? 1u : 0u, std::memory_order_relaxed);
         speaker_track_.store(snap.speaker_track_id, std::memory_order_relaxed);
+        room_reverb_scale_.store(clamp_val(snap.room_reverb_scale, 0.55f, 1.65f), std::memory_order_relaxed);
 
         if (cues.cough_triggered)          trigger(OneShotKind::Cough);
         if (cues.sneeze_telegraph_started) trigger(OneShotKind::SneezeTelegraph);
@@ -242,6 +243,7 @@ private:
         const float clog_boost = clogged_splash_boost_.load(std::memory_order_relaxed);
         const bool speaker_on = (speaker_music_on_.load(std::memory_order_relaxed) != 0u);
         const uint32_t speaker_trk = speaker_track_.load(std::memory_order_relaxed) % 3u;
+        const float rev_scale = room_reverb_scale_.load(std::memory_order_relaxed);
 
         if (wed_mode != prev_wedding_music_) {
             prev_wedding_music_ = wed_mode;
@@ -440,45 +442,10 @@ private:
                 } else if (mask_src == MaskingSource::StreetDrill) {
                     const float buzz = std::sin(bgm_time_ * 42.0f * kTwoPi) > 0.0f ? 0.18f : -0.18f;
                     bus_mask = (buzz + lp_mask_ * 0.35f) * s_mask_ * v_sfx;
-                } else if (speaker_on) {
-                // Upbeat Restroom PA Speaker Music (3 distinct procedural tracks + punchy tiled-room beat!)
-                const float bpm = (speaker_trk == 1u) ? 138.0f : ((speaker_trk == 2u) ? 116.0f : 124.0f);
-                const float beat_pos = bgm_time_ * (bpm / 60.0f);
-                const float beat_frac = beat_pos - std::floor(beat_pos);
-                const std::size_t step16 = static_cast<std::size_t>(beat_pos * 2.0f) & 15u;
-
-                // Four-on-the-floor kick + crisp off-beat hi-hat
-                const float kick_f = 135.0f * std::exp(-beat_frac * 18.0f) + 46.0f;
-                const float kick = std::sin(beat_frac * kick_f * kTwoPi * 0.18f) * std::exp(-beat_frac * 12.0f) * 0.36f;
-                const float hat_t = std::fmod(beat_pos + 0.5f, 1.0f);
-                const float hat = n * std::exp(-hat_t * 44.0f) * 0.10f;
-
-                static constexpr float kTrackMel[3][16] = {
-                    // Track 0: Disco Tile Bounce (C major pentatonic groove)
-                    {523.25f, 659.25f, 783.99f, 659.25f, 880.00f, 783.99f, 659.25f, 587.33f,
-                     523.25f, 587.33f, 659.25f, 783.99f, 1046.5f, 880.00f, 783.99f, 659.25f},
-                    // Track 1: Eurobeat Flush Rush (D minor high-energy synth lead)
-                    {587.33f, 698.46f, 880.00f, 783.99f, 698.46f, 659.25f, 587.33f, 880.00f,
-                     1046.5f, 880.00f, 783.99f, 698.46f, 659.25f, 587.33f, 523.25f, 659.25f},
-                    // Track 2: Groovy Restroom Jazz-Pop Stabs (F major 7 bounce)
-                    {349.23f, 440.00f, 523.25f, 659.25f, 587.33f, 523.25f, 440.00f, 392.00f,
-                     349.23f, 523.25f, 659.25f, 698.46f, 659.25f, 587.33f, 523.25f, 440.00f}
-                };
-                static constexpr float kTrackBass[3][4] = {
-                    {130.81f, 146.83f, 164.81f, 196.00f},
-                    {146.83f, 130.81f, 116.54f, 130.81f},
-                    {174.61f, 164.81f, 146.83f, 130.81f}
-                };
-                const float f_mel = kTrackMel[speaker_trk][step16];
-                const float f_bas = kTrackBass[speaker_trk][(step16 >> 2u) & 3u];
-                const float step_frac = std::fmod(beat_pos * 2.0f, 1.0f);
-                const float mel_env = (step_frac < 0.04f ? (step_frac / 0.04f) : 1.0f) * std::exp(-step_frac * 2.4f);
-                const float lead = (std::sin(bgm_time_ * f_mel * kTwoPi) * 0.65f +
-                                    std::sin(bgm_time_ * f_mel * 2.0f * kTwoPi) * 0.25f) * mel_env * 0.26f;
-                const float bass = (std::sin(bgm_time_ * f_bas * kTwoPi) * 0.72f +
-                                    std::sin(bgm_time_ * f_bas * 2.0f * kTwoPi) * 0.22f) * 0.22f;
-                bus_bgm = (kick + hat + lead + bass) * std::fmax(0.45f, v_bgm);
-            } else {
+                } else if (mask_src == MaskingSource::SpeakerMusic) {
+                    // Speaker music itself is synthesized on bus_bgm
+                    bus_mask = 0.0f;
+                } else {
                     const float turbine = std::sin(bgm_time_ * 185.0f * kTwoPi) * 0.08f;
                     bus_mask = (lp_mask_ * 0.55f + turbine) * s_mask_ * v_sfx;
                 }
@@ -656,17 +623,19 @@ private:
             }
             bus_piano *= std::fmax(0.55f, v_sfx);
 
-            // Subtle tiled-restroom stereo delay tap for Piano & PA Speaker resonance (fixed 4096 ring buffer!)
-            const float wet_in = bus_piano + (speaker_on ? bus_bgm * 0.35f : 0.0f);
+            // Tiled-restroom stereo delay tap scaled by FloorPlanSpec reverb_scale (boomy NarrowCorridor vs airy OpenScenic!)
+            const float wet_in = bus_piano + bus_fluid * 0.20f * rev_scale + (speaker_on ? bus_bgm * 0.35f : 0.0f);
             const float tap_l = reverb_buf_[(reverb_cursor_ + kReverbBufSize - 1960u) & (kReverbBufSize - 1u)];
             const float tap_r = reverb_buf_[(reverb_cursor_ + kReverbBufSize - 3180u) & (kReverbBufSize - 1u)];
-            reverb_buf_[reverb_cursor_] = wet_in + 0.24f * (tap_l + tap_r);
+            const float fb = clamp_val(0.22f * rev_scale, 0.14f, 0.34f);
+            const float wet_out = clamp_val(0.22f * rev_scale, 0.14f, 0.36f);
+            reverb_buf_[reverb_cursor_] = wet_in + fb * (tap_l + tap_r);
             reverb_cursor_ = (reverb_cursor_ + 1u) & (kReverbBufSize - 1u);
 
             // Simple tiled-room stereo mix + soft limiter
             const float mono_env = bus_bgm + bus_mask + bus_ui + bus_piano;
-            const float l = std::tanh((mono_env + tap_l * 0.22f + bus_fluid * pan_l * 1.4f) * master);
-            const float r = std::tanh((mono_env + tap_r * 0.22f + bus_fluid * pan_r * 1.4f) * master);
+            const float l = std::tanh((mono_env + tap_l * wet_out + bus_fluid * pan_l * 1.4f) * master);
+            const float r = std::tanh((mono_env + tap_r * wet_out + bus_fluid * pan_r * 1.4f) * master);
             out[i * 2 + 0] = l;
             out[i * 2 + 1] = r;
         }
@@ -691,6 +660,7 @@ private:
     std::atomic<float> clogged_splash_boost_{0.0f};
     std::atomic<uint32_t> speaker_music_on_{0};
     std::atomic<uint32_t> speaker_track_{0};
+    std::atomic<float> room_reverb_scale_{1.0f};
 
     std::atomic<uint32_t> trigger_cursor_{0};
     std::array<std::atomic<uint32_t>, kMaxVoices> pending_triggers_{};

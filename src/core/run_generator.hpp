@@ -22,6 +22,7 @@
 
 #include "compat.hpp"
 #include "data_models.hpp"
+#include "floor_plan.hpp"
 #include "prng.hpp"
 
 #include <algorithm>
@@ -89,7 +90,8 @@ struct GeneratedRound {
     bool open_door_event{false};
     bool mopping_auntie_event{false};
 
-    // v0.1.6 Architectural Layouts & Weighted Randomized Ceiling Urinal Placement
+    // v0.1.6/v0.1.8 Architectural Floor Plan & Weighted Randomized Ceiling Urinal Placement
+    FloorPlanSpec floor_plan{};
     RestroomLayout layout{RestroomLayout::Classic};
     uint8_t stall_count{0};
     bool has_window{false};
@@ -251,7 +253,7 @@ namespace detail {
     return cfg.themes.back().id;
 }
 
-// Deterministically rolls urinal styles, malfunctions, basin props, layouts & ceiling placement weighted by theme
+// Deterministically rolls urinal styles, malfunctions, basin props, dividers & ceiling placement weighted by theme
 inline void populate_round_environment(
     GeneratedRound& round,
     const GameConfig& cfg,
@@ -263,87 +265,22 @@ inline void populate_round_environment(
     const ThemeEnvironmentWeights w = th ? th->env_weights : ThemeEnvironmentWeights{};
     round.theme_id = th ? th->id : std::string("institutional_office_v1");
 
-    // Independent deterministic architectural layout & ceiling anomaly placement roll
-    // (kept separate from env_rng so theme switching preserves architectural layout cleanly)
-    {
-        const uint64_t arch_seed = splitmix64(
-            round.seed ^
-            (static_cast<uint64_t>(round.round_index) * 0x517CC1B727220A95ULL) ^
-            (static_cast<uint64_t>(round.rule_version) << 44U) ^
-            0xA7C01601ULL);
-        Pcg32 arch_rng(arch_seed, 0x601D0160ULL);
-
-        // Restroom Layout Variants:
-        //   Classic (50%, highest baseline), StallsOnly (13%), ScenicWindowOnly (13%),
-        //   StallsAndWindow (8%), GrandHall (10% — spacious Grand Piano salon),
-        //   GrandHallWindow (6% — spacious Grand Piano salon + scenic exterior window)
-        const float lr = arch_rng.next_float01();
-        if (lr < 0.50f) {
-            round.layout = RestroomLayout::Classic;
-            round.stall_count = 0u;
-            round.has_window = false;
-        } else if (lr < 0.63f) {
-            round.layout = RestroomLayout::StallsOnly;
-            round.stall_count = arch_rng.next_bool(0.58f) ? 2u : 1u;
-            round.has_window = false;
-        } else if (lr < 0.76f) {
-            round.layout = RestroomLayout::ScenicWindowOnly;
-            round.stall_count = 0u;
-            round.has_window = true;
-        } else if (lr < 0.84f) {
-            round.layout = RestroomLayout::StallsAndWindow;
-            round.stall_count = arch_rng.next_bool(0.58f) ? 2u : 1u;
-            round.has_window = true;
-        } else if (lr < 0.94f) {
-            round.layout = RestroomLayout::GrandHall;
-            round.stall_count = 0u;
-            round.has_window = false;
-        } else {
-            round.layout = RestroomLayout::GrandHallWindow;
-            round.stall_count = 0u;
-            round.has_window = true;
-        }
-
-        const RoomDims rdims = room_dims_for_layout(round.layout);
-        if (round.layout == RestroomLayout::GrandHall || round.layout == RestroomLayout::GrandHallWindow) {
-            round.piano_style = PianoStyle::Grand;
-        } else {
-            // Low-probability compact Upright Piano in standard restroom corners (zero fixture overlap!)
-            round.piano_style = arch_rng.next_bool(0.22f) ? PianoStyle::Upright : PianoStyle::None;
-        }
-        round.piano = make_piano_placement(round.piano_style, rdims.max_z);
-
-        // Randomized InvertedCeilingUrinal placement: default center (55%) highest prob + 4 alternate ceiling spots
-        const Vec3 kCeilingSpots[5] = {
-            { 0.00f, 3.05f, 1.45f},                        // 0: Center Default (55%)
-            {-1.35f, 3.05f, 0.55f},                        // 1: Left over urinals (12%)
-            { 1.35f, 3.05f, 0.55f},                        // 2: Right over urinals (12%)
-            {-1.75f + rdims.left_dx * 0.5f, 3.05f, 1.65f}, // 3: Near sink side (11%)
-            { 0.00f, 3.05f, 2.65f + rdims.front_dz * 0.6f} // 4: Near doorway (10%)
-        };
-        const float cr = arch_rng.next_float01();
-        uint8_t spot = 0u;
-        if (cr < 0.55f)      spot = 0u;
-        else if (cr < 0.67f) spot = 1u;
-        else if (cr < 0.79f) spot = 2u;
-        else if (cr < 0.90f) spot = 3u;
-        else                 spot = 4u;
-        round.ceiling_urinal_spot_index = spot;
-        round.ceiling_urinal_pos = kCeilingSpots[spot];
-
-        // Independent deterministic roll for random Restroom Speaker Music & Gesture Rhythm Track
-        const uint64_t mus_seed = splitmix64(arch_seed ^ 0x50EA4E870017ULL);
-        Pcg32 mus_rng(mus_seed, 0xB3A70170ULL);
-        const float mr = mus_rng.next_float01();
-        if (mr < 0.11f) {
-            round.speaker_music_mode = SpeakerMusicMode::FromStart;
-        } else if (mr < 0.26f) {
-            round.speaker_music_mode = SpeakerMusicMode::SuddenMidAim;
-        } else {
-            round.speaker_music_mode = SpeakerMusicMode::None;
-        }
-        round.speaker_track_id = static_cast<uint8_t>(mus_rng.next_bounded(3u));
-        round.speaker_sudden_trigger_sec = mus_rng.next_range_f(3.2f, 6.6f);
+    const auto& fp = round.floor_plan;
+    round.stall_count = fp.stall_count;
+    round.has_window = fp.has_window;
+    round.piano_style = fp.piano.style;
+    round.piano = fp.piano;
+    // Map FloorPlanKind + modifiers into legacy RestroomLayout field for any older callers
+    if (fp.kind == FloorPlanKind::GrandHall) {
+        round.layout = fp.has_window ? RestroomLayout::GrandHallWindow : RestroomLayout::GrandHall;
+    } else if (fp.stall_count > 0u && fp.has_window) {
+        round.layout = RestroomLayout::StallsAndWindow;
+    } else if (fp.stall_count > 0u) {
+        round.layout = RestroomLayout::StallsOnly;
+    } else if (fp.has_window) {
+        round.layout = RestroomLayout::ScenicWindowOnly;
+    } else {
+        round.layout = RestroomLayout::Classic;
     }
 
     const uint64_t env_seed = splitmix64(
@@ -361,24 +298,26 @@ inline void populate_round_environment(
     const float w_sum = w_std + w_tr + w_tl + w_ss;
     const float tr_ratio = (w_sum > 1e-6f) ? (w_tr / w_sum) : 0.0f;
 
-    // 1. Coherent VintageTrough section: either full-row communal trough OR a contiguous left-side trough
-    //    section cleanly separated from wall-mounted individual units on the right!
+    // 1. Coherent VintageTrough section (skipped on ultra-dense 0.46m micro-urinal rows!)
     uint8_t trough_span = 0u;
     const uint8_t n_slots = static_cast<uint8_t>(round.urinals.size());
-    if (tr_ratio > 0.001f && n_slots > 0u) {
+    if (!fp.ultra_dense_urinals && tr_ratio > 0.001f && n_slots > 0u) {
+        // Count how many slots share bank 0 so trough never bridges across opposite sides of CenterIsland!
+        uint8_t bank0_count = 0u;
+        for (uint8_t i = 0; i < n_slots && i < FloorPlanSpec::kMaxUrinals; ++i) {
+            if (fp.urinal_bank_id[i] == 0u) ++bank0_count;
+            else break;
+        }
         const float p_full = clamp_val(tr_ratio * 0.65f, 0.0f, 0.80f);
         const float p_part = clamp_val(tr_ratio * 0.55f, 0.0f, 0.70f);
         if (env_rng.next_bool(p_full)) {
-            trough_span = n_slots;
-        } else if (n_slots >= 3u && env_rng.next_bool(p_part)) {
-            // Contiguous 2..(n_slots-1) communal trough bay on the left + wall-mounted unit(s) on the right
-            trough_span = static_cast<uint8_t>(2u + env_rng.next_bounded(static_cast<uint32_t>(n_slots - 2u)));
+            trough_span = bank0_count;
+        } else if (bank0_count >= 3u && env_rng.next_bool(p_part)) {
+            trough_span = static_cast<uint8_t>(2u + env_rng.next_bounded(static_cast<uint32_t>(bank0_count - 2u)));
         }
     }
 
-    // 2. Realistic "Patchwork Replacement" Wall Row:
-    //    Pick a dominant wall baseline (StandardPorcelain vs StainlessSteel), then let each individual
-    //    wall slot keep the baseline most of the time OR roll a mismatched repair replacement!
+    // 2. Realistic "Patchwork Replacement" Wall Row
     const float wall_base_sum = w_std + w_ss;
     const UrinalStyle row_baseline = (wall_base_sum > 1e-6f && env_rng.next_float01() * wall_base_sum >= w_std)
         ? UrinalStyle::StainlessSteel
@@ -387,11 +326,9 @@ inline void populate_round_environment(
     const float wall_all_sum = w_std + w_tl + w_ss;
     auto roll_wall_slot_style = [&]() noexcept -> UrinalStyle {
         if (wall_all_sum <= 1e-6f) return UrinalStyle::StandardPorcelain;
-        // ~68% chance this slot keeps the row's original model; ~32% chance it's a patchwork swap!
         if (env_rng.next_bool(0.68f)) {
             return row_baseline;
         }
-        // Patchwork replacement weighted across the other wall-mounted styles (TallOrLowMount + alternate material)
         const float alt_mat_w = (row_baseline == UrinalStyle::StandardPorcelain) ? w_ss : w_std;
         const float swap_sum = w_tl + alt_mat_w;
         if (swap_sum <= 1e-6f) return row_baseline;
@@ -403,7 +340,6 @@ inline void populate_round_environment(
             : UrinalStyle::StandardPorcelain;
     };
 
-    // StandardPorcelain size sub-variant roll: mostly Classic (~72%), rare Compact (~14%), rare Oversized (~14%)
     const float sz_c = std::fmax(0.0f, w.porcelain_classic_weight);
     const float sz_s = std::fmax(0.0f, w.porcelain_compact_weight);
     const float sz_l = std::fmax(0.0f, w.porcelain_oversized_weight);
@@ -417,9 +353,9 @@ inline void populate_round_environment(
     };
 
     bool has_out_of_order = false;
+    UrinalStyle slot_styles[FloorPlanSpec::kMaxUrinals]{};
     for (uint8_t idx = 0u; idx < n_slots; ++idx) {
         auto& slot = round.urinals[idx];
-        // Recompute base multiplier from anomalies before applying style/size/condition bonus
         float mult = 1.0f;
         for (const auto& gid : round.global_anomaly_ids) {
             if (const auto* ga = cfg.find_anomaly(gid)) mult *= ga->score_multiplier;
@@ -428,25 +364,35 @@ inline void populate_round_environment(
             if (const auto* la = cfg.find_anomaly(lid)) mult *= la->score_multiplier;
         }
 
-        slot.style = (idx < trough_span) ? UrinalStyle::VintageTrough : roll_wall_slot_style();
-        slot.porcelain_size = PorcelainSizeVariant::Classic;
-        if (slot.style == UrinalStyle::StandardPorcelain) {
-            slot.porcelain_size = roll_porcelain_size();
-            if (slot.porcelain_size == PorcelainSizeVariant::Compact) {
-                mult *= 1.08f; // Extra precision reward for narrow/compact bowl!
-            }
-        }
-        if (slot.style == UrinalStyle::TallOrLowMount) {
-            slot.mount_y_offset = env_rng.next_bool(0.5f) ? 0.15f : -0.15f;
+        if (fp.ultra_dense_urinals) {
+            // Ultra-dense shoulder-to-shoulder micro-urinals stay strictly compact so bowls never clip!
+            slot.style = UrinalStyle::StandardPorcelain;
+            slot.porcelain_size = PorcelainSizeVariant::Compact;
+            slot.mount_y_offset = 0.0f;
             mult *= 1.12f;
         } else {
-            slot.mount_y_offset = 0.0f;
+            slot.style = (idx < trough_span) ? UrinalStyle::VintageTrough : roll_wall_slot_style();
+            slot.porcelain_size = PorcelainSizeVariant::Classic;
+            if (slot.style == UrinalStyle::StandardPorcelain) {
+                slot.porcelain_size = roll_porcelain_size();
+                if (slot.porcelain_size == PorcelainSizeVariant::Compact) {
+                    mult *= 1.08f;
+                }
+            }
+            if (slot.style == UrinalStyle::TallOrLowMount) {
+                slot.mount_y_offset = env_rng.next_bool(0.5f) ? 0.15f : -0.15f;
+                mult *= 1.12f;
+            } else {
+                slot.mount_y_offset = 0.0f;
+            }
+        }
+        if (idx < FloorPlanSpec::kMaxUrinals) {
+            slot_styles[idx] = slot.style;
         }
 
         slot.condition = UrinalCondition::Working;
         slot.clogged_init_level = 0.0f;
-        if (!slot.is_safe_urinal) {
-            // At most 1 OutOfOrder slot per round so players always have >= 2 working stalls
+        if (!slot.is_safe_urinal && n_slots >= 2u) {
             if (!has_out_of_order && env_rng.next_bool(clamp_val(w.out_of_order_prob, 0.0f, 0.85f))) {
                 slot.condition = UrinalCondition::OutOfOrder;
                 has_out_of_order = true;
@@ -456,9 +402,11 @@ inline void populate_round_environment(
                 mult *= 1.25f;
             }
         }
+        if (fp.divider_state == DividerState::None && (slot.has_neighbor_left || slot.has_neighbor_right)) {
+            mult *= 1.10f; // Extra bravery multiplier for zero-divider social exposure!
+        }
         slot.combined_multiplier = mult;
 
-        // Multi-prop basin combinations per working/clogged urinal slot
         slot.basin_props = 0u;
         if (slot.condition != UrinalCondition::OutOfOrder) {
             if (env_rng.next_bool(clamp_val(w.prop_ballpoint_pen, 0.0f, 1.0f))) {
@@ -483,24 +431,30 @@ inline void populate_round_environment(
         slot.sticker_side_sign = env_rng.next_bool(0.5f) ? 1.0f : -1.0f;
     }
 
-    // Keep social neighbors from standing directly in front of a plastic-bagged OutOfOrder urinal!
+    // Populate privacy dividers (Normal / Broken / None) matched strictly to non-trough wall slots!
+    populate_floor_plan_dividers(round.floor_plan, slot_styles, n_slots, env_rng);
+
+    // Keep social neighbors on the SAME bank and never standing in front of an OutOfOrder urinal!
     for (uint8_t idx = 0u; idx < n_slots; ++idx) {
         auto& slot = round.urinals[idx];
-        if (slot.has_neighbor_left && idx > 0u && round.urinals[idx - 1u].condition == UrinalCondition::OutOfOrder) {
+        const uint8_t bank = (idx < FloorPlanSpec::kMaxUrinals) ? round.floor_plan.urinal_bank_id[idx] : 0u;
+        auto valid_neighbor = [&](int other) noexcept -> bool {
+            if (other < 0 || other >= static_cast<int>(n_slots)) return false;
+            const uint8_t oi = static_cast<uint8_t>(other);
+            if (oi < FloorPlanSpec::kMaxUrinals && round.floor_plan.urinal_bank_id[oi] != bank) return false;
+            return round.urinals[oi].condition != UrinalCondition::OutOfOrder;
+        };
+        if (slot.has_neighbor_left && !valid_neighbor(static_cast<int>(idx) - 1)) {
             slot.has_neighbor_left = false;
-            if (idx + 1u < n_slots && round.urinals[idx + 1u].condition != UrinalCondition::OutOfOrder) {
-                slot.has_neighbor_right = true;
-            }
+            if (valid_neighbor(static_cast<int>(idx) + 1)) slot.has_neighbor_right = true;
         }
-        if (slot.has_neighbor_right && idx + 1u < n_slots && round.urinals[idx + 1u].condition == UrinalCondition::OutOfOrder) {
+        if (slot.has_neighbor_right && !valid_neighbor(static_cast<int>(idx) + 1)) {
             slot.has_neighbor_right = false;
-            if (idx > 0u && round.urinals[idx - 1u].condition != UrinalCondition::OutOfOrder) {
-                slot.has_neighbor_left = true;
-            }
+            if (valid_neighbor(static_cast<int>(idx) - 1)) slot.has_neighbor_left = true;
         }
     }
 
-    // Room-wide stray floor tissues (higher density in 90s School; never obstructs movement)
+    // Room-wide stray floor tissues placed strictly inside walkable zones of the active FloorPlanSpec!
     round.floor_tissues.clear();
     const float tissue_p = clamp_val(w.prop_floor_tissues, 0.0f, 1.0f);
     if (env_rng.next_bool(tissue_p)) {
@@ -509,12 +463,21 @@ inline void populate_round_environment(
         const uint32_t count = min_count + env_rng.next_bounded(max_count - min_count + 1u);
         round.floor_tissues.reserve(count);
         for (uint32_t i = 0; i < count; ++i) {
-            FloorTissueSpec ts{};
-            ts.x = env_rng.next_range_f(-2.45f, 2.45f);
-            ts.z = env_rng.next_range_f(-0.18f, 1.95f);
-            ts.yaw = env_rng.next_range_f(0.0f, kTwoPi);
-            ts.scale = env_rng.next_range_f(0.82f, 1.28f);
-            round.floor_tissues.push_back(ts);
+            for (int attempt = 0; attempt < 16; ++attempt) {
+                const float tx = env_rng.next_range_f(round.floor_plan.bounds_min_x + 0.55f,
+                                                      round.floor_plan.bounds_max_x - 0.55f);
+                const float tz = env_rng.next_range_f(round.floor_plan.bounds_min_z + 0.55f,
+                                                      round.floor_plan.bounds_max_z - 0.55f);
+                if (round.floor_plan.is_point_walkable(tx, tz, 0.48f, 0.30f)) {
+                    FloorTissueSpec ts{};
+                    ts.x = tx;
+                    ts.z = tz;
+                    ts.yaw = env_rng.next_range_f(0.0f, kTwoPi);
+                    ts.scale = env_rng.next_range_f(0.82f, 1.28f);
+                    round.floor_tissues.push_back(ts);
+                    break;
+                }
+            }
         }
     }
 
@@ -522,12 +485,11 @@ inline void populate_round_environment(
     round.open_door_event = env_rng.next_bool(clamp_val(w.open_door_prob, 0.0f, 0.85f));
     round.mopping_auntie_event = env_rng.next_bool(clamp_val(w.mopping_auntie_prob, 0.0f, 0.85f));
 
-    // Tag urinal slots directly within the propped-open doorway sightline (center slots vs wall-shielded corners)
-    const float spacing = 1.05f;
-    const float half_span = 0.5f * static_cast<float>(n_slots > 0u ? (n_slots - 1u) : 0u) * spacing;
+    // Tag urinal slots with genuine geometric doorway line-of-sight (blocked by L-corners & center island!)
     for (uint8_t idx = 0u; idx < n_slots; ++idx) {
-        const float ux = static_cast<float>(idx) * spacing - half_span;
-        round.urinals[idx].exposed_to_open_door = round.open_door_event && (std::fabs(ux) <= 0.85f);
+        const Vec3 stand = round.floor_plan.urinal_stand_pos(idx, 0.34f, 1.35f);
+        round.urinals[idx].exposed_to_open_door =
+            round.open_door_event && round.floor_plan.is_exposed_to_open_door(stand);
     }
 }
 
@@ -537,7 +499,8 @@ inline void populate_round_environment(
     uint32_t round_index,
     bool daily_challenge = false,
     uint32_t rule_version = kCurrentRuleVersion,
-    std::string_view theme_id = "")
+    std::string_view theme_id = "",
+    int forced_floor_plan = -1)
 {
     GeneratedRound round{};
     round.rule_version = rule_version;
@@ -550,8 +513,49 @@ inline void populate_round_environment(
                                            (static_cast<uint64_t>(rule_version) << 48U));
     Pcg32 rng(round_seed, 0xD00D1E55ULL);
 
-    // 3..5 urinals per restroom
-    round.urinal_count = static_cast<uint8_t>(3u + rng.next_bounded(3u));
+    // Deterministic architectural floor plan & modifiers (9 world restroom topologies; Classic highest weight!)
+    const uint8_t req_urinals = static_cast<uint8_t>(3u + rng.next_bounded(3u));
+    {
+        const uint64_t arch_seed = splitmix64(
+            round.seed ^
+            (static_cast<uint64_t>(round.round_index) * 0x517CC1B727220A95ULL) ^
+            (static_cast<uint64_t>(round.rule_version) << 44U) ^
+            0xA7C01801ULL);
+        Pcg32 arch_rng(arch_seed, 0x601D0180ULL);
+
+        const FloorPlanKind kind = (forced_floor_plan >= 0 && forced_floor_plan < static_cast<int>(FloorPlanKind::Count))
+            ? static_cast<FloorPlanKind>(forced_floor_plan)
+            : roll_floor_plan_kind(arch_rng);
+        round.floor_plan = build_floor_plan_spec(kind, arch_rng, req_urinals);
+
+        // Randomized InvertedCeilingUrinal placement strictly inside valid ceiling spots (spot 0 = 55% baseline)
+        const float cr = arch_rng.next_float01();
+        uint8_t spot = 0u;
+        if (cr < 0.55f)      spot = 0u;
+        else if (cr < 0.67f) spot = 1u;
+        else if (cr < 0.79f) spot = 2u;
+        else if (cr < 0.90f) spot = 3u;
+        else                 spot = 4u;
+        if (spot >= round.floor_plan.ceiling_spot_count) spot = 0u;
+        round.ceiling_urinal_spot_index = spot;
+        round.ceiling_urinal_pos = round.floor_plan.ceiling_spots[spot];
+
+        // Independent deterministic roll for random Restroom Speaker Music & Gesture Rhythm Track
+        const uint64_t mus_seed = splitmix64(arch_seed ^ 0x50EA4E870017ULL);
+        Pcg32 mus_rng(mus_seed, 0xB3A70170ULL);
+        const float mr = mus_rng.next_float01();
+        if (mr < 0.11f) {
+            round.speaker_music_mode = SpeakerMusicMode::FromStart;
+        } else if (mr < 0.26f) {
+            round.speaker_music_mode = SpeakerMusicMode::SuddenMidAim;
+        } else {
+            round.speaker_music_mode = SpeakerMusicMode::None;
+        }
+        round.speaker_track_id = static_cast<uint8_t>(mus_rng.next_bounded(3u));
+        round.speaker_sudden_trigger_sec = mus_rng.next_range_f(3.2f, 6.6f);
+    }
+
+    round.urinal_count = round.floor_plan.urinal_count;
     round.safe_urinal_index = static_cast<uint8_t>(rng.next_bounded(round.urinal_count));
     round.door_is_push = rng.next_bool(0.55f);
 

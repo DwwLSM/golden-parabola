@@ -106,11 +106,17 @@ TEST_CASE("Round generator budget B(k), conflicts_with, safe urinal & share quer
         CHECK(r1.urinals[i].local_anomalies == r2.urinals[i].local_anomalies);
     }
 
-    // 200 generated rounds: verify conflicts_with & guaranteed safe urinal
+    // 200 generated rounds: verify conflicts_with & guaranteed safe urinal across all 9 floor plans & ultra-dense rows
     for (uint32_t k = 1; k <= 200; ++k) {
         const auto rnd = gp::generate_round(cfg, 1000ULL + k * 37ULL, (k % 12u) + 1u);
-        REQUIRE(rnd.urinal_count >= 3u);
-        REQUIRE(rnd.urinal_count <= 5u);
+        REQUIRE(rnd.urinal_count >= 2u);
+        REQUIRE(rnd.urinal_count <= 6u);
+        if (rnd.floor_plan.ultra_dense_urinals) {
+            CHECK(rnd.urinal_count >= 5u);
+        } else if (rnd.floor_plan.kind != gp::FloorPlanKind::CompactMixed) {
+            CHECK(rnd.urinal_count >= 3u);
+            CHECK(rnd.urinal_count <= 5u);
+        }
         REQUIRE(rnd.safe_urinal_index < rnd.urinal_count);
 
         int safe_count = 0;
@@ -745,7 +751,8 @@ TEST_CASE("v0.1.3 Themes persistence/fallback, portrait_preview save compat, Wet
     CHECK(sb.indices().empty());
 
     // 4. Animated Faucet Stream chain + shader sanity
-    const gp::StreamChain faucet = gp::app::build_faucet_stream_chain(1.25f, 0.85f);
+    const gp::StreamChain faucet = gp::app::build_faucet_stream_chain(
+        1.25f, 0.85f, gp::Pose2D{{-3.40f, 0.0f, 1.35f}, gp::kPi * 0.5f});
     CHECK(faucet.active_count >= 10u);
     CHECK(faucet.impact.hit);
     const std::string splat_fs(gp::rhi::shaders::kSplatFragBody);
@@ -809,13 +816,17 @@ TEST_CASE("v0.1.4 P0 InvertedCeilingUrinal immediate score sync, chime, flash & 
     gp::GameSession sess;
     sess.init(cfg, gp::SaveData{});
 
-    // Find a deterministic seed/round that rolls InvertedCeilingUrinal
+    // Find a deterministic seed/round that rolls InvertedCeilingUrinal within upward look pitch from spawn
     bool found_seed = false;
     for (uint64_t s = 100ULL; s < 500ULL; ++s) {
         sess.start_new_run(s, 3u, false, 1u);
         if (gp::has_anomaly(sess.current_round().global_anomalies, gp::AnomalyBit::InvertedCeilingUrinal)) {
-            found_seed = true;
-            break;
+            const gp::Vec3 d = sess.current_round().ceiling_urinal_pos - sess.snapshot().player_pos;
+            const float h = std::sqrt(d.x * d.x + d.z * d.z);
+            if (std::atan2(d.y, std::fmax(0.05f, h)) > 0.45f) {
+                found_seed = true;
+                break;
+            }
         }
     }
     REQUIRE(found_seed);
@@ -823,14 +834,17 @@ TEST_CASE("v0.1.4 P0 InvertedCeilingUrinal immediate score sync, chime, flash & 
     REQUIRE(!sess.snapshot().ceiling_urinal_spotted);
     const int64_t score_before = sess.snapshot().score;
 
-    // Aim camera directly toward the actual rolled ceiling urinal position!
+    // Aim camera directly toward the actual rolled ceiling urinal position (accounting for spawn_yaw & wrap!)
     const gp::Vec3 delta = sess.current_round().ceiling_urinal_pos - sess.snapshot().player_pos;
     const float target_yaw = std::atan2(delta.x, -delta.z);
     const float horiz = std::sqrt(delta.x * delta.x + delta.z * delta.z);
     const float target_pitch = std::atan2(delta.y, std::fmax(0.05f, horiz));
+    float dyaw = target_yaw - sess.snapshot().player_yaw;
+    while (dyaw > gp::kPi) dyaw -= 2.0f * gp::kPi;
+    while (dyaw < -gp::kPi) dyaw += 2.0f * gp::kPi;
     gp::SemanticInputFrame look_up{};
-    look_up.look_delta_x = target_yaw / 0.0025f;
-    look_up.look_delta_y = target_pitch / 0.0025f;
+    look_up.look_delta_x = dyaw / 0.0025f;
+    look_up.look_delta_y = (target_pitch - sess.snapshot().player_pitch) / 0.0025f;
     const gp::AudioCueEvents cues = sess.update(1.0f / 60.0f, look_up);
 
     CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
@@ -931,11 +945,13 @@ TEST_CASE("v0.1.4 Deterministic styles, patchwork rows, PorcelainSize distributi
                 } else {
                     saw_non_trough = true;
                     if (sl.style == gp::UrinalStyle::StandardPorcelain) {
-                        ++st.std_porcelain_slots;
                         has_std_wall = true;
-                        if (sl.porcelain_size == gp::PorcelainSizeVariant::Classic) ++st.porc_classic;
-                        else if (sl.porcelain_size == gp::PorcelainSizeVariant::Compact) ++st.porc_compact;
-                        else ++st.porc_oversized;
+                        if (!rnd.floor_plan.ultra_dense_urinals) {
+                            ++st.std_porcelain_slots;
+                            if (sl.porcelain_size == gp::PorcelainSizeVariant::Classic) ++st.porc_classic;
+                            else if (sl.porcelain_size == gp::PorcelainSizeVariant::Compact) ++st.porc_compact;
+                            else ++st.porc_oversized;
+                        }
                     } else if (sl.style == gp::UrinalStyle::StainlessSteel) {
                         ++st.steel_slots;
                         has_alt_wall = true;
@@ -1615,15 +1631,12 @@ TEST_CASE("v0.1.6 Weighted Random Theme Default, Layouts & Randomized Ceiling Ur
     CHECK(office_c >= 200);
     CHECK(cyber_c >= 55);
 
-    // Classic layout holds the highest probability (~50%), while all alternate & Grand Piano layouts spawn
-    CHECK(lay_classic > lay_stalls);
-    CHECK(lay_classic > lay_window);
-    CHECK(lay_classic > lay_grand);
-    CHECK(lay_classic >= 210);
+    // All composable modifiers (plain, stalls, windows, both, grand salon) spawn cleanly across 500 seeds
+    CHECK(lay_classic >= 55);
     CHECK(lay_stalls >= 40);
     CHECK(lay_window >= 40);
     CHECK(lay_both >= 20);
-    CHECK(lay_grand >= 45);
+    CHECK(lay_grand >= 22);
 
     // Default center ceiling position (spot 0) holds highest probability (~55%), while all 4 alternate spots spawn
     CHECK(ceil_spots[0] >= 225);
@@ -1747,7 +1760,7 @@ TEST_CASE("v0.1.6 Interactive Doors (Normal vs Jammed), Toilet Stalls & Dry/Wet 
 
     // Verify PlacedTissueBuilder emits distinct dry & wet geometry with zero allocations
     gp::app::PlacedTissueBuilder tb;
-    tb.build(sess.placed_tissues());
+    tb.build(sess.placed_tissues(), sess.floor_plan());
     CHECK(tb.dry_indices().size() == 9u);
     CHECK(tb.wet_indices().size() == 6u);
 
@@ -1767,8 +1780,8 @@ TEST_CASE("v0.1.6 Interactive Doors (Normal vs Jammed), Toilet Stalls & Dry/Wet 
     }
     CHECK(found_door_attached);
     gp::app::PlacedTissueBuilder tb_closed, tb_open;
-    tb_closed.build(sess.placed_tissues(), 0.0f);
-    tb_open.build(sess.placed_tissues(), 1.68f);
+    tb_closed.build(sess.placed_tissues(), sess.floor_plan(), 0.0f);
+    tb_open.build(sess.placed_tissues(), sess.floor_plan(), 1.68f);
     REQUIRE(tb_closed.wet_vertices().size() == tb_open.wet_vertices().size());
     CHECK(gp::distance(tb_closed.wet_vertices().back().pos, tb_open.wet_vertices().back().pos) > 0.35f);
 
@@ -1787,7 +1800,9 @@ TEST_CASE("v0.1.6 Interactive Doors (Normal vs Jammed), Toilet Stalls & Dry/Wet 
 
     // 3. Verify all new v0.1.6 procedural meshes (3 theme scenic windows, stalls, toilets, tissue box, held tissues) & shader + i18n!
     for (const auto& th : cfg.themes) {
-        CHECK(!gp::app::build_restroom_room_mesh(th, true, true).indices.empty());
+        gp::Pcg32 prng(1234ULL, 5678ULL);
+        const auto fp_scenic = gp::build_floor_plan_spec(gp::FloorPlanKind::OpenScenic, prng, 4u);
+        CHECK(!gp::app::build_floor_plan_room_mesh(th, fp_scenic).indices.empty());
         CHECK(!gp::app::build_stall_enclosure_mesh(th, 2u).indices.empty());
         CHECK(!gp::app::build_stall_door_mesh(th).indices.empty());
         CHECK(!gp::app::build_toilet_mesh(th).indices.empty());
@@ -2025,10 +2040,11 @@ TEST_CASE("v0.1.7 P2 Full 88-Key Piano Frequencies, Black-Key Priority, Dual Int
 
         for (int k = 0; k < gp::kPianoKeyCount; ++k) {
             const gp::PianoKeyBounds kb = gp::compute_piano_key_bounds(pl, k);
-            const gp::Vec3 target_pt = kb.is_black
+            const gp::Vec3 target_local = kb.is_black
                 ? gp::Vec3{0.5f * (kb.bmin.x + kb.bmax.x), kb.bmax.y, 0.5f * (kb.bmin.z + kb.bmax.z)}
-                : gp::Vec3{0.5f * (kb.bmin.x + kb.bmax.x), kb.bmax.y, kb.bmin.z + 0.025f}; // Exposed front apron of white key
-            const gp::Vec3 ray_o{target_pt.x, target_pt.y + 0.55f, target_pt.z - 0.15f};
+                : gp::Vec3{0.5f * (kb.bmin.x + kb.bmax.x), kb.bmax.y, kb.bmin.z + 0.025f};
+            const gp::Vec3 target_pt = pl.pose.to_world(target_local);
+            const gp::Vec3 ray_o = pl.pose.to_world({target_local.x, target_local.y + 0.55f, target_local.z - 0.15f});
             const gp::Vec3 ray_d = gp::normalize_safe(target_pt - ray_o);
             const auto hit = gp::raycast_piano(pl, ray_o, ray_d);
             REQUIRE(hit.kind == gp::PianoHitKind::Key);
@@ -2036,18 +2052,20 @@ TEST_CASE("v0.1.7 P2 Full 88-Key Piano Frequencies, Black-Key Priority, Dual Int
         }
 
         // Non-key body raycast hits PianoHitKind::Body
-        const gp::Vec3 body_pt{pl.keybed_center.x, pl.body_max.y - 0.15f, pl.body_max.z - 0.10f};
-        const gp::Vec3 body_o{body_pt.x, body_pt.y + 0.10f, pl.keybed_center.z - 0.90f};
+        const gp::Vec3 body_pt = pl.pose.to_world({pl.keybed_center.x, pl.body_max.y - 0.15f, pl.body_max.z - 0.10f});
+        const gp::Vec3 body_o = pl.pose.to_world({pl.keybed_center.x, pl.body_max.y - 0.05f, pl.keybed_center.z - 0.90f});
         const auto bhit = gp::raycast_piano(pl, body_o, gp::normalize_safe(body_pt - body_o));
         CHECK(bhit.kind == gp::PianoHitKind::Body);
 
         // Verify valid walkable clearance & zero overlap with urinals (Z <= -0.15), door (X in [-0.57, 0.57]), or left counter!
         const gp::RoomDims rd = gp::room_dims_for_layout(
             st == gp::PianoStyle::Grand ? gp::RestroomLayout::GrandHall : gp::RestroomLayout::Classic);
-        CHECK(pl.body_min.z > 0.50f);              // Clear of urinals
-        CHECK(pl.body_max.x < -0.60f);             // Clear of exit doorway
-        CHECK(pl.body_min.x > rd.min_x + 0.65f);   // Clear of left wall sink/board counter!
-        CHECK(pl.body_max.z <= rd.max_z + 0.01f);  // Strictly inside room walls!
+        const gp::Vec3 wmin = pl.pose.to_world(pl.body_min);
+        const gp::Vec3 wmax = pl.pose.to_world(pl.body_max);
+        CHECK(wmin.z > 0.50f);              // Clear of urinals
+        CHECK(wmax.x < -0.60f);             // Clear of exit doorway
+        CHECK(wmin.x > rd.min_x + 0.65f);   // Clear of left wall sink/board counter!
+        CHECK(wmax.z <= rd.max_z + 0.01f);  // Strictly inside room walls!
     }
 
     // 3. Dual Interaction Rule inside GameSession (Click key = free-play in Lobby; Click body OR Press E = PianoRhythm!)
@@ -2074,13 +2092,15 @@ TEST_CASE("v0.1.7 P2 Full 88-Key Piano Frequencies, Black-Key Priority, Dual Int
 
     // Walk right in front of middle C (MIDI 60 -> key_idx = 39) and aim straight at key 39!
     const gp::PianoKeyBounds c4 = gp::compute_piano_key_bounds(pl, 39);
-    const gp::Vec3 c4_pt{0.5f * (c4.bmin.x + c4.bmax.x), c4.bmax.y, c4.bmin.z + 0.025f};
-    // Move player to (c4_pt.x, 1.62, pl.keybed_center.z - 0.60) facing +Z and looking down at c4_pt
-    while (std::fabs(sess.snapshot().player_pos.x - c4_pt.x) > 0.08f ||
-           std::fabs(sess.snapshot().player_pos.z - (pl.keybed_center.z - 0.65f)) > 0.08f) {
+    const gp::Vec3 c4_local{0.5f * (c4.bmin.x + c4.bmax.x), c4.bmax.y, c4.bmin.z + 0.025f};
+    const gp::Vec3 c4_pt = pl.pose.to_world(c4_local);
+    const gp::Vec3 stand_pt = pl.pose.to_world({c4_local.x, 1.62f, pl.keybed_center.z - 0.65f});
+    for (int step_i = 0; step_i < 240; ++step_i) {
+        if (std::fabs(sess.snapshot().player_pos.x - stand_pt.x) <= 0.08f &&
+            std::fabs(sess.snapshot().player_pos.z - stand_pt.z) <= 0.08f) break;
         gp::SemanticInputFrame mv{};
-        const float dx = c4_pt.x - sess.snapshot().player_pos.x;
-        const float dz = (pl.keybed_center.z - 0.65f) - sess.snapshot().player_pos.z;
+        const float dx = stand_pt.x - sess.snapshot().player_pos.x;
+        const float dz = stand_pt.z - sess.snapshot().player_pos.z;
         mv.move_strafe = gp::clamp_val(dx * 3.0f, -1.0f, 1.0f);
         mv.move_forward = gp::clamp_val(-dz * 3.0f, -1.0f, 1.0f);
         (void)sess.update(1.0f / 60.0f, mv);
@@ -2167,6 +2187,255 @@ TEST_CASE("v0.1.7 P2 Full 88-Key Piano Frequencies, Black-Key Priority, Dual Int
         auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
         REQUIRE(lr.has_value());
         for (const char* k : kV017Keys) {
+            CHECK(lr.value().get(k) != k);
+        }
+    }
+}
+
+TEST_CASE("v0.1.8 P0/P1 All 9 World Floor Plans: Walkability, L-Shape Cutout, Center Island Loop, Spawn & Ceiling") {
+    const gp::GameConfig cfg = gp::make_default_config();
+    const gp::RestroomTheme& th = cfg.themes.front();
+
+    for (int k = 0; k < static_cast<int>(gp::FloorPlanKind::Count); ++k) {
+        const auto kind = static_cast<gp::FloorPlanKind>(k);
+        gp::Pcg32 rng(123456ULL + static_cast<uint64_t>(k) * 7919ULL, 0xA1B2C3D4ULL);
+        const gp::FloorPlanSpec fp = gp::build_floor_plan_spec(kind, rng, 4u);
+
+        // 1. Spawn point strictly walkable AND looking INTO the room (0.75m ahead along spawn_yaw is walkable!)
+        CHECK(fp.is_point_walkable(fp.spawn_pos.x, fp.spawn_pos.z));
+        const gp::Vec3 look_fwd{std::sin(fp.spawn_yaw), 0.0f, -std::cos(fp.spawn_yaw)};
+        const gp::Vec3 ahead = fp.spawn_pos + look_fwd * 0.75f;
+        CHECK(fp.is_point_walkable(ahead.x, ahead.z, 0.25f, 0.10f));
+
+        // 2. All urinal standing spots sit cleanly inside walkable room space without overlapping solid obstacles
+        REQUIRE(fp.urinal_count >= 2u);
+        for (uint8_t ui = 0; ui < fp.urinal_count; ++ui) {
+            const gp::Vec3 st = fp.urinal_stand_pos(ui, 0.34f, 1.60f);
+            CHECK(fp.is_point_walkable(st.x, st.z, 0.28f, 0.14f));
+        }
+
+        // 3. Every InvertedCeilingUrinal candidate spot sits strictly beneath a valid ceiling surface!
+        REQUIRE(fp.ceiling_spot_count >= 3u);
+        for (uint8_t ci = 0; ci < fp.ceiling_spot_count; ++ci) {
+            CHECK(fp.is_under_valid_ceiling(fp.ceiling_spots[ci].x, fp.ceiling_spots[ci].z));
+        }
+
+        // 4. Cleaning Auntie patrol endpoints sit strictly inside walkable space
+        CHECK(fp.is_point_walkable(fp.auntie_patrol_a.x, fp.auntie_patrol_a.z, 0.30f, 0.15f));
+        CHECK(fp.is_point_walkable(fp.auntie_patrol_b.x, fp.auntie_patrol_b.z, 0.30f, 0.15f));
+
+        // 5. Procedural 3D architecture mesh builds cleanly for every topology
+        const auto room_mesh = gp::app::build_floor_plan_room_mesh(th, fp);
+        CHECK(room_mesh.vertices.size() >= 60u);
+        CHECK(room_mesh.indices.size() >= 90u);
+    }
+
+    // Verify L-Shaped blind cutout corner is strictly non-walkable while walking around the bend succeeds!
+    {
+        gp::Pcg32 rng(777ULL, 999ULL);
+        const gp::FloorPlanSpec lfp = gp::build_floor_plan_spec(gp::FloorPlanKind::LShaped, rng, 4u);
+        CHECK(lfp.zone_count == 2u);
+        CHECK(!lfp.is_point_walkable(1.60f, 4.20f)); // Exterior blind cutout void!
+        CHECK(!lfp.is_point_walkable(0.95f, 3.10f)); // Exterior blind cutout void!
+        CHECK(!lfp.is_under_valid_ceiling(1.60f, 4.20f));
+
+        // Smooth walking path from Wing B entrance (-1.4, 5.0) -> L-bend (-1.4, 1.2) -> Wing A right (1.6, 1.2)
+        gp::Vec3 p = lfp.spawn_pos;
+        const gp::Vec3 waypoints[3] = {{-1.40f, 1.62f, 2.40f}, {-1.40f, 1.62f, 1.15f}, {1.60f, 1.62f, 1.15f}};
+        for (const auto& wp : waypoints) {
+            for (int step = 0; step < 60; ++step) {
+                const gp::Vec3 d = wp - p;
+                if (gp::length(d) < 0.05f) break;
+                p = lfp.resolve_walk_position(p, p + gp::normalize_safe(d) * 0.08f);
+            }
+            CHECK(gp::distance(p, wp) < 0.12f);
+        }
+        // Attempting to walk directly into the blind corner (1.5, 4.0) from Wing A is blocked by the inner wall!
+        gp::Vec3 blocked = p;
+        for (int step = 0; step < 60; ++step) {
+            blocked = lfp.resolve_walk_position(blocked, blocked + gp::Vec3{0.0f, 0.0f, 0.08f});
+        }
+        CHECK(blocked.z <= 2.15f);
+    }
+
+    // Verify CenterIsland blocks walking through the middle core while supporting a full 360-deg loop!
+    {
+        gp::Pcg32 rng(888ULL, 111ULL);
+        const gp::FloorPlanSpec cifp = gp::build_floor_plan_spec(gp::FloorPlanKind::CenterIsland, rng, 5u);
+        CHECK(cifp.has_center_island);
+        CHECK(!cifp.is_point_walkable(0.0f, 0.0f)); // Solid plumbing island core!
+        // 4 cardinal loop points around the island are all walkable!
+        CHECK(cifp.is_point_walkable(-2.75f,  0.00f));
+        CHECK(cifp.is_point_walkable( 0.00f, -1.45f));
+        CHECK(cifp.is_point_walkable( 2.75f,  0.00f));
+        CHECK(cifp.is_point_walkable( 0.00f,  1.85f));
+        // Back-to-back urinals sit on two distinct banks (front yaw=0, rear yaw=pi)
+        CHECK(cifp.urinal_bank_id[0] == 0u);
+        CHECK(cifp.urinal_bank_id[cifp.urinal_count - 1u] == 1u);
+    }
+}
+
+TEST_CASE("v0.1.8 P1 500-Seed Floor-Plan Distribution (Classic Highest), Divider States & Ultra-Dense Micro-Urinals") {
+    auto cfg_res = gp::load_game_config_from_dir(GP_ASSETS_DIR);
+    REQUIRE(cfg_res.has_value());
+    const auto& cfg = cfg_res.value();
+
+    int plan_counts[static_cast<int>(gp::FloorPlanKind::Count)]{};
+    int div_normal = 0, div_broken = 0, div_none = 0;
+    int ultra_dense_rounds = 0;
+    bool checked_broken_tilt = false;
+    bool checked_dense_sdf = false;
+
+    for (uint32_t i = 0; i < 500u; ++i) {
+        const auto rnd = gp::generate_round(cfg, 42000ULL + i * 3571ULL, (i % 6u) + 1u, false, 1u, gp::kRandomThemeId);
+        const auto& fp = rnd.floor_plan;
+        ++plan_counts[static_cast<int>(fp.kind)];
+
+        // Every ceiling urinal spot is strictly valid
+        CHECK(fp.is_under_valid_ceiling(rnd.ceiling_urinal_pos.x, rnd.ceiling_urinal_pos.z));
+
+        if (fp.divider_state == gp::DividerState::Normal) ++div_normal;
+        else if (fp.divider_state == gp::DividerState::Broken) {
+            ++div_broken;
+            for (uint8_t d = 0; d < fp.divider_count; ++d) {
+                if (fp.dividers[d].broken && std::fabs(fp.dividers[d].tilt_z) >= 0.20f) {
+                    checked_broken_tilt = true;
+                }
+            }
+        } else {
+            ++div_none;
+            CHECK(fp.divider_count == 0u);
+        }
+
+        if (fp.ultra_dense_urinals) {
+            ++ultra_dense_rounds;
+            CHECK(rnd.urinal_count >= 5u);
+            CHECK(rnd.urinal_count <= 6u);
+            CHECK(fp.urinal_spacing == doctest::Approx(0.46f));
+            CHECK(fp.divider_count == 0u);
+            for (const auto& sl : rnd.urinals) {
+                CHECK(sl.style == gp::UrinalStyle::StandardPorcelain);
+                CHECK(sl.porcelain_size == gp::PorcelainSizeVariant::Compact);
+            }
+            if (!checked_dense_sdf) {
+                const auto sdf = gp::make_styled_urinal_sdf(cfg.urinal_sdf, 0u, 0.0f, 0.0f, 1u);
+                CHECK(sdf.bowl_half_extents.x <= 0.16f);
+                CHECK(sdf.bowl_half_extents.x * 2.0f < fp.urinal_spacing); // Adjacent bowls never interpenetrate!
+                checked_dense_sdf = true;
+            }
+        }
+    }
+
+    // Classic holds the highest single probability (~32%), and EVERY single one of the 9 floor plans spawns cleanly!
+    const int classic_n = plan_counts[static_cast<int>(gp::FloorPlanKind::Classic)];
+    CHECK(classic_n >= 120);
+    for (int k = 1; k < static_cast<int>(gp::FloorPlanKind::Count); ++k) {
+        CHECK(classic_n > plan_counts[k] * 2);
+        CHECK(plan_counts[k] >= 15);
+    }
+
+    // Divider states (Normal > Broken & None) + ultra-dense micro-urinal rows all spawn cleanly
+    CHECK(div_normal > div_broken * 2);
+    CHECK(div_broken >= 30);
+    CHECK(div_none >= 40);
+    CHECK(checked_broken_tilt);
+    CHECK(ultra_dense_rounds >= 30);
+    CHECK(checked_dense_sdf);
+    CHECK(!gp::app::build_broken_divider_mesh(cfg.themes.front()).indices.empty());
+}
+
+TEST_CASE("v0.1.8 P2 Talkable Cleaning Auntie: Raycast, Patrol Pause, Context-Aware Dialogue, [Space] Reply & i18n") {
+    const gp::GameConfig cfg = gp::make_default_config();
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+
+    // 1. Default polite small talk + raycast hover + patrol pause + [Space] reply!
+    sess.start_new_run(88421ULL, 1u, false, 1u, static_cast<int>(gp::FloorPlanKind::Classic));
+    sess.debug_enable_auntie();
+    REQUIRE(sess.snapshot().auntie_active);
+
+    // Aim directly at Auntie from Lobby spawn and verify raycast hits LobbyTarget::CleaningAuntie!
+    const gp::Vec3 auntie_torso{sess.snapshot().auntie_pos.x, 1.05f, sess.snapshot().auntie_pos.z};
+    const gp::Vec3 to_a = auntie_torso - sess.snapshot().player_pos;
+    const float tyaw = std::atan2(to_a.x, -to_a.z);
+    const float tpitch = std::atan2(to_a.y, std::fmax(0.05f, std::sqrt(to_a.x * to_a.x + to_a.z * to_a.z)));
+    gp::SemanticInputFrame aim{};
+    aim.look_delta_x = (tyaw - sess.snapshot().player_yaw) / 0.0025f;
+    aim.look_delta_y = (tpitch - sess.snapshot().player_pitch) / 0.0025f;
+    (void)sess.update(1.0f / 60.0f, aim);
+    CHECK(sess.snapshot().hovered_target == gp::LobbyTarget::CleaningAuntie);
+
+    // Press E to talk -> pauses Auntie's stride, activates reply prompt, emits context-aware line!
+    gp::SemanticInputFrame talk{};
+    talk.interact_pressed = true;
+    (void)sess.update(1.0f / 60.0f, talk);
+    CHECK(sess.snapshot().auntie_talking);
+    CHECK(sess.snapshot().auntie_reply_active);
+    CHECK(std::string(sess.snapshot().banter_loc_key).find("banter.auntie_talk.") == 0u);
+    const gp::Vec3 pos_at_talk = sess.snapshot().auntie_pos;
+
+    // Advance 1.0s: Auntie remains paused in place while talking!
+    for (int i = 0; i < 60; ++i) {
+        (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    CHECK(gp::distance(sess.snapshot().auntie_pos, pos_at_talk) < 0.001f);
+
+    // Press Space to reply ("Sorry, Auntie!") -> stays in Lobby (does NOT Rush!), awards +10 Dignity Coins once!
+    const int32_t coins_before = sess.save_data().dignity_coins;
+    gp::SemanticInputFrame reply{};
+    reply.pulse_pressed = true;
+    const auto rep_cues = sess.update(1.0f / 60.0f, reply);
+    CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+    CHECK(!sess.snapshot().auntie_reply_active);
+    CHECK(rep_cues.qte_success);
+    CHECK(sess.save_data().dignity_coins == coins_before + 10);
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.auntie_reply.0");
+
+    // Second talk + reply in same round gives 0 extra coins (anti-farming cap!)
+    (void)sess.interact_cleaning_auntie();
+    (void)sess.reply_to_cleaning_auntie();
+    CHECK(sess.save_data().dignity_coins == coins_before + 10);
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.auntie_reply.1");
+
+    // 2. Context-aware dialogue reacts to Grand Piano!
+    sess.start_new_run(19ULL, 1u, false, 1u, static_cast<int>(gp::FloorPlanKind::GrandHall));
+    sess.debug_enable_auntie();
+    CHECK(sess.interact_cleaning_auntie());
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.auntie_talk.grand_piano");
+
+    // 3. Context-aware dialogue reacts to Wet Tissues stuck on restroom walls!
+    sess.interact_tissue_dispenser();
+    sess.interact_sink();
+    CHECK(sess.snapshot().held_tissue == gp::HeldTissueState::Wet);
+    CHECK(sess.try_stick_held_tissue_along_view());
+    CHECK(sess.interact_cleaning_auntie());
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.auntie_talk.wet_tissue");
+
+    // 4. Context-aware dialogue reacts to Wet Pants!
+    for (int i = 0; i < 2400 && sess.snapshot().hold_it_stage != gp::HoldItStage::WetPants; ++i) {
+        (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    REQUIRE(sess.snapshot().wet_pants);
+    CHECK(sess.interact_cleaning_auntie());
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.auntie_talk.wet_pants");
+
+    // 5. All new v0.1.8 localization keys present across zh-CN, zh-TW, and en-US!
+    static constexpr const char* kV018Keys[] = {
+        "floor_plan.classic", "floor_plan.side_door_right_urinals", "floor_plan.mirrored_classic",
+        "floor_plan.l_shaped", "floor_plan.narrow_corridor", "floor_plan.center_island",
+        "floor_plan.compact_mixed", "floor_plan.grand_hall", "floor_plan.open_scenic",
+        "hover.auntie_chat", "hud.auntie_reply_prompt",
+        "banter.ultra_dense.0", "banter.no_dividers.0", "banter.broken_dividers.0",
+        "banter.auntie_talk.wet_pants", "banter.auntie_talk.wet_tissue",
+        "banter.auntie_talk.splashed", "banter.auntie_talk.grand_piano",
+        "banter.auntie_talk.ceiling_urinal", "banter.auntie_talk.no_dividers",
+        "banter.auntie_talk.polite.0", "banter.auntie_talk.polite.1",
+        "banter.auntie_reply.0", "banter.auntie_reply.1"
+    };
+    for (const char* loc_id : {"zh-CN", "zh-TW", "en-US"}) {
+        auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
+        REQUIRE(lr.has_value());
+        for (const char* k : kV018Keys) {
             CHECK(lr.value().get(k) != k);
         }
     }

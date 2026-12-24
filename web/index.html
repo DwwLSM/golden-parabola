@@ -301,20 +301,12 @@
   <div id="hud-tissue-pill"></div>
   <div id="toast"></div>
 
-  <!-- Context-Aware Bottom Action Bar (Lobby-only controls hide completely during Aiming/FinalDrop/Exit!) -->
+  <!-- Clean Diegetic Bottom Action Bar (Only top-level Lobby toggles; walk up & Click/E on 3D fixtures directly!) -->
   <div id="hud-actions" style="display:none;">
     <button id="btn-rush" class="btn btn-gold lobby-only" onclick="gpCall('gp_web_request_rush')">憋不住了 (Rush)</button>
-    <button id="btn-wash-hands" class="btn btn-gold lobby-only" style="display:none;background:#38e078;border-color:#38e078;" onclick="gpCall('gp_web_interact_sink')">去洗手台洗手 (+250)</button>
-    <button id="btn-exit-door" class="btn lobby-only" style="display:none;border-color:#f5c838;color:#ffe680;" onclick="gpCall('gp_web_interact_door')">走去大门离开</button>
-    <button id="btn-sink-cover" class="btn btn-gold lobby-only" style="display:none;background:#52e5f5;border-color:#52e5f5;" onclick="gpCall('gp_web_interact_sink')">洗手盆假装溅湿</button>
     <button id="btn-vending" class="btn lobby-only" onclick="gpCall('gp_web_interact_vending')">售货机饮料</button>
     <button id="btn-mirror" class="btn lobby-only" onclick="gpCall('gp_web_interact_mirror')">镜子设置</button>
     <button id="btn-board" class="btn lobby-only" onclick="gpCall('gp_web_interact_board')">评比表/图鉴</button>
-    <button id="btn-piano" class="btn lobby-only" style="display:none;border-color:#f5c838;color:#ffea94;" onclick="gpCall('gp_web_open_piano_rhythm')">钢琴音游 (4轨)</button>
-    <button id="btn-door" class="btn lobby-only" onclick="gpCall('gp_web_interact_door')">开关大门</button>
-    <button id="btn-tissue" class="btn lobby-only" onclick="gpCall('gp_web_grab_tissue')">抽纸巾</button>
-    <button id="btn-wet-tissue" class="btn lobby-only" style="display:none;border-color:#52e5f5;color:#bff6ff;" onclick="gpCall('gp_web_interact_sink')">去洗手盆浸湿</button>
-    <button id="btn-stick-tissue" class="btn lobby-only" style="display:none;border-color:#f5c838;color:#fff2b2;" onclick="gpCall('gp_web_stick_tissue')">贴纸巾</button>
   </div>
 
   <!-- Pause / Pointer Lock Lost Modal (beat === 12 || beat === 13) -->
@@ -800,15 +792,11 @@
     function syncLocaleLabels(locale) {
       const s = UI_STRINGS[locale] || UI_STRINGS['zh-CN'];
       document.getElementById('btn-rush').textContent = s.rush;
-      document.getElementById('btn-sink-cover').textContent = s.sinkCover;
-      document.getElementById('btn-wash-hands').textContent = s.washHands;
-      document.getElementById('btn-piano').textContent = s.pianoBtn;
       document.getElementById('btn-piano-replay').textContent = s.pianoReplay;
       document.getElementById('btn-close-piano').textContent = s.close;
       document.getElementById('btn-vending').textContent = s.vending;
       document.getElementById('btn-mirror').textContent = s.mirror;
       document.getElementById('btn-board').textContent = s.board;
-      document.getElementById('btn-wet-tissue').textContent = s.wetTissue;
       document.getElementById('lbl-theme').textContent = s.themeLbl;
       document.getElementById('vending-heading').textContent = s.vendingTitle;
       document.getElementById('mirror-heading').textContent = s.mirrorTitle;
@@ -902,9 +890,10 @@
             syncLocaleLabels(data.locale);
           }
 
-          // Localized HUD Pills (uses drink_name, never raw ID!)
+          // Localized HUD Pills (uses floor_plan_name + drink_name, never raw ID!)
+          const fpTag = data.floor_plan_name ? ` · ${data.floor_plan_name}` : '';
           document.getElementById('hud-left').textContent =
-            `R${data.round} · ${data.drink_name} · ${s.score} ${data.score} · ${s.coins} ${data.dignity_coins} · ${s.codex} ${data.codex_count}/15`;
+            `R${data.round}${fpTag} · ${data.drink_name} · ${s.score} ${data.score} · ${s.coins} ${data.dignity_coins} · ${s.codex} ${data.codex_count}/15`;
           document.getElementById('hud-right').textContent =
             `${Math.round(data.pen_db)} dB (${s.raw} ${Math.round(data.raw_db)} dB)`;
 
@@ -988,37 +977,16 @@
             tisPill.style.display = 'none';
           }
 
-          // Context-Aware Bottom Bar: completely hidden during Aiming / FinalDrop / Exit!
+          // Clean Diegetic Bottom Bar: only top-level Lobby toggles; all 3D fixtures use crosshair Click / E!
           const inLobbyContext = (data.beat === 0 || data.beat === 1 || data.beat === 2 || data.beat === 3);
           const actionsBar = document.getElementById('hud-actions');
           if (doorOpen) {
             actionsBar.style.display = inLobbyContext ? 'flex' : 'none';
           }
-          const inActiveLobby = (data.beat === 0);
           document.getElementById('btn-rush').style.display = (inLobbyContext && !data.wet_pants && !data.post_aim_phase) ? 'inline-block' : 'none';
-          document.getElementById('btn-wash-hands').style.display = (inActiveLobby && data.post_aim_phase && !data.hands_washed) ? 'inline-block' : 'none';
-          const btnExitPost = document.getElementById('btn-exit-door');
-          btnExitPost.style.display = (inActiveLobby && data.post_aim_phase) ? 'inline-block' : 'none';
-          btnExitPost.textContent = data.hands_washed ? s.exitWashed : s.exitUnwashed;
-          document.getElementById('btn-sink-cover').style.display = (inActiveLobby && data.wet_pants) ? 'inline-block' : 'none';
           document.getElementById('btn-vending').style.display = inLobbyContext ? 'inline-block' : 'none';
           document.getElementById('btn-mirror').style.display = inLobbyContext ? 'inline-block' : 'none';
           document.getElementById('btn-board').style.display = inLobbyContext ? 'inline-block' : 'none';
-          document.getElementById('btn-piano').style.display = (inActiveLobby && data.piano_style && data.piano_style !== 'none') ? 'inline-block' : 'none';
-
-          const btnDoor = document.getElementById('btn-door');
-          btnDoor.style.display = (inActiveLobby && !data.post_aim_phase) ? 'inline-block' : 'none';
-          btnDoor.textContent = data.open_door ? s.doorJammed : (data.lobby_door_open ? s.doorClose : s.doorOpen);
-
-          const btnTis = document.getElementById('btn-tissue');
-          const btnWetTis = document.getElementById('btn-wet-tissue');
-          const btnStickTis = document.getElementById('btn-stick-tissue');
-          const holding = (data.held_tissue && data.held_tissue !== 'none');
-          btnTis.style.display = inActiveLobby ? 'inline-block' : 'none';
-          btnTis.textContent = holding ? s.dropTissue : s.grabTissue;
-          btnWetTis.style.display = (inActiveLobby && data.held_tissue === 'dry' && !data.wet_pants) ? 'inline-block' : 'none';
-          btnStickTis.style.display = (inActiveLobby && holding) ? 'inline-block' : 'none';
-          btnStickTis.textContent = (data.held_tissue === 'wet') ? s.stickWet : s.stickDry;
 
           // Event Banner
           const banner = document.getElementById('hud-banner');
@@ -1027,6 +995,10 @@
             const ts = (data.tremble_sec || 0).toFixed(1);
             msg = data.locale === 'en-US' ? `LEGS SHAKING! ${ts}s LEFT — GET TO A URINAL!`
                 : (data.locale === 'zh-TW' ? `腿開始發抖了！還能硬撐 ${ts} 秒，快衝小便池！` : `腿开始发抖了！还能硬撑 ${ts} 秒，快冲小便池！`);
+          }
+          else if (data.beat === 0 && data.auntie_reply) {
+            msg = data.locale === 'en-US' ? '[Space] "Sorry, Auntie!" (Defuse Cringe +10 Coins)'
+                : (data.locale === 'zh-TW' ? '[Space] 「不好意思阿姨！」（緩解尷尬 +10 體面幣）' : '[Space] “不好意思阿姨！”（缓解尴尬 +10 体面币）');
           }
           else if (data.beat === 0 && data.hold_it_stage === 2) {
             msg = data.locale === 'en-US' ? 'WET PANTS! Walk to the sink and pretend it\'s sink water!'

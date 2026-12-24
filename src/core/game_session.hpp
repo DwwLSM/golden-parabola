@@ -79,7 +79,8 @@ enum class LobbyTarget : uint8_t {
     Sink,
     TissueDispenser,
     PianoKey,
-    PianoBody
+    PianoBody,
+    CleaningAuntie
 };
 
 enum class CringeEndingType : uint8_t {
@@ -206,15 +207,20 @@ struct SessionSnapshot {
     bool sticker_interacted{false};
     bool cake_interacted{false};
 
-    // v0.1.5 Dynamic Social-Cringe Events & Secret Wedding Ending State
+    // v0.1.5 / v0.1.8 Dynamic Social-Cringe Events, Talkable Auntie & Secret Wedding Ending State
     bool open_door_active{false};
     float passerby_x{3.4f};
     bool passerby_in_doorway{false};
     bool open_door_exposed_now{false};
     bool auntie_active{false};
     float auntie_x{-0.85f};
+    Vec3 auntie_pos{-0.85f, 0.0f, 1.06f};
+    float auntie_yaw{0.0f};
     float auntie_dir{1.0f};
     float auntie_mop_phase{0.0f};
+    bool auntie_talking{false};
+    bool auntie_reply_active{false};
+    float auntie_reply_timer{0.0f};
     bool gay_prompt_active{false};
     float gay_prompt_timer{0.0f};
     bool wedding_funeral_gag{false};
@@ -223,18 +229,22 @@ struct SessionSnapshot {
     WeddingMusicState wedding_music{WeddingMusicState::Off};
     bool wedding_oops_caption{false};
 
-    // v0.1.6 3-Stage Hold-It Comedy, Layouts, Interactive Doors & Wet-Tissue Sandbox State
+    // v0.1.6 / v0.1.8 3-Stage Hold-It Comedy, World Floor Plans, Dividers, Interactive Doors & Wet-Tissue Sandbox State
     HoldItStage hold_it_stage{HoldItStage::Climbing};
     float tremble_remaining_sec{0.0f};
     bool wet_pants{false};
     Vec3 wet_pants_puddle_pos{0.0f, 0.005f, 2.35f};
+    FloorPlanKind floor_plan_kind{FloorPlanKind::Classic};
+    DividerState divider_state{DividerState::Normal};
+    bool ultra_dense_urinals{false};
+    float room_reverb_scale{1.0f};
     RestroomLayout layout{RestroomLayout::Classic};
     uint8_t stall_count{0};
     bool has_window{false};
     Vec3 ceiling_urinal_pos{0.0f, 3.05f, 1.45f};
     bool lobby_door_open{false};
     float lobby_door_jam_wiggle{0.0f};
-    std::array<bool, 2> stall_door_open{false, false};
+    std::array<bool, 3> stall_door_open{false, false, false};
     int8_t hovered_stall_index{-1};
     HeldTissueState held_tissue{HeldTissueState::None};
     uint32_t placed_tissue_count{0};
@@ -312,6 +322,10 @@ public:
             snap_.open_door_active = round_.open_door_event;
             snap_.lobby_door_open = round_.open_door_event;
             snap_.auntie_active = round_.mopping_auntie_event;
+            snap_.floor_plan_kind = round_.floor_plan.kind;
+            snap_.divider_state = round_.floor_plan.divider_state;
+            snap_.ultra_dense_urinals = round_.floor_plan.ultra_dense_urinals;
+            snap_.room_reverb_scale = round_.floor_plan.reverb_scale;
             snap_.layout = round_.layout;
             snap_.stall_count = round_.stall_count;
             snap_.has_window = round_.has_window;
@@ -342,13 +356,21 @@ public:
         start_new_run(compute_daily_seed(year, month, day), 1u, true, kCurrentRuleVersion);
     }
 
-    void start_new_run(uint64_t seed, uint32_t round_index = 1u, bool daily = false, uint32_t rule_ver = kCurrentRuleVersion) {
+    void start_new_run(
+        uint64_t seed,
+        uint32_t round_index = 1u,
+        bool daily = false,
+        uint32_t rule_ver = kCurrentRuleVersion,
+        int forced_floor_plan = -1)
+    {
         base_seed_ = seed;
         rule_version_ = rule_ver;
         daily_challenge_ = daily;
-        round_ = generate_round(cfg_, base_seed_, round_index, daily_challenge_, rule_version_, save_.settings.equipped_theme_id);
+        round_ = generate_round(cfg_, base_seed_, round_index, daily_challenge_, rule_version_,
+                                save_.settings.equipped_theme_id, forced_floor_plan);
         rng_.reseed(seed ^ (static_cast<uint64_t>(round_index) * 0x517CC1B727220A95ULL), 0x100B1E55ULL);
 
+        const auto& fp = round_.floor_plan;
         snap_ = SessionSnapshot{};
         snap_.beat = GameBeat::Lobby;
         snap_.round_index = round_.round_index;
@@ -358,6 +380,10 @@ public:
         snap_.open_door_active = round_.open_door_event;
         snap_.lobby_door_open = round_.open_door_event;
         snap_.auntie_active = round_.mopping_auntie_event;
+        snap_.floor_plan_kind = fp.kind;
+        snap_.divider_state = fp.divider_state;
+        snap_.ultra_dense_urinals = fp.ultra_dense_urinals;
+        snap_.room_reverb_scale = fp.reverb_scale;
         snap_.layout = round_.layout;
         snap_.stall_count = round_.stall_count;
         snap_.has_window = round_.has_window;
@@ -365,16 +391,24 @@ public:
         snap_.piano_style = round_.piano_style;
         snap_.speaker_music_active = (round_.speaker_music_mode == SpeakerMusicMode::FromStart);
         snap_.speaker_track_id = round_.speaker_track_id;
-        snap_.stall_door_open = {false, false};
+        snap_.stall_door_open = {false, false, false};
         snap_.passerby_x = 3.4f;
-        snap_.auntie_x = -0.85f;
+        auntie_patrol_t_ = 0.25f;
+        snap_.auntie_pos = lerp_v3(fp.auntie_patrol_a, fp.auntie_patrol_b, auntie_patrol_t_);
+        snap_.auntie_x = snap_.auntie_pos.x;
         snap_.auntie_dir = 1.0f;
         snap_.auntie_mop_phase = 0.0f;
+        snap_.auntie_talking = false;
+        snap_.auntie_reply_active = false;
+        snap_.auntie_reply_timer = 0.0f;
+        auntie_talking_timer_ = 0.0f;
+        auntie_replied_this_round_ = false;
+        auntie_talk_count_ = 0u;
+        row_modifier_banter_done_ = false;
         snap_.active_anomalies = round_.global_anomalies;
         snap_.selected_urinal = round_.safe_urinal_index;
-        const RoomDims rdims = room_dims_for_layout(round_.layout);
-        snap_.player_pos = {0.0f, 1.62f, 2.35f + rdims.front_dz * 0.45f};
-        snap_.player_yaw = 0.0f;
+        snap_.player_pos = fp.spawn_pos;
+        snap_.player_yaw = fp.spawn_yaw;
         snap_.player_pitch = 0.0f;
 
         placed_tissues_ = {};
@@ -573,17 +607,15 @@ public:
         if (snap_.post_aim_phase) {
             out_of_order_cooldown_ = 0.85f;
             emit_banter("banter.post_aim_urinal.0", true);
-            if (snap_.player_pos.z < 0.56f) {
-                snap_.player_pos.z = 0.58f;
-            }
+            const Vec3 back = round_.floor_plan.urinal_stand_pos(slot_index < round_.urinal_count ? slot_index : 0u, 0.72f, 1.62f);
+            snap_.player_pos = round_.floor_plan.resolve_walk_position(snap_.player_pos, back);
             return false;
         }
         if (snap_.hold_it_stage == HoldItStage::WetPants) {
             out_of_order_cooldown_ = 0.85f;
             emit_banter("banter.wet_pants_urinal.0", true);
-            if (snap_.player_pos.z < 0.56f) {
-                snap_.player_pos.z = 0.58f;
-            }
+            const Vec3 back = round_.floor_plan.urinal_stand_pos(slot_index < round_.urinal_count ? slot_index : 0u, 0.72f, 1.62f);
+            snap_.player_pos = round_.floor_plan.resolve_walk_position(snap_.player_pos, back);
             return false;
         }
         if (slot_index >= round_.urinal_count) slot_index = round_.safe_urinal_index;
@@ -597,9 +629,8 @@ public:
             pending_out_of_order_cue_ = true;
             out_of_order_cooldown_ = 0.90f;
             emit_banter((rng_.next_bounded(2u) == 0u) ? "banter.out_of_order.0" : "banter.out_of_order.1", true);
-            if (snap_.player_pos.z < 0.56f) {
-                snap_.player_pos.z = 0.58f;
-            }
+            const Vec3 back = round_.floor_plan.urinal_stand_pos(slot_index, 0.76f, 1.62f);
+            snap_.player_pos = round_.floor_plan.resolve_walk_position(snap_.player_pos, back);
             return false;
         }
         snap_.selected_urinal = slot_index;
@@ -633,13 +664,87 @@ public:
         return true;
     }
 
-    // Interactive Enclosed Stall Door toggle
+    // Interactive Enclosed Stall Door toggle (supports 0..3 stalls!)
     bool interact_stall_door(uint8_t idx, AudioCueEvents* out_cues = nullptr) {
-        if (snap_.beat != GameBeat::Lobby || idx >= round_.stall_count || idx >= 2u) return false;
+        if (snap_.beat != GameBeat::Lobby || idx >= round_.stall_count || idx >= 3u) return false;
         snap_.stall_door_open[idx] = !snap_.stall_door_open[idx];
         if (out_cues) out_cues->door_clean_open = true;
         else pending_door_toggle_cue_ = true;
         return true;
+    }
+
+    // Talkable Cleaning Auntie interaction (Click / E when aiming at patrolling Auntie in Lobby!)
+    bool interact_cleaning_auntie(AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby || !snap_.auntie_active) return false;
+
+        // Pause patrol stride and turn Auntie directly toward the player!
+        auntie_talking_timer_ = 5.5f;
+        snap_.auntie_talking = true;
+        const Vec3 to_player = snap_.player_pos - snap_.auntie_pos;
+        if (length_sq({to_player.x, 0.0f, to_player.z}) > 1e-4f) {
+            // Auntie mesh front faces +Z in local space; Pose2D::dir_to_world({0,0,1}) = {sin(yaw), 0, cos(yaw)}
+            snap_.auntie_yaw = std::atan2(to_player.x, to_player.z);
+        }
+
+        // Count active floor splats for live context-aware reaction
+        int active_splats = 0;
+        for (const auto& sp : fluid_.splats()) {
+            if (sp.active) ++active_splats;
+        }
+
+        const char* line_key = "banter.auntie_talk.polite.0";
+        if (snap_.wet_pants) {
+            line_key = "banter.auntie_talk.wet_pants";
+        } else if (snap_.placed_wet_tissue_count > 0u) {
+            line_key = "banter.auntie_talk.wet_tissue";
+        } else if (active_splats > 0) {
+            line_key = "banter.auntie_talk.splashed";
+        } else if (round_.piano_style == PianoStyle::Grand) {
+            line_key = "banter.auntie_talk.grand_piano";
+        } else if (has_anomaly(round_.global_anomalies, AnomalyBit::InvertedCeilingUrinal)) {
+            line_key = "banter.auntie_talk.ceiling_urinal";
+        } else if (round_.floor_plan.divider_state == DividerState::None || round_.floor_plan.ultra_dense_urinals) {
+            line_key = "banter.auntie_talk.no_dividers";
+        } else {
+            line_key = ((auntie_talk_count_ & 1u) == 0u)
+                ? "banter.auntie_talk.polite.0"
+                : "banter.auntie_talk.polite.1";
+        }
+        ++auntie_talk_count_;
+        emit_banter(line_key, true);
+
+        // Open quick optional [Space] "Sorry, Auntie!" reply prompt!
+        snap_.auntie_reply_active = true;
+        snap_.auntie_reply_timer = 5.0f;
+        if (out_cues) out_cues->qte_success = true;
+        return true;
+    }
+
+    // Quick [Space] apology/reply to Auntie: defuses embarrassment & awards +10 Dignity Coins (capped once/round)
+    bool reply_to_cleaning_auntie(AudioCueEvents* out_cues = nullptr) {
+        if (!snap_.auntie_reply_active || !snap_.auntie_active) return false;
+        snap_.auntie_reply_active = false;
+        snap_.auntie_reply_timer = 0.0f;
+        snap_.embarrassment = std::fmax(0.0f, snap_.embarrassment - 20.0f);
+        if (!auntie_replied_this_round_) {
+            auntie_replied_this_round_ = true;
+            save_.dignity_coins += 10;
+            emit_banter("banter.auntie_reply.0", true);
+        } else {
+            emit_banter("banter.auntie_reply.1", true);
+        }
+        auntie_talking_timer_ = std::fmin(auntie_talking_timer_, 1.5f);
+        if (out_cues) out_cues->qte_success = true;
+        return true;
+    }
+
+    // Force-enable Cleaning Auntie in Lobby (for deterministic showcase/testing)
+    void debug_enable_auntie() noexcept {
+        round_.mopping_auntie_event = true;
+        snap_.auntie_active = true;
+        auntie_patrol_t_ = 0.45f;
+        snap_.auntie_pos = lerp_v3(round_.floor_plan.auntie_patrol_a, round_.floor_plan.auntie_patrol_b, auntie_patrol_t_);
+        snap_.auntie_x = snap_.auntie_pos.x;
     }
 
     // Interactive Sink:
@@ -772,24 +877,20 @@ public:
             return false;
         }
 
-        // Convert door-attached hits into hinge-local coordinates so tissues swing seamlessly WITH the door!
-        const RoomDims rdims = room_dims_for_layout(round_.layout);
-        auto rot_y_vec = [](Vec3 v, float rad) noexcept -> Vec3 {
-            const float c = std::cos(rad), s = std::sin(rad);
-            return {v.x * c + v.z * s, v.y, -v.x * s + v.z * c};
-        };
+        // Convert door-attached hits into hinge-local coordinates so tissues swing seamlessly WITH any rotated door!
+        const auto& fp = round_.floor_plan;
         if (attached_door == 0) {
-            const Vec3 hinge{-0.55f, 0.0f, rdims.max_z - 0.04f};
             const float ang = snap_.lobby_door_open ? 1.68f : 0.0f;
-            hit_pos = rot_y_vec(hit_pos - hinge, -ang);
-            hit_norm = normalize_safe(rot_y_vec(hit_norm, -ang), {0.0f, 0.0f, -1.0f});
-        } else if (attached_door == 1 || attached_door == 2) {
+            const Pose2D door_leaf_pose{fp.door_pose.to_world({-0.55f, 0.0f, -0.04f}), fp.door_pose.yaw + ang};
+            hit_pos = door_leaf_pose.to_local(hit_pos);
+            hit_norm = normalize_safe(door_leaf_pose.dir_to_local(hit_norm), {0.0f, 0.0f, -1.0f});
+        } else if (attached_door >= 1 && attached_door <= 3) {
             const uint8_t s = static_cast<uint8_t>(attached_door - 1);
-            const float z0 = 0.14f + static_cast<float>(s) * 0.84f;
-            const Vec3 hinge{2.25f, 0.0f, z0 + 0.03f};
             const float ang = snap_.stall_door_open[s] ? -1.48f : 0.0f;
-            hit_pos = rot_y_vec(hit_pos - hinge, -ang);
-            hit_norm = normalize_safe(rot_y_vec(hit_norm, -ang), {-1.0f, 0.0f, 0.0f});
+            const Pose2D hinge = fp.stall_door_hinge_pose(s);
+            const Pose2D leaf_pose{hinge.pos, hinge.yaw + ang};
+            hit_pos = leaf_pose.to_local(hit_pos);
+            hit_norm = normalize_safe(leaf_pose.dir_to_local(hit_norm), {0.0f, 0.0f, 1.0f});
         }
 
         const bool is_wet = (snap_.held_tissue == HeldTissueState::Wet);
@@ -917,11 +1018,19 @@ public:
         return format_share_query(rule_version_, round_.seed, current_drink_id_);
     }
 
-    // World X position of urinal slot index (matches mesh_builder.hpp)
+    // World Pose2D of urinal slot index (single source of truth from FloorPlanSpec!)
+    [[nodiscard]] Pose2D urinal_pose(uint8_t slot_index) const noexcept {
+        if (slot_index >= round_.floor_plan.urinal_count) slot_index = 0u;
+        return round_.floor_plan.urinal_poses[slot_index];
+    }
+
+    // World X coordinate of urinal slot index (compatibility helper)
     [[nodiscard]] float urinal_world_x(uint8_t slot_index) const noexcept {
-        const float spacing = 1.05f;
-        const float half_span = 0.5f * static_cast<float>(round_.urinal_count - 1u) * spacing;
-        return static_cast<float>(slot_index) * spacing - half_span;
+        return urinal_pose(slot_index).pos.x;
+    }
+
+    [[nodiscard]] const FloorPlanSpec& floor_plan() const noexcept {
+        return round_.floor_plan;
     }
 
 private:
@@ -1093,16 +1202,17 @@ private:
         return ray_hits_aabb_with_normal(origin, dir, bmin, bmax, out_t, unused_n);
     }
 
-    // Exact surface raycast against EVERY solid fixture, wall, mirror, door, urinal, stall, toilet, floor & ceiling
+    // Exact transform-driven surface raycast against EVERY solid wall, floor, ceiling, door, fixture,
+    // stall, toilet, urinal, divider, island & piano from FloorPlanSpec (zero hardcoded global axes!)
     bool raycast_room_surface(
         Vec3 origin, Vec3 dir, Vec3& out_pos, Vec3& out_normal, int8_t& out_attached_door) const noexcept
     {
-        float best_t = 8.5f;
+        float best_t = 9.5f;
         Vec3 best_n{0.0f, 0.0f, 1.0f};
         int8_t best_door = -1;
         bool found = false;
 
-        auto test_box = [&](Vec3 bmin, Vec3 bmax, int8_t door_id = -1) noexcept {
+        auto test_box_world = [&](Vec3 bmin, Vec3 bmax, int8_t door_id = -1) noexcept {
             float t = 0.0f;
             Vec3 n{};
             if (ray_hits_aabb_with_normal(origin, dir, bmin, bmax, t, n) && t < best_t) {
@@ -1113,97 +1223,119 @@ private:
             }
         };
 
-        auto test_plane = [&](int axis, float coord, float sign_n,
-                              float u_min, float u_max, float v_min, float v_max) noexcept {
-            const float o[3] = {origin.x, origin.y, origin.z};
-            const float d[3] = {dir.x, dir.y, dir.z};
-            if (std::fabs(d[axis]) < 1e-6f) return;
-            const float t = (coord - o[axis]) / d[axis];
-            if (t < 0.12f || t >= best_t) return;
-            const Vec3 p = origin + dir * t;
-            const float pu = (axis == 0) ? p.y : p.x;
-            const float pv = (axis == 2) ? p.y : p.z;
-            if (pu < u_min || pu > u_max || pv < v_min || pv > v_max) return;
-            best_t = t;
-            best_n = {axis == 0 ? sign_n : 0.0f, axis == 1 ? sign_n : 0.0f, axis == 2 ? sign_n : 0.0f};
-            best_door = -1;
-            found = true;
+        auto test_box_oriented = [&](Pose2D pose, Vec3 bmin, Vec3 bmax, int8_t door_id = -1) noexcept {
+            const Vec3 lo = pose.to_local(origin);
+            const Vec3 ld = pose.dir_to_local(dir);
+            float t = 0.0f;
+            Vec3 ln{};
+            if (ray_hits_aabb_with_normal(lo, ld, bmin, bmax, t, ln) && t < best_t) {
+                best_t = t;
+                best_n = normalize_safe(pose.dir_to_world(ln), {0.0f, 0.0f, 1.0f});
+                best_door = door_id;
+                found = true;
+            }
         };
 
-        const RoomDims rd = room_dims_for_layout(round_.layout);
-        const float ldx = rd.left_dx;
-        const float fdz = rd.front_dz;
+        const auto& fp = round_.floor_plan;
 
-        // 1. Room architectural planes (floor, ceiling, 4 walls; open doorway excluded so tissues can hit door/hall)
-        test_plane(1, 0.0f,  1.0f, rd.min_x, rd.max_x, -0.62f, rd.max_z); // Floor
-        test_plane(1, 3.0f, -1.0f, rd.min_x, rd.max_x, -0.62f, rd.max_z); // Ceiling
-        test_plane(2, -0.60f, 1.0f, rd.min_x, rd.max_x, 0.0f, 3.00f);     // Back wall (incl. window glass pane!)
-        test_plane(0, rd.min_x, 1.0f, 0.0f, 3.00f, -0.62f, rd.max_z);     // Left wall
-        test_plane(0, rd.max_x, -1.0f, 0.0f, 3.00f, -0.62f, rd.max_z);    // Right wall
-        // Entrance wall (+Z = rd.max_z) in 3 panels around doorway cutout X in [-0.55, 0.55], Y in [0, 2.20]
-        test_plane(2, rd.max_z, -1.0f, rd.min_x, -0.55f, 0.0f, 3.00f);
-        test_plane(2, rd.max_z, -1.0f,  0.55f,  rd.max_x, 0.0f, 3.00f);
-        test_plane(2, rd.max_z, -1.0f, -0.55f,  0.55f, 2.20f, 3.00f);
-        // Hallway far wall if door is open
-        if (snap_.lobby_door_open) {
-            test_plane(2, rd.max_z + 1.85f, -1.0f, rd.min_x, rd.max_x, 0.0f, 3.00f);
-            test_box({-0.64f, 0.0f, rd.max_z - 0.04f}, {-0.48f, 2.20f, rd.max_z + 1.06f}, 0); // Swung open exit door leaf
-        } else {
-            test_box({-0.55f, 0.0f, rd.max_z - 0.08f}, {0.55f, 2.20f, rd.max_z}, 0);          // Closed exit door leaf
+        // 1. Floor & Ceiling planes across all FloorZones (supports multi-AABB L-shaped rooms!)
+        for (uint8_t zi = 0; zi < fp.zone_count; ++zi) {
+            const auto& z = fp.zones[zi];
+            if (std::fabs(dir.y) > 1e-6f) {
+                const float tf = (0.0f - origin.y) / dir.y;
+                if (tf >= 0.12f && tf < best_t) {
+                    const Vec3 p = origin + dir * tf;
+                    if (z.contains_xz(p.x, p.z, -0.02f)) {
+                        best_t = tf; best_n = {0.0f, 1.0f, 0.0f}; best_door = -1; found = true;
+                    }
+                }
+                const float tc = (fp.ceiling_y - origin.y) / dir.y;
+                if (tc >= 0.12f && tc < best_t) {
+                    const Vec3 p = origin + dir * tc;
+                    if (z.contains_xz(p.x, p.z, -0.02f)) {
+                        best_t = tc; best_n = {0.0f, -1.0f, 0.0f}; best_door = -1; found = true;
+                    }
+                }
+            }
         }
 
-        // 2. Left-wall fixtures (Sink Counter, Mirror, Hygiene Board) & Right-wall fixtures (Vending, Hand Dryer)
-        test_box({-3.38f + ldx, 0.74f, 0.40f}, {-2.82f + ldx, 0.90f, 2.30f}); // Sink counter
-        test_box({-3.37f + ldx, 1.06f, 0.47f}, {-3.31f + ldx, 2.18f, 2.23f}); // Mirror glass
-        test_box({-3.38f + ldx, 1.11f, 2.33f}, {-3.32f + ldx, 2.01f, 3.17f}); // Hygiene board
-        test_box({ 2.67f, 0.00f, 1.93f}, { 3.37f, 2.10f, 2.97f});             // Vending machine
-        if (round_.stall_count == 0u) {
-            test_box({3.10f, 1.06f, 0.77f}, {3.38f, 1.50f, 1.13f});           // Hand dryer on right wall
+        // 2. All oriented room walls (respecting doorway cutouts!)
+        for (uint8_t wi = 0; wi < fp.wall_count; ++wi) {
+            const auto& ws = fp.walls[wi];
+            const Vec3 lo = ws.pose.to_local(origin);
+            const Vec3 ld = ws.pose.dir_to_local(dir);
+            if (std::fabs(ld.z) < 1e-6f) continue;
+            const float t = (0.0f - lo.z) / ld.z;
+            if (t < 0.12f || t >= best_t) continue;
+            const Vec3 lp = lo + ld * t;
+            if (std::fabs(lp.x) > ws.half_len || lp.y < 0.0f || lp.y > fp.ceiling_y) continue;
+            if (ws.opening == WallOpeningKind::Doorway &&
+                std::fabs(lp.x - ws.open_u_center) <= ws.open_u_half &&
+                lp.y >= ws.open_y0 && lp.y <= ws.open_y1) {
+                continue; // Open doorway cutout -> ray passes to door leaf / hallway!
+            }
+            best_t = t;
+            best_n = normalize_safe(ws.pose.dir_to_world({0.0f, 0.0f, 1.0f}), {0.0f, 0.0f, 1.0f});
+            best_door = -1;
+            found = true;
         }
-        // Restroom Upright / Grand Piano cabinet (you can even stick tissues on the piano!)
-        if (round_.piano_style != PianoStyle::None) {
-            test_box(round_.piano.body_min, round_.piano.body_max);
-            test_box(round_.piano.bench_min, round_.piano.bench_max);
-        }
-        (void)fdz;
 
-        // 3. Modular Urinals & Privacy Dividers
+        // 3. Exit Door Leaf (hinged in door_pose local frame) + Exterior Hallway Far Wall
+        {
+            const float ang = snap_.lobby_door_open ? 1.68f : 0.0f;
+            const Pose2D leaf_pose{fp.door_pose.to_world({-0.55f, 0.0f, -0.04f}), fp.door_pose.yaw + ang};
+            test_box_oriented(leaf_pose, {0.0f, 0.0f, -0.04f}, {1.10f, 2.20f, 0.04f}, 0);
+            if (snap_.lobby_door_open) {
+                test_box_oriented(fp.door_pose, {-2.6f, 0.0f, 1.82f}, {2.6f, 3.0f, 1.92f}, -1);
+            }
+        }
+
+        // 4. Center Island freestanding plumbing wall (if present)
+        if (fp.has_center_island) {
+            test_box_world({fp.island_box.min_x, 0.0f, fp.island_box.min_z},
+                           {fp.island_box.max_x, fp.island_box.y_max, fp.island_box.max_z});
+        }
+
+        // 5. Canonical Fixtures (Sink Counter, Mirror, Hygiene Board, Vending Machine, Hand Dryer, Piano)
+        test_box_oriented(fp.sink_pose,    {-0.95f, 0.74f, 0.02f}, {0.95f, 0.90f, 0.58f});
+        test_box_oriented(fp.sink_pose,    {-0.88f, 1.06f, 0.02f}, {0.88f, 2.18f, 0.08f});
+        test_box_oriented(fp.board_pose,   {-0.42f, 1.11f, 0.01f}, {0.42f, 2.01f, 0.07f});
+        test_box_oriented(fp.vending_pose, {-0.52f, 0.00f, 0.02f}, {0.52f, 2.10f, 0.72f});
+        test_box_oriented(fp.dryer_pose,   {-0.18f, 1.06f, 0.02f}, {0.18f, 1.50f, 0.30f});
+        if (fp.piano.style != PianoStyle::None) {
+            test_box_oriented(fp.piano.pose, fp.piano.body_min, fp.piano.body_max);
+            test_box_oriented(fp.piano.pose, fp.piano.bench_min, fp.piano.bench_max);
+        }
+
+        // 6. Modular Urinals & Privacy Dividers (Normal / Broken / None!)
         for (uint8_t i = 0; i < round_.urinal_count; ++i) {
-            const float ux = urinal_world_x(i);
             const auto& slot = round_.urinals[i];
             float hw = 0.22f;
             if (slot.style == UrinalStyle::VintageTrough) hw = 0.38f;
             else if (slot.style == UrinalStyle::StandardPorcelain && slot.porcelain_size == PorcelainSizeVariant::Compact) hw = 0.155f;
             else if (slot.style == UrinalStyle::StandardPorcelain && slot.porcelain_size == PorcelainSizeVariant::Oversized) hw = 0.285f;
             const float yo = slot.mount_y_offset;
-            test_box({ux - hw, std::fmax(0.20f, 0.38f + yo), -0.59f}, {ux + hw, 1.19f + yo, -0.15f});
-            if (i + 1u < round_.urinal_count) {
-                const bool both_trough = (slot.style == UrinalStyle::VintageTrough &&
-                                          round_.urinals[i + 1u].style == UrinalStyle::VintageTrough);
-                if (!both_trough) {
-                    const float mx = 0.5f * (ux + urinal_world_x(static_cast<uint8_t>(i + 1u)));
-                    test_box({mx - 0.026f, 0.50f, -0.60f}, {mx + 0.026f, 1.66f, -0.04f});
-                }
-            } else if (slot.style != UrinalStyle::VintageTrough) {
-                test_box({ux + 0.495f, 0.50f, -0.60f}, {ux + 0.545f, 1.66f, -0.04f});
-            }
+            test_box_oriented(urinal_pose(i), {-hw, std::fmax(0.20f, 0.38f + yo), -0.59f}, {hw, 1.19f + yo, -0.15f});
+        }
+        for (uint8_t di = 0; di < fp.divider_count; ++di) {
+            const auto& div = fp.dividers[di];
+            test_box_oriented(div.pose, {-0.026f, 0.50f + div.drop_y, -0.60f}, {0.026f, 1.66f + div.drop_y, -0.04f});
         }
 
-        // 4. Enclosed Toilet Stalls (partitions, stall doors & ceramic toilets inside!)
-        for (uint8_t s = 0; s < round_.stall_count && s < 2u; ++s) {
-            const float z0 = 0.14f + static_cast<float>(s) * 0.84f;
-            const float z1 = z0 + 0.84f;
-            const float zc = 0.5f * (z0 + z1);
-            // Side partition walls & front pilasters
-            test_box({2.24f, 0.18f, z0 - 0.022f}, {3.40f, 2.12f, z0 + 0.022f});
-            test_box({2.24f, 0.18f, z1 - 0.022f}, {3.40f, 2.12f, z1 + 0.022f});
-            if (!snap_.stall_door_open[s]) {
-                test_box({2.23f, 0.20f, z0 + 0.03f}, {2.29f, 2.02f, z1 - 0.03f}, static_cast<int8_t>(1 + s));
-            } else {
-                test_box({1.46f, 0.20f, z0 - 0.02f}, {2.26f, 2.02f, z0 + 0.12f}, static_cast<int8_t>(1 + s));
+        // 7. Enclosed Toilet Stalls (0..3 stalls in stall_bank_pose local coordinates!)
+        for (uint8_t s = 0; s < fp.stall_count && s < FloorPlanSpec::kMaxStalls; ++s) {
+            const float x0 = fp.stall_local_x0(s);
+            const float x1 = x0 + 0.86f;
+            const float xc = 0.5f * (x0 + x1);
+            test_box_oriented(fp.stall_bank_pose, {x0 - 0.022f, 0.18f, 0.0f}, {x0 + 0.022f, 2.12f, 1.15f});
+            if (s + 1u == fp.stall_count) {
+                test_box_oriented(fp.stall_bank_pose, {x1 - 0.022f, 0.18f, 0.0f}, {x1 + 0.022f, 2.12f, 1.15f});
             }
-            // Ceramic toilet tank & bowl inside stall
-            test_box({2.72f, 0.00f, zc - 0.22f}, {3.36f, 0.92f, zc + 0.22f});
+            const float ang = snap_.stall_door_open[s] ? -1.48f : 0.0f;
+            const Pose2D hinge = fp.stall_door_hinge_pose(s);
+            const Pose2D leaf_pose{hinge.pos, hinge.yaw + ang};
+            test_box_oriented(leaf_pose, {0.0f, 0.20f, -0.022f}, {0.80f, 2.02f, 0.022f}, static_cast<int8_t>(1 + s));
+            test_box_oriented(fp.stall_bank_pose, {xc - 0.22f, 0.0f, 0.04f}, {xc + 0.22f, 0.92f, 0.68f});
         }
 
         if (!found) return false;
@@ -1226,10 +1358,9 @@ private:
         int8_t best_urinal = -1;
         int8_t best_stall = -1;
         int8_t best_piano_key = -1;
-        const RoomDims rd = room_dims_for_layout(round_.layout);
-        const float ldx = rd.left_dx;
+        const auto& fp = round_.floor_plan;
 
-        auto test_box = [&](Vec3 bmin, Vec3 bmax, LobbyTarget kind, int8_t u_idx, int8_t s_idx = -1) {
+        auto test_box_world = [&](Vec3 bmin, Vec3 bmax, LobbyTarget kind, int8_t u_idx, int8_t s_idx = -1) {
             float t = 0.0f;
             if (ray_hits_aabb(snap_.player_pos, dir, bmin, bmax, t) && t < best_t) {
                 best_t = t;
@@ -1240,53 +1371,69 @@ private:
             }
         };
 
-        // 1. All modular urinals on back wall (-Z)
+        auto test_box_oriented = [&](Pose2D pose, Vec3 bmin, Vec3 bmax, LobbyTarget kind, int8_t u_idx, int8_t s_idx = -1) {
+            const Vec3 lo = pose.to_local(snap_.player_pos);
+            const Vec3 ld = pose.dir_to_local(dir);
+            float t = 0.0f;
+            if (ray_hits_aabb(lo, ld, bmin, bmax, t) && t < best_t) {
+                best_t = t;
+                best = kind;
+                best_urinal = u_idx;
+                best_stall = s_idx;
+                best_piano_key = -1;
+            }
+        };
+
+        // 1. All modular urinals in FloorPlanSpec (supports rotated walls, CenterIsland & ultra-dense 0.46m spacing!)
         for (uint8_t i = 0; i < round_.urinal_count; ++i) {
-            const float ux = urinal_world_x(i);
             const auto& slot = round_.urinals[i];
-            float half_x = 0.30f;
-            if (slot.style == UrinalStyle::VintageTrough) half_x = 0.42f;
-            else if (slot.style == UrinalStyle::StandardPorcelain && slot.porcelain_size == PorcelainSizeVariant::Compact) half_x = 0.22f;
-            else if (slot.style == UrinalStyle::StandardPorcelain && slot.porcelain_size == PorcelainSizeVariant::Oversized) half_x = 0.35f;
+            float half_x = fp.ultra_dense_urinals ? 0.205f : 0.30f;
+            if (!fp.ultra_dense_urinals) {
+                if (slot.style == UrinalStyle::VintageTrough) half_x = 0.42f;
+                else if (slot.style == UrinalStyle::StandardPorcelain && slot.porcelain_size == PorcelainSizeVariant::Compact) half_x = 0.22f;
+                else if (slot.style == UrinalStyle::StandardPorcelain && slot.porcelain_size == PorcelainSizeVariant::Oversized) half_x = 0.35f;
+            }
             const float y_off = slot.mount_y_offset;
-            test_box({ux - half_x, std::fmax(0.10f, 0.35f + y_off), -0.64f},
-                     {ux + half_x, 1.56f + y_off, -0.08f},
-                     LobbyTarget::Urinal, static_cast<int8_t>(i));
+            test_box_oriented(urinal_pose(i),
+                              {-half_x, std::fmax(0.10f, 0.35f + y_off), -0.64f},
+                              { half_x, 1.56f + y_off, -0.08f},
+                              LobbyTarget::Urinal, static_cast<int8_t>(i));
         }
-        // 2. Vending Machine on right wall (+X)
-        test_box({2.55f, 0.0f, 1.88f}, {3.42f, 2.15f, 3.05f}, LobbyTarget::VendingMachine, -1);
-        // 3. Restroom Mirror on left wall (-X, parametrically anchored to rd.min_x)
-        test_box({-3.42f + ldx, 1.06f, 0.42f}, {-2.92f + ldx, 2.28f, 2.28f}, LobbyTarget::Mirror, -1);
-        // 4. Sink / Washbasin & Tissue Dispenser on left counter (-X)
-        test_box({-3.42f + ldx, 0.70f, 0.96f}, {-2.76f + ldx, 1.12f, 1.82f}, LobbyTarget::Sink, -1);
-        test_box({-3.32f + ldx, 0.86f, 0.46f}, {-2.88f + ldx, 1.12f, 0.90f}, LobbyTarget::TissueDispenser, -1);
-        // 5. Hygiene Rating Board on left wall (-X, near entrance)
-        test_box({-3.42f + ldx, 1.05f, 2.28f}, {-3.12f + ldx, 2.08f, 3.22f}, LobbyTarget::HygieneBoard, -1);
-        // 6. Interactive Restroom Exit Door (+Z, parametrically anchored to rd.max_z)
-        if (snap_.lobby_door_open) {
-            test_box({-0.78f, 0.0f, rd.max_z - 0.14f}, {-0.34f, 2.24f, rd.max_z + 1.12f}, LobbyTarget::ExitDoor, -1);
-            test_box({-0.58f, 0.0f, rd.max_z - 0.16f}, { 0.58f, 2.24f, rd.max_z + 0.12f}, LobbyTarget::ExitDoor, -1);
-        } else {
-            test_box({-0.58f, 0.0f, rd.max_z - 0.18f}, { 0.58f, 2.24f, rd.max_z + 0.10f}, LobbyTarget::ExitDoor, -1);
-        }
-        // 7. Enclosed Toilet Stalls (hinged stall doors & decorative ceramic toilets inside!)
-        for (uint8_t s = 0; s < round_.stall_count && s < 2u; ++s) {
-            const float z0 = 0.14f + static_cast<float>(s) * 0.84f;
-            const float z1 = z0 + 0.84f;
-            const float zc = 0.5f * (z0 + z1);
-            if (!snap_.stall_door_open[s]) {
-                test_box({2.18f, 0.16f, z0 + 0.02f}, {2.34f, 2.04f, z1 - 0.02f},
-                         LobbyTarget::StallDoor, -1, static_cast<int8_t>(s));
-            } else {
-                test_box({1.44f, 0.16f, z0 - 0.02f}, {2.30f, 2.04f, z0 + 0.12f},
-                         LobbyTarget::StallDoor, -1, static_cast<int8_t>(s));
-                test_box({2.64f, 0.00f, zc - 0.26f}, {3.38f, 1.02f, zc + 0.26f},
-                         LobbyTarget::Toilet, -1, static_cast<int8_t>(s));
+
+        // 2. Vending Machine, Mirror, Sink, Tissue Dispenser & Hygiene Board (all transform-driven!)
+        test_box_oriented(fp.vending_pose, {-0.56f, 0.0f, -0.02f}, {0.56f, 2.15f, 0.78f}, LobbyTarget::VendingMachine, -1);
+        test_box_oriented(fp.sink_pose,    {-0.92f, 1.06f, -0.02f}, {0.92f, 2.28f, 0.48f}, LobbyTarget::Mirror, -1);
+        test_box_oriented(fp.sink_pose,    {-0.42f, 0.70f, -0.02f}, {0.42f, 1.12f, 0.64f}, LobbyTarget::Sink, -1);
+        test_box_oriented(fp.sink_pose,    { 0.44f, 0.86f,  0.08f}, {0.90f, 1.12f, 0.52f}, LobbyTarget::TissueDispenser, -1);
+        test_box_oriented(fp.board_pose,   {-0.46f, 1.05f, -0.02f}, {0.46f, 2.08f, 0.28f}, LobbyTarget::HygieneBoard, -1);
+
+        // 3. Interactive Restroom Exit Door (closed or swung open in door_pose frame!)
+        {
+            const float ang = snap_.lobby_door_open ? 1.68f : 0.0f;
+            const Pose2D leaf_pose{fp.door_pose.to_world({-0.55f, 0.0f, -0.04f}), fp.door_pose.yaw + ang};
+            test_box_oriented(leaf_pose, {-0.04f, 0.0f, -0.12f}, {1.14f, 2.24f, 0.12f}, LobbyTarget::ExitDoor, -1);
+            if (snap_.lobby_door_open) {
+                test_box_oriented(fp.door_pose, {-0.58f, 0.0f, -0.16f}, {0.58f, 2.24f, 0.12f}, LobbyTarget::ExitDoor, -1);
             }
         }
-        // 8. Full 88-Key Upright / Grand Restroom Piano (Black keys strictly prioritized before White keys!)
-        if (round_.piano_style != PianoStyle::None) {
-            const PianoRaycastResult pres = raycast_piano(round_.piano, snap_.player_pos, dir);
+
+        // 4. Enclosed Toilet Stalls (0..3 stalls: hinged stall doors & decorative ceramic toilets!)
+        for (uint8_t s = 0; s < fp.stall_count && s < FloorPlanSpec::kMaxStalls; ++s) {
+            const float ang = snap_.stall_door_open[s] ? -1.48f : 0.0f;
+            const Pose2D hinge = fp.stall_door_hinge_pose(s);
+            const Pose2D leaf_pose{hinge.pos, hinge.yaw + ang};
+            test_box_oriented(leaf_pose, {-0.02f, 0.16f, -0.08f}, {0.82f, 2.04f, 0.08f},
+                              LobbyTarget::StallDoor, -1, static_cast<int8_t>(s));
+            if (snap_.stall_door_open[s]) {
+                const float xc = fp.stall_local_x0(s) + 0.43f;
+                test_box_oriented(fp.stall_bank_pose, {xc - 0.26f, 0.0f, 0.02f}, {xc + 0.26f, 1.02f, 0.76f},
+                                  LobbyTarget::Toilet, -1, static_cast<int8_t>(s));
+            }
+        }
+
+        // 5. Full 88-Key Upright / Grand Restroom Piano (Black keys strictly prioritized before White keys!)
+        if (fp.piano.style != PianoStyle::None) {
+            const PianoRaycastResult pres = raycast_piano(fp.piano, snap_.player_pos, dir);
             if (pres.kind != PianoHitKind::None && pres.t < best_t) {
                 best_t = pres.t;
                 best = (pres.kind == PianoHitKind::Key) ? LobbyTarget::PianoKey : LobbyTarget::PianoBody;
@@ -1294,6 +1441,14 @@ private:
                 best_stall = -1;
                 best_piano_key = pres.key_idx;
             }
+        }
+
+        // 6. Talkable Patrolling Cleaning Auntie (MoppingAuntie)!
+        if (snap_.auntie_active) {
+            test_box_world(
+                {snap_.auntie_pos.x - 0.30f, 0.00f, snap_.auntie_pos.z - 0.30f},
+                {snap_.auntie_pos.x + 0.30f, 1.72f, snap_.auntie_pos.z + 0.30f},
+                LobbyTarget::CleaningAuntie, -1);
         }
 
         snap_.hovered_target = best;
@@ -1364,24 +1519,48 @@ private:
             snap_.passerby_in_doorway = false;
         }
 
-        // 2. MoppingAuntie: unfazed cleaning auntie casually patrolling across z=1.05 with mop & bucket
+        // 2. MoppingAuntie: unfazed cleaning auntie patrolling FloorPlanSpec segment (pauses & faces player when talking!)
         if (snap_.auntie_active) {
-            const float auntie_max_x = (round_.stall_count > 0u) ? 1.52f : 2.15f;
-            snap_.auntie_x += snap_.auntie_dir * 0.56f * dt;
-            if (snap_.auntie_x > auntie_max_x) {
-                snap_.auntie_x = auntie_max_x;
-                snap_.auntie_dir = -1.0f;
-            } else if (snap_.auntie_x < -2.15f) {
-                snap_.auntie_x = -2.15f;
-                snap_.auntie_dir = 1.0f;
+            const auto& fp = round_.floor_plan;
+            if (snap_.auntie_reply_active) {
+                snap_.auntie_reply_timer = std::fmax(0.0f, snap_.auntie_reply_timer - dt);
+                if (snap_.auntie_reply_timer <= 0.0f) {
+                    snap_.auntie_reply_active = false;
+                }
             }
-            snap_.auntie_mop_phase += dt * 5.2f;
+            if (auntie_talking_timer_ > 0.0f) {
+                auntie_talking_timer_ = std::fmax(0.0f, auntie_talking_timer_ - dt);
+                snap_.auntie_talking = (auntie_talking_timer_ > 0.0f);
+                const Vec3 to_p = snap_.player_pos - snap_.auntie_pos;
+                if (length_sq({to_p.x, 0.0f, to_p.z}) > 1e-4f) {
+                    snap_.auntie_yaw = std::atan2(to_p.x, to_p.z);
+                }
+            } else {
+                snap_.auntie_talking = false;
+                const Vec3 seg = fp.auntie_patrol_b - fp.auntie_patrol_a;
+                const float seg_len = std::fmax(0.5f, length(seg));
+                const float dt_t = (0.56f * dt) / seg_len;
+                auntie_patrol_t_ += snap_.auntie_dir * dt_t;
+                if (auntie_patrol_t_ >= 1.0f) {
+                    auntie_patrol_t_ = 1.0f;
+                    snap_.auntie_dir = -1.0f;
+                } else if (auntie_patrol_t_ <= 0.0f) {
+                    auntie_patrol_t_ = 0.0f;
+                    snap_.auntie_dir = 1.0f;
+                }
+                snap_.auntie_pos = lerp_v3(fp.auntie_patrol_a, fp.auntie_patrol_b, auntie_patrol_t_);
+                snap_.auntie_x = snap_.auntie_pos.x;
+                const Vec3 move_dir = seg * snap_.auntie_dir;
+                snap_.auntie_yaw = std::atan2(move_dir.x, move_dir.z);
+                snap_.auntie_mop_phase += dt * 5.2f;
+            }
             if (auntie_banter_cooldown_ > 0.0f) {
                 auntie_banter_cooldown_ = std::fmax(0.0f, auntie_banter_cooldown_ - dt);
-            } else {
-                const float ref_x = (snap_.beat == GameBeat::Aiming)
-                    ? urinal_world_x(snap_.selected_urinal) : snap_.player_pos.x;
-                if (std::fabs(snap_.auntie_x - ref_x) <= 1.25f) {
+            } else if (!snap_.auntie_talking) {
+                const Vec3 ref_p = (snap_.beat == GameBeat::Aiming)
+                    ? fp.urinal_stand_pos(snap_.selected_urinal, 0.34f, 0.0f)
+                    : Vec3{snap_.player_pos.x, 0.0f, snap_.player_pos.z};
+                if (distance({snap_.auntie_pos.x, 0.0f, snap_.auntie_pos.z}, ref_p) <= 1.35f) {
                     const char* k = (rng_.next_bounded(2u) == 0u) ? "banter.auntie.0" : "banter.auntie.2";
                     if (emit_banter(k, false)) {
                         auntie_banter_cooldown_ = 8.5f;
@@ -1436,43 +1615,23 @@ private:
             }
         }
 
-        const RoomDims rd = room_dims_for_layout(round_.layout);
+        const auto& fp = round_.floor_plan;
         const float walk_speed = 2.6f;
         const float sy = std::sin(snap_.player_yaw);
         const float cy = std::cos(snap_.player_yaw);
         const Vec3 fwd{sy, 0.0f, -cy};
         const Vec3 right{cy, 0.0f, sy};
-        snap_.player_pos += (fwd * in.move_forward + right * in.move_strafe) * (walk_speed * dt);
-        float max_walk_x = rd.max_x - 0.75f;
-        if (round_.stall_count > 0u && snap_.player_pos.z >= 0.06f && snap_.player_pos.z <= 1.92f) {
-            max_walk_x = 2.02f;
-        }
-        snap_.player_pos.x = clamp_val(snap_.player_pos.x, rd.min_x + 0.75f, max_walk_x);
-        snap_.player_pos.z = clamp_val(snap_.player_pos.z, -0.6f, rd.max_z - 0.58f);
-
-        // Smooth walkable clearance push-out around Upright / Grand piano body (never clips inside piano!)
-        if (round_.piano_style != PianoStyle::None) {
-            constexpr float kPad = 0.24f;
-            const float x0 = round_.piano.body_min.x - kPad;
-            const float x1 = round_.piano.body_max.x + kPad;
-            const float z0 = round_.piano.body_min.z - kPad;
-            const float z1 = round_.piano.body_max.z + kPad;
-            if (snap_.player_pos.x > x0 && snap_.player_pos.x < x1 &&
-                snap_.player_pos.z > z0 && snap_.player_pos.z < z1) {
-                const float dl = snap_.player_pos.x - x0;
-                const float dr = x1 - snap_.player_pos.x;
-                const float df = snap_.player_pos.z - z0;
-                const float db = z1 - snap_.player_pos.z;
-                const float m = std::fmin(std::fmin(dl, dr), std::fmin(df, db));
-                if (m == df) snap_.player_pos.z = z0;
-                else if (m == db) snap_.player_pos.z = z1;
-                else if (m == dl) snap_.player_pos.x = x0;
-                else snap_.player_pos.x = x1;
-            }
-        }
+        const Vec3 desired_pos = snap_.player_pos + (fwd * in.move_forward + right * in.move_strafe) * (walk_speed * dt);
+        snap_.player_pos = fp.resolve_walk_position(snap_.player_pos, desired_pos);
 
         // Update contextual diegetic raycast hover target
         update_lobby_raycast();
+
+        // Quick [Space] apology/reply to Talkable Cleaning Auntie takes clean priority over Rush!
+        if (pulse && snap_.auntie_reply_active) {
+            (void)reply_to_cleaning_auntie(&cues);
+            return;
+        }
 
         // Right-click in Lobby drops currently held tissue cleanly
         if (secondary && snap_.held_tissue != HeldTissueState::None) {
@@ -1523,7 +1682,11 @@ private:
         // Contextual [E / Click] interact with hovered diegetic station OR stick held Dry/Wet tissue onto any surface!
         if (interact || primary_click) {
             if (snap_.held_tissue != HeldTissueState::None) {
-                if (snap_.hovered_target == LobbyTarget::Sink) {
+                if (snap_.hovered_target == LobbyTarget::CleaningAuntie) {
+                (void)interact_cleaning_auntie(&cues);
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::Sink) {
                     if (snap_.hold_it_stage == HoldItStage::WetPants || snap_.held_tissue == HeldTissueState::Dry) {
                         interact_sink(&cues);
                         return;
@@ -1541,6 +1704,10 @@ private:
                 }
             }
 
+            if (snap_.hovered_target == LobbyTarget::CleaningAuntie) {
+                (void)interact_cleaning_auntie(&cues);
+                return;
+            }
             if (snap_.hovered_target == LobbyTarget::Sink) {
                 interact_sink(&cues);
                 return;
@@ -1593,7 +1760,7 @@ private:
                 emit_banter("banter.wet_pants_urinal.0", true);
                 return;
             }
-            // Rush straight to hovered urinal if aiming at one, else nearest WORKING urinal
+            // Rush straight to hovered urinal if aiming at one, else nearest WORKING urinal in 3D XZ!
             uint8_t best = round_.safe_urinal_index;
             if (snap_.hovered_target == LobbyTarget::Urinal && snap_.hovered_urinal_index >= 0) {
                 best = static_cast<uint8_t>(snap_.hovered_urinal_index);
@@ -1601,7 +1768,7 @@ private:
                 float best_d = 999.0f;
                 for (uint8_t i = 0; i < round_.urinal_count; ++i) {
                     if (round_.urinals[i].condition == UrinalCondition::OutOfOrder) continue;
-                    const float d = std::fabs(snap_.player_pos.x - urinal_world_x(i));
+                    const float d = distance(snap_.player_pos, fp.urinal_stand_pos(i, 0.34f, 1.62f));
                     if (d < best_d) { best_d = d; best = i; }
                 }
             }
@@ -1614,32 +1781,44 @@ private:
             return;
         }
 
-        // Entering trigger zone in front of a urinal smoothly locks into Approach (suppressed in post_aim_phase!)
-        if (!snap_.post_aim_phase && snap_.player_pos.z < 0.35f) {
-            if (snap_.hold_it_stage == HoldItStage::WetPants) {
-                if (out_of_order_cooldown_ <= 0.0f) {
-                    (void)trigger_approach_urinal(round_.safe_urinal_index, false);
-                } else {
-                    snap_.player_pos.z = 0.56f;
-                }
-                return;
-            }
-            uint8_t nearest = round_.safe_urinal_index;
+        // Entering trigger zone in front of ANY urinal on ANY rotated wall smoothly locks into Approach!
+        if (!snap_.post_aim_phase) {
+            int8_t trig_slot = -1;
             float best_d = 999.0f;
+            const float half_trig_x = fp.ultra_dense_urinals ? 0.22f : 0.42f;
             for (uint8_t i = 0; i < round_.urinal_count; ++i) {
-                const float d = std::fabs(snap_.player_pos.x - urinal_world_x(i));
-                if (d < best_d) { best_d = d; nearest = i; }
-            }
-            if (round_.urinals[nearest].condition == UrinalCondition::OutOfOrder) {
-                if (out_of_order_cooldown_ <= 0.0f) {
-                    (void)trigger_approach_urinal(nearest, false);
-                    cues.out_of_order_buzz = true;
-                    pending_out_of_order_cue_ = false;
-                } else {
-                    snap_.player_pos.z = 0.56f;
+                const Vec3 lp = urinal_pose(i).to_local(snap_.player_pos);
+                if (std::fabs(lp.x) <= half_trig_x && lp.z > -0.10f && lp.z < 0.36f) {
+                    const float d = std::fabs(lp.x) + std::fabs(lp.z);
+                    if (d < best_d) {
+                        best_d = d;
+                        trig_slot = static_cast<int8_t>(i);
+                    }
                 }
-            } else {
-                (void)trigger_approach_urinal(nearest, false);
+            }
+            if (trig_slot >= 0) {
+                const uint8_t nearest = static_cast<uint8_t>(trig_slot);
+                if (snap_.hold_it_stage == HoldItStage::WetPants) {
+                    if (out_of_order_cooldown_ <= 0.0f) {
+                        (void)trigger_approach_urinal(nearest, false);
+                    } else {
+                        const Vec3 back = fp.urinal_stand_pos(nearest, 0.65f, 1.62f);
+                        snap_.player_pos = fp.resolve_walk_position(snap_.player_pos, back);
+                    }
+                    return;
+                }
+                if (round_.urinals[nearest].condition == UrinalCondition::OutOfOrder) {
+                    if (out_of_order_cooldown_ <= 0.0f) {
+                        (void)trigger_approach_urinal(nearest, false);
+                        cues.out_of_order_buzz = true;
+                        pending_out_of_order_cue_ = false;
+                    } else {
+                        const Vec3 back = fp.urinal_stand_pos(nearest, 0.65f, 1.62f);
+                        snap_.player_pos = fp.resolve_walk_position(snap_.player_pos, back);
+                    }
+                } else {
+                    (void)trigger_approach_urinal(nearest, false);
+                }
             }
         }
     }
@@ -1650,20 +1829,25 @@ private:
         advance_hold_it_tension(dt, 0.024f, cues);
         if (snap_.beat != GameBeat::Approach) return; // WetPants gracefully returns player to Lobby!
 
-        const Vec3 target{urinal_world_x(snap_.selected_urinal), 1.62f, 0.28f};
+        const auto& fp = round_.floor_plan;
+        const Vec3 target = fp.urinal_stand_pos(snap_.selected_urinal, 0.28f, 1.62f);
+        const float target_yaw = fp.urinal_look_yaw(snap_.selected_urinal);
         const Vec3 delta = target - snap_.player_pos;
         const float dist = length(delta);
         const float speed = approach_rushing_ ? 4.4f : 2.1f;
 
         if (dist <= speed * dt + 0.05f) {
             snap_.player_pos = target;
-            snap_.player_yaw = 0.0f;
+            snap_.player_yaw = target_yaw;
             snap_.player_pitch = -0.35f;
             begin_aiming();
         } else {
             snap_.player_pos += normalize_safe(delta) * (speed * dt);
-            // Smoothly orient camera toward urinal
-            snap_.player_yaw = lerp_f(snap_.player_yaw, 0.0f, clamp_val(dt * 7.0f, 0.0f, 1.0f));
+            // Shortest angular interpolation toward rotated urinal facing yaw!
+            float dyaw = target_yaw - snap_.player_yaw;
+            while (dyaw >  kPi) dyaw -= kTwoPi;
+            while (dyaw < -kPi) dyaw += kTwoPi;
+            snap_.player_yaw += dyaw * clamp_val(dt * 7.0f, 0.0f, 1.0f);
             snap_.player_pitch = lerp_f(snap_.player_pitch, -0.32f, clamp_val(dt * 7.0f, 0.0f, 1.0f));
         }
     }
@@ -1761,6 +1945,18 @@ private:
         breath_sec_ = feel.breath_hold_max_sec;
         boss_qte_done_count_ = 0;
         side_eye_cooldown_ = 4.5f;
+        snap_.auntie_reply_active = false;
+        snap_.auntie_reply_timer = 0.0f;
+
+        if (!row_modifier_banter_done_) {
+            if (round_.floor_plan.ultra_dense_urinals) {
+                row_modifier_banter_done_ = emit_banter("banter.ultra_dense.0", false);
+            } else if (round_.floor_plan.divider_state == DividerState::None) {
+                row_modifier_banter_done_ = emit_banter("banter.no_dividers.0", false);
+            } else if (round_.floor_plan.divider_state == DividerState::Broken) {
+                row_modifier_banter_done_ = emit_banter("banter.broken_dividers.0", false);
+            }
+        }
     }
 
     void step_aiming(float dt, const SemanticInputFrame& in, bool pulse, bool first_substep, AudioCueEvents& cues) {
@@ -2264,10 +2460,13 @@ private:
             score_float_ += 110.0 * static_cast<double>(total_mult) * dt;
         }
 
-        // Embarrassment rises from exposed dB (>58 dB) or floor splatter
+        // Embarrassment rises from exposed dB (>58 dB) or floor splatter (amplified when zero privacy dividers + neighbor!)
+        const float no_div_mult = (round_.floor_plan.divider_state == DividerState::None &&
+                                   (slot.has_neighbor_left || slot.has_neighbor_right))
+            ? 1.28f : 1.0f;
         if (fout.combined_acoustics.penalized_db > 58.0f) {
             const float excess = (fout.combined_acoustics.penalized_db - 58.0f) / 30.0f;
-            snap_.embarrassment += dt * (5.0f + excess * 18.0f);
+            snap_.embarrassment += dt * (5.0f + excess * 18.0f) * no_div_mult;
         } else {
             snap_.embarrassment = std::fmax(0.0f, snap_.embarrassment - dt * 1.8f);
         }
@@ -2394,8 +2593,11 @@ private:
         snap_.gesture_prompt_count = 0u;
         snap_.acoustics = AcousticSample{};
         // Return first-person control standing cleanly right in front of the urinal just used!
-        snap_.player_pos = {urinal_world_x(snap_.selected_urinal), 1.62f, 0.62f};
-        snap_.player_yaw = 0.0f;
+        const auto& fp = round_.floor_plan;
+        snap_.player_pos = fp.resolve_walk_position(
+            fp.urinal_stand_pos(snap_.selected_urinal, 0.68f, 1.62f),
+            fp.urinal_stand_pos(snap_.selected_urinal, 0.68f, 1.62f));
+        snap_.player_yaw = fp.urinal_look_yaw(snap_.selected_urinal);
         snap_.player_pitch = -0.10f;
         emit_banter("banter.post_aim_freewalk.0", true);
     }
@@ -2427,9 +2629,10 @@ private:
             snap_.hands_washed = true;
             snap_.beat = GameBeat::Lobby;
             snap_.post_aim_phase = true;
-            const RoomDims rd = room_dims_for_layout(round_.layout);
-            snap_.player_pos = {rd.min_x + 1.08f, 1.62f, 1.35f};
-            snap_.player_yaw = kPi * 0.55f;
+            const auto& fp = round_.floor_plan;
+            const Vec3 sink_ret = fp.sink_pose.to_world({0.0f, 1.62f, 1.05f});
+            snap_.player_pos = fp.resolve_walk_position(sink_ret, sink_ret);
+            snap_.player_yaw = -(fp.sink_pose.yaw + kPi); // Look away from sink into the room!
             snap_.player_pitch = -0.04f;
             emit_banter("banter.washed_hands.0", true);
         }
@@ -2738,6 +2941,11 @@ private:
     bool passerby_cue_fired_{false};
     bool open_door_banter_done_{false};
     float auntie_banter_cooldown_{2.0f};
+    float auntie_patrol_t_{0.25f};
+    float auntie_talking_timer_{0.0f};
+    bool auntie_replied_this_round_{false};
+    uint32_t auntie_talk_count_{0};
+    bool row_modifier_banter_done_{false};
     bool gay_prompt_eligible_{false};
     bool gay_prompt_shown_{false};
     float gay_prompt_trigger_sec_{-1.0f};

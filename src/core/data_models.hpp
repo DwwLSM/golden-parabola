@@ -187,13 +187,74 @@ struct PropDef {
 
 inline constexpr const char* kRandomThemeId = "random";
 
+// v0.1.8 World Restroom Floor-Plan Topologies (9 structurally distinct plans; Classic highest single weight)
+enum class FloorPlanKind : uint8_t {
+    Classic = 0,          // ~32% baseline: familiar straight rectangular restroom
+    SideDoorRightUrinals, // ~10%: enter from -X side wall, urinals run along +X right wall
+    MirroredClassic,      // ~9%:  full left-right mirrored fixture layout
+    LShaped,              // ~10%: true 2-AABB L-shaped floor plan with interior blind corner
+    NarrowCorridor,       // ~9%:  tight elongated subway/old-mall strip with boomy tile reverb
+    CenterIsland,         // ~8%:  freestanding back-to-back central island with 360-deg loop
+    CompactMixed,         // ~7%:  cozy cafe/school alcove combining 1-2 urinals + stall toilet
+    GrandHall,            // ~8%:  spacious salon accommodating the Concert Grand Piano
+    OpenScenic,           // ~7%:  wide panoramic exterior scenic window / breezeway
+    Count
+};
+
+[[nodiscard]] constexpr const char* floor_plan_id(FloorPlanKind kind) noexcept {
+    switch (kind) {
+        case FloorPlanKind::SideDoorRightUrinals: return "side_door_right_urinals";
+        case FloorPlanKind::MirroredClassic:      return "mirrored_classic";
+        case FloorPlanKind::LShaped:              return "l_shaped";
+        case FloorPlanKind::NarrowCorridor:       return "narrow_corridor";
+        case FloorPlanKind::CenterIsland:         return "center_island";
+        case FloorPlanKind::CompactMixed:         return "compact_mixed";
+        case FloorPlanKind::GrandHall:            return "grand_hall";
+        case FloorPlanKind::OpenScenic:           return "open_scenic";
+        case FloorPlanKind::Classic:
+        default:                                  return "classic";
+    }
+}
+
+[[nodiscard]] constexpr const char* floor_plan_loc_key(FloorPlanKind kind) noexcept {
+    switch (kind) {
+        case FloorPlanKind::SideDoorRightUrinals: return "floor_plan.side_door_right_urinals";
+        case FloorPlanKind::MirroredClassic:      return "floor_plan.mirrored_classic";
+        case FloorPlanKind::LShaped:              return "floor_plan.l_shaped";
+        case FloorPlanKind::NarrowCorridor:       return "floor_plan.narrow_corridor";
+        case FloorPlanKind::CenterIsland:         return "floor_plan.center_island";
+        case FloorPlanKind::CompactMixed:         return "floor_plan.compact_mixed";
+        case FloorPlanKind::GrandHall:            return "floor_plan.grand_hall";
+        case FloorPlanKind::OpenScenic:           return "floor_plan.open_scenic";
+        case FloorPlanKind::Classic:
+        default:                                  return "floor_plan.classic";
+    }
+}
+
+// Privacy divider conditions between wall-mounted urinals
+enum class DividerState : uint8_t {
+    Normal = 0, // ~72% baseline: straight standard privacy dividers
+    Broken,     // ~14%: visibly tilted/crooked or dangling off loose bracket
+    None        // ~14%: zero dividers at all (full exposure, +social cringe sensitivity)
+};
+
+[[nodiscard]] constexpr const char* divider_state_id(DividerState ds) noexcept {
+    switch (ds) {
+        case DividerState::Broken: return "broken";
+        case DividerState::None:   return "none";
+        case DividerState::Normal:
+        default:                   return "normal";
+    }
+}
+
+// Backwards-compatible RestroomLayout alias preserved for any existing callers
 enum class RestroomLayout : uint8_t {
-    Classic = 0,          // ~50% baseline: clean restroom without stalls or window
-    StallsOnly,           // ~13%: 1-2 enclosed toilet stalls on right wall
-    ScenicWindowOnly,     // ~13%: framed panoramic exterior window above back wall
-    StallsAndWindow,      // ~8%: both enclosed stalls and scenic exterior window
-    GrandHall,            // ~10%: spacious wider restroom with a Concert Grand Piano!
-    GrandHallWindow       // ~6%: spacious Grand Piano restroom + panoramic scenic window!
+    Classic = 0,
+    StallsOnly,
+    ScenicWindowOnly,
+    StallsAndWindow,
+    GrandHall,
+    GrandHallWindow
 };
 
 [[nodiscard]] constexpr const char* restroom_layout_id(RestroomLayout layout) noexcept {

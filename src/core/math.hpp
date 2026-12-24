@@ -229,6 +229,36 @@ struct ParallelTransportFrame {
     }
 };
 
+// 2D-in-XZ rigid transform matching Mat4::translate(pos) * Mat4::rotate_y(yaw)
+struct Pose2D {
+    Vec3 pos{};
+    float yaw{0.0f};
+
+    [[nodiscard]] inline Vec3 dir_to_world(Vec3 local_dir) const noexcept {
+        const float c = std::cos(yaw);
+        const float s = std::sin(yaw);
+        return {local_dir.x * c + local_dir.z * s, local_dir.y, -local_dir.x * s + local_dir.z * c};
+    }
+
+    [[nodiscard]] inline Vec3 dir_to_local(Vec3 world_dir) const noexcept {
+        const float c = std::cos(yaw);
+        const float s = std::sin(yaw);
+        return {world_dir.x * c - world_dir.z * s, world_dir.y, world_dir.x * s + world_dir.z * c};
+    }
+
+    [[nodiscard]] inline Vec3 to_world(Vec3 local_pt) const noexcept {
+        return pos + dir_to_world(local_pt);
+    }
+
+    [[nodiscard]] inline Vec3 to_local(Vec3 world_pt) const noexcept {
+        return dir_to_local(world_pt - pos);
+    }
+
+    [[nodiscard]] inline Mat4 to_mat4() const noexcept {
+        return Mat4::translate(pos) * Mat4::rotate_y(yaw);
+    }
+};
+
 static_assert(sizeof(Vec3) == 12, "Vec3 must remain tightly packed for GPU VBO upload");
 static_assert(sizeof(Mat4) == 64, "Mat4 must remain tightly packed for GL uniforms");
 

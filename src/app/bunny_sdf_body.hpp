@@ -447,11 +447,11 @@ inline void sample_leg_spline(bool is_right, float u, Vec3& out_c, float& out_rx
         return lerp_f(y_in, y_out, w_out) - tip_round;
     }
 
-    // v0.1.11 High-Peak Scooped Cut (34% preserved second wardrobe variant!)
-    static constexpr float kYPeakHi = 1.288f;
+    // v0.1.11 High-Peak Scooped Cut (34% preserved second wardrobe variant, cleanly tailored V-plunge!)
+    static constexpr float kYPeakHi = 1.286f;
     const float du = u - kUPeak;
     const float tri_r = std::sqrt(du * du + 0.010f * 0.010f);
-    const float y_front = kYPeakHi - lerp_f(0.84f, 0.72f, smoothstep_f(-0.015f, 0.015f, du)) * tri_r;
+    const float y_front = kYPeakHi - lerp_f(1.02f, 0.72f, smoothstep_f(-0.015f, 0.015f, du)) * tri_r;
     const float bt = smoothstep_f(0.42f, 1.00f, u);
     const float y_back = lerp_f(1.168f, 0.942f, std::pow(bt, 0.86f));
     const float front_w = smoothstep_f(0.54f, 0.42f, u);

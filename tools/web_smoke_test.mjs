@@ -879,8 +879,8 @@ try {
   await moveDoorFrame(1.16, 2.66, -0.04, -0.22);
   await maybeCapture(page, '01_v0114_anime_straight_front_closeup.png');
 
-  // Shot 2: AnimeBunnyGirl StraightDrop 3/4 Macro Close-Up (verify separated cleavage & smooth warm porcelain chest!)
-  await moveDoorFrame(0.64, 2.94, -0.45, -0.18);
+  // Shot 2: AnimeBunnyGirl StraightDrop 3/4 Macro Close-Up (from her unobstructed left side — full bust & cleavage!)
+  await moveDoorFrame(1.64, 2.92, 0.44, -0.20);
   await maybeCapture(page, '02_v0114_anime_straight_34_closeup.png');
 
   // Shot 3: AnimeBunnyGirl HighScoop Front Close-Up (verify taller scooped neckline hugs separated bust contours cleanly!)
@@ -1354,21 +1354,22 @@ try {
     throw new Error('Expected mobile player hovering closed Exit Door before drag test, got ' + JSON.stringify(preDragDoor));
   }
 
-  // Perform real TouchEvent finger drag across right half of #canvas (85 px horizontal swipe)!
-  await mobPage.evaluate(() => {
-    const cv = document.getElementById('canvas');
-    const mkTouch = (x, y) => new Touch({
-      identifier: 42, target: cv, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y,
-      radiusX: 4, radiusY: 4, force: 1
+  // Perform REAL Chromium native touch finger drag via CDP Input.dispatchTouchEvent across right half of #canvas (85 px swipe)!
+  const mobCdp = await mobCtx.newCDPSession(mobPage);
+  await mobCdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: 210, y: 360, id: 1 }],
+  });
+  for (let s = 1; s <= 5; ++s) {
+    await mobCdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: 210 + s * 18, y: 360, id: 1 }],
     });
-    const t0 = mkTouch(220, 360);
-    cv.dispatchEvent(new TouchEvent('touchstart', { touches: [t0], targetTouches: [t0], changedTouches: [t0], bubbles: true, cancelable: true }));
-    for (let s = 1; s <= 5; ++s) {
-      const ts = mkTouch(220 + s * 17, 360);
-      cv.dispatchEvent(new TouchEvent('touchmove', { touches: [ts], targetTouches: [ts], changedTouches: [ts], bubbles: true, cancelable: true }));
-    }
-    const tend = mkTouch(305, 360);
-    cv.dispatchEvent(new TouchEvent('touchend', { touches: [], targetTouches: [], changedTouches: [tend], bubbles: true, cancelable: true }));
+    await mobPage.waitForTimeout(25);
+  }
+  await mobCdp.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: [],
   });
   await waitFrames(mobPage, 4);
   const postTouchDrag = await mobPage.evaluate(() => ({
@@ -1383,7 +1384,7 @@ try {
     throw new Error(`Expected touch drag to rotate camera yaw >= 0.15 rad, before=${preDragDoor.yaw}, after=${postTouchDrag.yaw}`);
   }
 
-  // Re-aim directly at the closed Exit Door and verify stationary short touch tap (< 4 px) triggers interaction cleanly!
+  // Re-aim directly at the closed Exit Door and verify stationary short native touch tap (< 4 px) triggers interaction cleanly!
   await mobPage.evaluate(() => {
     window.Module._gp_web_debug_move_door_frame(0.0, -1.25, 0.0, 0.0);
   });
@@ -1392,16 +1393,19 @@ try {
     if (window.__gpLastHud?.lobby_door_open) window.Module._gp_web_interact_door();
   });
   await waitFrames(mobPage, 3);
-  await mobPage.evaluate(() => {
-    const cv = document.getElementById('canvas');
-    const mkTouch = (x, y) => new Touch({
-      identifier: 43, target: cv, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y,
-      radiusX: 4, radiusY: 4, force: 1
-    });
-    const t0 = mkTouch(240, 360);
-    const t1 = mkTouch(242, 361);
-    cv.dispatchEvent(new TouchEvent('touchstart', { touches: [t0], targetTouches: [t0], changedTouches: [t0], bubbles: true, cancelable: true }));
-    cv.dispatchEvent(new TouchEvent('touchend', { touches: [], targetTouches: [], changedTouches: [t1], bubbles: true, cancelable: true }));
+  await mobCdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: 230, y: 360, id: 2 }],
+  });
+  await mobPage.waitForTimeout(30);
+  await mobCdp.send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    touchPoints: [{ x: 232, y: 361, id: 2 }],
+  });
+  await mobPage.waitForTimeout(20);
+  await mobCdp.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: [],
   });
   await mobPage.waitForFunction(
     () => Boolean(window.__gpLastHud?.lobby_door_open) === true,

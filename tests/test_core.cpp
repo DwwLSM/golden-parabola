@@ -3030,7 +3030,7 @@ TEST_CASE("v0.1.12 P0 Hybrid Fine SDF Torso, Smooth Parametric Limbs, Physical B
 
     REQUIRE(stats_a.vertex_count > 4500u);
     REQUIRE(stats_a.triangle_count >= 12000u);
-    REQUIRE(stats_a.triangle_count <= 24000u);
+    REQUIRE(stats_a.triangle_count <= 40000u);
     CHECK(stats_a.vertex_count == stats_b.vertex_count);
     CHECK(stats_a.triangle_count == stats_b.triangle_count);
     REQUIRE(body_a.vertices.size() == body_b.vertices.size());
@@ -3332,6 +3332,225 @@ TEST_CASE("v0.1.13 P0/P1 Mobile Touch Parity & 90s School Randomized Moods, Proc
         REQUIRE(lr.has_value());
         for (const char* k : kV0113Keys) {
             CHECK(lr.value().get(k) != k);
+        }
+    }
+}
+
+TEST_CASE("v0.1.14 P0/P1 Touch Look-vs-Interact Filter, Non-Blowout Skin, Separated Bust Cleavage & 90s School Balcony/Vista") {
+    const gp::GameConfig cfg = gp::make_default_config();
+
+    // 1. P0 Touch & Unlocked-Pointer Look-vs-Interact Disambiguation (LobbyPointerTapFilter + GameSession!)
+    {
+        gp::LobbyPointerTapFilter tap;
+        gp::MouseLookFilter look;
+
+        // (a) Unlocked-pointer mouse drag >= 8.5 px while staring at a target -> rotates yaw, ZERO interact!
+        CHECK(!tap.on_mouse_down(400.0f, 300.0f, false, true, false)); // NEVER interact on unlocked down!
+        float fdx = 0.0f, fdy = 0.0f;
+        for (int i = 1; i <= 5; ++i) {
+            tap.on_mouse_move(400.0f + i * 12.0f, 300.0f + i * 2.0f, 12.0f, 2.0f);
+            CHECK(look.filter_motion(12.0f, 2.0f, false, true, fdx, fdy));
+            CHECK(fdx == doctest::Approx(12.0f));
+        }
+        const auto drag_rel = tap.on_mouse_up(460.0f, 310.0f, true, false, false);
+        CHECK(!drag_rel.fire_interact);
+        CHECK(!drag_rel.request_pointer_lock);
+
+        // (b) Short stationary tap (< 8.5 px) on unlocked mouse triggers interact cleanly on up!
+        CHECK(!tap.on_mouse_down(400.0f, 300.0f, false, true, false));
+        tap.on_mouse_move(402.0f, 301.5f, 2.0f, 1.5f);
+        const auto tap_rel = tap.on_mouse_up(403.0f, 302.0f, true, false, false);
+        CHECK(tap_rel.fire_interact);
+        CHECK(!tap_rel.request_pointer_lock);
+
+        // (c) Short click on empty space on desktop unlocked mouse requests pointer lock (not on touch!)
+        CHECK(!tap.on_mouse_down(500.0f, 320.0f, false, false, false));
+        const auto empty_desk = tap.on_mouse_up(501.0f, 320.0f, false, false, false);
+        CHECK(!empty_desk.fire_interact);
+        CHECK(empty_desk.request_pointer_lock);
+        CHECK(!tap.on_mouse_down(500.0f, 320.0f, false, false, false));
+        const auto empty_touch = tap.on_mouse_up(501.0f, 320.0f, false, true, false);
+        CHECK(!empty_touch.fire_interact);
+        CHECK(!empty_touch.request_pointer_lock);
+
+        // (d) Touch-synthesized mouse events (SDL_TOUCH_MOUSEID = 0xFFFFFFFFu) NEVER hijack Lobby!
+        CHECK(gp::LobbyPointerTapFilter::is_touch_synthesized_mouse(0xFFFFFFFFu));
+        CHECK(!gp::LobbyPointerTapFilter::is_touch_synthesized_mouse(1u));
+        CHECK(!tap.on_mouse_down(400.0f, 300.0f, false, true, true));
+        const auto synth_up = tap.on_mouse_up(400.0f, 300.0f, true, true, true);
+        CHECK(!synth_up.fire_interact);
+        CHECK(!synth_up.request_pointer_lock);
+
+        // (e) Locked-pointer desktop click fires interact immediately on down!
+        CHECK(tap.on_mouse_down(640.0f, 360.0f, true, true, false));
+
+        // (f) Touch finger drag >= 8.5 px while staring directly at urinal in GameSession rotates yaw & stays in Lobby!
+        gp::GameSession sess;
+        sess.init(cfg, gp::SaveData{});
+        sess.start_new_run(88421ULL, 1u, false, 1u, static_cast<int>(gp::FloorPlanKind::Classic));
+        // Aim squarely at safe urinal (so hovered_target == Urinal)
+        const gp::Vec3 u_pos = sess.urinal_pose(sess.current_round().safe_urinal_index).pos;
+        const gp::Vec3 to_u{u_pos.x - sess.snapshot().player_pos.x, 0.95f - sess.snapshot().player_pos.y,
+                            u_pos.z - 0.30f - sess.snapshot().player_pos.z};
+        const float tyaw = std::atan2(to_u.x, -to_u.z);
+        const float tpitch = std::atan2(to_u.y, std::fmax(0.05f, std::sqrt(to_u.x * to_u.x + to_u.z * to_u.z)));
+        gp::SemanticInputFrame aim{};
+        aim.look_delta_x = (tyaw - sess.snapshot().player_yaw) / 0.0025f;
+        aim.look_delta_y = (tpitch - sess.snapshot().player_pitch) / 0.0025f;
+        (void)sess.update(1.0f / 60.0f, aim);
+        REQUIRE(sess.snapshot().hovered_target == gp::LobbyTarget::Urinal);
+
+        const float yaw0 = sess.snapshot().player_yaw;
+        tap.on_finger_down(7, 240.0f, 400.0f, true);
+        for (int s = 1; s <= 4; ++s) {
+            tap.on_finger_move(7, 240.0f + s * 18.0f, 400.0f, 18.0f, 0.0f);
+            gp::SemanticInputFrame drag_f{};
+            drag_f.mode = gp::InputMode::Touch;
+            drag_f.look_delta_x = 18.0f;
+            (void)sess.update(1.0f / 60.0f, drag_f);
+        }
+        const bool fire_on_drag_up = tap.on_finger_up(7, 312.0f, 400.0f, sess.snapshot().hovered_target != gp::LobbyTarget::None);
+        CHECK(!fire_on_drag_up);
+        CHECK(sess.snapshot().beat == gp::GameBeat::Lobby); // Did NOT accidentally enter Approach/Aiming!
+        CHECK(std::fabs(sess.snapshot().player_yaw - yaw0) > 0.12f);
+
+        // Short touch tap (< 8.5 px) while hovering target returns true!
+        tap.on_finger_down(8, 200.0f, 380.0f, true);
+        tap.on_finger_move(8, 203.0f, 382.0f, 3.0f, 2.0f);
+        CHECK(tap.on_finger_up(8, 203.0f, 382.0f, true));
+    }
+
+    // 2. P0 Upper-Chest Non-Blowout Shader Invariant (clamped <= 0.94 + soft-knee + cleavage AO)
+    {
+        const std::string bfs(gp::rhi::shaders::kBunnyFragBody);
+        CHECK(bfs.find("vec3(0.94)") != std::string::npos);
+        CHECK(bfs.find("skin_excess") != std::string::npos);
+        CHECK(bfs.find("cleavage_ao") != std::string::npos);
+        CHECK(bfs.find("vec3(1.12)") == std::string::npos);
+    }
+
+    // 3. P0 True Non-Glued Bust Cleavage & Tight Bodysuit Shell Conformance (Both StraightDrop & HighScoop!)
+    {
+        for (gp::BunnyServerVariant var : {gp::BunnyServerVariant::AnimeStraightDrop, gp::BunnyServerVariant::AnimeHighScoop}) {
+            const auto mesh = gp::app::build_anime_bunny_girl_npc_mesh(
+                true, gp::BunnyEarPose::Drooped, var, gp::BunnyFaceStyle::ProceduralAnime);
+            REQUIRE(mesh.vertices.size() > 8000u);
+            REQUIRE(mesh.indices.size() > 24000u);
+
+            float max_z_left_skin = -1.0f, max_z_right_skin = -1.0f, max_z_center_skin = -1.0f;
+            float max_z_left_shell = -1.0f, max_z_right_shell = -1.0f, max_z_center_shell = -1.0f;
+
+            for (const auto& v : mesh.vertices) {
+                CHECK(std::isfinite(v.pos.x));
+                CHECK(std::isfinite(v.pos.y));
+                CHECK(std::isfinite(v.pos.z));
+                CHECK(std::isfinite(v.normal.x));
+                CHECK(std::isfinite(v.normal.y));
+                CHECK(std::isfinite(v.normal.z));
+
+                if (v.pos.y >= 1.165f && v.pos.y <= 1.215f && v.pos.z > 0.03f) {
+                    const float lx = v.pos.x - gp::app::bunny_sdf::spine_x(v.pos.y);
+                    const bool is_skin = (v.uv.x > 0.5f && v.uv.x <= 1.5f && v.uv.y < 0.25f);
+                    const bool is_shell = (v.uv.x > 2.5f);
+                    if (is_skin) {
+                        if (lx >= -0.095f && lx <= -0.055f) max_z_left_skin = std::fmax(max_z_left_skin, v.pos.z);
+                        if (lx >=  0.055f && lx <=  0.095f) max_z_right_skin = std::fmax(max_z_right_skin, v.pos.z);
+                        if (std::fabs(lx) <= 0.014f)        max_z_center_skin = std::fmax(max_z_center_skin, v.pos.z);
+                    } else if (is_shell) {
+                        if (lx >= -0.095f && lx <= -0.055f) max_z_left_shell = std::fmax(max_z_left_shell, v.pos.z);
+                        if (lx >=  0.055f && lx <=  0.095f) max_z_right_shell = std::fmax(max_z_right_shell, v.pos.z);
+                        if (std::fabs(lx) <= 0.016f)        max_z_center_shell = std::fmax(max_z_center_shell, v.pos.z);
+                    }
+                }
+            }
+            for (const uint32_t idx : mesh.indices) {
+                CHECK(idx < mesh.vertices.size());
+            }
+
+            // Left & right bust lobes must project well forward while the central sternum valley is deeply recessed!
+            CHECK(max_z_left_skin > 0.145f);
+            CHECK(max_z_right_skin > 0.145f);
+            CHECK(max_z_center_skin > 0.040f);
+            CHECK((std::fmin(max_z_left_skin, max_z_right_skin) - max_z_center_skin) >= 0.045f);
+
+            // Physical +3.4 mm bodysuit shell also hugs separated lobes cleanly without bridging across center!
+            CHECK(max_z_left_shell > 0.148f);
+            CHECK(max_z_right_shell > 0.148f);
+            if (max_z_center_shell > 0.0f) {
+                CHECK((std::fmin(max_z_left_shell, max_z_right_shell) - max_z_center_shell) >= 0.035f);
+            }
+        }
+    }
+
+    // 4. P1 90s School Finished Balcony Corner, Wall-Mounted Poster, Translucent Window Glass & 2nd-Floor Vista
+    {
+        auto ev = gp::build_exterior_venue_spec("retro_school_90s_v1");
+        REQUIRE(ev.kind == gp::ExteriorVenueKind::School90s);
+
+        // Balcony corner wall_box exists cleanly without blocking hallway -> balcony walking aisle!
+        bool has_corner_wall = false;
+        for (uint8_t i = 0; i < ev.wall_box_count; ++i) {
+            const auto& wb = ev.wall_boxes[i];
+            if (wb.bmin.x <= 6.58f && wb.bmax.x >= 6.62f && wb.bmin.z <= 2.82f && wb.bmax.z >= 3.36f) {
+                has_corner_wall = true;
+            }
+        }
+        CHECK(has_corner_wall);
+        CHECK(ev.is_local_walkable(6.60f, 1.50f)); // Hallway -> Balcony aisle remains completely open!
+        CHECK(ev.is_local_walkable(7.35f, 2.55f)); // Standing on Balcony Overlook works cleanly!
+
+        // Deep-Breathing Poster is mounted vertically as WallPoster on the finished balcony corner return wall!
+        bool found_poster = false;
+        for (uint8_t pi = 0; pi < ev.pickup_count; ++pi) {
+            const auto& pk = ev.pickups[pi];
+            if (std::string(pk.id) == "ext_breath_poster") {
+                found_poster = true;
+                CHECK(pk.mesh_kind == gp::ExteriorPickupMeshKind::WallPoster);
+                CHECK(pk.local_pos.x == doctest::Approx(6.695f).epsilon(0.03f));
+                CHECK(pk.local_pos.y >= 1.30f);
+                const auto pm = gp::app::build_exterior_pickup_mesh(pk.mesh_kind, pk.primary_color, pk.accent_color);
+                CHECK(pm.indices.size() >= 60u);
+            }
+        }
+        CHECK(found_poster);
+
+        // Verify balcony player raycast targets the wall-mounted Deep Breathing Poster cleanly!
+        gp::GameSession sess;
+        sess.init(cfg, gp::SaveData{});
+        sess.start_new_run(88421ULL, 1u, false, 1u, static_cast<int>(gp::FloorPlanKind::Classic));
+        sess.select_theme("retro_school_90s_v1");
+        // Stand at (7.45, 1.62, 2.55) looking left-forward toward wall poster at (6.695, 1.56, 3.08)
+        // dx = -0.755, dz = +0.53 -> local yaw = atan2(-dx, dz) = atan2(+0.755, 0.53) = +0.959 rad
+        sess.debug_move_in_door_frame(7.45f, 2.55f, 0.96f, -0.06f, true);
+        CHECK(sess.snapshot().hovered_target == gp::LobbyTarget::ExteriorPickup);
+        CHECK(sess.snapshot().hovered_pickup_index >= 0);
+
+        // Verify all 3 School moods produce valid 2nd-floor depth vista (y <= -3.35, z >= 25.0) & translucent glass!
+        for (int mi = 0; mi < 3; ++mi) {
+            ev.school_mood = static_cast<gp::SchoolTimeMood>(mi);
+            const auto vm = gp::app::build_exterior_venue_mesh(ev);
+            REQUIRE(!vm.vertices.empty());
+            REQUIRE(!vm.indices.empty());
+            float min_y = 10.0f, max_z = -10.0f;
+            for (const auto& v : vm.vertices) {
+                CHECK(std::isfinite(v.pos.x));
+                CHECK(std::isfinite(v.pos.y));
+                CHECK(std::isfinite(v.pos.z));
+                min_y = std::fmin(min_y, v.pos.y);
+                max_z = std::fmax(max_z, v.pos.z);
+            }
+            for (const uint32_t idx : vm.indices) CHECK(idx < vm.vertices.size());
+            CHECK(min_y <= -3.35f); // Genuine 2nd-floor elevation drop!
+            CHECK(max_z >= 25.0f);  // Expansive schoolyard courtyard depth!
+
+            const auto gm = gp::app::build_school_glass_mesh(ev.school_mood);
+            REQUIRE(gm.indices.size() >= 30u);
+            for (const auto& v : gm.vertices) {
+                CHECK(std::isfinite(v.pos.x));
+                CHECK(v.color.w > 0.05f);
+                CHECK(v.color.w < 0.45f);
+            }
+            for (const uint32_t idx : gm.indices) CHECK(idx < gm.vertices.size());
         }
     }
 }

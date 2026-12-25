@@ -558,10 +558,10 @@ void main() {
         float bangs_shadow = smoothstep(bang_wave - 0.045, bang_wave + 0.040, fuv.y) * is_porcelain_anime;
         warm_face = mix(warm_face, warm_face * vec3(0.87, 0.84, 0.90), bangs_shadow * 0.65);
 
-        vec3 face_light = uAmbientColor * 0.78 + uLightColor * (mix(0.84, 1.00, fcel) * 0.54)
-                        + vec3(0.22, 0.20, 0.22) * (max(dot(Nf, L3), 0.0) * 0.28);
-        final_rgb = warm_face * clamp(face_light, vec3(0.68), vec3(1.10))
-                  + vec3(0.98, 0.80, 0.88) * (fresnel * 0.05);
+        vec3 face_light = uAmbientColor * 0.72 + uLightColor * (mix(0.84, 1.00, fcel) * 0.50)
+                        + vec3(0.22, 0.19, 0.20) * (max(dot(Nf, L3), 0.0) * 0.24);
+        final_rgb = warm_face * clamp(face_light, vec3(0.66), vec3(0.98))
+                  + vec3(0.98, 0.80, 0.86) * (fresnel * 0.04);
     } else if (vUv.x > 2.5) {
         // =====================================================================
         // CHANNEL B (uv.x > 2.5): PHYSICAL PATENT-LEATHER BODYSUIT SHELL (+2.8 mm)
@@ -633,20 +633,35 @@ void main() {
         float bot_front_w = smoothstep(0.54, 0.46, u_ang);
         float y_bot = mix(y_bot_back, y_bot_front, bot_front_w) + 0.012;
 
-        // Warm Matte-Velvet Luminous Porcelain Skin (ZERO white plastic specular -> ZERO gray-white chest banding!)
+        // Warm Matte-Velvet Luminous Porcelain Skin (Soft-Knee Non-Clipping -> ZERO Chalky White Chest Blowout!)
         vec3 skin_albedo = vColor.rgb;
         float wrap_skin = clamp(dot(N, L1) * 0.42 + 0.58, 0.0, 1.0);
         float skin_cel = mix(0.76, 1.00, smoothstep(0.18, 0.78, wrap_skin));
         float shadow_t = 1.0 - smoothstep(0.14, 0.66, wrap_skin);
-        vec3 skin_tint = mix(skin_albedo, skin_albedo * vec3(0.95, 0.83, 0.81), shadow_t * 0.30);
-        vec3 skin_light = uAmbientColor * 0.74 + uLightColor * (skin_cel * 0.56)
-                        + vec3(0.14, 0.12, 0.18) * (ndl2 * 0.22)
-                        + vec3(0.24, 0.20, 0.19) * (ndl3 * 0.26);
-        // Ultra-soft warm velvet peach glow only (no harsh white plastic specular flashes!)
-        float velvet_sheen = pow(max(dot(N, H3), 0.0), 8.0) * 0.025;
-        vec3 skin_rgb = skin_tint * clamp(skin_light, vec3(0.56), vec3(1.12))
-                      + vec3(1.00, 0.90, 0.86) * velvet_sheen
-                      + vec3(0.98, 0.76, 0.84) * (fresnel * 0.05);
+        vec3 skin_tint = mix(skin_albedo, skin_albedo * vec3(0.95, 0.82, 0.80), shadow_t * 0.30);
+
+        // Subtle warm peach-rose ambient occlusion inside the separated central sternum cleavage valley
+        float valley_y = smoothstep(1.115, 1.155, y) * (1.0 - smoothstep(1.245, 1.290, y));
+        float valley_x = 1.0 - smoothstep(0.008, 0.036, abs(lx));
+        float valley_z = smoothstep(0.025, 0.068, lz);
+        float inward_n = clamp(abs(N.x) * 0.75 + (1.0 - max(N.z, 0.0)) * 0.35, 0.0, 1.0);
+        float cleavage_ao = valley_y * valley_x * valley_z * (0.45 + 0.55 * inward_n) * (1.0 - arm_excl);
+        skin_tint = mix(skin_tint, skin_tint * vec3(0.90, 0.71, 0.68), cleavage_ao * 0.55);
+
+        vec3 raw_skin_light = uAmbientColor * 0.54 + uLightColor * (skin_cel * 0.46)
+                            + vec3(0.12, 0.10, 0.14) * (ndl2 * 0.14)
+                            + vec3(0.22, 0.17, 0.15) * (ndl3 * 0.22);
+        // Warm chroma balance keeps cool Nightclub cyan-blue lighting from bleaching porcelain chest skin white
+        float skin_luma = dot(raw_skin_light, vec3(0.36, 0.44, 0.20));
+        vec3 warm_skin_light = mix(raw_skin_light, vec3(skin_luma) * vec3(1.03, 0.98, 0.92), 0.42);
+        // Smooth soft-knee highlight compression clamped <= 0.94 -> ZERO white blowout on upward chest!
+        vec3 skin_excess = max(warm_skin_light - vec3(0.74), vec3(0.0));
+        vec3 skin_light = warm_skin_light - skin_excess + skin_excess / (vec3(1.0) + skin_excess * 2.4);
+        skin_light = clamp(skin_light, vec3(0.54), vec3(0.94));
+        vec3 skin_rgb = skin_tint * skin_light
+                      + vec3(0.98, 0.76, 0.82) * (fresnel * 0.035);
+        vec3 rgb_over = max(skin_rgb - vec3(0.84), vec3(0.0));
+        skin_rgb = min(skin_rgb - rgb_over + rgb_over / (vec3(1.0) + rgb_over * 2.8), vec3(0.95, 0.87, 0.81));
 
         // Sheer Black Fishnet Stockings (Fresnel skin translucency + fwidth anti-aliased diamond weave!)
         float t_leg = clamp((y - 0.082) / (0.835 - 0.082), 0.0, 1.0);

@@ -875,23 +875,25 @@ try {
     if (hp) hp.style.visibility = 'hidden';
   });
 
-  // Shot 1: AnimeBunnyGirl Front Close-Up (smooth porcelain upper chest with ZERO mottled band, lowered figurine eyes, soft bangs forehead shadow!)
-  await moveDoorFrame(1.18, 2.58, -0.05, -0.18);
-  await maybeCapture(page, '02_v0113_anime_front_closeup.png');
+  // Shot 1: AnimeBunnyGirl StraightDrop Front Close-Up (v0.1.14: ZERO white blowout on upper chest + crisp separated bust cleavage!)
+  await moveDoorFrame(1.16, 2.66, -0.04, -0.22);
+  await maybeCapture(page, '01_v0114_anime_straight_front_closeup.png');
 
-  // Shot 2: AnimeBunnyGirl 3/4 Macro Close-Up (verify 3D upper eyelash depth, clean cel face shading & smooth chest transition!)
-  await moveDoorFrame(0.62, 2.95, -0.46, -0.14);
-  await maybeCapture(page, '03_v0113_anime_34_closeup.png');
+  // Shot 2: AnimeBunnyGirl StraightDrop 3/4 Macro Close-Up (verify separated cleavage & smooth warm porcelain chest!)
+  await moveDoorFrame(0.64, 2.94, -0.45, -0.18);
+  await maybeCapture(page, '02_v0114_anime_straight_34_closeup.png');
 
-  // Shot 3 & 4: New 15% GreasyUncle Mustachioed Bunny Server Front & 3/4 Close-Up + Bespoke Dialogue Verification!
+  // Shot 3: AnimeBunnyGirl HighScoop Front Close-Up (verify taller scooped neckline hugs separated bust contours cleanly!)
+  await page.evaluate(() => window.Module._gp_web_force_bunny_config(2, 0, 0));
+  await waitFrames(page, 2);
+  await moveDoorFrame(1.16, 2.66, -0.04, -0.22);
+  await maybeCapture(page, '03_v0114_anime_scoop_front_closeup.png');
+
+  // Verify 15% GreasyUncle Mustachioed Bunny Server + Bespoke Dialogue!
   await page.evaluate(() => window.Module._gp_web_force_bunny_config(4, 0, 0));
   await waitFrames(page, 2);
   const uncleHud = await page.evaluate(() => window.__gpLastHud?.bunny_variant);
   if (uncleHud !== 'greasy_uncle') throw new Error('Expected greasy_uncle variant, got ' + uncleHud);
-  await moveDoorFrame(1.18, 2.48, -0.05, -0.20);
-  await maybeCapture(page, '04_v0113_uncle_front_closeup.png');
-  await moveDoorFrame(0.58, 2.88, -0.48, -0.16);
-  await maybeCapture(page, '05_v0113_uncle_34_closeup.png');
 
   // Verify GreasyUncle talk grants drink gift + bespoke uncle banter!
   const uncleTalk = await page.evaluate(() => {
@@ -943,13 +945,27 @@ try {
       schSunHud.keeper !== 'warm_auntie' || !schSunHud.dean || !schSunHud.deanWin || !schSunHud.mate) {
     throw new Error('Unexpected 90s School Sunlit config: ' + JSON.stringify(schSunHud));
   }
-  // Shot 5: 90s School Sunlit Afternoon Hallway (Open Interior Window w/ Peeking Dean, "高三（2）班" Plaque, Tuck Shop Auntie & "校园小卖部", Sunbeams!)
-  await moveDoorFrame(-0.55, 1.35, -0.35, 0.02);
-  await maybeCapture(page, '06_v0113_school_sunlit_hallway.png');
+  // Shot 4: 90s School Rainy Recess Balcony Corner & Corridor Window POV (v0.1.14: closed x=6.60 corner pillar/return wall, wall-mounted poster, corridor transoms/glass & 2nd-floor vista!)
+  await page.evaluate(() => {
+    document.getElementById('banter-toast')?.classList.remove('show');
+    window.Module._gp_web_force_school_config(1, 1, 0, 0, 1, 1, 1);
+  });
+  await waitFrames(page, 3);
+  await moveDoorFrame(7.55, 2.25, 0.92, -0.08);
+  await maybeCapture(page, '04_v0114_school_balcony_rainy.png');
 
-  // Shot 6: 90s School Sunlit Afternoon Classroom (Procedural Green Parabola Chalkboard, Motto Banner, Wall Clock, Ceiling Fans, Cluttered Desks & Napping Classmate!)
-  await moveDoorFrame(-0.15, 5.15, 1.54, 0.00);
-  await maybeCapture(page, '07_v0113_school_sunlit_classroom.png');
+  // Shot 5: 90s School Sunlit Afternoon Balcony Corner & Corridor Window POV (same angle in golden sunlight!)
+  await page.evaluate(() => {
+    document.getElementById('banter-toast')?.classList.remove('show');
+    window.Module._gp_web_force_school_config(0, 1, 0, 0, 1, 1, 1);
+  });
+  await waitFrames(page, 3);
+  await moveDoorFrame(7.55, 2.25, 0.92, -0.08);
+  await maybeCapture(page, '05_v0114_school_balcony_sunlit.png');
+
+  // Shot 6: 90s School Sunlit Balcony Overlook -> 2nd-Floor Courtyard Basketball Court, Running Track, Layered Rounded Trees & 3-Story Teaching Building!
+  await moveDoorFrame(7.65, 2.45, 0.08, -0.14);
+  await maybeCapture(page, '06_v0114_school_balcony_overlook_vista.png');
 
   // Interact with Tuck Shop Auntie, Peeking Dean & Napping Classmate + Quick Reply!
   const schTalk = await page.evaluate(() => {
@@ -964,15 +980,13 @@ try {
     throw new Error('Expected all 3 School NPCs interactive + spare dry tissue gift, got ' + JSON.stringify(schTalk));
   }
 
-  // Shot 7: 90s School Evening Self-Study Dusk Hallway & Enclosed Stairwell + Tuck Shop Grumpy Uncle + Gaokao Countdown!
+  // Also verify Evening Self-Study Dusk builds & renders cleanly!
   await page.evaluate(() => {
     document.getElementById('banter-toast')?.classList.remove('show');
     window.Module._gp_web_force_school_config(2, 0, 1, 1, 1, 1, 1);
   });
-  await waitFrames(page, 3);
-  await moveDoorFrame(3.85, 1.85, -1.25, -0.06);
-  await maybeCapture(page, '08_v0113_school_dusk_hallway_stairwell.png');
-  console.log('[smoke] 9b-1. Overhauled 90s School (Sunlit + Dusk, Open Window, Enclosed Stairwell, Procedural Atlas & 3 Interactive NPCs) PASSED');
+  await waitFrames(page, 2);
+  console.log('[smoke] 9b-1. Overhauled 90s School (v0.1.14 Closed Balcony Corner, Windows/Glass, Wall Poster, 2nd-Floor Vista & 3 Interactive NPCs) PASSED');
 
   // Return to Nightclub for Hold-Shift Crouch E2E check
   await forcePlan(page, 0, 202, 'cyber_nightclub_v1', 'classic');
@@ -1317,19 +1331,113 @@ try {
     { timeout: 5000 }
   );
 
-  // Test 10d: Touch Interact button opens closed Exit Door when looking at it!
+  // Test 10d: v0.1.14 Touch & Unlocked-Pointer Drag-to-Look vs Interact Disambiguation!
+  //   1. Face directly at the closed Exit Door (hovered_target === 7 -> ExitDoor)
+  //   2. Drag finger across the canvas -> camera yaw MUST rotate & door MUST NOT open!
+  //   3. Drag unlocked mouse across canvas while staring at closed door -> yaw rotates & door MUST NOT open!
+  //   4. Short stationary tap on canvas (or Touch Interact button) opens the door cleanly!
   await mobPage.evaluate(() => {
     window.Module._gp_web_debug_move_door_frame(0.0, -1.25, 0.0, 0.0);
     if (window.__gpLastHud?.lobby_door_open) window.Module._gp_web_interact_door();
   });
   await waitFrames(mobPage, 3);
-  const doorBeforeTouch = await mobPage.evaluate(() => Boolean(window.__gpLastHud?.lobby_door_open));
-  await mobPage.click('#btn-touch-interact');
+  const preDragDoor = await mobPage.evaluate(() => ({
+    target: window.__gpLastHud?.hovered_target ?? 0,
+    doorOpen: Boolean(window.__gpLastHud?.lobby_door_open),
+    yaw: window.__gpLastHud?.player_yaw ?? 0,
+    beat: window.__gpLastHud?.beat ?? -1,
+  }));
+  if (preDragDoor.target === 0 || preDragDoor.doorOpen || preDragDoor.beat !== 0) {
+    throw new Error('Expected mobile player hovering closed Exit Door before drag test, got ' + JSON.stringify(preDragDoor));
+  }
+
+  // Perform real TouchEvent finger drag across right half of #canvas (85 px horizontal swipe)!
+  await mobPage.evaluate(() => {
+    const cv = document.getElementById('canvas');
+    const mkTouch = (x, y) => new Touch({
+      identifier: 42, target: cv, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y,
+      radiusX: 4, radiusY: 4, force: 1
+    });
+    const t0 = mkTouch(220, 360);
+    cv.dispatchEvent(new TouchEvent('touchstart', { touches: [t0], targetTouches: [t0], changedTouches: [t0], bubbles: true, cancelable: true }));
+    for (let s = 1; s <= 5; ++s) {
+      const ts = mkTouch(220 + s * 17, 360);
+      cv.dispatchEvent(new TouchEvent('touchmove', { touches: [ts], targetTouches: [ts], changedTouches: [ts], bubbles: true, cancelable: true }));
+    }
+    const tend = mkTouch(305, 360);
+    cv.dispatchEvent(new TouchEvent('touchend', { touches: [], targetTouches: [], changedTouches: [tend], bubbles: true, cancelable: true }));
+  });
+  await waitFrames(mobPage, 4);
+  const postTouchDrag = await mobPage.evaluate(() => ({
+    doorOpen: Boolean(window.__gpLastHud?.lobby_door_open),
+    yaw: window.__gpLastHud?.player_yaw ?? 0,
+    beat: window.__gpLastHud?.beat ?? -1,
+  }));
+  if (postTouchDrag.doorOpen || postTouchDrag.beat !== 0) {
+    throw new Error('Touch drag while facing Exit Door prematurely triggered interaction! ' + JSON.stringify(postTouchDrag));
+  }
+  if (Math.abs(postTouchDrag.yaw - preDragDoor.yaw) < 0.15) {
+    throw new Error(`Expected touch drag to rotate camera yaw >= 0.15 rad, before=${preDragDoor.yaw}, after=${postTouchDrag.yaw}`);
+  }
+
+  // Re-aim directly at the closed Exit Door and verify stationary short touch tap (< 4 px) triggers interaction cleanly!
+  await mobPage.evaluate(() => {
+    window.Module._gp_web_debug_move_door_frame(0.0, -1.25, 0.0, 0.0);
+  });
+  await waitFrames(mobPage, 3);
+  await mobPage.evaluate(() => {
+    const cv = document.getElementById('canvas');
+    const mkTouch = (x, y) => new Touch({
+      identifier: 43, target: cv, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y,
+      radiusX: 4, radiusY: 4, force: 1
+    });
+    const t0 = mkTouch(240, 360);
+    const t1 = mkTouch(242, 361);
+    cv.dispatchEvent(new TouchEvent('touchstart', { touches: [t0], targetTouches: [t0], changedTouches: [t0], bubbles: true, cancelable: true }));
+    cv.dispatchEvent(new TouchEvent('touchend', { touches: [], targetTouches: [], changedTouches: [t1], bubbles: true, cancelable: true }));
+  });
   await mobPage.waitForFunction(
-    (prev) => Boolean(window.__gpLastHud?.lobby_door_open) === !prev,
-    doorBeforeTouch,
+    () => Boolean(window.__gpLastHud?.lobby_door_open) === true,
+    null,
     { timeout: 5000 }
   );
+
+  // Also verify Touch Interact button cleanly toggles the door back closed!
+  await mobPage.click('#btn-touch-interact');
+  await mobPage.waitForFunction(
+    () => Boolean(window.__gpLastHud?.lobby_door_open) === false,
+    null,
+    { timeout: 5000 }
+  );
+
+  // Also verify unlocked desktop mouse drag while staring directly at a urinal rotates yaw & does NOT trigger Approach!
+  await page.evaluate(() => {
+    window.Module._gp_web_debug_move_door_frame(0.0, -1.25, 0.0, 0.0);
+    if (window.__gpLastHud?.lobby_door_open) window.Module._gp_web_interact_door();
+  });
+  await waitFrames(page, 3);
+  const preDeskDrag = await page.evaluate(() => ({
+    target: window.__gpLastHud?.hovered_target ?? 0,
+    doorOpen: Boolean(window.__gpLastHud?.lobby_door_open),
+    yaw: window.__gpLastHud?.player_yaw ?? 0,
+    beat: window.__gpLastHud?.beat ?? -1,
+  }));
+  await page.mouse.move(640, 360);
+  await page.mouse.down({ button: 'left' });
+  await page.mouse.move(740, 360, { steps: 5 });
+  await page.mouse.up({ button: 'left' });
+  await waitFrames(page, 3);
+  const postDeskDrag = await page.evaluate(() => ({
+    doorOpen: Boolean(window.__gpLastHud?.lobby_door_open),
+    yaw: window.__gpLastHud?.player_yaw ?? 0,
+    beat: window.__gpLastHud?.beat ?? -1,
+  }));
+  if (postDeskDrag.doorOpen || postDeskDrag.beat !== 0) {
+    throw new Error('Unlocked desktop drag while facing Exit Door prematurely triggered interaction! ' + JSON.stringify(postDeskDrag));
+  }
+  if (Math.abs(postDeskDrag.yaw - preDeskDrag.yaw) < 0.10) {
+    throw new Error(`Expected unlocked desktop drag to rotate yaw, before=${preDeskDrag.yaw}, after=${postDeskDrag.yaw}`);
+  }
 
   // Test 10e: Top-corner Touch Pause button opens #modal-pause & Restart Round works cleanly!
   const mobRound0 = await mobPage.evaluate(() => window.__gpLastHud?.round ?? 0);
@@ -1353,7 +1461,7 @@ try {
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s): ' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s): ' + consoleErrors.join('\n'));
 
-  console.log('[smoke] ALL v0.1.13 MOBILE TOUCH, FIGURINE ANIME FACE, GREASY UNCLE BUNNY & 90s SCHOOL CHECKS PASSED WITH 0 ERRORS!');
+  console.log('[smoke] ALL v0.1.14 TOUCH DISAMBIGUATION, NON-BLOWOUT CHEST, SEPARATED BUST & 90s SCHOOL BALCONY/VISTA CHECKS PASSED WITH 0 ERRORS!');
 } finally {
   if (browser) await browser.close();
   if (server) server.close();

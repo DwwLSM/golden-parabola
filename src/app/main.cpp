@@ -86,6 +86,7 @@ struct AppState {
     gp::rhi::TextureHandle tex_uncle_face{};
     gp::rhi::TextureHandle tex_school_atlas{};
     gp::rhi::MeshHandle mesh_school_panels{};
+    gp::rhi::MeshHandle mesh_school_glass{};
     gp::rhi::MeshHandle mesh_school_fan{};
     gp::rhi::MeshHandle mesh_school_keeper_auntie{};
     gp::rhi::MeshHandle mesh_school_keeper_uncle{};
@@ -185,6 +186,8 @@ struct AppState {
     float hud_top_inset_css{54.0f};
     float last_dpi_scale{1.0f};
     gp::MouseLookFilter mouse_filter{};
+    gp::LobbyPointerTapFilter lobby_tap_filter{};
+    float recent_touch_suppress_mouse_sec{0.0f};
     float hitstop_timer{0.0f};
     float perfect_flash{0.0f};
     float particle_emit_accum{0.0f};
@@ -383,6 +386,7 @@ void apply_active_theme(AppState& app) {
     if (theme_changed || school_changed) {
         replace(app.mesh_exterior_venue, gp::app::build_exterior_venue_mesh(rnd.exterior_venue));
         if (ev_cur.kind == gp::ExteriorVenueKind::School90s) {
+            replace(app.mesh_school_glass, gp::app::build_school_glass_mesh(ev_cur.school_mood));
             const auto atlas = gp::app::school_gfx::generate_school_atlas(
                 ev_cur.school_mood, ev_cur.school_chalkboard, ev_cur.school_motto_variant,
                 app.assets_dir + "/fonts/gp_ui_subset.ttf");
@@ -455,6 +459,9 @@ void poll_events(AppState& app) {
         app.pointer_locked = is_pointer_locked_authoritative(app);
     }
     app.mouse_filter.begin_frame(app.pointer_locked);
+    if (app.session.snapshot().beat != gp::GameBeat::Lobby) {
+        app.lobby_tap_filter.reset();
+    }
 
     const auto& feel = app.session.active_feel();
     const float sens = feel.aim_sensitivity * app.session.save_data().settings.mouse_sensitivity;
@@ -574,6 +581,12 @@ void poll_events(AppState& app) {
             }
 
             case SDL_EVENT_MOUSE_MOTION: {
+                const auto cur_beat = app.session.snapshot().beat;
+                const bool is_touch_synth =
+                    (ev.motion.which == SDL_TOUCH_MOUSEID) || (app.recent_touch_suppress_mouse_sec > 0.0f);
+                if (!is_modal_or_pause_beat(cur_beat) && is_touch_synth) {
+                    break;
+                }
                 int win_w = 1, win_h = 1, pix_w = 1, pix_h = 1;
                 SDL_GetWindowSize(app.window, &win_w, &win_h);
                 SDL_GetWindowSizeInPixels(app.window, &pix_w, &pix_h);
@@ -582,10 +595,12 @@ void poll_events(AppState& app) {
                 app.ui_ptr.mouse_x = ev.motion.x * sx;
                 app.ui_ptr.mouse_y = ev.motion.y * sy;
 
-                const auto cur_beat = app.session.snapshot().beat;
                 const bool rel_locked = is_pointer_locked_authoritative(app);
                 const bool lmb_held = (ev.motion.state & SDL_BUTTON_LMASK) != 0;
                 app.pointer_locked = rel_locked;
+                if (cur_beat == gp::GameBeat::Lobby && !rel_locked) {
+                    app.lobby_tap_filter.on_mouse_move(ev.motion.x, ev.motion.y, ev.motion.xrel, ev.motion.yrel);
+                }
                 float fdx = 0.0f, fdy = 0.0f;
                 if (!is_modal_or_pause_beat(cur_beat) &&
                     app.mouse_filter.filter_motion(ev.motion.xrel, ev.motion.yrel, rel_locked, lmb_held, fdx, fdy)) {
@@ -608,6 +623,11 @@ void poll_events(AppState& app) {
             case SDL_EVENT_MOUSE_BUTTON_DOWN: {
                 app.audio.resume_from_user_gesture();
                 const auto cur_beat = app.session.snapshot().beat;
+                const bool is_touch_synth =
+                    (ev.button.which == SDL_TOUCH_MOUSEID) || (app.recent_touch_suppress_mouse_sec > 0.0f);
+                if (!is_modal_or_pause_beat(cur_beat) && is_touch_synth) {
+                    break;
+                }
                 if (ev.button.button == SDL_BUTTON_LEFT) {
                     app.ui_ptr.mouse_down = true;
                     app.ui_ptr.mouse_clicked = true;
@@ -619,12 +639,12 @@ void poll_events(AppState& app) {
                         set_pointer_lock(app, true);
                     } else if (cur_beat == gp::GameBeat::Lobby) {
                         const auto& sn = app.session.snapshot();
-                        if (sn.hovered_target != gp::LobbyTarget::None ||
-                            sn.held_tissue != gp::HeldTissueState::None) {
+                        const bool has_target = (sn.hovered_target != gp::LobbyTarget::None ||
+                                                 sn.held_tissue != gp::HeldTissueState::None);
+                        const bool rel_locked = is_pointer_locked_authoritative(app);
+                        if (app.lobby_tap_filter.on_mouse_down(
+                                ev.button.x, ev.button.y, rel_locked, has_target, is_touch_synth)) {
                             app.frame_input.primary_click_pressed = true;
-                        } else if (!is_pointer_locked_authoritative(app)) {
-                            app.mouse_filter.on_mouse_button_down(true);
-                            set_pointer_lock(app, true);
                         }
                     }
                 } else if (ev.button.button == SDL_BUTTON_RIGHT) {
@@ -633,16 +653,41 @@ void poll_events(AppState& app) {
                 break;
             }
 
-            case SDL_EVENT_MOUSE_BUTTON_UP:
+            case SDL_EVENT_MOUSE_BUTTON_UP: {
+                const auto cur_beat = app.session.snapshot().beat;
+                const bool is_touch_synth =
+                    (ev.button.which == SDL_TOUCH_MOUSEID) || (app.recent_touch_suppress_mouse_sec > 0.0f);
+                if (!is_modal_or_pause_beat(cur_beat) && is_touch_synth) {
+                    break;
+                }
                 if (ev.button.button == SDL_BUTTON_LEFT) {
                     app.ui_ptr.mouse_down = false;
                     app.mouse_filter.on_mouse_button_up();
+                    if (cur_beat == gp::GameBeat::Lobby) {
+                        const auto& sn = app.session.snapshot();
+                        const bool has_target = (sn.hovered_target != gp::LobbyTarget::None ||
+                                                 sn.held_tissue != gp::HeldTissueState::None);
+                        const auto outcome = app.lobby_tap_filter.on_mouse_up(
+                            ev.button.x, ev.button.y, has_target, app.touch_mode, is_touch_synth);
+                        if (outcome.fire_interact) {
+                            app.frame_input.primary_click_pressed = true;
+                        } else if (outcome.request_pointer_lock && !is_pointer_locked_authoritative(app)) {
+                            app.mouse_filter.trigger_warmup(true);
+                            set_pointer_lock(app, true);
+                        }
+                    }
                 }
                 break;
+            }
 
             case SDL_EVENT_FINGER_DOWN: {
                 app.touch_mode = true;
+                app.recent_touch_suppress_mouse_sec = 0.65f;
                 app.audio.resume_from_user_gesture();
+                int win_w = 1, win_h = 1;
+                if (app.window) SDL_GetWindowSize(app.window, &win_w, &win_h);
+                const float fx_px = ev.tfinger.x * static_cast<float>(win_w > 0 ? win_w : 1);
+                const float fy_px = ev.tfinger.y * static_cast<float>(win_h > 0 ? win_h : 1);
                 for (auto& f : app.fingers) {
                     if (!f.active) {
                         f.id = ev.tfinger.fingerID;
@@ -652,9 +697,15 @@ void poll_events(AppState& app) {
                         break;
                     }
                 }
-                // Upper-screen tap pulse applies only to Aiming/FinalDrop/Exit beats (NEVER hijack Lobby look!)
                 const auto tb = app.session.snapshot().beat;
-                if (ev.tfinger.y < 0.42f &&
+                if (tb == gp::GameBeat::Lobby) {
+                    // NEVER interact on finger-down; record start coords and disambiguate tap vs drag on finger-up!
+                    const auto& sn = app.session.snapshot();
+                    const bool has_target = (sn.hovered_target != gp::LobbyTarget::None ||
+                                             sn.held_tissue != gp::HeldTissueState::None);
+                    app.lobby_tap_filter.on_finger_down(
+                        static_cast<int64_t>(ev.tfinger.fingerID), fx_px, fy_px, has_target);
+                } else if (ev.tfinger.y < 0.42f &&
                     (tb == gp::GameBeat::Aiming || tb == gp::GameBeat::FinalDrop ||
                      tb == gp::GameBeat::ExitFaucet || tb == gp::GameBeat::ExitStealthWash ||
                      tb == gp::GameBeat::ExitDoor)) {
@@ -665,6 +716,11 @@ void poll_events(AppState& app) {
 
             case SDL_EVENT_FINGER_MOTION: {
                 app.touch_mode = true;
+                app.recent_touch_suppress_mouse_sec = 0.65f;
+                int win_w = 1, win_h = 1;
+                if (app.window) SDL_GetWindowSize(app.window, &win_w, &win_h);
+                const float fw = static_cast<float>(win_w > 0 ? win_w : 1);
+                const float fh = static_cast<float>(win_h > 0 ? win_h : 1);
                 int active_idx = -1;
                 for (int i = 0; i < 4; ++i) {
                     if (app.fingers[i].active && app.fingers[i].id == ev.tfinger.fingerID) {
@@ -675,6 +731,12 @@ void poll_events(AppState& app) {
                     }
                 }
                 const auto tb = app.session.snapshot().beat;
+                if (tb == gp::GameBeat::Lobby) {
+                    app.lobby_tap_filter.on_finger_move(
+                        static_cast<int64_t>(ev.tfinger.fingerID),
+                        ev.tfinger.x * fw, ev.tfinger.y * fh,
+                        ev.tfinger.dx * fw, ev.tfinger.dy * fh);
+                }
                 if (!is_modal_or_pause_beat(tb) &&
                     std::fabs(ev.tfinger.dx) < 0.35f && std::fabs(ev.tfinger.dy) < 0.35f) {
                     if (tb == gp::GameBeat::Aiming && ev.tfinger.x > 0.84f) {
@@ -693,12 +755,28 @@ void poll_events(AppState& app) {
                 break;
             }
 
-            case SDL_EVENT_FINGER_UP:
+            case SDL_EVENT_FINGER_UP: {
+                app.recent_touch_suppress_mouse_sec = 0.65f;
                 app.audio.resume_from_user_gesture();
+                int win_w = 1, win_h = 1;
+                if (app.window) SDL_GetWindowSize(app.window, &win_w, &win_h);
+                const float fx_px = ev.tfinger.x * static_cast<float>(win_w > 0 ? win_w : 1);
+                const float fy_px = ev.tfinger.y * static_cast<float>(win_h > 0 ? win_h : 1);
+                const auto tb = app.session.snapshot().beat;
+                if (tb == gp::GameBeat::Lobby) {
+                    const auto& sn = app.session.snapshot();
+                    const bool has_target = (sn.hovered_target != gp::LobbyTarget::None ||
+                                             sn.held_tissue != gp::HeldTissueState::None);
+                    if (app.lobby_tap_filter.on_finger_up(
+                            static_cast<int64_t>(ev.tfinger.fingerID), fx_px, fy_px, has_target)) {
+                        app.frame_input.primary_click_pressed = true;
+                    }
+                }
                 for (auto& f : app.fingers) {
                     if (f.active && f.id == ev.tfinger.fingerID) f.active = false;
                 }
                 break;
+            }
 
             case SDL_EVENT_GAMEPAD_ADDED:
                 if (!app.gamepad) {
@@ -1061,7 +1139,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
     const gp::Vec3 cam_up = gp::normalize_safe(gp::cross(cam_right, cam_fwd), {0.0f, 1.0f, 0.0f});
 
     const float aspect = static_cast<float>(w) / static_cast<float>(h > 0 ? h : 1);
-    const gp::Mat4 proj = gp::Mat4::perspective(app.fov_deg_smooth * gp::kDegToRad, aspect, 0.05f, 48.0f);
+    const gp::Mat4 proj = gp::Mat4::perspective(app.fov_deg_smooth * gp::kDegToRad, aspect, 0.05f, 64.0f);
     const gp::Mat4 view = gp::Mat4::look_at(app.cam_eye_smooth, app.cam_target_smooth, {0.0f, 1.0f, 0.0f});
 
     gp::rhi::SceneUniforms u{};
@@ -1182,16 +1260,27 @@ void render_scene(AppState& app, int w, int h, float dt) {
             const bool hov = (sn.beat == gp::GameBeat::Lobby &&
                               sn.hovered_target == gp::LobbyTarget::ExteriorPickup &&
                               sn.hovered_pickup_index == static_cast<int8_t>(pi));
-            const float hover_bob = hov ? (0.025f + 0.012f * std::sin(app.time_sec * 8.0f)) : 0.0f;
-            const float spin = hov ? (app.time_sec * 1.4f) : (static_cast<float>(pi) * 0.55f);
+            const bool is_wall_poster = (pk.mesh_kind == gp::ExteriorPickupMeshKind::WallPoster);
+            const float hover_bob = hov
+                ? (is_wall_poster ? (0.006f * std::sin(app.time_sec * 8.0f)) : (0.025f + 0.012f * std::sin(app.time_sec * 8.0f)))
+                : 0.0f;
+            const float spin = is_wall_poster ? 0.0f : (hov ? (app.time_sec * 1.4f) : (static_cast<float>(pi) * 0.55f));
             u.glossiness = (pk.category == gp::ExteriorPickupCategory::WildDrink) ? 0.72f : 0.36f;
-            u.highlight_boost = hov ? (pulse_hl * 1.15f) : 0.18f;
+            u.highlight_boost = hov ? (pulse_hl * 1.15f) : (is_wall_poster ? 0.08f : 0.18f);
             u.model = door_frame_mat *
                       gp::Mat4::translate({pk.local_pos.x, pk.local_pos.y + hover_bob, pk.local_pos.z}) *
                       gp::Mat4::rotate_y(spin);
             app.rhi.draw_scene_mesh(app.mesh_ext_pickups[pi], u);
         }
         u.highlight_boost = 0.0f;
+
+        // Translucent 90s School Window Glass Panes (drawn after opaque school NPCs & pickups!)
+        if (ev.kind == gp::ExteriorVenueKind::School90s && app.mesh_school_glass.valid()) {
+            u.model = door_frame_mat;
+            u.glossiness = 0.88f;
+            u.highlight_boost = 0.0f;
+            app.rhi.draw_scene_mesh(app.mesh_school_glass, u, true);
+        }
 
         // Render Interactive Nightclub Bunny Server NPC (15% ClassicDeadpan / 15% GreasyUncle /
         // 34% AnimeStraightDrop / 34% AnimeHighScoop / 2% RetroV0110 + 90/10 Face + 50/50 Ear Pose!)
@@ -1895,6 +1984,9 @@ void tick_one_frame(void* arg) {
     }
     if (app.web_modal_esc_debounce > 0.0f) {
         app.web_modal_esc_debounce = std::fmax(0.0f, app.web_modal_esc_debounce - raw_dt);
+    }
+    if (app.recent_touch_suppress_mouse_sec > 0.0f) {
+        app.recent_touch_suppress_mouse_sec = std::fmax(0.0f, app.recent_touch_suppress_mouse_sec - raw_dt);
     }
 
     poll_events(app);
@@ -2819,6 +2911,7 @@ int main(int argc, char* argv[]) {
     app.mesh_bunny_uncle_tray = upload(gp::app::build_greasy_uncle_bunny_mesh(true));
     app.mesh_bunny_uncle_empty = upload(gp::app::build_greasy_uncle_bunny_mesh(false));
     app.mesh_school_panels = upload(gp::app::school_gfx::build_school_graphics_panels_mesh());
+    app.mesh_school_glass = upload(gp::app::build_school_glass_mesh(init_rnd.exterior_venue.school_mood));
     app.mesh_school_fan = upload(gp::app::build_school_ceiling_fan_mesh());
     app.mesh_school_keeper_auntie = upload(gp::app::build_school_npc_mesh(gp::SchoolNpcRole::TuckShopKeeper, gp::SchoolKeeperVariant::WarmAuntie));
     app.mesh_school_keeper_uncle = upload(gp::app::build_school_npc_mesh(gp::SchoolNpcRole::TuckShopKeeper, gp::SchoolKeeperVariant::GrumpyUncle));

@@ -164,7 +164,8 @@ enum class ExteriorPickupMeshKind : uint8_t {
     IcePack,           // Cold Ice Pack / Wet Towel
     MintTin,           // Mint Tin
     PaperBook,         // Comic Book / Math Quiz / Club Flyer
-    BeltRoll           // Tight Belt / Deep-Breath Poster Scroll
+    BeltRoll,          // Tight Belt
+    WallPoster         // Vertical Wall-Mounted Health / Deep-Breath Poster
 };
 
 struct ExteriorPickupSpec {
@@ -453,8 +454,9 @@ struct ExteriorVenueSpec {
             v.add_wall_box({ 0.78f, 0.0f, 2.80f}, { 0.84f, 3.0f, 7.60f}); // Classroom right wall
             v.add_wall_box({-5.80f, 0.0f, 7.58f}, { 0.80f, 1.05f, 7.64f}); // Classroom window sill wall
             v.add_wall_box({ 0.80f, 0.0f, 2.78f}, { 6.60f, 1.05f, 2.84f}); // Hallway outer window sill
+            v.add_wall_box({ 6.52f, 0.0f, 2.74f}, { 6.68f, 3.00f, 3.44f}); // Finished balcony corner pillar & return wall
             v.add_wall_box({ 9.18f, 0.0f, 0.06f}, { 9.24f, 3.0f, 3.40f}); // Stairwell outer wall
-            v.add_wall_box({ 6.60f, 0.0f, 3.36f}, { 9.20f, 1.12f, 3.44f}); // Balcony Overlook parapet
+            v.add_wall_box({ 6.60f, 0.0f, 3.36f}, { 9.20f, 1.16f, 3.44f}); // Balcony Overlook parapet & railing
 
             v.school_has_keeper = true;
             v.school_keeper_local_pos = {3.00f, 0.0f, 0.28f};
@@ -572,10 +574,10 @@ struct ExteriorVenueSpec {
                 p.name_key = "pickup.ext_breath_poster.name";
                 p.banter_key = "banter.pickup.ext_breath_poster";
                 p.category = ExteriorPickupCategory::HoldItEndurance;
-                p.mesh_kind = ExteriorPickupMeshKind::BeltRoll;
-                p.local_pos = {7.25f, 0.90f, 3.16f}; // Balcony Overlook railing!
-                p.primary_color = {0.26f, 0.86f, 0.56f, 1.0f};
-                p.accent_color  = {0.96f, 0.98f, 0.94f, 1.0f};
+                p.mesh_kind = ExteriorPickupMeshKind::WallPoster;
+                p.local_pos = {6.695f, 1.38f, 3.08f}; // Vertically mounted on the finished balcony corner return wall!
+                p.primary_color = {0.20f, 0.72f, 0.46f, 1.0f};
+                p.accent_color  = {0.97f, 0.96f, 0.90f, 1.0f};
                 p.rate_multiplier = 0.70f;
                 v.add_pickup(p);
             }

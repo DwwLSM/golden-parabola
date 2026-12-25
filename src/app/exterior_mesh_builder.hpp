@@ -35,105 +35,200 @@ namespace gp::app {
 
 namespace detail_ext {
 
+inline void add_campus_tree(MeshData& m, float tx, float y_ground, float tz, float scale,
+                            Vec4 trunk_c, Vec4 leaf_dk, Vec4 leaf_md, Vec4 leaf_lt, int variant) {
+    const float trunk_h = 2.65f * scale;
+    const float r0 = 0.16f * scale;
+    const float r1 = 0.095f * scale;
+    // Tapered organic bark trunk + subtle upper fork branches
+    m.add_cylinder_y({tx, y_ground, tz}, r0, r1, trunk_h, 8, trunk_c);
+    const float fork_y = y_ground + trunk_h * 0.76f;
+    m.add_tapered_limb({tx, fork_y, tz}, {tx - 0.36f * scale, fork_y + 0.72f * scale, tz + 0.14f * scale},
+                       r1 * 0.75f, r1 * 0.36f, 6, trunk_c, true);
+    m.add_tapered_limb({tx, fork_y, tz}, {tx + 0.38f * scale, fork_y + 0.68f * scale, tz - 0.12f * scale},
+                       r1 * 0.75f, r1 * 0.36f, 6, trunk_c, true);
+
+    // Layered, soft-faceted rounded multi-cluster canopies (ZERO giant Minecraft cubes!)
+    const float cy = y_ground + trunk_h + 0.55f * scale;
+    const float flip = (variant % 2 == 0) ? 1.0f : -1.0f;
+    m.add_ellipsoid({tx, cy - 0.18f * scale, tz}, {1.05f * scale, 0.62f * scale, 0.98f * scale}, 6, 10, leaf_dk);
+    m.add_ellipsoid({tx - 0.48f * flip * scale, cy + 0.16f * scale, tz + 0.18f * scale},
+                    {0.78f * scale, 0.58f * scale, 0.76f * scale}, 6, 10, leaf_md);
+    m.add_ellipsoid({tx + 0.50f * flip * scale, cy + 0.12f * scale, tz - 0.14f * scale},
+                    {0.80f * scale, 0.56f * scale, 0.74f * scale}, 6, 10, leaf_md);
+    m.add_ellipsoid({tx + 0.06f * flip * scale, cy + 0.56f * scale, tz + 0.05f * scale},
+                    {0.72f * scale, 0.52f * scale, 0.68f * scale}, 6, 10, leaf_lt);
+    m.add_ellipsoid({tx - 0.24f * flip * scale, cy + 0.42f * scale, tz - 0.28f * scale},
+                    {0.58f * scale, 0.44f * scale, 0.56f * scale}, 5, 8, leaf_lt);
+}
+
 inline void add_schoolyard_vista(MeshData& m, float x0, float x1, float z_base, SchoolTimeMood mood) {
     const float xm = 0.5f * (x0 + x1);
-    const float hw = 0.5f * (x1 - x0) + 4.0f;
-    const float z_far = z_base + 11.5f;
+    const float hw = 0.5f * (x1 - x0) + 7.5f;
+    const float y_ground = -3.40f; // True 2nd-floor balcony elevation above ground-floor schoolyard!
+    const float z_far = z_base + 24.0f;
 
     Vec4 sky_lo{0.62f, 0.86f, 0.99f, 1.0f};
     Vec4 sky_hi{0.34f, 0.68f, 0.96f, 1.0f};
-    Vec4 grass{0.34f, 0.72f, 0.32f, 1.0f};
-    Vec4 track{0.82f, 0.36f, 0.24f, 1.0f};
-    Vec4 court{0.30f, 0.56f, 0.44f, 1.0f};
+    Vec4 grass{0.34f, 0.66f, 0.30f, 1.0f};
+    Vec4 concrete{0.78f, 0.77f, 0.72f, 1.0f};
+    Vec4 track{0.80f, 0.35f, 0.24f, 1.0f};
+    Vec4 court{0.26f, 0.54f, 0.42f, 1.0f};
+    Vec4 line_w{0.96f, 0.97f, 0.94f, 1.0f};
     Vec4 cloud{0.98f, 0.99f, 1.00f, 1.0f};
-    Vec4 brick{0.84f, 0.48f, 0.34f, 1.0f};
-    Vec4 trunk{0.46f, 0.30f, 0.16f, 1.0f};
-    Vec4 leaf_a{0.22f, 0.64f, 0.28f, 1.0f};
-    Vec4 leaf_b{0.34f, 0.78f, 0.36f, 1.0f};
+    Vec4 brick{0.82f, 0.48f, 0.34f, 1.0f};
+    Vec4 facade_cr{0.90f, 0.87f, 0.78f, 1.0f};
+    Vec4 trunk{0.44f, 0.29f, 0.16f, 1.0f};
+    Vec4 leaf_dk{0.16f, 0.46f, 0.21f, 1.0f};
+    Vec4 leaf_md{0.23f, 0.62f, 0.27f, 1.0f};
+    Vec4 leaf_lt{0.34f, 0.76f, 0.35f, 1.0f};
     Vec4 sun_col{1.0f, 0.94f, 0.46f, 1.0f};
-    Vec4 win_col{0.76f, 0.90f, 0.98f, 1.0f};
+    Vec4 win_col{0.72f, 0.88f, 0.98f, 1.0f};
+    Vec4 win_fr{0.34f, 0.31f, 0.28f, 1.0f};
 
     if (mood == SchoolTimeMood::RainyRecess) {
-        sky_lo = {0.54f, 0.64f, 0.74f, 1.0f};
-        sky_hi = {0.36f, 0.44f, 0.56f, 1.0f};
-        grass  = {0.24f, 0.50f, 0.28f, 1.0f};
-        track  = {0.60f, 0.28f, 0.22f, 1.0f};
-        court  = {0.24f, 0.42f, 0.38f, 1.0f};
-        cloud  = {0.72f, 0.76f, 0.82f, 1.0f};
-        brick  = {0.62f, 0.38f, 0.30f, 1.0f};
-        leaf_a = {0.16f, 0.46f, 0.24f, 1.0f};
-        leaf_b = {0.24f, 0.56f, 0.30f, 1.0f};
-        win_col = {0.58f, 0.70f, 0.80f, 1.0f};
+        sky_lo    = {0.54f, 0.64f, 0.74f, 1.0f};
+        sky_hi    = {0.36f, 0.44f, 0.56f, 1.0f};
+        grass     = {0.22f, 0.46f, 0.26f, 1.0f};
+        concrete  = {0.58f, 0.61f, 0.63f, 1.0f};
+        track     = {0.58f, 0.28f, 0.22f, 1.0f};
+        court     = {0.22f, 0.40f, 0.36f, 1.0f};
+        line_w    = {0.78f, 0.82f, 0.84f, 1.0f};
+        cloud     = {0.70f, 0.75f, 0.81f, 1.0f};
+        brick     = {0.60f, 0.38f, 0.30f, 1.0f};
+        facade_cr = {0.70f, 0.72f, 0.70f, 1.0f};
+        leaf_dk   = {0.12f, 0.34f, 0.19f, 1.0f};
+        leaf_md   = {0.17f, 0.45f, 0.24f, 1.0f};
+        leaf_lt   = {0.24f, 0.54f, 0.29f, 1.0f};
+        win_col   = {0.54f, 0.66f, 0.78f, 1.0f};
     } else if (mood == SchoolTimeMood::EveningDusk) {
-        sky_lo = {0.98f, 0.54f, 0.26f, 1.0f};
-        sky_hi = {0.34f, 0.24f, 0.54f, 1.0f};
-        grass  = {0.22f, 0.44f, 0.24f, 1.0f};
-        track  = {0.66f, 0.28f, 0.20f, 1.0f};
-        court  = {0.22f, 0.36f, 0.34f, 1.0f};
-        cloud  = {0.98f, 0.68f, 0.46f, 1.0f};
-        brick  = {0.68f, 0.34f, 0.26f, 1.0f};
-        leaf_a = {0.18f, 0.38f, 0.20f, 1.0f};
-        leaf_b = {0.28f, 0.46f, 0.22f, 1.0f};
-        sun_col = {1.00f, 0.62f, 0.20f, 1.0f};
-        win_col = {1.00f, 0.90f, 0.56f, 1.0f}; // Glowing evening self-study windows across the yard!
+        sky_lo    = {0.98f, 0.54f, 0.26f, 1.0f};
+        sky_hi    = {0.34f, 0.24f, 0.54f, 1.0f};
+        grass     = {0.20f, 0.40f, 0.22f, 1.0f};
+        concrete  = {0.66f, 0.56f, 0.50f, 1.0f};
+        track     = {0.66f, 0.28f, 0.20f, 1.0f};
+        court     = {0.22f, 0.35f, 0.33f, 1.0f};
+        line_w    = {0.90f, 0.82f, 0.72f, 1.0f};
+        cloud     = {0.98f, 0.68f, 0.46f, 1.0f};
+        brick     = {0.66f, 0.34f, 0.26f, 1.0f};
+        facade_cr = {0.78f, 0.66f, 0.56f, 1.0f};
+        leaf_dk   = {0.13f, 0.28f, 0.16f, 1.0f};
+        leaf_md   = {0.19f, 0.38f, 0.20f, 1.0f};
+        leaf_lt   = {0.29f, 0.46f, 0.23f, 1.0f};
+        sun_col   = {1.00f, 0.62f, 0.20f, 1.0f};
+        win_col   = {1.00f, 0.90f, 0.56f, 1.0f}; // Glowing evening self-study windows across the yard!
     }
 
-    // 3-sided + overhead sky dome backdrop (inward normals facing the corridor/balcony viewer!)
-    const float sx0 = xm - hw - 3.5f;
-    const float sx1 = xm + hw + 3.5f;
-    const float sz0 = z_base - 0.6f;
-    m.add_quad({sx1, -1.6f, z_far}, {sx0, -1.6f, z_far},
-               {sx0,  3.2f, z_far}, {sx1,  3.2f, z_far}, sky_lo);
-    m.add_quad({sx1,  3.2f, z_far}, {sx0,  3.2f, z_far},
-               {sx0,  7.5f, z_far}, {sx1,  7.5f, z_far}, sky_hi);
-    m.add_quad({sx0, -1.6f, z_far}, {sx0, -1.6f, sz0}, {sx0, 7.5f, sz0}, {sx0, 7.5f, z_far}, sky_lo);
-    m.add_quad({sx1, -1.6f, sz0},   {sx1, -1.6f, z_far}, {sx1, 7.5f, z_far}, {sx1, 7.5f, sz0}, sky_lo);
-    m.add_quad({sx0,  7.5f, sz0},   {sx1,  7.5f, sz0}, {sx1, 7.5f, z_far}, {sx0, 7.5f, z_far}, sky_hi);
-    m.add_quad({sx0, -1.6f, z_far}, {sx1, -1.6f, z_far},
-               {sx1, -1.6f, sz0},   {sx0, -1.6f, sz0}, grass);
+    // 3-sided + overhead expansive sky dome backdrop
+    const float sx0 = xm - hw - 4.0f;
+    const float sx1 = xm + hw + 4.0f;
+    const float sz0 = z_base - 0.8f;
+    m.add_quad({sx1, y_ground, z_far}, {sx0, y_ground, z_far},
+               {sx0, 3.8f,     z_far}, {sx1, 3.8f,     z_far}, sky_lo);
+    m.add_quad({sx1, 3.8f,     z_far}, {sx0, 3.8f,     z_far},
+               {sx0, 10.5f,    z_far}, {sx1, 10.5f,    z_far}, sky_hi);
+    m.add_quad({sx0, y_ground, z_far}, {sx0, y_ground, sz0}, {sx0, 10.5f, sz0}, {sx0, 10.5f, z_far}, sky_lo);
+    m.add_quad({sx1, y_ground, sz0},   {sx1, y_ground, z_far}, {sx1, 10.5f, z_far}, {sx1, 10.5f, sz0}, sky_lo);
+    m.add_quad({sx0, 10.5f,    sz0},   {sx1, 10.5f,    sz0}, {sx1, 10.5f, z_far}, {sx0, 10.5f, z_far}, sky_hi);
+    // Expansive schoolyard lawn plane at true 2nd-floor ground drop
+    m.add_quad({sx0, y_ground, z_far}, {sx1, y_ground, z_far},
+               {sx1, y_ground, sz0},   {sx0, y_ground, sz0}, grass);
 
-    // Red running track strip & basketball court + hoop visible from hallway windows & balcony!
-    m.add_box({xm + 0.5f, -1.56f, z_base + 5.2f}, {hw * 0.72f, 0.03f, 1.35f}, track);
-    m.add_box({xm + 2.2f, -1.54f, z_base + 3.0f}, {2.20f, 0.03f, 1.45f}, court);
-    m.add_cylinder_y({xm + 4.10f, -1.54f, z_base + 3.0f}, 0.06f, 0.05f, 3.05f, 8, {0.82f, 0.84f, 0.86f, 1.0f});
-    m.add_box({xm + 3.85f, 1.32f, z_base + 3.0f}, {0.06f, 0.42f, 0.62f}, {0.98f, 0.98f, 0.96f, 1.0f});
-    m.add_box({xm + 3.68f, 1.12f, z_base + 3.0f}, {0.14f, 0.03f, 0.14f}, {0.95f, 0.36f, 0.12f, 1.0f});
+    // 1st-Floor Building Wall & Concrete Perimeter Walkway below our 2nd-floor balcony/corridor!
+    m.add_quad({x0 - 1.2f, y_ground, z_base - 0.14f}, {x1 + 1.2f, y_ground, z_base - 0.14f},
+               {x1 + 1.2f, 0.02f,    z_base - 0.14f}, {x0 - 1.2f, 0.02f,    z_base - 0.14f}, facade_cr);
+    m.add_box({xm, y_ground + 0.04f, z_base + 1.15f}, {hw * 0.85f, 0.04f, 1.35f}, concrete);
+    m.add_box({xm, y_ground + 0.10f, z_base + 2.52f}, {hw * 0.85f, 0.06f, 0.10f}, {0.62f, 0.62f, 0.58f, 1.0f});
 
-    // Sun & Clouds (sunset sits lower in EveningDusk; overcast clouds in RainyRecess!)
+    // Paved Basketball Court with crisp painted boundary lines, center line & dual hoops (z_base + 5.2 .. 11.4)!
+    const float cx = xm + 0.8f;
+    const float cz = z_base + 8.3f;
+    m.add_box({cx, y_ground + 0.04f, cz}, {5.20f, 0.04f, 3.10f}, court);
+    // Crisp white perimeter sidelines & center line
+    m.add_box({cx, y_ground + 0.085f, cz - 2.95f}, {5.00f, 0.008f, 0.06f}, line_w);
+    m.add_box({cx, y_ground + 0.085f, cz + 2.95f}, {5.00f, 0.008f, 0.06f}, line_w);
+    m.add_box({cx - 4.95f, y_ground + 0.085f, cz}, {0.06f, 0.008f, 3.00f}, line_w);
+    m.add_box({cx + 4.95f, y_ground + 0.085f, cz}, {0.06f, 0.008f, 3.00f}, line_w);
+    m.add_box({cx, y_ground + 0.085f, cz},         {0.06f, 0.008f, 2.95f}, line_w);
+    m.add_cylinder_y({cx, y_ground + 0.082f, cz}, 0.82f, 0.82f, 0.010f, 18, line_w, false);
+    // Dual Basketball Hoops at both ends of the court
+    for (float s : {-1.0f, 1.0f}) {
+        const float px = cx + s * 5.20f;
+        m.add_cylinder_y({px, y_ground + 0.04f, cz}, 0.08f, 0.065f, 3.20f, 8, {0.78f, 0.82f, 0.84f, 1.0f});
+        m.add_box({px - s * 0.28f, y_ground + 3.08f, cz}, {0.32f, 0.055f, 0.055f}, {0.78f, 0.82f, 0.84f, 1.0f});
+        m.add_box({px - s * 0.56f, y_ground + 3.12f, cz}, {0.05f, 0.48f, 0.72f}, {0.97f, 0.97f, 0.95f, 1.0f});
+        m.add_box({px - s * 0.62f, y_ground + 2.94f, cz}, {0.02f, 0.16f, 0.24f}, {0.90f, 0.22f, 0.16f, 1.0f});
+        m.add_box({px - s * 0.76f, y_ground + 2.86f, cz}, {0.18f, 0.03f, 0.18f}, {0.96f, 0.40f, 0.12f, 1.0f});
+    }
+
+    // Red Running Track with painted white lane lines behind the court (z_base + 12.6 .. 16.4)
+    const float tz_track = z_base + 14.5f;
+    m.add_box({xm, y_ground + 0.04f, tz_track}, {hw * 0.82f, 0.04f, 1.95f}, track);
+    for (int lane = -2; lane <= 2; ++lane) {
+        m.add_box({xm, y_ground + 0.085f, tz_track + static_cast<float>(lane) * 0.76f},
+                  {hw * 0.80f, 0.008f, 0.04f}, line_w);
+    }
+
+    // Sun & Clouds
     if (mood != SchoolTimeMood::RainyRecess) {
-        const float sun_y = (mood == SchoolTimeMood::EveningDusk) ? 2.65f : 4.6f;
-        m.add_box({xm + 4.2f, sun_y, z_far - 0.3f}, {0.72f, 0.72f, 0.06f}, sun_col);
+        const float sun_y = (mood == SchoolTimeMood::EveningDusk) ? 3.2f : 6.8f;
+        m.add_ellipsoid({xm + 6.2f, sun_y, z_far - 0.5f}, {0.95f, 0.95f, 0.12f}, 8, 12, sun_col);
     }
-    m.add_box({xm - 2.6f, 4.3f, z_far - 0.5f}, {1.55f, 0.36f, 0.20f}, cloud);
-    m.add_box({xm - 2.1f, 4.6f, z_far - 0.4f}, {0.92f, 0.32f, 0.20f}, cloud);
-    m.add_box({xm + 1.4f, 4.4f, z_far - 0.6f}, {1.35f, 0.32f, 0.20f}, cloud);
+    m.add_ellipsoid({xm - 5.2f, 6.2f, z_far - 1.2f}, {2.4f, 0.58f, 0.45f}, 6, 10, cloud);
+    m.add_ellipsoid({xm - 3.8f, 6.6f, z_far - 1.0f}, {1.6f, 0.50f, 0.40f}, 6, 10, cloud);
+    m.add_ellipsoid({xm + 3.2f, 6.4f, z_far - 1.4f}, {2.2f, 0.52f, 0.42f}, 6, 10, cloud);
 
-    // Subtle slanting exterior rain streaks outside hallway/classroom windows during RainyRecess!
+    // Subtle slanting exterior rain streaks well outside the windows during RainyRecess
     if (mood == SchoolTimeMood::RainyRecess) {
         const Vec4 rain_col{0.78f, 0.88f, 0.96f, 0.85f};
-        for (int ri = 0; ri < 18; ++ri) {
-            const float rx = x0 + 0.4f + static_cast<float>(ri) * ((x1 - x0) / 18.0f);
-            const float ry = 0.8f + static_cast<float>((ri * 37) % 10) * 0.24f;
-            const float rz = z_base + 0.85f + static_cast<float>((ri * 19) % 5) * 0.42f;
-            m.add_tapered_limb({rx, ry, rz}, {rx - 0.12f, ry - 0.58f, rz}, 0.008f, 0.006f, 4, rain_col, false);
+        for (int ri = 0; ri < 22; ++ri) {
+            const float rx = x0 + 0.2f + static_cast<float>(ri) * ((x1 - x0 + 1.0f) / 22.0f);
+            const float ry = 0.2f + static_cast<float>((ri * 37) % 12) * 0.28f;
+            const float rz = z_base + 1.45f + static_cast<float>((ri * 19) % 6) * 0.55f;
+            m.add_tapered_limb({rx, ry, rz}, {rx - 0.14f, ry - 0.62f, rz}, 0.009f, 0.006f, 4, rain_col, false);
         }
     }
 
-    // Distant brick teaching building across the schoolyard
-    m.add_box({xm - 1.5f, 0.85f, z_far - 1.4f}, {5.4f, 2.45f, 0.9f}, brick);
-    m.add_box({xm - 1.5f, 3.38f, z_far - 1.4f}, {5.5f, 0.12f, 1.0f}, {0.88f, 0.86f, 0.80f, 1.0f});
-    for (int w = -4; w <= 4; ++w) {
-        m.add_box({xm - 1.5f + static_cast<float>(w) * 1.10f, 1.95f, z_far - 2.32f},
-                  {0.34f, 0.42f, 0.04f}, win_col);
+    // Well-Proportioned Distant 3-Story Teaching Building across the schoolyard (z_far - 3.2m)
+    const float bx = xm - 0.6f;
+    const float bz = z_far - 3.2f;
+    const float bw = 9.2f; // half-width -> 18.4 m wide campus block!
+    const float bh = 4.6f; // half-height -> 9.2 m tall (3 stories)
+    m.add_box({bx, y_ground + bh, bz}, {bw, bh, 1.6f}, brick);
+    // Crisp cream horizontal floor-slab cornice bands & rooftop parapet + rooftop water tank
+    for (int fl = 1; fl <= 3; ++fl) {
+        const float fy = y_ground + static_cast<float>(fl) * 3.05f;
+        m.add_box({bx, fy, bz - 0.04f}, {bw + 0.16f, 0.13f, 1.72f}, facade_cr);
+    }
+    m.add_box({bx, y_ground + 9.48f, bz}, {bw + 0.18f, 0.26f, 1.70f}, facade_cr);
+    m.add_box({bx + 4.8f, y_ground + 10.15f, bz}, {1.05f, 0.55f, 0.95f}, concrete); // Rooftop water tank
+    // Central ground-floor entrance portico
+    m.add_box({bx, y_ground + 1.40f, bz - 1.72f}, {1.65f, 1.40f, 0.22f}, facade_cr);
+    m.add_box({bx, y_ground + 1.25f, bz - 1.86f}, {1.05f, 1.25f, 0.05f}, win_fr);
+    // 3 Crisp Stories x 9 Columns of Framed Classroom Windows!
+    for (int fl = 0; fl < 3; ++fl) {
+        const float wy = y_ground + 1.65f + static_cast<float>(fl) * 3.05f;
+        for (int w = -4; w <= 4; ++w) {
+            if (fl == 0 && w == 0) continue; // Entrance portico
+            const float wx = bx + static_cast<float>(w) * 1.92f;
+            m.add_box({wx, wy, bz - 1.63f}, {0.62f, 0.68f, 0.05f}, win_fr);
+            m.add_box({wx, wy, bz - 1.66f}, {0.54f, 0.58f, 0.04f}, win_col);
+            m.add_box({wx, wy + 0.18f, bz - 1.69f}, {0.56f, 0.03f, 0.02f}, win_fr); // Transom bar
+        }
     }
 
-    // Courtyard trees lining the outer corridor & classroom windows
-    for (int i = 0; i < 6; ++i) {
-        const float tx = x0 + 0.8f + static_cast<float>(i) * ((x1 - x0) / 5.2f);
-        const float tz = z_base + 2.4f + static_cast<float>(i % 2) * 1.4f;
-        m.add_cylinder_y({tx, -1.6f, tz}, 0.14f, 0.11f, 2.95f, 8, trunk);
-        m.add_box({tx, 1.75f, tz}, {0.72f, 0.62f, 0.68f}, leaf_a);
-        m.add_box({tx + 0.18f, 2.28f, tz - 0.10f}, {0.48f, 0.42f, 0.48f}, leaf_b);
+    // Layered Rounded Campus Trees framing the courtyard with genuine spatial depth (ZERO trees pressed against balcony!)
+    // Flanking near-courtyard walkway trees (z_base + 3.9m .. 5.2m, clear of court center!)
+    add_campus_tree(m, x0 - 1.6f, y_ground, z_base + 4.0f, 1.05f, trunk, leaf_dk, leaf_md, leaf_lt, 0);
+    add_campus_tree(m, x0 + 1.2f, y_ground, z_base + 4.4f, 0.92f, trunk, leaf_dk, leaf_md, leaf_lt, 1);
+    add_campus_tree(m, x1 + 1.4f, y_ground, z_base + 4.2f, 1.08f, trunk, leaf_dk, leaf_md, leaf_lt, 2);
+    add_campus_tree(m, x1 + 4.2f, y_ground, z_base + 7.2f, 1.15f, trunk, leaf_dk, leaf_md, leaf_lt, 3);
+    // Far-track tree line framing the distant teaching building (z_base + 17.6m)
+    for (int i = 0; i < 5; ++i) {
+        const float tx = xm - 8.2f + static_cast<float>(i) * 4.1f;
+        const float tz = z_base + 17.5f + static_cast<float>(i % 2) * 0.9f;
+        add_campus_tree(m, tx, y_ground, tz, 1.10f + 0.10f * static_cast<float>(i % 2),
+                        trunk, leaf_dk, leaf_md, leaf_lt, i + 4);
     }
 }
 
@@ -287,22 +382,48 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
         // Classroom right wall (x = 0.80, z in [2.80, 7.60], facing -X)
         detail_ext::add_dado_wall_z(m, 0.80f, 2.80f, 7.60f, H, false, dado_g, trim_g, wall_cr);
 
-        // Hallway outer sunlit windows (z = 2.80, x in [0.80, 6.60])
-        m.add_quad({6.60f, 0.0f, 2.80f}, {0.80f, 0.0f, 2.80f}, {0.80f, 1.05f, 2.80f}, {6.60f, 1.05f, 2.80f}, dado_g, 1.6f);
-        m.add_quad({6.60f, 2.65f, 2.80f}, {0.80f, 2.65f, 2.80f}, {0.80f, H, 2.80f}, {6.60f, H, 2.80f}, wall_cr);
-        m.add_box({3.70f, 1.06f, 2.80f}, {2.92f, 0.04f, 0.09f}, wall_cr);
+        // Hallway outer sunlit windows (z = 2.80, x in [0.80, 6.60]) — full 90s transoms, sashes & crossbars!
+        m.add_quad({6.60f, 0.00f, 2.80f}, {0.80f, 0.00f, 2.80f}, {0.80f, 0.98f, 2.80f}, {6.60f, 0.98f, 2.80f}, dado_g, 1.6f);
+        m.add_quad({6.60f, 0.98f, 2.80f}, {0.80f, 0.98f, 2.80f}, {0.80f, 1.05f, 2.80f}, {6.60f, 1.05f, 2.80f}, trim_g);
+        m.add_quad({6.60f, 2.65f, 2.80f}, {0.80f, 2.65f, 2.80f}, {0.80f, H,     2.80f}, {6.60f, H,     2.80f}, wall_cr);
+        // Exterior-facing lower spandrel face so hallway wall reads solid from balcony angle!
+        m.add_quad({0.80f, 0.00f, 2.88f}, {6.60f, 0.00f, 2.88f}, {6.60f, 1.05f, 2.88f}, {0.80f, 1.05f, 2.88f}, wall_cr);
+        m.add_quad({0.80f, 2.65f, 2.88f}, {6.60f, 2.65f, 2.88f}, {6.60f, H,     2.88f}, {0.80f, H,     2.88f}, wall_cr);
+        // Terrazzo sill, top lintel frame & horizontal transom / mid-sash rails
+        m.add_box({3.70f, 1.06f, 2.83f}, {2.92f, 0.042f, 0.115f}, {0.86f, 0.85f, 0.80f, 1.0f});
+        m.add_box({3.70f, 2.64f, 2.82f}, {2.92f, 0.042f, 0.085f}, frame_c); // Header casing
+        m.add_box({3.70f, 1.11f, 2.82f}, {2.90f, 0.028f, 0.070f}, frame_c); // Bottom sash rail
+        m.add_box({3.70f, 2.18f, 2.82f}, {2.90f, 0.032f, 0.072f}, frame_c); // Upper hopper transom crossbar
+        m.add_box({3.70f, 1.66f, 2.82f}, {2.90f, 0.020f, 0.052f}, wood_dk); // Mid horizontal sash rail
         for (int wi = 0; wi <= 4; ++wi) {
             const float wx = 0.82f + static_cast<float>(wi) * 1.44f;
-            m.add_box({wx, 1.85f, 2.80f}, {0.045f, 0.80f, 0.07f}, frame_c);
+            m.add_box({wx, 1.87f, 2.82f}, {0.045f, 0.80f, 0.075f}, frame_c); // Main structural mullion
+            if (wi < 4) {
+                const float mid_x = wx + 0.72f;
+                m.add_box({mid_x, 1.64f, 2.82f}, {0.024f, 0.54f, 0.056f}, wood_dk); // Center double-sash stile
+                m.add_box({mid_x, 2.41f, 2.82f}, {0.020f, 0.22f, 0.048f}, wood_dk); // Transom divider
+                // Subtle brushed-steel window latch handle
+                m.add_box({mid_x - 0.045f, 1.54f, 2.785f}, {0.014f, 0.045f, 0.014f}, {0.78f, 0.82f, 0.84f, 1.0f});
+            }
         }
 
-        // Classroom outer sunlit windows (z = 7.60, x in [-5.80, 0.80])
-        m.add_quad({0.80f, 0.0f, 7.60f}, {-5.80f, 0.0f, 7.60f}, {-5.80f, 1.05f, 7.60f}, {0.80f, 1.05f, 7.60f}, dado_g, 1.6f);
-        m.add_quad({0.80f, 2.65f, 7.60f}, {-5.80f, 2.65f, 7.60f}, {-5.80f, H, 7.60f}, {0.80f, H, 7.60f}, wall_cr);
-        m.add_box({-2.50f, 1.06f, 7.60f}, {3.32f, 0.04f, 0.09f}, wall_cr);
+        // Classroom outer sunlit windows (z = 7.60, x in [-5.80, 0.80]) — matching 90s transoms & sashes!
+        m.add_quad({0.80f, 0.00f, 7.60f}, {-5.80f, 0.00f, 7.60f}, {-5.80f, 0.98f, 7.60f}, {0.80f, 0.98f, 7.60f}, dado_g, 1.6f);
+        m.add_quad({0.80f, 0.98f, 7.60f}, {-5.80f, 0.98f, 7.60f}, {-5.80f, 1.05f, 7.60f}, {0.80f, 1.05f, 7.60f}, trim_g);
+        m.add_quad({0.80f, 2.65f, 7.60f}, {-5.80f, 2.65f, 7.60f}, {-5.80f, H,     7.60f}, {0.80f, H,     7.60f}, wall_cr);
+        m.add_box({-2.50f, 1.06f, 7.60f}, {3.32f, 0.042f, 0.110f}, {0.86f, 0.85f, 0.80f, 1.0f});
+        m.add_box({-2.50f, 2.64f, 7.60f}, {3.32f, 0.042f, 0.085f}, frame_c);
+        m.add_box({-2.50f, 1.11f, 7.60f}, {3.30f, 0.028f, 0.070f}, frame_c);
+        m.add_box({-2.50f, 2.18f, 7.60f}, {3.30f, 0.032f, 0.072f}, frame_c);
+        m.add_box({-2.50f, 1.66f, 7.60f}, {3.30f, 0.020f, 0.052f}, wood_dk);
         for (int wi = 0; wi <= 4; ++wi) {
             const float wx = -5.75f + static_cast<float>(wi) * 1.63f;
-            m.add_box({wx, 1.85f, 7.60f}, {0.045f, 0.80f, 0.07f}, frame_c);
+            m.add_box({wx, 1.87f, 7.60f}, {0.045f, 0.80f, 0.075f}, frame_c);
+            if (wi < 4) {
+                const float mid_x = wx + 0.815f;
+                m.add_box({mid_x, 1.64f, 7.60f}, {0.024f, 0.54f, 0.056f}, wood_dk);
+                m.add_box({mid_x, 2.41f, 7.60f}, {0.020f, 0.22f, 0.048f}, wood_dk);
+            }
         }
 
         // Hallway Lockers (x in [-5.05, -1.55], z in [0.06, 0.56])
@@ -447,9 +568,42 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
         // ENCLOSED STAIRWELL & CORRIDOR BALCONY OVERLOOK (Zone 2: x in [6.60, 9.20], z in [0.06, 3.40])
         // Proper enclosed stairwell shaft walls + lower turn landing + full protective steel handrail (ZERO floating steps!)
         detail_ext::add_dado_wall_z(m, 9.20f, 0.06f, 3.40f, H, false, dado_g, trim_g, wall_cr);
-        // Balcony concrete parapet (z = 3.38) + steel top overlook railing
-        m.add_box({7.90f, 0.54f, 3.36f}, {1.30f, 0.54f, 0.08f}, {0.82f, 0.80f, 0.72f, 1.0f});
-        m.add_box({7.90f, 1.12f, 3.36f}, {1.30f, 0.03f, 0.04f}, {0.36f, 0.42f, 0.44f, 1.0f});
+
+        // FINISHED BALCONY CORNER PILLAR, RETURN WALL & OVERHEAD SOFFIT/BEAM (x = 6.60, z in [2.80, 3.44]):
+        // Completely closes the hallway-to-balcony step-out corner with zero open gap or raw green edge!
+        // 1. Structural corner pillar anchoring hallway window wall (z = 2.80)
+        m.add_box({6.60f, 0.59f, 2.80f}, {0.105f, 0.59f, 0.105f}, dado_g);
+        m.add_box({6.60f, 1.21f, 2.80f}, {0.112f, 0.032f, 0.112f}, trim_g);
+        m.add_box({6.60f, 0.5f * (1.24f + H), 2.80f}, {0.105f, 0.5f * (H - 1.24f), 0.105f}, wall_cr);
+        // 2. Solid return wall connecting pillar (z = 2.80) flush to balcony parapet (z = 3.44)
+        m.add_box({6.60f, 0.59f, 3.12f}, {0.080f, 0.59f, 0.34f}, dado_g);
+        m.add_box({6.60f, 1.21f, 3.12f}, {0.086f, 0.032f, 0.345f}, trim_g);
+        m.add_box({6.60f, 0.5f * (1.24f + H), 3.12f}, {0.080f, 0.5f * (H - 1.24f), 0.34f}, wall_cr);
+        // 3. Overhead structural drop beam at x = 6.60 & balcony outer soffit lintel at z = 3.36
+        m.add_box({6.60f, 2.83f, 1.74f}, {0.10f, 0.17f, 1.68f}, wall_cr);
+        m.add_box({7.92f, 2.83f, 3.36f}, {1.34f, 0.17f, 0.10f}, wall_cr);
+        // Matching right corner structural pilaster at (9.16, z = 3.36)
+        m.add_box({9.14f, 0.59f, 3.36f}, {0.095f, 0.59f, 0.095f}, dado_g);
+        m.add_box({9.14f, 1.21f, 3.36f}, {0.102f, 0.032f, 0.102f}, trim_g);
+        m.add_box({9.14f, 0.5f * (1.24f + H), 3.36f}, {0.095f, 0.5f * (H - 1.24f), 0.095f}, wall_cr);
+
+        // FINISHED 90s SCHOOL BALCONY PARAPET (matching green dado, dark trim, beveled terrazzo coping & steel balusters!)
+        m.add_box({7.90f, 0.41f, 3.36f}, {1.26f, 0.41f, 0.082f}, wall_cr); // Core masonry slab
+        m.add_quad({9.14f, 0.00f, 3.276f}, {6.66f, 0.00f, 3.276f}, {6.66f, 0.78f, 3.276f}, {9.14f, 0.78f, 3.276f}, dado_g, 1.6f);
+        m.add_quad({9.14f, 0.78f, 3.276f}, {6.66f, 0.78f, 3.276f}, {6.66f, 0.84f, 3.276f}, {9.14f, 0.84f, 3.276f}, trim_g);
+        // Beveled terrazzo concrete coping ledge overhanging cleanly
+        m.add_box({7.90f, 0.865f, 3.36f}, {1.30f, 0.034f, 0.115f}, {0.82f, 0.80f, 0.74f, 1.0f});
+        m.add_box({7.90f, 0.902f, 3.36f}, {1.28f, 0.012f, 0.102f}, {0.88f, 0.86f, 0.80f, 1.0f});
+        // Steel Safety Overlook Railing (top handrail, lower rail & vertical balusters!)
+        const Vec4 balc_rail{0.26f, 0.42f, 0.38f, 1.0f};
+        m.add_box({7.90f, 1.155f, 3.36f}, {1.28f, 0.024f, 0.032f}, balc_rail); // Top handrail
+        m.add_box({7.90f, 0.950f, 3.36f}, {1.26f, 0.016f, 0.020f}, balc_rail); // Lower rail bar
+        for (int bi = 0; bi <= 12; ++bi) {
+            const float bx = 6.76f + static_cast<float>(bi) * (2.28f / 12.0f);
+            const bool is_end = (bi == 0 || bi == 12);
+            m.add_box({bx, 1.032f, 3.36f},
+                      {is_end ? 0.022f : 0.011f, 0.125f, is_end ? 0.022f : 0.011f}, balc_rail);
+        }
 
         // Enclosed Lower Stairwell Walls descending cleanly to y = -1.65m around shaft x in [7.72, 9.20], z in [0.06, 1.98]
         const Vec4 stair_wall{0.78f, 0.80f, 0.72f, 1.0f};
@@ -1456,12 +1610,82 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
             break;
 
         case ExteriorPickupMeshKind::BeltRoll:
-        default:
-            // Rolled Tight Belt / Deep-Breath Poster Scroll with golden clasp!
+            // Rolled Tight Belt with golden clasp!
             m.add_cylinder_y({0.0f, 0.00f, 0.0f}, 0.092f, 0.092f, 0.068f, 14, primary);
             m.add_box({0.0f, 0.036f, 0.094f}, {0.036f, 0.038f, 0.014f}, accent);
             break;
+
+        case ExteriorPickupMeshKind::WallPoster:
+        default: {
+            // Vertical Framed/Taped 90s School Health Poster ("深呼吸海报") facing +X off the balcony corner return wall!
+            const Vec4 tape{0.92f, 0.88f, 0.72f, 1.0f};
+            const Vec4 frame_dk{0.16f, 0.38f, 0.28f, 1.0f};
+            // Cream paper poster sheet (0.30 m wide along Z, 0.40 m tall along Y)
+            m.add_box({0.008f, 0.20f, 0.00f}, {0.008f, 0.20f, 0.150f}, accent);
+            // Green health poster interior graphic field
+            m.add_box({0.015f, 0.20f, 0.00f}, {0.004f, 0.168f, 0.124f}, primary);
+            // Crisp white header bar & deep-breath wave / lung emblem bars
+            m.add_box({0.019f, 0.315f, 0.00f}, {0.003f, 0.026f, 0.102f}, accent);
+            m.add_box({0.019f, 0.220f, 0.00f}, {0.003f, 0.048f, 0.048f}, accent);
+            m.add_box({0.022f, 0.220f, 0.00f}, {0.002f, 0.032f, 0.012f}, frame_dk);
+            m.add_box({0.022f, 0.220f, 0.00f}, {0.002f, 0.012f, 0.032f}, frame_dk);
+            m.add_box({0.019f, 0.115f, 0.00f}, {0.003f, 0.014f, 0.088f}, accent);
+            m.add_box({0.019f, 0.080f, 0.00f}, {0.003f, 0.012f, 0.068f}, accent);
+            // Four masking-tape strips pinning the corners onto the balcony return wall
+            for (float ty : {0.015f, 0.385f}) {
+                for (float tz : {-0.138f, 0.138f}) {
+                    m.add_box({0.016f, ty, tz}, {0.004f, 0.016f, 0.022f}, tape);
+                }
+            }
+            break;
+        }
     }
+    return m;
+}
+
+// =============================================================================
+// Translucent Glass Panes + Subtle Diagonal Specular Sheen for 90s School Windows
+// Drawn with `alpha_blend = true` so the schoolyard vista reads clearly through glass!
+// =============================================================================
+[[nodiscard]] inline MeshData build_school_glass_mesh(SchoolTimeMood mood) {
+    MeshData m;
+    Vec4 glass_c{0.76f, 0.90f, 0.98f, 0.16f};
+    Vec4 glint_c{0.96f, 0.99f, 1.00f, 0.26f};
+    if (mood == SchoolTimeMood::RainyRecess) {
+        glass_c = {0.66f, 0.78f, 0.88f, 0.22f};
+        glint_c = {0.88f, 0.94f, 0.98f, 0.24f};
+    } else if (mood == SchoolTimeMood::EveningDusk) {
+        glass_c = {0.98f, 0.80f, 0.62f, 0.15f};
+        glint_c = {1.00f, 0.92f, 0.76f, 0.24f};
+    }
+
+    auto add_pane_z = [&](float x0, float x1, float y0, float y1, float z) {
+        m.add_quad({x1, y0, z}, {x0, y0, z}, {x0, y1, z}, {x1, y1, z}, glass_c);
+        // Subtle crisp diagonal glass sheen streak near upper corner
+        const float w = x1 - x0;
+        const float h = y1 - y0;
+        const float gx0 = x0 + w * 0.14f;
+        const float gx1 = x0 + w * 0.24f;
+        const float gy0 = y0 + h * 0.42f;
+        const float gy1 = y0 + h * 0.90f;
+        m.add_quad({gx1, gy0, z - 0.004f}, {gx0, gy0, z - 0.004f},
+                   {gx0 + w * 0.20f, gy1, z - 0.004f}, {gx1 + w * 0.20f, gy1, z - 0.004f}, glint_c);
+    };
+
+    // 1. Hallway outer corridor windows (4 double-sash bays along z = 2.82)
+    for (int wi = 0; wi < 4; ++wi) {
+        const float wx0 = 0.865f + static_cast<float>(wi) * 1.44f;
+        const float wx1 = wx0 + 1.35f;
+        add_pane_z(wx0, wx1, 1.13f, 2.60f, 2.82f);
+    }
+    // 2. Classroom outer windows (4 bays along z = 7.60)
+    for (int wi = 0; wi < 4; ++wi) {
+        const float wx0 = -5.70f + static_cast<float>(wi) * 1.63f;
+        const float wx1 = wx0 + 1.54f;
+        add_pane_z(wx0, wx1, 1.13f, 2.60f, 7.60f);
+    }
+    // 3. Interior classroom-to-hallway window (subtle clear sheen at z = 2.80)
+    add_pane_z(-1.61f, 0.41f, 1.30f, 2.22f, 2.80f);
     return m;
 }
 

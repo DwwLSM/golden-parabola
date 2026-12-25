@@ -671,151 +671,146 @@ inline void append_3d_piping_loop(
     }
 }
 
-inline void append_bodysuit_shell_and_trim(MeshData& m, const BunnyBodyRecipe& recipe) {
-    static constexpr int kNTheta = 76;
-    static constexpr int kNV = 22;
-    static constexpr float kShellOffset = 0.0028f; // Real 2.8 mm physical thickness proud of body!
+// Analytical signed distance to bodysuit region (< 0 inside suit, == 0 on border, > 0 outside)
+[[nodiscard]] inline float eval_suit_signed_dist(Vec3 p, float arm_mask, BunnyOutfitCut cut) noexcept {
+    if (arm_mask > 0.45f) return 0.10f;
+    const float sx = spine_x(p.y);
+    const float sz = spine_z(p.y);
+    const float theta = std::atan2(p.x - sx, p.z - sz + 1e-6f);
+    const float y_top = eval_bodysuit_y_top(theta, cut);
+    const float y_bot = eval_bodysuit_y_bot(theta);
+    return std::fmax(p.y - y_top, y_bot - p.y);
+}
 
-    // Helper: ray-march radially INWARD from outside onto exact f_shell(p) = +kShellOffset
-    auto project_shell_point = [&](float theta, float y, Vec3& out_pos, Vec3& out_nrm) noexcept {
-        const Vec3 c{spine_x(y), y, spine_z(y)};
-        const Vec3 dir{std::sin(theta), 0.0f, std::cos(theta)};
+inline void append_bodysuit_shell_and_trim(
+    MeshData& m,
+    const MeshData& base_body,
+    const BunnyBodyRecipe& recipe)
+{
+    static constexpr float kShellOffset = 0.0034f; // Crisp 3.4 mm uniform physical garment thickness!
 
-        float r_hi = 0.250f;
-        float r_lo = 0.020f;
-        bool hit = false;
-        for (float r = r_hi; r >= r_lo; r -= 0.0045f) {
-            const float f = evaluate_torso_shell_sdf(c + dir * r) - kShellOffset;
-            if (f <= 0.0f) {
-                r_lo = r;
-                r_hi = std::fmin(0.250f, r + 0.0045f);
-                hit = true;
-                break;
-            }
-        }
-        float r_best = r_lo;
-        if (hit) {
-            for (int it = 0; it < 6; ++it) {
-                const float rm = 0.5f * (r_lo + r_hi);
-                const float fm = evaluate_torso_shell_sdf(c + dir * rm) - kShellOffset;
-                if (fm <= 0.0f) r_lo = rm;
-                else            r_hi = rm;
-            }
-            r_best = 0.5f * (r_lo + r_hi);
-        }
-        Vec3 pos = c + dir * r_best;
-        // 2 quick normal-aligned Newton steps for sub-millimeter precision on curved bust/glutes
-        for (int it = 0; it < 2; ++it) {
-            const float f = evaluate_torso_shell_sdf(pos) - kShellOffset;
-            const Vec3 g = evaluate_torso_shell_grad(pos);
-            const float g2 = dot(g, g);
-            if (g2 > 1e-8f) {
-                pos = pos - g * clamp_val(f / g2, -0.006f, 0.006f);
-            }
-        }
-        out_pos = pos;
-        out_nrm = normalize_safe(evaluate_torso_shell_grad(pos), dir);
+    // Helper: compute exact front-weight for vertical princess seam shading
+    auto calc_front_w = [](Vec3 p) noexcept -> float {
+        const float lz = p.z - spine_z(p.y);
+        return smoothstep_f(-0.02f, 0.04f, lz);
     };
 
-    const int cols = kNTheta;
-    const int rows = kNV + 1;
-    std::vector<Vec3> grid_pos(static_cast<std::size_t>(cols * rows));
-    std::vector<Vec3> grid_nrm(static_cast<std::size_t>(cols * rows));
-    std::vector<float> grid_front(static_cast<std::size_t>(cols * rows));
-
-    for (int i = 0; i < cols; ++i) {
-        // Angle theta in [-pi, +pi)
-        const float theta = -kPi + (kTwoPi * static_cast<float>(i)) / static_cast<float>(cols);
-        const float y0 = eval_bodysuit_y_bot(theta);
-        const float y1 = eval_bodysuit_y_top(theta, recipe.cut);
-        const float front_w = smoothstep_f(-0.02f, 0.04f, std::cos(theta));
-
-        for (int j = 0; j < rows; ++j) {
-            const float v = static_cast<float>(j) / static_cast<float>(kNV);
-            const float y = lerp_f(y0, y1, v);
-            Vec3 pos{}, nrm{};
-            project_shell_point(theta, y, pos, nrm);
-            const std::size_t idx = static_cast<std::size_t>(j * cols + i);
-            grid_pos[idx] = pos;
-            grid_nrm[idx] = nrm;
-            grid_front[idx] = front_w;
-        }
-    }
-
-    // Gentle tangential smoothing strictly on interior rows (keeps outer contour razor-crisp!) + re-project!
-    std::vector<Vec3> tmp_pos = grid_pos;
-    for (int j = 1; j < rows - 1; ++j) {
-        for (int i = 0; i < cols; ++i) {
-            const int il = (i + cols - 1) % cols;
-            const int ir = (i + 1) % cols;
-            const Vec3 avg = (grid_pos[static_cast<std::size_t>(j * cols + il)] +
-                              grid_pos[static_cast<std::size_t>(j * cols + ir)] +
-                              grid_pos[static_cast<std::size_t>((j - 1) * cols + i)] +
-                              grid_pos[static_cast<std::size_t>((j + 1) * cols + i)]) * 0.25f;
-            Vec3 p = lerp_v3(grid_pos[static_cast<std::size_t>(j * cols + i)], avg, 0.30f);
-            const float f = evaluate_torso_shell_sdf(p) - kShellOffset;
-            const Vec3 g = evaluate_torso_shell_grad(p);
-            const float g2 = dot(g, g);
-            if (g2 > 1e-8f) p = p - g * clamp_val(f / g2, -0.008f, 0.008f);
-            tmp_pos[static_cast<std::size_t>(j * cols + i)] = p;
-        }
-    }
-    grid_pos.swap(tmp_pos);
-    for (std::size_t k = 0; k < grid_pos.size(); ++k) {
-        grid_nrm[k] = normalize_safe(evaluate_torso_shell_grad(grid_pos[k]), grid_nrm[k]);
-    }
-
-    // Emit physical glossy patent-leather shell (uv.x = 3.0f, uv.y = front_w)
-    const uint32_t base_v = static_cast<uint32_t>(m.vertices.size());
-    for (int j = 0; j < rows; ++j) {
-        for (int i = 0; i <= cols; ++i) {
-            const int ic = i % cols;
-            const std::size_t idx = static_cast<std::size_t>(j * cols + ic);
-            m.vertices.push_back({grid_pos[idx], grid_nrm[idx], recipe.suit_black, {3.0f, grid_front[idx]}});
-        }
-    }
-    const uint32_t stride = static_cast<uint32_t>(cols + 1);
-    for (int j = 0; j < kNV; ++j) {
-        for (int i = 0; i < cols; ++i) {
-            const uint32_t a = base_v + static_cast<uint32_t>(j) * stride + static_cast<uint32_t>(i);
-            const uint32_t b = a + 1u;
-            const uint32_t c = a + stride;
-            const uint32_t d = c + 1u;
-            m.indices.push_back(a); m.indices.push_back(b); m.indices.push_back(d);
-            m.indices.push_back(a); m.indices.push_back(d); m.indices.push_back(c);
-        }
-    }
-
-    // Emit inward physical thickness return flanges along top (j = kNV) and bottom (j = 0) edges!
-    auto emit_return_flange = [&](int row_j, bool flip_winding) {
-        const uint32_t fb = static_cast<uint32_t>(m.vertices.size());
-        for (int i = 0; i <= cols; ++i) {
-            const int ic = i % cols;
-            const std::size_t idx = static_cast<std::size_t>(row_j * cols + ic);
-            const Vec3 p_out = grid_pos[idx];
-            const Vec3 nrm   = grid_nrm[idx];
-            const Vec3 p_in  = p_out - nrm * (kShellOffset + 0.0020f);
-            m.vertices.push_back({p_out, nrm, recipe.suit_black, {3.0f, grid_front[idx]}});
-            m.vertices.push_back({p_in,  nrm, recipe.suit_black, {3.0f, grid_front[idx]}});
-        }
-        for (int i = 0; i < cols; ++i) {
-            const uint32_t a = fb + static_cast<uint32_t>(i * 2);
-            const uint32_t b = a + 1u;
-            const uint32_t c = a + 2u;
-            const uint32_t d = a + 3u;
-            if (!flip_winding) {
-                m.indices.push_back(a); m.indices.push_back(c); m.indices.push_back(d);
-                m.indices.push_back(a); m.indices.push_back(d); m.indices.push_back(b);
-            } else {
-                m.indices.push_back(a); m.indices.push_back(d); m.indices.push_back(c);
-                m.indices.push_back(a); m.indices.push_back(b); m.indices.push_back(d);
-            }
-        }
+    // Helper: push a physical shell vertex offset cleanly outward along its exact analytic normal
+    auto make_shell_vert = [&](Vec3 pos, Vec3 nrm) noexcept -> rhi::Vertex3D {
+        const Vec3 n = normalize_safe(nrm, {0.0f, 0.0f, 1.0f});
+        return {pos + n * kShellOffset, n, recipe.suit_black, {3.0f, calc_front_w(pos)}};
     };
-    emit_return_flange(kNV, false);
-    emit_return_flange(0, true);
 
-    // Emit underside pelvic gusset closing cleanly between front & back lower strap at y ~ 0.738
+    // Helper: exact edge crossing onto sd == 0 + snap smoothly onto f_body == 0 isosurface!
+    auto interp_boundary = [&](const rhi::Vertex3D& va, float da, const rhi::Vertex3D& vb, float db) noexcept -> rhi::Vertex3D {
+        float t0 = 0.0f, t1 = 1.0f;
+        float f0 = da;
+        for (int it = 0; it < 5; ++it) {
+            const float tm = 0.5f * (t0 + t1);
+            const Vec3 pm = lerp_v3(va.pos, vb.pos, tm);
+            const float am = lerp_f(va.uv.y, vb.uv.y, tm);
+            const float fm = eval_suit_signed_dist(pm, am, recipe.cut);
+            if ((fm <= 0.0f) == (f0 <= 0.0f)) { t0 = tm; f0 = fm; }
+            else                              { t1 = tm; }
+        }
+        const float t = (std::fabs(db - da) > 1e-7f) ? (0.5f * (t0 + t1)) : 0.5f;
+        Vec3 pos = lerp_v3(va.pos, vb.pos, t);
+        Vec3 nrm = normalize_safe(lerp_v3(va.normal, vb.normal, t), va.normal);
+        // Project boundary vertex cleanly onto torso SDF = 0 so it sits flush with smooth contours
+        const float f = evaluate_torso_shell_sdf(pos);
+        const Vec3 g = evaluate_torso_shell_grad(pos);
+        const float g2 = dot(g, g);
+        if (g2 > 1e-8f) {
+            pos = pos - g * clamp_val(f / g2, -0.005f, 0.005f);
+            nrm = normalize_safe(evaluate_torso_shell_grad(pos), nrm);
+        }
+        return make_shell_vert(pos, nrm);
+    };
+
+    auto push_shell_tri = [&](const rhi::Vertex3D& a, const rhi::Vertex3D& b, const rhi::Vertex3D& c) {
+        const uint32_t base = static_cast<uint32_t>(m.vertices.size());
+        m.vertices.push_back(a);
+        m.vertices.push_back(b);
+        m.vertices.push_back(c);
+        m.indices.push_back(base + 0u);
+        m.indices.push_back(base + 1u);
+        m.indices.push_back(base + 2u);
+    };
+
+    // Emit inward thickness return flange along every clipped garment boundary edge!
+    auto push_return_flange = [&](const rhi::Vertex3D& ea, const rhi::Vertex3D& eb) {
+        const uint32_t base = static_cast<uint32_t>(m.vertices.size());
+        rhi::Vertex3D ia = ea;
+        rhi::Vertex3D ib = eb;
+        ia.pos = ea.pos - ea.normal * (kShellOffset + 0.0022f);
+        ib.pos = eb.pos - eb.normal * (kShellOffset + 0.0022f);
+        m.vertices.push_back(ea);
+        m.vertices.push_back(eb);
+        m.vertices.push_back(ib);
+        m.vertices.push_back(ia);
+        m.indices.push_back(base + 0u); m.indices.push_back(base + 1u); m.indices.push_back(base + 2u);
+        m.indices.push_back(base + 0u); m.indices.push_back(base + 2u); m.indices.push_back(base + 3u);
+    };
+
+    // 1. Exact Triangle-Clipped SDF Offset Shell:
+    //    Follows the underboob overhang, cleavage valley, waist & plush glutes with 1.15 cm uniform
+    //    watertight triangles -> ZERO overhang jumps, ZERO flipped triangles, ZERO skin poke-through!
+    const std::size_t ic = base_body.indices.size();
+    for (std::size_t k = 0; k + 2u < ic; k += 3u) {
+        const auto& v0 = base_body.vertices[base_body.indices[k + 0u]];
+        const auto& v1 = base_body.vertices[base_body.indices[k + 1u]];
+        const auto& v2 = base_body.vertices[base_body.indices[k + 2u]];
+        // Strictly torso/pelvis/bust/glutes (skip legs below 0.70 and skip arms!)
+        if (v0.uv.x < 0.5f || v0.uv.y > 0.45f || v1.uv.y > 0.45f || v2.uv.y > 0.45f) continue;
+        if (v0.pos.y < 0.70f && v1.pos.y < 0.70f && v2.pos.y < 0.70f) continue;
+        if (v0.pos.y > 1.34f && v1.pos.y > 1.34f && v2.pos.y > 1.34f) continue;
+
+        const float d[3] = {
+            eval_suit_signed_dist(v0.pos, v0.uv.y, recipe.cut),
+            eval_suit_signed_dist(v1.pos, v1.uv.y, recipe.cut),
+            eval_suit_signed_dist(v2.pos, v2.uv.y, recipe.cut)
+        };
+        const bool in0 = (d[0] <= 0.0f);
+        const bool in1 = (d[1] <= 0.0f);
+        const bool in2 = (d[2] <= 0.0f);
+        const int in_cnt = (in0 ? 1 : 0) + (in1 ? 1 : 0) + (in2 ? 1 : 0);
+        if (in_cnt == 0) continue;
+
+        if (in_cnt == 3) {
+            push_shell_tri(
+                make_shell_vert(v0.pos, v0.normal),
+                make_shell_vert(v1.pos, v1.normal),
+                make_shell_vert(v2.pos, v2.normal));
+            continue;
+        }
+
+        // Rotate indices so inside vertex(es) come first while preserving exact CCW winding!
+        const rhi::Vertex3D vs[3] = {v0, v1, v2};
+        const bool ins[3] = {in0, in1, in2};
+        int rot = 0;
+        if (in_cnt == 1) {
+            rot = ins[0] ? 0 : (ins[1] ? 1 : 2);
+            const int i0 = rot, i1 = (rot + 1) % 3, i2 = (rot + 2) % 3;
+            const auto a = make_shell_vert(vs[i0].pos, vs[i0].normal);
+            const auto c01 = interp_boundary(vs[i0], d[i0], vs[i1], d[i1]);
+            const auto c02 = interp_boundary(vs[i0], d[i0], vs[i2], d[i2]);
+            push_shell_tri(a, c01, c02);
+            push_return_flange(c01, c02);
+        } else {
+            // in_cnt == 2: find the single outside vertex -> put it at index 2
+            const int out_i = !ins[0] ? 0 : (!ins[1] ? 1 : 2);
+            const int i0 = (out_i + 1) % 3, i1 = (out_i + 2) % 3, i2 = out_i;
+            const auto a = make_shell_vert(vs[i0].pos, vs[i0].normal);
+            const auto b = make_shell_vert(vs[i1].pos, vs[i1].normal);
+            const auto c12 = interp_boundary(vs[i1], d[i1], vs[i2], d[i2]);
+            const auto c02 = interp_boundary(vs[i0], d[i0], vs[i2], d[i2]);
+            push_shell_tri(a, b, c12);
+            push_shell_tri(a, c12, c02);
+            push_return_flange(c12, c02);
+        }
+    }
+
+    // 2. Clean underside pelvic gusset closing cleanly between front & back lower strap at y ~ 0.742
     {
         const std::size_t sg = m.vertices.size();
         const float gx = spine_x(0.75f);
@@ -826,15 +821,42 @@ inline void append_bodysuit_shell_and_trim(MeshData& m, const BunnyBodyRecipe& r
         }
     }
 
-    // Sweep real 3D rolled crimson piping along top neckline (v=1) & bottom high-cut leg arch (v=0)!
-    std::vector<Vec3> top_pts(cols), top_nrms(cols), bot_pts(cols), bot_nrms(cols);
-    for (int i = 0; i < cols; ++i) {
-        top_pts[i]  = grid_pos[static_cast<std::size_t>(kNV * cols + i)];
-        top_nrms[i] = grid_nrm[static_cast<std::size_t>(kNV * cols + i)];
-        bot_pts[i]  = grid_pos[static_cast<std::size_t>(i)];
-        bot_nrms[i] = grid_nrm[static_cast<std::size_t>(i)];
+    // 3. Real 3D Rolled Crimson Piping swept cleanly along top neckline (y_top) & bottom leg arch (y_bot)!
+    static constexpr int kNPipe = 92;
+    auto project_pipe_point = [&](float theta, float y, Vec3& out_pos, Vec3& out_nrm) noexcept {
+        const Vec3 c{spine_x(y), y, spine_z(y)};
+        const Vec3 dir{std::sin(theta), 0.0f, std::cos(theta)};
+        float r_hi = 0.250f, r_lo = 0.020f;
+        for (float r = r_hi; r >= r_lo; r -= 0.004f) {
+            if (evaluate_torso_shell_sdf(c + dir * r) - kShellOffset <= 0.0f) {
+                r_lo = r;
+                r_hi = std::fmin(0.250f, r + 0.004f);
+                break;
+            }
+        }
+        for (int it = 0; it < 7; ++it) {
+            const float rm = 0.5f * (r_lo + r_hi);
+            if (evaluate_torso_shell_sdf(c + dir * rm) - kShellOffset <= 0.0f) r_lo = rm;
+            else r_hi = rm;
+        }
+        Vec3 pos = c + dir * (0.5f * (r_lo + r_hi));
+        for (int it = 0; it < 2; ++it) {
+            const float f = evaluate_torso_shell_sdf(pos) - kShellOffset;
+            const Vec3 g = evaluate_torso_shell_grad(pos);
+            const float g2 = dot(g, g);
+            if (g2 > 1e-8f) pos = pos - g * clamp_val(f / g2, -0.006f, 0.006f);
+        }
+        out_pos = pos;
+        out_nrm = normalize_safe(evaluate_torso_shell_grad(pos), dir);
+    };
+
+    std::vector<Vec3> top_pts(kNPipe), top_nrms(kNPipe), bot_pts(kNPipe), bot_nrms(kNPipe);
+    for (int i = 0; i < kNPipe; ++i) {
+        const float theta = -kPi + (kTwoPi * static_cast<float>(i)) / static_cast<float>(kNPipe);
+        project_pipe_point(theta, eval_bodysuit_y_top(theta, recipe.cut), top_pts[i], top_nrms[i]);
+        project_pipe_point(theta, eval_bodysuit_y_bot(theta), bot_pts[i], bot_nrms[i]);
     }
-    append_3d_piping_loop(m, top_pts, top_nrms, 0.0040f, recipe.trim_color, 0.65f);
+    append_3d_piping_loop(m, top_pts, top_nrms, 0.0042f, recipe.trim_color, 0.65f);
     append_3d_piping_loop(m, bot_pts, bot_nrms, 0.0038f, recipe.trim_color, 0.65f);
 }
 
@@ -1207,22 +1229,22 @@ inline void append_hands_and_body_accessories(MeshData& m, const BunnyBodyRecipe
         tag_accessory_range(m, s0, 0.04f);
     }
 
-    // 4. Expanded 360-deg Visible Snug Black Collar Choker (+4 mm clearance!) & Dimensional 3D Bowtie
+    // 4. Expanded 360-deg Visible Snug Black Collar Choker & Dimensional 3D Bowtie
     {
-        const float ny = 1.390f;
+        const float ny = 1.388f;
         const float nx = spine_x(ny);
         const float nz = spine_z(ny);
         const std::size_t s0 = m.vertices.size();
         // Clearly visible glossy black collar band wrapping 360 deg cleanly around neck base!
-        m.add_tapered_limb({nx, 1.377f, nz}, {nx, 1.404f, nz}, 0.0540f, 0.0505f, 22, suit_blk, true);
-        // Crisp narrow satin highlight rim along top & bottom of collar band
-        m.add_tapered_limb({nx, 1.402f, nz}, {nx, 1.405f, nz}, 0.0512f, 0.0510f, 22, suit_hi, false);
+        m.add_tapered_limb({nx, 1.374f, nz}, {nx, 1.402f, nz}, 0.0560f, 0.0522f, 24, suit_blk, true);
+        // Crisp narrow satin highlight rim along top of collar band
+        m.add_tapered_limb({nx, 1.400f, nz}, {nx, 1.403f, nz}, 0.0528f, 0.0526f, 24, suit_hi, false);
         // Sculpted 3D Bowtie seated proudly on front of collar band
-        m.add_ellipsoid({nx - 0.029f, 1.390f, nz + 0.055f}, {0.027f, 0.015f, 0.011f}, 8, 12, suit_blk, 0.0f, -0.18f,  0.14f);
-        m.add_ellipsoid({nx + 0.029f, 1.390f, nz + 0.055f}, {0.027f, 0.015f, 0.011f}, 8, 12, suit_blk, 0.0f,  0.18f, -0.14f);
-        m.add_ellipsoid({nx - 0.018f, 1.374f, nz + 0.056f}, {0.009f, 0.016f, 0.007f}, 6, 8,  suit_blk, 0.12f, 0.0f,   0.32f);
-        m.add_ellipsoid({nx + 0.018f, 1.374f, nz + 0.056f}, {0.009f, 0.016f, 0.007f}, 6, 8,  suit_blk, 0.12f, 0.0f,  -0.32f);
-        m.add_ellipsoid({nx,          1.390f, nz + 0.059f}, {0.011f, 0.012f, 0.012f}, 8, 10, suit_hi);
+        m.add_ellipsoid({nx - 0.029f, 1.388f, nz + 0.057f}, {0.027f, 0.015f, 0.011f}, 8, 12, suit_blk, 0.0f, -0.18f,  0.14f);
+        m.add_ellipsoid({nx + 0.029f, 1.388f, nz + 0.057f}, {0.027f, 0.015f, 0.011f}, 8, 12, suit_blk, 0.0f,  0.18f, -0.14f);
+        m.add_ellipsoid({nx - 0.018f, 1.372f, nz + 0.058f}, {0.009f, 0.016f, 0.007f}, 6, 8,  suit_blk, 0.12f, 0.0f,   0.32f);
+        m.add_ellipsoid({nx + 0.018f, 1.372f, nz + 0.058f}, {0.009f, 0.016f, 0.007f}, 6, 8,  suit_blk, 0.12f, 0.0f,  -0.32f);
+        m.add_ellipsoid({nx,          1.388f, nz + 0.061f}, {0.011f, 0.012f, 0.012f}, 8, 10, suit_hi);
         tag_accessory_range(m, s0, 0.90f);
     }
 

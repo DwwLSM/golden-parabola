@@ -31,6 +31,9 @@
 #define STB_TRUETYPE_IMPLEMENTATION
 #endif
 #include <stb_truetype.h>
+#ifdef STB_TRUETYPE_IMPLEMENTATION
+#undef STB_TRUETYPE_IMPLEMENTATION
+#endif
 
 #include <cmath>
 #include <cstdio>

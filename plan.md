@@ -55,9 +55,22 @@
 ## 2. 迭代阶段清单
 
 - [x] **Stage 1 — 切至 `dev` 分支，完成代码审计与 `v0.1.13` 架构定型**
-- [ ] **Stage 2 — 核心数据与模拟层：5 路兔女郎、校园随机状态与 NPC 交互、移动端触控接口**
-- [ ] **Stage 3 — `AnimeBunnyGirl` 上胸零斑驳 + 512×512 手办级 3D 脸/法线转移/3D 上睫毛 + `GreasyUncle` 建模与纹理**
-- [ ] **Stage 4 — RHI 3D 贴图着色器 + `school_graphics.hpp` 内存程序化校园图集 + 90 年代校园场景/开窗/封闭楼梯/吊扇/NPC 重制**
-- [ ] **Stage 5 — Web 移动端完整触控 UI（摇杆、互动、蹲下、暂停、横竖屏防重叠）+ 三语 i18n + 子集字体重建（0 missing）**
-- [ ] **Stage 6 — 扩充 C++23 单测与 Playwright 移动端/桌面端 E2E 测试，推送 `dev` 跑通 CI + `/dev/` Pages 并完成多视角实机渲染帧审计**
-- [ ] **Stage 7 — 视觉与测试全绿后合入 `main`、升级版本至 `0.1.13` 并打 `v0.1.13` 发布四端产物**
+- [x] **Stage 2 — 核心数据与模拟层：5 路兔女郎、校园随机状态与 NPC 交互、移动端触控接口**
+- [x] **Stage 3 — `AnimeBunnyGirl` 上胸零斑驳 + 512×512 手办级 3D 脸/法线转移/3D 上睫毛 + `GreasyUncle` 建模与纹理**
+- [x] **Stage 4 — RHI 3D 贴图着色器 + `school_graphics.hpp` 内存程序化校园图集 + 90 年代校园场景/开窗/封闭楼梯/吊扇/NPC 重制**
+- [x] **Stage 5 — Web 移动端完整触控 UI（摇杆、互动、蹲下、暂停、横竖屏防重叠）+ 三语 i18n + 子集字体重建（0 missing）**
+- [x] **Stage 6 — 扩充 C++23 单测与 Playwright 移动端/桌面端 E2E 测试，推送 `dev` 跑通 CI + `/dev/` Pages 并完成多视角实机渲染帧审计**
+- [x] **Stage 7 — 视觉与测试全绿后合入 `main`、升级版本至 `0.1.13` 并打 `v0.1.13` 发布四端产物**
+
+---
+
+## 3. Post-Run Review（`v0.1.13`）
+
+- **零功能降级确认**：`PROPOSAL v0.1.13` 全部 P0/P1 交付项（移动端触控全链路、上胸零斑驳与手办级 3D 二次元脸、`15:15:34:34:2` 油腻胡子大叔兔女郎、90 年代校园全景/开窗/封闭楼梯/程序化图集/随机时段与 3 类可交互 NPC）均 100% 落地且经实机渲染帧复核。
+- **关键排障与两轮实机视觉精修**：
+  1. **头文件单次实现隔离**：首次四端 CI 发现 `school_graphics.hpp` 与 `font_atlas.hpp` 共享 `stb_truetype.h` 时未 `#undef STB_TRUETYPE_IMPLEMENTATION`，导致二次包含重定义；在两处头文件补全 `#undef` 后四端零报错一次通过。
+  2. **Round 1 → Round 2 实机帧精修**：根据 `dev` CI 实机渲染图，针对性加深了 `AnimeBunnyGirl` 在正常距离下的可爱笑嘴/鼻影/红晕对比度，将 `GreasyUncle` 胸口单块椭圆替换为有机 V 形胸毛并内收肩部三角肌，将楼梯间篮球缝由突出的方盒改为贴球圆柱赤道环，并修正了移动端 `#btn-touch-pause` 在 `position: fixed` 下计算为 `display: flex` 的断言；Round 2 实机图全视角验收通过。
+- **验证基线**：
+  - C++23 无头单测：36/36 用例、310,356 条断言全部通过（`-Wall -Wextra -Wpedantic -Werror -fno-exceptions`）；
+  - 子集字体校验：`assets/fonts/gp_ui_subset.ttf`（`784.9 KB`，`1663` 码点，`0 missing`）；
+  - 四端 CI + Playwright 桌面/移动端（`390×844`）E2E + 双通道 GitHub Pages（`/` & `/dev/`）+ `v0.1.13` Release 全绿。

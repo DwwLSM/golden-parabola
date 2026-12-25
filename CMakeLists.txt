@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(GoldenParabola VERSION 0.1.11 LANGUAGES C CXX)
+project(GoldenParabola VERSION 0.1.12 LANGUAGES C CXX)
 
 # ==============================================================================
 # Build Options

@@ -47,5 +47,17 @@
 - [x] **Stage 3 — `AnimeBunnyGirl` 上胸防白斑光照 + 真非粘连手办级乳沟雕刻（`shaders.hpp` + `bunny_sdf_body.hpp`）**
 - [x] **Stage 4 — 90 年代校园阳台转角收口、护墙栏杆、完整窗框与玻璃、海报上墙、二楼景深与分层操场远景**
 - [x] **Stage 5 — 增补 C++23 单测与 Playwright 移动端拖拽不误触 E2E 测试，本地 `-Werror` 全绿验证**
-- [ ] **Stage 6 — 推送 `dev` 跑通四端 CI + `/dev/` Pages，高清复核兔女郎特写与校园阳台双氛围实机渲染帧**
-- [ ] **Stage 7 — 视觉与测试全绿后合入 `main`、升级版本至 `0.1.14` 并打 `v0.1.14` 发布四端产物**
+- [x] **Stage 6 — 推送 `dev` 跑通四端 CI + `/dev/` Pages，高清复核兔女郎特写与校园阳台双氛围实机渲染帧**
+- [x] **Stage 7 — 视觉与测试全绿后合入 `main`、升级版本至 `0.1.14` 并打 `v0.1.14` 发布四端产物**
+
+---
+
+## 3. Post-Run Review（`v0.1.14`）
+
+- **零功能降级确认**：`PROPOSAL v0.1.14` 四项 P0/P1 修复均 100% 落地且经两轮高清实机渲染帧复核通过：
+  1. 触控/未锁指针防误触解耦（`LobbyPointerTapFilter` + `SDL_TOUCH_MOUSEID` 与 0.65s 触控后合成鼠标抑制 + `8.5 px` 轻触/拖拽判别，经 Chromium CDP 原生 `Input.dispatchTouchEvent` 与未锁桌面拖拽 E2E 双重验证）；
+  2. `AnimeBunnyGirl` 上胸零白斑（`CHANNEL D` 暖色中和 + 软膝高光压缩 + `<= 0.94` 上限 + 胸骨沟槽暖桃 AO）；
+  3. 真非粘连手办级分离乳沟（胸瓣中心 `±0.077 m` 严格大于横半径 `0.065 m`、胸壁 `smin` 中线衰减至 `1.5 mm`、`8.5 mm` 精细 Surface Nets 网格并保护中央沟槽免受 Taubin/法线平滑，单测数学锁死胸骨沟深度 `>= 4.5 cm`、实体漆皮服及 3D 红色滚边严密贴合）；
+  4. 90 年代校园阳台与远景收口（`x = 6.60` 转角柱/回转墙/过梁严密闭合、绿墙裙+水磨石压顶+钢制竖杆阳台栏杆、走廊与教室完整上亮子/中棂窗框 + 半透明窗玻璃、竖贴转角墙面深呼吸海报、单次统一二楼高度操场远景与多团分层椭球树冠）。
+- **两轮实机帧审计精修**：Round 1 高清审图精准抓出 `add_schoolyard_vista` 二次调用导致的球场/教学楼重叠以及 `HighScoop` 窄 V 开口；Round 2 合并为单一共享校园操场远景并放宽 `HighScoop` V 领斜率后，全视角视觉帧与四端 CI + `/dev/` Pages 全绿通关。
+- **验证基线**：C++23 无头单测 `37/37` 用例、`1,867,188` 断言全过（`-Wall -Wextra -Wpedantic -Werror -fno-exceptions`）；`gp_ui_subset.ttf` `1663` 码点 `0 missing`；四端 CI、双通道 GitHub Pages 与 `v0.1.14` Release 全绿。

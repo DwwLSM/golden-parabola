@@ -853,12 +853,12 @@ try {
   if (animeDroopHud.variant !== 'anime_bunny_girl' || animeDroopHud.ear !== 'drooped') {
     throw new Error('Expected anime_bunny_girl + drooped, got ' + JSON.stringify(animeDroopHud));
   }
-  // Front close-up (Bunny stands at door-local (1.10, 0, 3.65) facing -Z; viewer at (1.10, 1.62, 1.78) looking +Z!)
-  await moveDoorFrame(1.10, 1.82, 0.00, -0.26);
+  // Front close-up (aim slightly beside center so yellow hover reticle doesn't cover torso silhouette!)
+  await moveDoorFrame(1.48, 1.96, 0.06, -0.24);
   await maybeCapture(page, '01_v0110_anime_bunny_front_drooped.png');
 
-  // Back / 3/4 view (viewer at (0.05, 1.62, 5.10) looking toward (1.10, 1.05, 3.65) -> shows ponytail, open bare back, bunny tail, crimson trim & drooped ear!)
-  await moveDoorFrame(0.05, 5.10, -2.51, -0.25);
+  // Back / 3/4 view (shows sweeping silver ponytail, smooth bare back, bunny tail, crimson trim & drooped ear!)
+  await moveDoorFrame(0.05, 5.10, -2.35, -0.24);
   await maybeCapture(page, '02_v0110_anime_bunny_back_drooped.png');
 
   // AnimeBunnyGirl + Upright both ears: Front close-up
@@ -871,7 +871,7 @@ try {
   if (animeUpHud.variant !== 'anime_bunny_girl' || animeUpHud.ear !== 'upright') {
     throw new Error('Expected anime_bunny_girl + upright, got ' + JSON.stringify(animeUpHud));
   }
-  await moveDoorFrame(1.10, 1.82, 0.00, -0.26);
+  await moveDoorFrame(1.48, 1.96, 0.06, -0.24);
   await maybeCapture(page, '03_v0110_anime_bunny_front_upright.png');
 
   // ClassicDeadpan preserved at 50% (front view)

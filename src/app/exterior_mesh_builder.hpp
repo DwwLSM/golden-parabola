@@ -704,27 +704,28 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
     m.add_elliptic_frustum({0.0f, 1.120f, 0.000f}, {0.104f, 0.074f}, {0.0f, 1.185f, 0.002f}, {0.118f, 0.080f}, 18, suit_blk, false, true);
 
     // OPEN BARE UPPER BACK & COLLARBONE / DÉCOLLETAGE (y = 1.180 .. 1.375) in warm porcelain skin!
-    m.add_elliptic_frustum({0.0f, 1.180f, 0.000f}, {0.114f, 0.076f}, {0.0f, 1.295f, -0.002f}, {0.126f, 0.072f}, 18, skin, false, false);
-    m.add_elliptic_frustum({0.0f, 1.295f, -0.002f}, {0.126f, 0.072f}, {0.0f, 1.365f,  0.000f}, {0.076f, 0.052f}, 16, skin, false, true);
-    // Smooth sculpted shoulder blades & upper back contour (clearly bare skin on back view!)
+    m.add_elliptic_frustum({0.0f, 1.180f, 0.000f}, {0.114f, 0.074f}, {0.0f, 1.295f, -0.002f}, {0.124f, 0.070f}, 20, skin, false, false);
+    m.add_elliptic_frustum({0.0f, 1.295f, -0.002f}, {0.124f, 0.070f}, {0.0f, 1.365f,  0.000f}, {0.076f, 0.052f}, 18, skin, false, true);
+    // Subtle sleek shoulder-blade transition (smooth bare upper back, zero protruding bumps!)
     for (float sx : {-1.0f, 1.0f}) {
-        m.add_ellipsoid({sx * 0.056f, 1.265f, -0.048f}, {0.058f, 0.066f, 0.036f}, 8, 10, skin);
+        m.add_ellipsoid({sx * 0.044f, 1.272f, -0.048f}, {0.044f, 0.052f, 0.020f}, 8, 12, skin);
     }
 
-    // Front strapless bodice panel (covers front chest cleanly while leaving upper back open!)
-    m.add_ellipsoid({0.0f, 1.195f, 0.032f}, {0.116f, 0.068f, 0.060f}, 10, 14, suit_blk);
+    // Front strapless bodice panel (covers front chest cleanly while leaving upper back bare!)
+    m.add_ellipsoid({0.0f, 1.192f, 0.032f}, {0.116f, 0.066f, 0.058f}, 10, 16, suit_blk);
     // Clearly defined, well-proportioned sculpted bust forms integrated cleanly into strapless bodice!
     for (float sx : {-1.0f, 1.0f}) {
-        // Upper décolletage skin swell peeking gracefully above sweetheart neckline
-        m.add_ellipsoid({sx * 0.056f, 1.246f, 0.054f}, {0.052f, 0.044f, 0.050f}, 10, 14, skin, 0.12f, sx * 0.14f, 0.0f);
-        // Sculpted glossy jet-black bodice cups
-        m.add_ellipsoid({sx * 0.060f, 1.214f, 0.066f}, {0.062f, 0.058f, 0.066f}, 12, 16, suit_blk, 0.14f, sx * 0.18f, 0.0f);
-        // Crisp crimson-red sweetheart neckline trim arcing over each bust contour and dipping at center!
-        m.add_tapered_limb({0.0f, 1.212f, 0.114f}, {sx * 0.056f, 1.262f, 0.106f}, 0.011f, 0.011f, 8, crimson, true);
-        m.add_tapered_limb({sx * 0.056f, 1.262f, 0.106f}, {sx * 0.118f, 1.224f, 0.044f}, 0.011f, 0.010f, 8, crimson, true);
+        // Gentle décolletage transition tucked smoothly above the sweetheart neckline
+        m.add_ellipsoid({sx * 0.054f, 1.238f, 0.046f}, {0.050f, 0.036f, 0.046f}, 10, 14, skin, 0.10f, sx * 0.14f, 0.0f);
+        // Sculpted glossy jet-black bodice cups with soft satin sheen rim
+        m.add_ellipsoid({sx * 0.058f, 1.208f, 0.068f}, {0.065f, 0.060f, 0.070f}, 14, 18, suit_blk, 0.14f, sx * 0.18f, 0.0f);
+        // Smooth 3-segment crimson-red sweetheart neckline trim hugging the upper curve of each cup!
+        m.add_tapered_limb({0.0f, 1.204f, 0.114f}, {sx * 0.034f, 1.248f, 0.118f}, 0.010f, 0.010f, 8, crimson, true);
+        m.add_tapered_limb({sx * 0.034f, 1.248f, 0.118f}, {sx * 0.078f, 1.252f, 0.100f}, 0.010f, 0.010f, 8, crimson, true);
+        m.add_tapered_limb({sx * 0.078f, 1.252f, 0.100f}, {sx * 0.118f, 1.218f, 0.044f}, 0.010f, 0.010f, 8, crimson, true);
         // Side-to-back crimson trim wrapping cleanly down to the open bare mid-back edge (y = 1.178)!
-        m.add_tapered_limb({sx * 0.118f, 1.224f, 0.044f}, {sx * 0.114f, 1.182f, -0.025f}, 0.010f, 0.010f, 8, crimson, true);
-        m.add_tapered_limb({sx * 0.114f, 1.182f, -0.025f}, {0.0f, 1.175f, -0.079f}, 0.010f, 0.010f, 8, crimson, true);
+        m.add_tapered_limb({sx * 0.118f, 1.218f, 0.044f}, {sx * 0.114f, 1.182f, -0.024f}, 0.010f, 0.010f, 8, crimson, true);
+        m.add_tapered_limb({sx * 0.114f, 1.182f, -0.024f}, {0.0f, 1.175f, -0.076f}, 0.010f, 0.010f, 8, crimson, true);
     }
 
     // Fluffy Round White Bunny Tail centered at lower back (-Z)!
@@ -812,46 +813,45 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
     // -------------------------------------------------------------------------
     // 6. Anime Head, Expressive Blue-Violet Eyes, Silver-White Hair & High Ponytail
     // -------------------------------------------------------------------------
-    // Sculpted anime face & gently tapered chin
-    m.add_ellipsoid({0.0f, 1.548f, 0.004f}, {0.102f, 0.114f, 0.100f}, 12, 16, skin);
-    m.add_ellipsoid({0.0f, 1.466f, 0.032f}, {0.062f, 0.044f, 0.068f}, 8, 12, skin);
+    // Smooth unified anime head (clean oval silhouette with zero intersecting chin ridge!)
+    m.add_ellipsoid({0.0f, 1.544f, 0.004f}, {0.100f, 0.116f, 0.098f}, 14, 18, skin);
 
     // Expressive Anime Eyes (blue-violet irises, dark lashes, crisp dual white specular glints)
     for (float sx : {-1.0f, 1.0f}) {
-        const float ex = sx * 0.041f;
+        const float ex = sx * 0.040f;
         // White sclera backing
-        m.add_ellipsoid({ex, 1.538f, 0.095f}, {0.024f, 0.022f, 0.010f}, 6, 10, white, 0.0f, sx * 0.26f, 0.0f);
+        m.add_ellipsoid({ex, 1.538f, 0.092f}, {0.023f, 0.021f, 0.010f}, 6, 10, white, 0.0f, sx * 0.26f, 0.0f);
         // Blue-violet iris
-        m.add_ellipsoid({ex, 1.537f, 0.101f}, {0.017f, 0.019f, 0.008f}, 6, 10, eye_violet, 0.0f, sx * 0.26f, 0.0f);
+        m.add_ellipsoid({ex, 1.537f, 0.098f}, {0.017f, 0.019f, 0.008f}, 6, 10, eye_violet, 0.0f, sx * 0.26f, 0.0f);
         // Deep indigo upper iris & pupil
-        m.add_ellipsoid({ex, 1.543f, 0.104f}, {0.013f, 0.010f, 0.006f}, 5, 8, eye_deep, 0.0f, sx * 0.26f, 0.0f);
-        m.add_ellipsoid({ex, 1.536f, 0.105f}, {0.007f, 0.009f, 0.005f}, 5, 8, lash_blk, 0.0f, sx * 0.26f, 0.0f);
+        m.add_ellipsoid({ex, 1.543f, 0.101f}, {0.013f, 0.010f, 0.006f}, 5, 8, eye_deep, 0.0f, sx * 0.26f, 0.0f);
+        m.add_ellipsoid({ex, 1.536f, 0.102f}, {0.007f, 0.009f, 0.005f}, 5, 8, lash_blk, 0.0f, sx * 0.26f, 0.0f);
         // Dual crisp bright-white anime specular highlights!
-        m.add_ellipsoid({ex + 0.006f, 1.546f, 0.109f}, {0.0055f, 0.0055f, 0.003f}, 5, 6, white);
-        m.add_ellipsoid({ex - 0.005f, 1.529f, 0.108f}, {0.0030f, 0.0030f, 0.002f}, 4, 6, white);
+        m.add_ellipsoid({ex + 0.006f, 1.546f, 0.106f}, {0.0052f, 0.0052f, 0.003f}, 5, 6, white);
+        m.add_ellipsoid({ex - 0.005f, 1.529f, 0.105f}, {0.0028f, 0.0028f, 0.002f}, 4, 6, white);
         // Curved dark upper eyelash & delicate silver-gray brow
-        m.add_tapered_limb({ex - sx * 0.022f, 1.556f, 0.096f}, {ex + sx * 0.026f, 1.554f, 0.088f}, 0.0045f, 0.0055f, 6, lash_blk, true);
-        m.add_tapered_limb({ex - sx * 0.018f, 1.576f, 0.094f}, {ex + sx * 0.020f, 1.572f, 0.088f}, 0.0032f, 0.0028f, 6, silver_shade, true);
+        m.add_tapered_limb({ex - sx * 0.022f, 1.556f, 0.093f}, {ex + sx * 0.025f, 1.554f, 0.085f}, 0.0045f, 0.0055f, 6, lash_blk, true);
+        m.add_tapered_limb({ex - sx * 0.018f, 1.576f, 0.091f}, {ex + sx * 0.020f, 1.572f, 0.085f}, 0.0032f, 0.0028f, 6, silver_shade, true);
         // Soft warm anime cheek blush
-        m.add_ellipsoid({sx * 0.062f, 1.508f, 0.084f}, {0.018f, 0.009f, 0.006f}, 5, 8, blush, 0.0f, sx * 0.45f, 0.0f);
+        m.add_ellipsoid({sx * 0.060f, 1.508f, 0.082f}, {0.017f, 0.009f, 0.006f}, 5, 8, blush, 0.0f, sx * 0.45f, 0.0f);
     }
-    // Cute small nose dot & gentle smile
-    m.add_ellipsoid({0.0f, 1.514f, 0.104f}, {0.0045f, 0.005f, 0.006f}, 4, 6, skin_warm);
-    m.add_ellipsoid({0.0f, 1.484f, 0.097f}, {0.016f, 0.0065f, 0.005f}, 5, 8, mouth_pink);
+    // Cute small nose dot & gentle smile flush with face contour
+    m.add_ellipsoid({0.0f, 1.514f, 0.100f}, {0.0042f, 0.0048f, 0.005f}, 4, 6, skin_warm);
+    m.add_ellipsoid({0.0f, 1.484f, 0.090f}, {0.015f, 0.0062f, 0.005f}, 5, 8, mouth_pink);
 
     // Silver-White Hair Crown, Layered Front Bangs & Cheek-Framing Side Locks
     m.add_ellipsoid({0.0f, 1.575f, -0.014f}, {0.114f, 0.110f, 0.112f}, 12, 16, silver_hair);
     m.add_ellipsoid({0.0f, 1.535f, -0.042f}, {0.106f, 0.092f, 0.088f}, 10, 14, silver_shade);
     // Layered front bangs (5 tapered silver locks parted cleanly above the eyes!)
-    m.add_tapered_limb({ 0.000f, 1.655f, 0.056f}, { 0.006f, 1.552f, 0.104f}, 0.026f, 0.006f, 8, silver_hair, true);
-    m.add_tapered_limb({-0.036f, 1.650f, 0.054f}, {-0.024f, 1.558f, 0.102f}, 0.024f, 0.006f, 8, silver_hair, true);
-    m.add_tapered_limb({ 0.036f, 1.650f, 0.054f}, { 0.028f, 1.558f, 0.102f}, 0.024f, 0.006f, 8, silver_hair, true);
-    m.add_tapered_limb({-0.068f, 1.635f, 0.042f}, {-0.072f, 1.542f, 0.084f}, 0.024f, 0.007f, 8, silver_hair, true);
-    m.add_tapered_limb({ 0.068f, 1.635f, 0.042f}, { 0.072f, 1.542f, 0.084f}, 0.024f, 0.007f, 8, silver_hair, true);
+    m.add_tapered_limb({ 0.000f, 1.655f, 0.056f}, { 0.006f, 1.552f, 0.101f}, 0.026f, 0.006f, 8, silver_hair, true);
+    m.add_tapered_limb({-0.036f, 1.650f, 0.054f}, {-0.024f, 1.558f, 0.099f}, 0.024f, 0.006f, 8, silver_hair, true);
+    m.add_tapered_limb({ 0.036f, 1.650f, 0.054f}, { 0.028f, 1.558f, 0.099f}, 0.024f, 0.006f, 8, silver_hair, true);
+    m.add_tapered_limb({-0.068f, 1.635f, 0.042f}, {-0.072f, 1.542f, 0.082f}, 0.024f, 0.007f, 8, silver_hair, true);
+    m.add_tapered_limb({ 0.068f, 1.635f, 0.042f}, { 0.072f, 1.542f, 0.082f}, 0.024f, 0.007f, 8, silver_hair, true);
     // Curved cheek-framing silver side locks sweeping down past the chin!
     for (float sx : {-1.0f, 1.0f}) {
-        m.add_tapered_limb({sx * 0.098f, 1.600f, 0.026f}, {sx * 0.106f, 1.468f, 0.056f}, 0.024f, 0.018f, 8, silver_hair, true);
-        m.add_tapered_limb({sx * 0.106f, 1.468f, 0.056f}, {sx * 0.088f, 1.352f, 0.062f}, 0.018f, 0.005f, 8, silver_shade, true);
+        m.add_tapered_limb({sx * 0.098f, 1.600f, 0.026f}, {sx * 0.106f, 1.468f, 0.054f}, 0.024f, 0.017f, 8, silver_hair, true);
+        m.add_tapered_limb({sx * 0.106f, 1.468f, 0.054f}, {sx * 0.088f, 1.352f, 0.060f}, 0.017f, 0.005f, 8, silver_shade, true);
     }
 
     // Crimson-Red Hair Tie at High Crown-Back + Long Multi-Segment Sweeping Silver High Ponytail!
@@ -859,29 +859,29 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
     m.add_ellipsoid(tie_pos, {0.042f, 0.036f, 0.030f}, 8, 12, crimson);
     m.add_ellipsoid({-0.032f, 1.618f, -0.128f}, {0.022f, 0.012f, 0.010f}, 6, 8, crimson_deep, 0.0f, 0.0f, 0.45f);
     m.add_ellipsoid({ 0.032f, 1.618f, -0.128f}, {0.022f, 0.012f, 0.010f}, 6, 8, crimson_deep, 0.0f, 0.0f, -0.45f);
-    // Sweeping ponytail arches gracefully out and slightly left so the open bare upper back & bunny tail shine!
+    // Silky sweeping high ponytail cascading gracefully past the waist while keeping bare back & tail visible!
     const Vec3 pt[7] = {
         { 0.000f, 1.632f, -0.115f},
-        {-0.018f, 1.608f, -0.195f},
-        {-0.048f, 1.495f, -0.242f},
-        {-0.068f, 1.335f, -0.246f},
-        {-0.072f, 1.155f, -0.228f},
-        {-0.058f, 0.975f, -0.205f},
-        {-0.038f, 0.815f, -0.188f}
+        {-0.022f, 1.608f, -0.188f},
+        {-0.056f, 1.495f, -0.232f},
+        {-0.076f, 1.335f, -0.238f},
+        {-0.080f, 1.155f, -0.222f},
+        {-0.066f, 0.975f, -0.200f},
+        {-0.044f, 0.815f, -0.184f}
     };
-    const float pr[7] = {0.032f, 0.062f, 0.070f, 0.066f, 0.056f, 0.040f, 0.010f};
+    const float pr[7] = {0.028f, 0.052f, 0.060f, 0.056f, 0.048f, 0.034f, 0.008f};
     for (int i = 0; i < 6; ++i) {
         const Vec4 hcol = (i >= 4) ? silver_shade : silver_hair;
-        m.add_tapered_limb(pt[i], pt[i + 1], pr[i], pr[i + 1], 12, hcol, true);
+        m.add_tapered_limb(pt[i], pt[i + 1], pr[i], pr[i + 1], 16, hcol, true);
         if (i >= 1 && i <= 4) {
-            m.add_ellipsoid(pt[i], {pr[i] * 1.06f, pr[i] * 0.96f, pr[i] * 0.88f}, 8, 10, hcol);
+            m.add_ellipsoid(pt[i], {pr[i] * 1.03f, pr[i] * 0.94f, pr[i] * 0.88f}, 10, 14, hcol);
         }
     }
     // Delicate secondary flowing ponytail accent strands for lush anime hair volume
-    m.add_tapered_limb({ 0.015f, 1.600f, -0.190f}, { 0.032f, 1.240f, -0.236f}, 0.034f, 0.014f, 8, silver_hair, true);
-    m.add_tapered_limb({ 0.032f, 1.240f, -0.236f}, { 0.016f, 0.960f, -0.212f}, 0.014f, 0.004f, 8, silver_shade, true);
-    m.add_tapered_limb({-0.042f, 1.560f, -0.210f}, {-0.105f, 1.180f, -0.222f}, 0.030f, 0.012f, 8, silver_hair, true);
-    m.add_tapered_limb({-0.105f, 1.180f, -0.222f}, {-0.088f, 0.920f, -0.198f}, 0.012f, 0.004f, 8, silver_shade, true);
+    m.add_tapered_limb({ 0.006f, 1.596f, -0.184f}, { 0.012f, 1.240f, -0.228f}, 0.028f, 0.012f, 10, silver_hair, true);
+    m.add_tapered_limb({ 0.012f, 1.240f, -0.228f}, { 0.002f, 0.960f, -0.206f}, 0.012f, 0.004f, 10, silver_shade, true);
+    m.add_tapered_limb({-0.048f, 1.555f, -0.204f}, {-0.114f, 1.180f, -0.214f}, 0.026f, 0.011f, 10, silver_hair, true);
+    m.add_tapered_limb({-0.114f, 1.180f, -0.214f}, {-0.096f, 0.920f, -0.192f}, 0.011f, 0.004f, 10, silver_shade, true);
 
     // -------------------------------------------------------------------------
     // 7. Bunny-Ear Headband + 50/50 Random Second-Ear Pose (Upright vs Drooped!)
@@ -899,19 +899,19 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
     m.add_ellipsoid({-0.076f, 1.825f, 0.002f}, {0.034f, 0.168f, 0.018f}, 10, 14, suit_blk, -0.05f, 0.06f, 0.16f);
     m.add_ellipsoid({-0.076f, 1.820f, 0.016f}, {0.019f, 0.132f, 0.008f}, 8, 12, white,    -0.05f, 0.06f, 0.16f);
 
-    // Ear 2 (+X): 50/50 per round seed — Upright (matching tall ear) OR Drooped (bent forward from mid-ear hinge!)
+    // Ear 2 (+X): 50/50 per round seed — Upright (matching tall ear) OR Drooped (playfully bent forward & slightly outward!)
     if (ear_pose == BunnyEarPose::Upright) {
         m.add_ellipsoid({0.076f, 1.825f, 0.002f}, {0.034f, 0.168f, 0.018f}, 10, 14, suit_blk, -0.05f, -0.06f, -0.16f);
         m.add_ellipsoid({0.076f, 1.820f, 0.016f}, {0.019f, 0.132f, 0.008f}, 8, 12, white,    -0.05f, -0.06f, -0.16f);
     } else {
         // Lower half rises cleanly to mid-ear hinge
-        m.add_ellipsoid({0.064f, 1.745f, 0.006f}, {0.032f, 0.088f, 0.018f}, 8, 12, suit_blk, 0.06f, -0.06f, -0.18f);
-        m.add_ellipsoid({0.065f, 1.742f, 0.019f}, {0.018f, 0.068f, 0.008f}, 6, 10, white,    0.06f, -0.06f, -0.18f);
+        m.add_ellipsoid({0.066f, 1.745f, 0.006f}, {0.032f, 0.088f, 0.018f}, 8, 12, suit_blk, 0.06f, -0.06f, -0.20f);
+        m.add_ellipsoid({0.067f, 1.742f, 0.019f}, {0.018f, 0.068f, 0.008f}, 6, 10, white,    0.06f, -0.06f, -0.20f);
         // Smooth mid-ear bend hinge joint
-        m.add_ellipsoid({0.080f, 1.820f, 0.016f}, {0.030f, 0.022f, 0.020f}, 6, 10, suit_blk);
-        // Upper half playfully droops forward & slightly outward!
-        m.add_ellipsoid({0.104f, 1.768f, 0.098f}, {0.032f, 0.104f, 0.017f}, 10, 14, suit_blk, 1.98f, 0.14f, -0.22f);
-        m.add_ellipsoid({0.102f, 1.756f, 0.095f}, {0.018f, 0.078f, 0.008f}, 8, 10, white,    1.98f, 0.14f, -0.22f);
+        m.add_ellipsoid({0.084f, 1.820f, 0.016f}, {0.030f, 0.022f, 0.020f}, 6, 10, suit_blk);
+        // Upper half playfully droops forward & outward so the bent silhouette reads unmistakably from Front AND Back!
+        m.add_ellipsoid({0.134f, 1.758f, 0.084f}, {0.032f, 0.106f, 0.017f}, 10, 14, suit_blk, 1.72f, 0.42f, -0.56f);
+        m.add_ellipsoid({0.131f, 1.746f, 0.084f}, {0.018f, 0.078f, 0.008f}, 8, 10, white,    1.72f, 0.42f, -0.56f);
     }
 
     return m;

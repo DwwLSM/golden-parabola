@@ -26,6 +26,7 @@
 //      exterior restroom-facing wall strictly at z=0.06 with clean 6cm jambs.
 // =============================================================================
 
+#include "app/bunny_head_hair.hpp"
 #include "app/bunny_sdf_body.hpp"
 #include "app/mesh_builder.hpp"
 #include "core/exterior_venue.hpp"
@@ -610,137 +611,233 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
 }
 
 // =============================================================================
-// Sculpted Stylized Silver-Haired Anime Bunny Girl Server (50% Variant + 50/50 Ear Pose!)
-// Part 1 (v0.1.11): Unified 3D SDF + Surface Nets organic body (baked ONCE & shared),
-// sculpted slender hands, snug lower choker + 3D bowtie, red-sole stiletto pumps,
-// fluffy bunny tail, serving tray + drinks; head/hair/ears cleanly seated on SDF neck!
-// Local front faces +Z, stiletto heels planted firmly at y = 0.
+// Sculpted Stylized Silver-Haired Anime Bunny Girl Server (v0.1.12 Part 2!)
+//   - 34% AnimeStraightDrop / 34% AnimeHighScoop (physical +2.8 mm shell + 3D crimson piping)
+//   - 90% Procedural 256x256 Anime Face Texture / 10% Legacy Classic 3D Face
+//   - 50/50 Smooth Bezier Bunny Ears (Upright vs Drooped, ZERO bulky hinge ball)
+//   - Curved Flat Bezier Hair Ribbons & 11-Strand Flowing High Ponytail
 // =============================================================================
 [[nodiscard]] inline MeshData build_anime_bunny_girl_npc_mesh(
     bool holding_tray_drink,
+    BunnyEarPose ear_pose,
+    BunnyServerVariant variant = BunnyServerVariant::AnimeStraightDrop,
+    BunnyFaceStyle face_style = BunnyFaceStyle::ProceduralAnime)
+{
+    bunny_head::BunnyCharacterRecipe recipe{};
+    recipe.body.cut = (variant == BunnyServerVariant::AnimeHighScoop)
+        ? bunny_sdf::BunnyOutfitCut::HighScoop
+        : bunny_sdf::BunnyOutfitCut::StraightDrop;
+    recipe.body.holding_tray_drink = holding_tray_drink;
+    recipe.head.face_style = face_style;
+    recipe.head.ear_pose = ear_pose;
+    return bunny_head::assemble_stylized_bunny_character(recipe);
+}
+
+// =============================================================================
+// Nostalgic v0.1.10 Pure-Ellipsoid Anime Bunny Girl Easter Egg (2% Rare Roll!)
+// Preserved faithfully from v0.1.10 (`0dedcb8`) for retro comedy charm!
+// =============================================================================
+[[nodiscard]] inline MeshData build_retro_v0110_bunny_girl_npc_mesh(
+    bool holding_tray_drink,
     BunnyEarPose ear_pose)
 {
-    // Bake the unified 3D SDF + Surface Nets organic body ONCE and share across all 4 variants!
-    static const MeshData kCachedBody = bunny_sdf::bake_body_surface_nets();
-
-    MeshData m = kCachedBody;
-    bunny_sdf::append_hands_and_body_accessories(m, holding_tray_drink);
-
-    // -------------------------------------------------------------------------
-    // Head, Expressive Blue-Violet Eyes, Silver-White Hair, Ponytail & 50/50 Ears
-    // (Cleanly seated on seamless SDF neck top at x = +0.002, y = 1.442, z = -0.004;
-    //  Part 2 / v0.1.12 will sculpt head/hair/ponytail/ears in dedicated pass.)
-    // -------------------------------------------------------------------------
-    const Vec4 skin{0.975f, 0.855f, 0.780f, 1.0f};
+    MeshData m;
+    const Vec4 skin{0.98f, 0.87f, 0.80f, 1.0f};
     const Vec4 skin_warm{0.95f, 0.80f, 0.74f, 1.0f};
     const Vec4 blush{0.98f, 0.64f, 0.70f, 1.0f};
-    const Vec4 suit_blk{0.055f, 0.052f, 0.078f, 1.0f};
-    const Vec4 crimson{0.88f, 0.11f, 0.21f, 1.0f};
+    const Vec4 suit_blk{0.07f, 0.07f, 0.10f, 1.0f};
+    const Vec4 suit_hi{0.13f, 0.13f, 0.18f, 1.0f};
+    const Vec4 crimson{0.88f, 0.12f, 0.22f, 1.0f};
     const Vec4 crimson_deep{0.72f, 0.08f, 0.16f, 1.0f};
     const Vec4 white{0.98f, 0.98f, 1.00f, 1.0f};
     const Vec4 silver_hair{0.90f, 0.92f, 0.97f, 1.0f};
     const Vec4 silver_shade{0.80f, 0.83f, 0.91f, 1.0f};
+    const Vec4 tights{0.27f, 0.22f, 0.28f, 1.0f};
+    const Vec4 garter{0.11f, 0.10f, 0.15f, 1.0f};
     const Vec4 eye_violet{0.32f, 0.38f, 0.90f, 1.0f};
     const Vec4 eye_deep{0.13f, 0.15f, 0.42f, 1.0f};
     const Vec4 lash_blk{0.06f, 0.06f, 0.09f, 1.0f};
     const Vec4 mouth_pink{0.92f, 0.36f, 0.46f, 1.0f};
+    const Vec4 tray_metal{0.86f, 0.89f, 0.94f, 1.0f};
+    const Vec4 tray_rim{0.72f, 0.76f, 0.84f, 1.0f};
+    const Vec4 sky_martini{0.32f, 0.84f, 1.00f, 1.0f};
+    const Vec4 lemon_yel{1.00f, 0.88f, 0.20f, 1.0f};
 
-    const float hx = bunny_sdf::spine_x(1.44f);
-    const float hz = bunny_sdf::spine_z(1.44f);
-
-    const std::size_t s_head = m.vertices.size();
-    // Smooth unified anime head seated cleanly on SDF neck top
-    m.add_ellipsoid({hx, 1.542f, hz + 0.006f}, {0.099f, 0.115f, 0.097f}, 10, 14, skin);
-    bunny_sdf::tag_accessory_range(m, s_head, 0.16f);
-
-    const std::size_t s_face = m.vertices.size();
-    // Expressive Anime Eyes (blue-violet irises, dark lashes, crisp dual white specular glints)
     for (float sx : {-1.0f, 1.0f}) {
-        const float ex = hx + sx * 0.040f;
-        m.add_ellipsoid({ex, 1.536f, hz + 0.094f}, {0.023f, 0.021f, 0.010f}, 5, 8, white, 0.0f, sx * 0.26f, 0.0f);
-        m.add_ellipsoid({ex, 1.535f, hz + 0.100f}, {0.017f, 0.019f, 0.008f}, 5, 8, eye_violet, 0.0f, sx * 0.26f, 0.0f);
-        m.add_ellipsoid({ex, 1.541f, hz + 0.103f}, {0.013f, 0.010f, 0.006f}, 4, 6, eye_deep, 0.0f, sx * 0.26f, 0.0f);
-        m.add_ellipsoid({ex, 1.534f, hz + 0.104f}, {0.007f, 0.009f, 0.005f}, 4, 6, lash_blk, 0.0f, sx * 0.26f, 0.0f);
-        m.add_ellipsoid({ex + 0.006f, 1.544f, hz + 0.108f}, {0.0052f, 0.0052f, 0.003f}, 3, 5, white);
-        m.add_ellipsoid({ex - 0.005f, 1.527f, hz + 0.107f}, {0.0028f, 0.0028f, 0.002f}, 3, 5, white);
-        m.add_tapered_limb({ex - sx * 0.022f, 1.554f, hz + 0.095f}, {ex + sx * 0.025f, 1.552f, hz + 0.087f}, 0.0045f, 0.0055f, 5, lash_blk, true);
-        m.add_tapered_limb({ex - sx * 0.018f, 1.574f, hz + 0.093f}, {ex + sx * 0.020f, 1.570f, hz + 0.087f}, 0.0032f, 0.0028f, 5, silver_shade, true);
-        m.add_ellipsoid({hx + sx * 0.060f, 1.506f, hz + 0.084f}, {0.017f, 0.009f, 0.006f}, 4, 6, blush, 0.0f, sx * 0.45f, 0.0f);
-    }
-    m.add_ellipsoid({hx, 1.512f, hz + 0.102f}, {0.0042f, 0.0048f, 0.005f}, 3, 5, skin_warm);
-    m.add_ellipsoid({hx, 1.482f, hz + 0.092f}, {0.015f, 0.0062f, 0.005f}, 4, 6, mouth_pink);
-    bunny_sdf::tag_accessory_range(m, s_face, 0.25f);
-
-    const std::size_t s_hair = m.vertices.size();
-    // Silver-White Hair Crown, Layered Front Bangs & Cheek-Framing Side Locks
-    m.add_ellipsoid({hx, 1.573f, hz - 0.012f}, {0.114f, 0.110f, 0.112f}, 9, 12, silver_hair);
-    m.add_ellipsoid({hx, 1.533f, hz - 0.040f}, {0.106f, 0.092f, 0.088f}, 8, 10, silver_shade);
-    m.add_tapered_limb({hx + 0.000f, 1.653f, hz + 0.058f}, {hx + 0.006f, 1.550f, hz + 0.103f}, 0.026f, 0.006f, 6, silver_hair, true);
-    m.add_tapered_limb({hx - 0.036f, 1.648f, hz + 0.056f}, {hx - 0.024f, 1.556f, hz + 0.101f}, 0.024f, 0.006f, 6, silver_hair, true);
-    m.add_tapered_limb({hx + 0.036f, 1.648f, hz + 0.056f}, {hx + 0.028f, 1.556f, hz + 0.101f}, 0.024f, 0.006f, 6, silver_hair, true);
-    m.add_tapered_limb({hx - 0.068f, 1.633f, hz + 0.044f}, {hx - 0.072f, 1.540f, hz + 0.084f}, 0.024f, 0.007f, 6, silver_hair, true);
-    m.add_tapered_limb({hx + 0.068f, 1.633f, hz + 0.044f}, {hx + 0.072f, 1.540f, hz + 0.084f}, 0.024f, 0.007f, 6, silver_hair, true);
-    for (float sx : {-1.0f, 1.0f}) {
-        m.add_tapered_limb({hx + sx * 0.098f, 1.598f, hz + 0.028f}, {hx + sx * 0.106f, 1.466f, hz + 0.056f}, 0.024f, 0.017f, 6, silver_hair, true);
-        m.add_tapered_limb({hx + sx * 0.106f, 1.466f, hz + 0.056f}, {hx + sx * 0.088f, 1.350f, hz + 0.062f}, 0.017f, 0.005f, 6, silver_shade, true);
+        const float fx = sx * 0.076f;
+        m.add_ellipsoid({fx, 0.032f, 0.056f}, {0.033f, 0.025f, 0.068f}, 8, 12, suit_blk, 0.18f, sx * 0.06f, 0.0f);
+        m.add_ellipsoid({fx, 0.088f, -0.028f}, {0.031f, 0.034f, 0.034f}, 8, 10, suit_blk);
+        m.add_tapered_limb({fx, 0.082f, -0.020f}, {fx, 0.024f, 0.050f}, 0.024f, 0.028f, 10, suit_blk, true);
+        m.add_tapered_limb({fx, 0.002f, -0.044f}, {fx, 0.088f, -0.030f}, 0.008f, 0.015f, 8, suit_blk, true);
+        m.add_ellipsoid({fx, 0.010f, 0.052f}, {0.029f, 0.008f, 0.058f}, 6, 10, crimson);
+        m.add_tapered_limb({fx, 0.064f, -0.024f}, {fx, 0.012f, 0.036f}, 0.019f, 0.022f, 8, crimson, true);
+        m.add_ellipsoid({fx, 0.072f, 0.010f}, {0.025f, 0.026f, 0.036f}, 6, 10, tights);
     }
 
-    // Crimson-Red Hair Tie + Long Sweeping High Ponytail (swept slightly aside so deep open bare back reads clearly!)
-    m.add_ellipsoid({hx, 1.626f, hz - 0.104f}, {0.042f, 0.036f, 0.030f}, 6, 8, crimson);
-    m.add_ellipsoid({hx - 0.032f, 1.616f, hz - 0.126f}, {0.022f, 0.012f, 0.010f}, 4, 6, crimson_deep, 0.0f, 0.0f,  0.45f);
-    m.add_ellipsoid({hx + 0.032f, 1.616f, hz - 0.126f}, {0.022f, 0.012f, 0.010f}, 4, 6, crimson_deep, 0.0f, 0.0f, -0.45f);
+    for (float sx : {-1.0f, 1.0f}) {
+        const float ax = sx * 0.076f, cx = sx * 0.080f, kx = sx * 0.074f, tx = sx * 0.078f, hx = sx * 0.068f;
+        m.add_tapered_limb({ax, 0.085f, -0.015f}, {cx, 0.320f, -0.024f}, 0.030f, 0.048f, 12, tights, false);
+        m.add_ellipsoid({cx, 0.315f, -0.026f}, {0.048f, 0.068f, 0.050f}, 8, 10, tights);
+        m.add_tapered_limb({cx, 0.320f, -0.024f}, {kx, 0.475f,  0.004f}, 0.047f, 0.041f, 12, tights, false);
+        m.add_ellipsoid({kx, 0.478f,  0.004f}, {0.042f, 0.042f, 0.042f}, 8, 10, tights);
+        m.add_tapered_limb({kx, 0.478f,  0.004f}, {tx, 0.680f,  0.000f}, 0.041f, 0.064f, 12, tights, false);
+        m.add_tapered_limb({tx, 0.680f,  0.000f}, {hx, 0.835f, -0.005f}, 0.064f, 0.074f, 12, tights, true);
+    }
+    m.add_tapered_limb({-0.078f, 0.668f, 0.000f}, {-0.078f, 0.692f, 0.000f}, 0.067f, 0.068f, 14, garter, false);
+    m.add_ellipsoid({-0.078f, 0.680f, 0.067f}, {0.018f, 0.012f, 0.010f}, 6, 8, crimson);
+
+    m.add_elliptic_frustum({0.0f, 0.775f, -0.008f}, {0.098f, 0.074f}, {0.0f, 0.865f, -0.006f}, {0.144f, 0.095f}, 16, suit_blk, true, false);
+    m.add_elliptic_frustum({0.0f, 0.865f, -0.006f}, {0.144f, 0.095f}, {0.0f, 0.955f, -0.004f}, {0.118f, 0.080f}, 16, suit_blk, false, false);
+    for (float sx : {-1.0f, 1.0f}) {
+        m.add_ellipsoid({sx * 0.062f, 0.855f, -0.048f}, {0.078f, 0.088f, 0.076f}, 8, 12, suit_blk, 0.08f, 0.0f, sx * -0.06f);
+        m.add_tapered_limb({sx * 0.048f, 0.778f, 0.066f}, {sx * 0.136f, 0.885f, 0.022f}, 0.011f, 0.011f, 8, crimson, true);
+        m.add_tapered_limb({sx * 0.136f, 0.885f, 0.022f}, {sx * 0.088f, 0.790f, -0.076f}, 0.011f, 0.011f, 8, crimson, true);
+    }
+
+    m.add_elliptic_frustum({0.0f, 0.955f, -0.004f}, {0.118f, 0.080f}, {0.0f, 1.030f, -0.002f}, {0.088f, 0.064f}, 16, suit_blk, false, false);
+    m.add_elliptic_frustum({0.0f, 1.030f, -0.002f}, {0.088f, 0.064f}, {0.0f, 1.120f,  0.000f}, {0.104f, 0.074f}, 16, suit_blk, false, false);
+    m.add_tapered_limb({-0.046f, 0.945f, 0.068f}, {-0.036f, 1.155f, 0.070f}, 0.005f, 0.005f, 6, suit_hi, true);
+    m.add_tapered_limb({ 0.046f, 0.945f, 0.068f}, { 0.036f, 1.155f, 0.070f}, 0.005f, 0.005f, 6, suit_hi, true);
+    m.add_elliptic_frustum({0.0f, 1.120f, 0.000f}, {0.104f, 0.074f}, {0.0f, 1.185f, 0.002f}, {0.118f, 0.080f}, 16, suit_blk, false, true);
+
+    m.add_elliptic_frustum({0.0f, 1.180f, 0.000f}, {0.114f, 0.074f}, {0.0f, 1.295f, -0.002f}, {0.124f, 0.070f}, 16, skin, false, false);
+    m.add_elliptic_frustum({0.0f, 1.295f, -0.002f}, {0.124f, 0.070f}, {0.0f, 1.365f,  0.000f}, {0.076f, 0.052f}, 16, skin, false, true);
+    for (float sx : {-1.0f, 1.0f}) {
+        m.add_ellipsoid({sx * 0.044f, 1.272f, -0.048f}, {0.044f, 0.052f, 0.020f}, 6, 10, skin);
+    }
+    m.add_ellipsoid({0.0f, 1.192f, 0.032f}, {0.116f, 0.066f, 0.058f}, 8, 14, suit_blk);
+    for (float sx : {-1.0f, 1.0f}) {
+        m.add_ellipsoid({sx * 0.054f, 1.238f, 0.046f}, {0.050f, 0.036f, 0.046f}, 8, 12, skin, 0.10f, sx * 0.14f, 0.0f);
+        m.add_ellipsoid({sx * 0.058f, 1.208f, 0.068f}, {0.065f, 0.060f, 0.070f}, 10, 14, suit_blk, 0.14f, sx * 0.18f, 0.0f);
+        m.add_tapered_limb({0.0f, 1.204f, 0.114f}, {sx * 0.034f, 1.248f, 0.118f}, 0.010f, 0.010f, 8, crimson, true);
+        m.add_tapered_limb({sx * 0.034f, 1.248f, 0.118f}, {sx * 0.078f, 1.252f, 0.100f}, 0.010f, 0.010f, 8, crimson, true);
+        m.add_tapered_limb({sx * 0.078f, 1.252f, 0.100f}, {sx * 0.118f, 1.218f, 0.044f}, 0.010f, 0.010f, 8, crimson, true);
+        m.add_tapered_limb({sx * 0.118f, 1.218f, 0.044f}, {sx * 0.114f, 1.182f, -0.024f}, 0.010f, 0.010f, 8, crimson, true);
+        m.add_tapered_limb({sx * 0.114f, 1.182f, -0.024f}, {0.0f, 1.175f, -0.076f}, 0.010f, 0.010f, 8, crimson, true);
+    }
+
+    m.add_ellipsoid({ 0.000f, 0.875f, -0.138f}, {0.060f, 0.058f, 0.056f}, 8, 10, white);
+    m.add_ellipsoid({-0.036f, 0.892f, -0.132f}, {0.034f, 0.034f, 0.034f}, 6, 8, white);
+    m.add_ellipsoid({ 0.036f, 0.892f, -0.132f}, {0.034f, 0.034f, 0.034f}, 6, 8, white);
+    m.add_ellipsoid({ 0.000f, 0.916f, -0.136f}, {0.036f, 0.034f, 0.034f}, 6, 8, white);
+    m.add_ellipsoid({-0.030f, 0.850f, -0.136f}, {0.034f, 0.032f, 0.034f}, 6, 8, white);
+    m.add_ellipsoid({ 0.030f, 0.850f, -0.136f}, {0.034f, 0.032f, 0.034f}, 6, 8, white);
+
+    m.add_tapered_limb({0.0f, 1.350f, 0.000f}, {0.0f, 1.455f, 0.002f}, 0.040f, 0.036f, 12, skin, true);
+    m.add_tapered_limb({0.0f, 1.384f, 0.001f}, {0.0f, 1.408f, 0.001f}, 0.044f, 0.043f, 12, suit_blk, true);
+    m.add_ellipsoid({-0.028f, 1.394f, 0.046f}, {0.026f, 0.015f, 0.010f}, 6, 8, suit_blk, 0.0f, 0.0f, 0.16f);
+    m.add_ellipsoid({ 0.028f, 1.394f, 0.046f}, {0.026f, 0.015f, 0.010f}, 6, 8, suit_blk, 0.0f, 0.0f, -0.16f);
+    m.add_ellipsoid({ 0.000f, 1.394f, 0.050f}, {0.011f, 0.012f, 0.011f}, 6, 8, suit_hi);
+
+    const Vec3 l_sh{-0.142f, 1.318f, -0.004f}, l_el{-0.212f, 1.125f, -0.018f}, l_wr{-0.160f, 0.960f,  0.032f};
+    m.add_ellipsoid(l_sh, {0.040f, 0.038f, 0.038f}, 8, 10, skin);
+    m.add_tapered_limb(l_sh, l_el, 0.033f, 0.028f, 10, skin, true);
+    m.add_ellipsoid(l_el, {0.028f, 0.028f, 0.028f}, 6, 8, skin);
+    m.add_tapered_limb(l_el, l_wr, 0.027f, 0.022f, 10, skin, true);
+    m.add_ellipsoid({-0.146f, 0.935f, 0.046f}, {0.024f, 0.030f, 0.020f}, 6, 8, skin);
+    m.add_tapered_limb(lerp_v3(l_sh, l_el, 0.42f), lerp_v3(l_sh, l_el, 0.50f), 0.034f, 0.033f, 10, crimson, false);
+    const Vec3 l_cuff0 = lerp_v3(l_el, l_wr, 0.72f), l_cuff1 = lerp_v3(l_el, l_wr, 0.98f);
+    m.add_tapered_limb(l_cuff0, l_cuff1, 0.033f, 0.036f, 10, white, true);
+    m.add_ellipsoid(lerp_v3(l_cuff0, l_cuff1, 0.5f) + Vec3{-0.035f, 0.0f, 0.008f}, {0.006f, 0.006f, 0.006f}, 5, 6, suit_blk);
+
+    const Vec3 r_sh{0.142f, 1.318f, -0.004f}, r_el{0.214f, 1.150f,  0.045f}, r_wr{0.244f, 1.248f,  0.205f};
+    m.add_ellipsoid(r_sh, {0.040f, 0.038f, 0.038f}, 8, 10, skin);
+    m.add_tapered_limb(r_sh, r_el, 0.033f, 0.028f, 10, skin, true);
+    m.add_ellipsoid(r_el, {0.028f, 0.028f, 0.028f}, 6, 8, skin);
+    m.add_tapered_limb(r_el, r_wr, 0.027f, 0.022f, 10, skin, true);
+    m.add_ellipsoid({0.248f, 1.272f, 0.232f}, {0.034f, 0.015f, 0.034f}, 6, 8, skin);
+    m.add_tapered_limb(lerp_v3(r_sh, r_el, 0.42f), lerp_v3(r_sh, r_el, 0.50f), 0.034f, 0.033f, 10, crimson, false);
+    const Vec3 r_cuff0 = lerp_v3(r_el, r_wr, 0.68f), r_cuff1 = lerp_v3(r_el, r_wr, 0.94f);
+    m.add_tapered_limb(r_cuff0, r_cuff1, 0.033f, 0.036f, 10, white, true);
+    m.add_ellipsoid(lerp_v3(r_cuff0, r_cuff1, 0.5f) + Vec3{0.035f, 0.0f, 0.008f}, {0.006f, 0.006f, 0.006f}, 5, 6, suit_blk);
+
+    const Vec3 tray_c{0.252f, 1.284f, 0.240f};
+    m.add_cylinder_y(tray_c, 0.172f, 0.184f, 0.018f, 18, tray_metal, true);
+    m.add_cylinder_y({tray_c.x, tray_c.y + 0.016f, tray_c.z}, 0.184f, 0.186f, 0.007f, 18, tray_rim, false);
+    if (holding_tray_drink) {
+        const Vec3 m_pos{tray_c.x - 0.058f, tray_c.y + 0.019f, tray_c.z + 0.022f};
+        m.add_cylinder_y(m_pos, 0.044f, 0.010f, 0.010f, 10, white, true);
+        m.add_cylinder_y({m_pos.x, m_pos.y + 0.010f, m_pos.z}, 0.008f, 0.008f, 0.088f, 8, white, true);
+        m.add_cylinder_y({m_pos.x, m_pos.y + 0.098f, m_pos.z}, 0.012f, 0.072f, 0.076f, 12, sky_martini, true);
+        m.add_cylinder_y({m_pos.x, m_pos.y + 0.168f, m_pos.z}, 0.070f, 0.074f, 0.006f, 12, white, false);
+        m.add_tapered_limb({m_pos.x - 0.018f, m_pos.y + 0.145f, m_pos.z}, {m_pos.x + 0.042f, m_pos.y + 0.210f, m_pos.z}, 0.003f, 0.003f, 6, white, true);
+        m.add_ellipsoid({m_pos.x + 0.012f, m_pos.y + 0.178f, m_pos.z}, {0.011f, 0.011f, 0.011f}, 5, 6, {0.42f, 0.80f, 0.28f, 1.0f});
+
+        const Vec3 c_pos{tray_c.x + 0.056f, tray_c.y + 0.019f, tray_c.z - 0.022f};
+        m.add_cylinder_y(c_pos, 0.036f, 0.044f, 0.162f, 12, crimson, true);
+        m.add_cylinder_y({c_pos.x, c_pos.y + 0.156f, c_pos.z}, 0.044f, 0.046f, 0.016f, 12, white, false);
+        m.add_ellipsoid({c_pos.x - 0.012f, c_pos.y + 0.162f, c_pos.z + 0.008f}, {0.014f, 0.012f, 0.014f}, 5, 6, {0.92f, 0.97f, 1.00f, 1.0f});
+        m.add_ellipsoid({c_pos.x + 0.014f, c_pos.y + 0.164f, c_pos.z - 0.008f}, {0.013f, 0.011f, 0.013f}, 5, 6, {0.92f, 0.97f, 1.00f, 1.0f});
+        m.add_tapered_limb({c_pos.x - 0.008f, c_pos.y + 0.150f, c_pos.z}, {c_pos.x - 0.034f, c_pos.y + 0.232f, c_pos.z + 0.010f}, 0.004f, 0.004f, 6, white, true);
+        m.add_ellipsoid({c_pos.x + 0.042f, c_pos.y + 0.166f, c_pos.z + 0.014f}, {0.028f, 0.028f, 0.008f}, 6, 10, lemon_yel, 0.0f, 0.35f, -0.35f);
+        m.add_ellipsoid({c_pos.x + 0.042f, c_pos.y + 0.166f, c_pos.z + 0.017f}, {0.020f, 0.020f, 0.006f}, 5, 8, white, 0.0f, 0.35f, -0.35f);
+    }
+
+    m.add_ellipsoid({0.0f, 1.544f, 0.004f}, {0.100f, 0.116f, 0.098f}, 10, 14, skin);
+    for (float sx : {-1.0f, 1.0f}) {
+        const float ex = sx * 0.040f;
+        m.add_ellipsoid({ex, 1.538f, 0.092f}, {0.023f, 0.021f, 0.010f}, 5, 8, white, 0.0f, sx * 0.26f, 0.0f);
+        m.add_ellipsoid({ex, 1.537f, 0.098f}, {0.017f, 0.019f, 0.008f}, 5, 8, eye_violet, 0.0f, sx * 0.26f, 0.0f);
+        m.add_ellipsoid({ex, 1.543f, 0.101f}, {0.013f, 0.010f, 0.006f}, 4, 6, eye_deep, 0.0f, sx * 0.26f, 0.0f);
+        m.add_ellipsoid({ex, 1.536f, 0.102f}, {0.007f, 0.009f, 0.005f}, 4, 6, lash_blk, 0.0f, sx * 0.26f, 0.0f);
+        m.add_ellipsoid({ex + 0.006f, 1.546f, 0.106f}, {0.0052f, 0.0052f, 0.003f}, 3, 5, white);
+        m.add_ellipsoid({ex - 0.005f, 1.529f, 0.105f}, {0.0028f, 0.0028f, 0.002f}, 3, 5, white);
+        m.add_tapered_limb({ex - sx * 0.022f, 1.556f, 0.093f}, {ex + sx * 0.025f, 1.554f, 0.085f}, 0.0045f, 0.0055f, 5, lash_blk, true);
+        m.add_tapered_limb({ex - sx * 0.018f, 1.576f, 0.091f}, {ex + sx * 0.020f, 1.572f, 0.085f}, 0.0032f, 0.0028f, 5, silver_shade, true);
+        m.add_ellipsoid({sx * 0.060f, 1.508f, 0.082f}, {0.017f, 0.009f, 0.006f}, 4, 6, blush, 0.0f, sx * 0.45f, 0.0f);
+    }
+    m.add_ellipsoid({0.0f, 1.514f, 0.100f}, {0.0042f, 0.0048f, 0.005f}, 3, 5, skin_warm);
+    m.add_ellipsoid({0.0f, 1.484f, 0.090f}, {0.015f, 0.0062f, 0.005f}, 4, 6, mouth_pink);
+
+    m.add_ellipsoid({0.0f, 1.575f, -0.014f}, {0.114f, 0.110f, 0.112f}, 10, 12, silver_hair);
+    m.add_ellipsoid({0.0f, 1.535f, -0.042f}, {0.106f, 0.092f, 0.088f}, 8, 10, silver_shade);
+    m.add_tapered_limb({ 0.000f, 1.655f, 0.056f}, { 0.006f, 1.552f, 0.101f}, 0.026f, 0.006f, 6, silver_hair, true);
+    m.add_tapered_limb({-0.036f, 1.650f, 0.054f}, {-0.024f, 1.558f, 0.099f}, 0.024f, 0.006f, 6, silver_hair, true);
+    m.add_tapered_limb({ 0.036f, 1.650f, 0.054f}, { 0.028f, 1.558f, 0.099f}, 0.024f, 0.006f, 6, silver_hair, true);
+    m.add_tapered_limb({-0.068f, 1.635f, 0.042f}, {-0.072f, 1.542f, 0.082f}, 0.024f, 0.007f, 6, silver_hair, true);
+    m.add_tapered_limb({ 0.068f, 1.635f, 0.042f}, { 0.072f, 1.542f, 0.082f}, 0.024f, 0.007f, 6, silver_hair, true);
+    for (float sx : {-1.0f, 1.0f}) {
+        m.add_tapered_limb({sx * 0.098f, 1.600f, 0.026f}, {sx * 0.106f, 1.468f, 0.054f}, 0.024f, 0.017f, 6, silver_hair, true);
+        m.add_tapered_limb({sx * 0.106f, 1.468f, 0.054f}, {sx * 0.088f, 1.352f, 0.060f}, 0.017f, 0.005f, 6, silver_shade, true);
+    }
+
+    m.add_ellipsoid({0.0f, 1.628f, -0.106f}, {0.042f, 0.036f, 0.030f}, 6, 8, crimson);
+    m.add_ellipsoid({-0.032f, 1.618f, -0.128f}, {0.022f, 0.012f, 0.010f}, 4, 6, crimson_deep, 0.0f, 0.0f, 0.45f);
+    m.add_ellipsoid({ 0.032f, 1.618f, -0.128f}, {0.022f, 0.012f, 0.010f}, 4, 6, crimson_deep, 0.0f, 0.0f, -0.45f);
     const Vec3 pt[7] = {
-        {hx + 0.000f, 1.630f, hz - 0.113f},
-        {hx - 0.034f, 1.606f, hz - 0.184f},
-        {hx - 0.088f, 1.495f, hz - 0.226f},
-        {hx - 0.116f, 1.335f, hz - 0.232f},
-        {hx - 0.118f, 1.155f, hz - 0.216f},
-        {hx - 0.102f, 0.975f, hz - 0.196f},
-        {hx - 0.076f, 0.815f, hz - 0.180f}
+        { 0.000f, 1.632f, -0.115f}, {-0.022f, 1.608f, -0.188f}, {-0.056f, 1.495f, -0.232f},
+        {-0.076f, 1.335f, -0.238f}, {-0.080f, 1.155f, -0.222f}, {-0.066f, 0.975f, -0.200f},
+        {-0.044f, 0.815f, -0.184f}
     };
     const float pr[7] = {0.028f, 0.052f, 0.060f, 0.056f, 0.048f, 0.034f, 0.008f};
     for (int i = 0; i < 6; ++i) {
         const Vec4 hcol = (i >= 4) ? silver_shade : silver_hair;
         m.add_tapered_limb(pt[i], pt[i + 1], pr[i], pr[i + 1], 12, hcol, true);
-        if (i >= 1 && i <= 4) {
-            m.add_ellipsoid(pt[i], {pr[i] * 1.03f, pr[i] * 0.94f, pr[i] * 0.88f}, 6, 10, hcol);
-        }
+        if (i >= 1 && i <= 4) m.add_ellipsoid(pt[i], {pr[i] * 1.03f, pr[i] * 0.94f, pr[i] * 0.88f}, 6, 10, hcol);
     }
-    m.add_tapered_limb({hx - 0.006f, 1.594f, hz - 0.182f}, {hx - 0.026f, 1.240f, hz - 0.224f}, 0.026f, 0.011f, 8, silver_hair, true);
-    m.add_tapered_limb({hx - 0.026f, 1.240f, hz - 0.224f}, {hx - 0.036f, 0.960f, hz - 0.204f}, 0.011f, 0.004f, 8, silver_shade, true);
-    m.add_tapered_limb({hx - 0.066f, 1.555f, hz - 0.200f}, {hx - 0.152f, 1.180f, hz - 0.210f}, 0.024f, 0.010f, 8, silver_hair, true);
-    m.add_tapered_limb({hx - 0.152f, 1.180f, hz - 0.210f}, {hx - 0.132f, 0.920f, hz - 0.188f}, 0.010f, 0.004f, 8, silver_shade, true);
-    bunny_sdf::tag_accessory_range(m, s_hair, 0.28f);
+    m.add_tapered_limb({ 0.006f, 1.596f, -0.184f}, { 0.012f, 1.240f, -0.228f}, 0.028f, 0.012f, 8, silver_hair, true);
+    m.add_tapered_limb({ 0.012f, 1.240f, -0.228f}, { 0.002f, 0.960f, -0.206f}, 0.012f, 0.004f, 8, silver_shade, true);
+    m.add_tapered_limb({-0.048f, 1.555f, -0.204f}, {-0.114f, 1.180f, -0.214f}, 0.026f, 0.011f, 8, silver_hair, true);
+    m.add_tapered_limb({-0.114f, 1.180f, -0.214f}, {-0.096f, 0.920f, -0.192f}, 0.011f, 0.004f, 8, silver_shade, true);
 
-    // Glossy Black Bunny-Ear Headband + 50/50 Random Second-Ear Pose (Upright vs Drooped!)
-    const std::size_t s_ear_blk = m.vertices.size();
     for (int hi = 0; hi < 8; ++hi) {
         const float a0 = -1.25f + (2.50f * static_cast<float>(hi)) / 8.0f;
         const float a1 = -1.25f + (2.50f * static_cast<float>(hi + 1)) / 8.0f;
-        const Vec3 hb0{hx + std::sin(a0) * 0.114f, 1.574f + std::cos(a0) * 0.104f, hz + 0.014f};
-        const Vec3 hb1{hx + std::sin(a1) * 0.114f, 1.574f + std::cos(a1) * 0.104f, hz + 0.014f};
-        m.add_tapered_limb(hb0, hb1, 0.012f, 0.012f, 6, suit_blk, true);
+        m.add_tapered_limb({std::sin(a0) * 0.114f, 1.576f + std::cos(a0) * 0.104f, 0.012f},
+                           {std::sin(a1) * 0.114f, 1.576f + std::cos(a1) * 0.104f, 0.012f}, 0.012f, 0.012f, 6, suit_blk, true);
     }
-    m.add_ellipsoid({hx - 0.076f, 1.823f, hz + 0.004f}, {0.034f, 0.168f, 0.018f}, 8, 10, suit_blk, -0.05f, 0.06f, 0.16f);
+    m.add_ellipsoid({-0.076f, 1.825f, 0.002f}, {0.034f, 0.168f, 0.018f}, 8, 10, suit_blk, -0.05f, 0.06f, 0.16f);
+    m.add_ellipsoid({-0.076f, 1.820f, 0.016f}, {0.019f, 0.132f, 0.008f}, 6, 8, white,    -0.05f, 0.06f, 0.16f);
     if (ear_pose == BunnyEarPose::Upright) {
-        m.add_ellipsoid({hx + 0.076f, 1.823f, hz + 0.004f}, {0.034f, 0.168f, 0.018f}, 8, 10, suit_blk, -0.05f, -0.06f, -0.16f);
+        m.add_ellipsoid({0.076f, 1.825f, 0.002f}, {0.034f, 0.168f, 0.018f}, 8, 10, suit_blk, -0.05f, -0.06f, -0.16f);
+        m.add_ellipsoid({0.076f, 1.820f, 0.016f}, {0.019f, 0.132f, 0.008f}, 6, 8, white,    -0.05f, -0.06f, -0.16f);
     } else {
-        m.add_ellipsoid({hx + 0.066f, 1.743f, hz + 0.008f}, {0.032f, 0.088f, 0.018f}, 6, 10, suit_blk, 0.06f, -0.06f, -0.20f);
-        m.add_ellipsoid({hx + 0.084f, 1.818f, hz + 0.018f}, {0.030f, 0.022f, 0.020f}, 5, 8, suit_blk);
-        m.add_ellipsoid({hx + 0.134f, 1.756f, hz + 0.086f}, {0.032f, 0.106f, 0.017f}, 8, 10, suit_blk, 1.72f, 0.42f, -0.56f);
+        m.add_ellipsoid({0.066f, 1.745f, 0.006f}, {0.032f, 0.088f, 0.018f}, 6, 8, suit_blk, 0.06f, -0.06f, -0.20f);
+        m.add_ellipsoid({0.067f, 1.742f, 0.019f}, {0.018f, 0.068f, 0.008f}, 5, 8, white,    0.06f, -0.06f, -0.20f);
+        m.add_ellipsoid({0.084f, 1.820f, 0.016f}, {0.030f, 0.022f, 0.020f}, 5, 8, suit_blk);
+        m.add_ellipsoid({0.134f, 1.758f, 0.084f}, {0.032f, 0.106f, 0.017f}, 8, 10, suit_blk, 1.72f, 0.42f, -0.56f);
+        m.add_ellipsoid({0.131f, 1.746f, 0.084f}, {0.018f, 0.078f, 0.008f}, 6, 8, white,    1.72f, 0.42f, -0.56f);
     }
-    bunny_sdf::tag_accessory_range(m, s_ear_blk, 0.88f);
-
-    const std::size_t s_ear_in = m.vertices.size();
-    m.add_ellipsoid({hx - 0.076f, 1.818f, hz + 0.018f}, {0.019f, 0.132f, 0.008f}, 6, 8, white, -0.05f, 0.06f, 0.16f);
-    if (ear_pose == BunnyEarPose::Upright) {
-        m.add_ellipsoid({hx + 0.076f, 1.818f, hz + 0.018f}, {0.019f, 0.132f, 0.008f}, 6, 8, white, -0.05f, -0.06f, -0.16f);
-    } else {
-        m.add_ellipsoid({hx + 0.067f, 1.740f, hz + 0.021f}, {0.018f, 0.068f, 0.008f}, 5, 8, white, 0.06f, -0.06f, -0.20f);
-        m.add_ellipsoid({hx + 0.131f, 1.744f, hz + 0.086f}, {0.018f, 0.078f, 0.008f}, 6, 8, white, 1.72f, 0.42f, -0.56f);
-    }
-    bunny_sdf::tag_accessory_range(m, s_ear_in, 0.12f);
-
     return m;
 }
 

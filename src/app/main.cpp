@@ -77,10 +77,17 @@ struct AppState {
     gp::rhi::MeshHandle mesh_exterior_venue{};
     gp::rhi::MeshHandle mesh_bunny_girl_tray{};
     gp::rhi::MeshHandle mesh_bunny_girl_empty{};
-    gp::rhi::MeshHandle mesh_bunny_anime_upright_tray{};
-    gp::rhi::MeshHandle mesh_bunny_anime_upright_empty{};
-    gp::rhi::MeshHandle mesh_bunny_anime_drooped_tray{};
-    gp::rhi::MeshHandle mesh_bunny_anime_drooped_empty{};
+    gp::rhi::MeshHandle mesh_bunny_anime{};
+    gp::rhi::MeshHandle mesh_bunny_retro{};
+    gp::rhi::TextureHandle tex_bunny_face{};
+    gp::BunnyServerVariant cached_anime_variant{gp::BunnyServerVariant::AnimeStraightDrop};
+    gp::BunnyFaceStyle cached_anime_face{gp::BunnyFaceStyle::ProceduralAnime};
+    gp::BunnyEarPose cached_anime_ear{gp::BunnyEarPose::Upright};
+    bool cached_anime_drink{true};
+    bool cached_anime_built{false};
+    gp::BunnyEarPose cached_retro_ear{gp::BunnyEarPose::Upright};
+    bool cached_retro_drink{true};
+    bool cached_retro_built{false};
     std::array<gp::rhi::MeshHandle, gp::ExteriorVenueSpec::kMaxPickups> mesh_ext_pickups{};
     gp::rhi::MeshHandle mesh_stall_enclosure{};
     gp::rhi::MeshHandle mesh_stall_door{};
@@ -678,6 +685,10 @@ void poll_events(AppState& app) {
         if (keys[SDL_SCANCODE_E] && cur_beat == gp::GameBeat::Aiming) {
             app.frame_input.split_steer_axis += 1.0f;
         }
+        if (cur_beat == gp::GameBeat::Lobby &&
+            (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT])) {
+            app.frame_input.crouch_held = true;
+        }
         if (keys[SDL_SCANCODE_LALT] || keys[SDL_SCANCODE_RALT]) {
             set_pointer_lock(app, false);
         }
@@ -718,6 +729,13 @@ void process_desktop_ui_actions(AppState& app, const gp::app::DesktopUiActions& 
     if (act.resume_clicked) {
         app.session.resume_from_pause();
         if (app.session.snapshot().beat == gp::GameBeat::Aiming) set_pointer_lock(app, true);
+    }
+    if (act.restart_round_clicked) {
+        app.particles.reset();
+        app.cam_initialized = false;
+        set_pointer_lock(app, false);
+        app.session.restart_round();
+        apply_active_theme(app);
     }
     if (act.open_mirror_clicked) app.session.toggle_mirror_settings();
     if (act.toggle_fullscreen_clicked) toggle_fullscreen(app);
@@ -1014,26 +1032,58 @@ void render_scene(AppState& app, int w, int h, float dt) {
         }
         u.highlight_boost = 0.0f;
 
-        // Render Interactive Nightclub Bunny Server NPC (50% ClassicDeadpan / 50% AnimeBunnyGirl + 50/50 ear pose!)
+        // Render Interactive Nightclub Bunny Server NPC (30% ClassicDeadpan / 34% AnimeStraightDrop /
+        // 34% AnimeHighScoop / 2% RetroV0110 + 90/10 Face Style + 50/50 Smooth Ear Pose!)
         if (sn.bunny_girl_present && sn.beat != gp::GameBeat::WeddingEnding) {
             const bool bhov = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::BunnyGirlNpc);
-            const bool is_anime = (sn.bunny_server_variant == gp::BunnyServerVariant::AnimeBunnyGirl);
-            const float idle_sway = sn.bunny_girl_talking ? 0.0f : ((is_anime ? 0.025f : 0.06f) * std::sin(app.time_sec * 2.0f));
-            // Keep AnimeBunnyGirl's stiletto heels firmly planted on the floor (organic breathing runs in prog_bunny_ VS!)
-            const float idle_bob  = is_anime ? 0.0f : (0.010f * std::sin(app.time_sec * 3.8f));
-            u.glossiness = is_anime ? 0.56f : 0.38f;
-            u.highlight_boost = bhov ? (pulse_hl * 0.55f) : (is_anime ? 0.0f : 0.10f);
+            const bool is_sculpted = gp::is_sculpted_anime_bunny(sn.bunny_server_variant);
+            const bool is_retro = (sn.bunny_server_variant == gp::BunnyServerVariant::RetroV0110);
+            const bool hold_drink = !sn.bunny_girl_drink_claimed;
+            const float idle_sway = sn.bunny_girl_talking ? 0.0f : ((is_sculpted ? 0.025f : 0.06f) * std::sin(app.time_sec * 2.0f));
+            // Keep sculpted AnimeBunnyGirl's stiletto heels firmly planted (breathing runs in prog_bunny_ VS!)
+            const float idle_bob  = is_sculpted ? 0.0f : (0.010f * std::sin(app.time_sec * 3.8f));
+            u.glossiness = (is_sculpted || is_retro) ? 0.56f : 0.38f;
+            u.highlight_boost = bhov ? (pulse_hl * 0.55f) : (is_sculpted ? 0.0f : 0.10f);
             u.model = gp::Mat4::translate({sn.bunny_girl_pos.x, sn.bunny_girl_pos.y + idle_bob, sn.bunny_girl_pos.z}) *
                       gp::Mat4::rotate_y(sn.bunny_girl_yaw + idle_sway);
-            gp::rhi::MeshHandle bmesh = sn.bunny_girl_drink_claimed ? app.mesh_bunny_girl_empty : app.mesh_bunny_girl_tray;
-            if (is_anime) {
-                if (sn.bunny_ear_pose == gp::BunnyEarPose::Drooped) {
-                    bmesh = sn.bunny_girl_drink_claimed ? app.mesh_bunny_anime_drooped_empty : app.mesh_bunny_anime_drooped_tray;
-                } else {
-                    bmesh = sn.bunny_girl_drink_claimed ? app.mesh_bunny_anime_upright_empty : app.mesh_bunny_anime_upright_tray;
+
+            if (is_sculpted) {
+                if (!app.cached_anime_built ||
+                    app.cached_anime_variant != sn.bunny_server_variant ||
+                    app.cached_anime_face != sn.bunny_face_style ||
+                    app.cached_anime_ear != sn.bunny_ear_pose ||
+                    app.cached_anime_drink != hold_drink) {
+                    const auto md = gp::app::build_anime_bunny_girl_npc_mesh(
+                        hold_drink, sn.bunny_ear_pose, sn.bunny_server_variant, sn.bunny_face_style);
+                    if (app.mesh_bunny_anime.valid()) {
+                        app.rhi.replace_static_mesh(app.mesh_bunny_anime, md.vertices, md.indices);
+                    } else {
+                        app.mesh_bunny_anime = app.rhi.create_static_mesh(md.vertices, md.indices);
+                    }
+                    app.cached_anime_variant = sn.bunny_server_variant;
+                    app.cached_anime_face = sn.bunny_face_style;
+                    app.cached_anime_ear = sn.bunny_ear_pose;
+                    app.cached_anime_drink = hold_drink;
+                    app.cached_anime_built = true;
                 }
-                app.rhi.draw_bunny_mesh(bmesh, u);
+                app.rhi.draw_bunny_mesh(app.mesh_bunny_anime, app.tex_bunny_face, u);
+            } else if (is_retro) {
+                if (!app.cached_retro_built ||
+                    app.cached_retro_ear != sn.bunny_ear_pose ||
+                    app.cached_retro_drink != hold_drink) {
+                    const auto md = gp::app::build_retro_v0110_bunny_girl_npc_mesh(hold_drink, sn.bunny_ear_pose);
+                    if (app.mesh_bunny_retro.valid()) {
+                        app.rhi.replace_static_mesh(app.mesh_bunny_retro, md.vertices, md.indices);
+                    } else {
+                        app.mesh_bunny_retro = app.rhi.create_static_mesh(md.vertices, md.indices);
+                    }
+                    app.cached_retro_ear = sn.bunny_ear_pose;
+                    app.cached_retro_drink = hold_drink;
+                    app.cached_retro_built = true;
+                }
+                app.rhi.draw_scene_mesh(app.mesh_bunny_retro, u);
             } else {
+                const gp::rhi::MeshHandle bmesh = hold_drink ? app.mesh_bunny_girl_tray : app.mesh_bunny_girl_empty;
                 app.rhi.draw_scene_mesh(bmesh, u);
             }
         }
@@ -2015,11 +2065,28 @@ EMSCRIPTEN_KEEPALIVE void gp_web_set_hud_top_inset(float css_bottom_px) {
     }
 }
 
-EMSCRIPTEN_KEEPALIVE void gp_web_force_bunny_variant(int variant, int ear_pose) {
+EMSCRIPTEN_KEEPALIVE void gp_web_force_bunny_config(int variant, int ear_pose, int face_style) {
     if (!g_app) return;
-    const auto v = (variant == 1) ? gp::BunnyServerVariant::AnimeBunnyGirl : gp::BunnyServerVariant::ClassicDeadpan;
+    gp::BunnyServerVariant v = gp::BunnyServerVariant::ClassicDeadpan;
+    if (variant == 1)      v = gp::BunnyServerVariant::AnimeStraightDrop;
+    else if (variant == 2) v = gp::BunnyServerVariant::AnimeHighScoop;
+    else if (variant == 3) v = gp::BunnyServerVariant::RetroV0110;
     const auto p = (ear_pose == 1) ? gp::BunnyEarPose::Drooped : gp::BunnyEarPose::Upright;
-    g_app->session.debug_set_bunny_variant(v, p);
+    const auto f = (face_style == 1) ? gp::BunnyFaceStyle::LegacyClassic : gp::BunnyFaceStyle::ProceduralAnime;
+    g_app->session.debug_set_bunny_variant(v, p, f);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_force_bunny_variant(int variant, int ear_pose) {
+    gp_web_force_bunny_config(variant, ear_pose, 0);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_restart_round() {
+    if (!g_app) return;
+    g_app->particles.reset();
+    g_app->cam_initialized = false;
+    set_pointer_lock(*g_app, false);
+    g_app->session.restart_round();
+    apply_active_theme(*g_app);
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_select_drink(const char* drink_id) {
@@ -2375,10 +2442,13 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"hold_it_rate_scale", sn.hold_it_rate_scale},
         {"bunny_present", sn.bunny_girl_present},
         {"bunny_variant", gp::bunny_server_variant_id(sn.bunny_server_variant)},
+        {"bunny_face_style", gp::bunny_face_style_id(sn.bunny_face_style)},
         {"bunny_ear_pose", gp::bunny_ear_pose_id(sn.bunny_ear_pose)},
         {"bunny_talking", sn.bunny_girl_talking},
         {"bunny_reply", sn.bunny_girl_reply_active},
         {"bunny_drink_claimed", sn.bunny_girl_drink_claimed},
+        {"crouching", sn.player_crouching},
+        {"eye_height", sn.player_eye_height},
         {"dpi_scale", g_app->last_dpi_scale},
         {"hud_top_inset_css", g_app->hud_top_inset_css},
         {"hud_bar_top_css", gp::app::HudRenderer::compute_web_bar_top_css(g_app->hud_top_inset_css)},
@@ -2511,10 +2581,22 @@ int main(int argc, char* argv[]) {
     app.mesh_exterior_venue = upload(gp::app::build_exterior_venue_mesh(init_rnd.exterior_venue));
     app.mesh_bunny_girl_tray = upload(gp::app::build_bunny_girl_npc_mesh(true));
     app.mesh_bunny_girl_empty = upload(gp::app::build_bunny_girl_npc_mesh(false));
-    app.mesh_bunny_anime_upright_tray = upload(gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Upright));
-    app.mesh_bunny_anime_upright_empty = upload(gp::app::build_anime_bunny_girl_npc_mesh(false, gp::BunnyEarPose::Upright));
-    app.mesh_bunny_anime_drooped_tray = upload(gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Drooped));
-    app.mesh_bunny_anime_drooped_empty = upload(gp::app::build_anime_bunny_girl_npc_mesh(false, gp::BunnyEarPose::Drooped));
+    {
+        // Generate procedural 256x256 RGBA anime face texture once in C++ memory & upload to GPU!
+        const auto face_img = gp::app::bunny_head::generate_anime_face_texture();
+        app.tex_bunny_face = app.rhi.create_texture_rgba8(
+            face_img.width, face_img.height, face_img.pixels.data(), true);
+        // Bake fine SDF torso + smooth limbs ONCE at startup and upload default sculpted variant!
+        const auto anime_md = gp::app::build_anime_bunny_girl_npc_mesh(
+            true, gp::BunnyEarPose::Upright, gp::BunnyServerVariant::AnimeStraightDrop,
+            gp::BunnyFaceStyle::ProceduralAnime);
+        app.mesh_bunny_anime = upload(anime_md);
+        app.cached_anime_variant = gp::BunnyServerVariant::AnimeStraightDrop;
+        app.cached_anime_face = gp::BunnyFaceStyle::ProceduralAnime;
+        app.cached_anime_ear = gp::BunnyEarPose::Upright;
+        app.cached_anime_drink = true;
+        app.cached_anime_built = true;
+    }
     for (uint8_t pi = 0; pi < gp::ExteriorVenueSpec::kMaxPickups; ++pi) {
         if (pi < init_rnd.exterior_venue.pickup_count) {
             const auto& pk = init_rnd.exterior_venue.pickups[pi];

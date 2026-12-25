@@ -494,6 +494,7 @@ in vec3 vNormal;
 in vec4 vColor;
 in vec2 vUv;
 
+uniform sampler2D uFaceTex;
 uniform vec3 uCamPos;
 uniform vec3 uLightDir;
 uniform vec3 uLightColor;
@@ -511,7 +512,6 @@ void main() {
     vec3 L2 = normalize(vec3(-0.55, 0.52, -0.65)); // Nightclub cool-neon back/rim fill light
     vec3 L3 = normalize(vec3( 0.48, 0.35,  0.80)); // Soft warm front beauty fill
 
-    float ndl1 = max(dot(N, L1), 0.0);
     float ndl2 = max(dot(N, L2), 0.0);
     float ndl3 = max(dot(N, L3), 0.0);
     float ndv  = clamp(dot(N, V), 0.0, 1.0);
@@ -521,23 +521,74 @@ void main() {
     vec3 H2 = normalize(L2 + V);
     vec3 H3 = normalize(L3 + V);
 
-    // Balanced anime beauty lighting (preserves sculptural collarbone, cleavage & spine groove without blowing out!)
-    float wrap_l = clamp(dot(N, L1) * 0.58 + 0.42, 0.0, 1.0);
-    float soft_cel = mix(0.50, 1.00, smoothstep(0.14, 0.82, wrap_l));
-    vec3 diffuse_light = uAmbientColor * 0.66 + uLightColor * (soft_cel * 0.56)
-                       + vec3(0.16, 0.13, 0.24) * (ndl2 * 0.34)
-                       + vec3(0.20, 0.17, 0.18) * (ndl3 * 0.26);
+    // Balanced warm anime beauty lighting (prevents grayish skin patches while keeping crisp sculptural relief!)
+    float wrap_l = clamp(dot(N, L1) * 0.54 + 0.46, 0.0, 1.0);
+    float soft_cel = mix(0.56, 1.00, smoothstep(0.10, 0.80, wrap_l));
+    vec3 diffuse_light = uAmbientColor * 0.68 + uLightColor * (soft_cel * 0.56)
+                       + vec3(0.15, 0.13, 0.23) * (ndl2 * 0.32)
+                       + vec3(0.22, 0.19, 0.18) * (ndl3 * 0.28);
 
     vec3 final_rgb = vec3(0.0);
 
-    if (vUv.x > 0.5) {
+    if (vUv.x < -0.5) {
         // =====================================================================
-        // UNIFIED SDF SCULPTED BODY:
-        // Pixel-sharp Twin-Triangle (^ ^) Bodysuit + Crimson Trim + Deep Open
-        // Back + Patent-Leather Gloss + Sheer Black Fishnet Stockings!
+        // CHANNEL A (uv.x < -0.5): PROCEDURAL 256x256 2D ANIME FACE TEXTURE
+        // =====================================================================
+        vec2 fuv = clamp(vec2(-(vUv.x + 1.0), vUv.y), vec2(0.005), vec2(0.995));
+        vec3 face_tex = texture(uFaceTex, fuv).rgb;
+        // Soft, luminous anime face ramp so eyes, blush & delicate lips stay crisp and radiant!
+        float face_wrap = clamp(dot(N, L1) * 0.38 + 0.62, 0.0, 1.0);
+        float face_sh = 1.0 - smoothstep(0.24, 0.72, face_wrap);
+        vec3 warm_face = mix(face_tex, face_tex * vec3(0.98, 0.86, 0.84), face_sh * 0.26);
+        vec3 face_light = uAmbientColor * 0.78 + uLightColor * (mix(0.70, 1.00, face_wrap) * 0.52)
+                        + vec3(0.20, 0.18, 0.20) * (ndl3 * 0.28);
+        final_rgb = warm_face * clamp(face_light, vec3(0.55), vec3(1.12))
+                  + vec3(0.98, 0.78, 0.88) * (fresnel * 0.06);
+    } else if (vUv.x > 2.5) {
+        // =====================================================================
+        // CHANNEL B (uv.x > 2.5): PHYSICAL PATENT-LEATHER BODYSUIT SHELL (+2.8 mm)
         // =====================================================================
         float y = vLocalPos.y;
-        // Exact contrapposto spine centerline matching bunny_sdf::spine_x/z 1:1
+        float dy_hip = (y - 0.85) / 0.14;
+        float dy_ch  = (y - 1.24) / 0.12;
+        float sx = -0.022 * exp(-(dy_hip * dy_hip)) + 0.009 * exp(-(dy_ch * dy_ch));
+        float ax = abs(vLocalPos.x - sx);
+        float front_w = clamp(vUv.y, 0.0, 1.0);
+
+        // Subtle vertical corset/princess seam contouring
+        float seam_d = abs(ax - 0.052) * mix(1.0, 1.8, 1.0 - front_w);
+        float seam_groove = 1.0 - smoothstep(0.0020, 0.0052, seam_d);
+        float seam_sheen = (1.0 - smoothstep(0.0040, 0.0110, seam_d)) * front_w * smoothstep(0.84, 0.94, y);
+        vec3 suit_base = vColor.rgb * (1.0 - 0.22 * seam_groove);
+
+        float spec_tight = pow(max(dot(N, H1), 0.0), 96.0) * 1.18;
+        float spec_broad = pow(max(dot(N, H1), 0.0), 18.0) * 0.28;
+        float spec_front = pow(max(dot(N, H3), 0.0), 42.0) * 0.44;
+        float spec_neon  = pow(max(dot(N, H2), 0.0), 34.0) * 0.40;
+        final_rgb = suit_base * (diffuse_light * 0.92 + vec3(0.05, 0.04, 0.08))
+                  + vec3(0.96, 0.97, 1.00) * (spec_tight + spec_broad + spec_front * 0.85 + seam_sheen * 0.16)
+                  + vec3(0.56, 0.86, 1.00) * spec_neon
+                  + vec3(0.76, 0.82, 1.00) * (fresnel * 0.46);
+    } else if (vUv.x > 1.5) {
+        // =====================================================================
+        // CHANNEL C (uv.x in (1.5, 2.5]): SILKY BEZIER HAIR RIBBONS + ANIME HALO
+        // =====================================================================
+        float strand_t = clamp(vUv.y, 0.0, 1.0);
+        float halo_band = exp(-pow((strand_t - 0.30) / 0.16, 2.0)) * 0.55
+                        + exp(-pow((strand_t - 0.64) / 0.18, 2.0)) * 0.30;
+        float hair_spec = pow(max(dot(N, H1), 0.0), 36.0) * (0.28 + 0.42 * halo_band)
+                        + pow(max(dot(N, H3), 0.0), 24.0) * 0.16;
+        float hair_rim  = pow(max(dot(N, H2), 0.0), 22.0) * 0.26;
+        vec3 hair_sh = mix(vColor.rgb, vColor.rgb * vec3(0.84, 0.86, 0.98), (1.0 - soft_cel) * 0.45);
+        final_rgb = hair_sh * (diffuse_light * 0.96)
+                  + vec3(0.98, 0.99, 1.00) * hair_spec
+                  + vec3(0.72, 0.84, 1.00) * (hair_rim + fresnel * 0.22);
+    } else if (vUv.x > 0.5) {
+        // =====================================================================
+        // CHANNEL D (uv.x in (0.5, 1.5]): SCULPTED PORCELAIN SKIN + SHEER FISHNETS
+        // (Physical bodysuit shell sits +2.8 mm OUTSIDE this surface!)
+        // =====================================================================
+        float y = vLocalPos.y;
         float dy_hip = (y - 0.85) / 0.14;
         float dy_ch  = (y - 1.24) / 0.12;
         float sx = -0.022 * exp(-(dy_hip * dy_hip)) + 0.009 * exp(-(dy_ch * dy_ch));
@@ -551,77 +602,29 @@ void main() {
 
         float lx = vLocalPos.x - sx;
         float lz = vLocalPos.z - sz;
-        float ax = abs(lx);
-        float arm_mask = vUv.y;
-
-        // Torso wrap angle u in [0, 1]: 0 = dead center front (+Z), 0.5 = side, 1.0 = dead center back (-Z)
-        float u_ang = abs(atan(lx, lz + 1e-6)) / 3.14159265;
-
-        // --- TOP EDGE: Tall Sharp Twin-Triangle (^ ^) Front Peaks + Deep Central V + Deep Low Open Back ---
-        float peak_x = 0.072;
-        float dx_pk = ax - peak_x;
-        float tri_r = sqrt(dx_pk * dx_pk + 0.0040 * 0.0040);
-        float front_slope = mix(1.68, 1.62, smoothstep(-0.006, 0.006, dx_pk));
-        float y_top_front = 1.288 - front_slope * tri_r;
-
-        // Deep low open bare back dipping gracefully down to right above the fluffy bunny tail (y = 0.942)!
-        float bt = smoothstep(0.42, 1.00, u_ang);
-        float y_top_back = mix(1.168, 0.942, pow(bt, 0.86));
-
-        float front_w = smoothstep(-0.016, 0.028, lz);
-        float y_top = mix(y_top_back, y_top_front, front_w);
-        float slope_top = mix(1.38, sqrt(1.0 + front_slope * front_slope), front_w);
-        float sd_top = (y - y_top) / slope_top;
-
-        // --- BOTTOM EDGE: Smooth High-Cut Front Hip Arches + Narrow High-Cut Rear Bodysuit Strap ---
-        float ft = clamp(ax / 0.146, 0.0, 1.0);
-        float y_bot_front = 0.742 + 0.212 * pow(ft, 1.26);
-
-        float rt = clamp((ax - 0.033) / 0.113, 0.0, 1.0);
-        float y_bot_back = 0.742 + 0.212 * pow(rt, 0.66);
-
-        float bot_front_w = smoothstep(-0.024, 0.024, lz);
-        float y_bot = mix(y_bot_back, y_bot_front, bot_front_w);
-        float slope_bot = mix(1.82, 1.48, bot_front_w);
-        float sd_bot = (y_bot - y) / slope_bot;
-
-        // Combined bodysuit signed distance (< 0 inside bodysuit, > 0 outside)
-        float sd_suit_raw = max(sd_top, sd_bot);
+        float arm_mask = clamp(vUv.y, 0.0, 1.0);
         float arm_excl = smoothstep(0.30, 0.56, arm_mask);
-        float sd_suit = mix(sd_suit_raw, 0.08, arm_excl);
 
-        // --- Material 1: Warm Luminous Porcelain Skin (crisp sculptural shading on clavicle, cleavage & spine!) ---
-        vec3 skin_albedo = vec3(0.975, 0.855, 0.780);
-        float shadow_t = 1.0 - smoothstep(0.06, 0.64, wrap_l);
-        vec3 skin_tint = mix(skin_albedo, vec3(0.86, 0.63, 0.58), shadow_t * 0.40);
-        float skin_spec = pow(max(dot(N, H1), 0.0), 24.0) * 0.11 + pow(max(dot(N, H3), 0.0), 20.0) * 0.06;
-        vec3 skin_rgb = skin_tint * diffuse_light + vec3(1.0, 0.95, 0.92) * skin_spec
-                      + vec3(0.96, 0.68, 0.84) * (fresnel * 0.09);
+        // Tuck stocking waist line ~10 mm INSIDE the physical bodysuit's high-cut leg arch
+        // so legs emerge cleanly in sheer black fishnets from beneath the 3D crimson leg trim!
+        float u_ang = abs(atan(lx, lz + 1e-6)) / 3.14159265;
+        float ft = clamp(u_ang / 0.50, 0.0, 1.0);
+        float y_bot_front = 0.744 + 0.210 * pow(ft, 1.32);
+        float rt = clamp((1.0 - u_ang - 0.10) / 0.40, 0.0, 1.0);
+        float y_bot_back = 0.744 + 0.210 * pow(rt, 0.70);
+        float bot_front_w = smoothstep(0.54, 0.46, u_ang);
+        float y_bot = mix(y_bot_back, y_bot_front, bot_front_w) + 0.012;
 
-        // --- Material 2: Glossy Jet-Black Patent-Leather Bodysuit + Vertical Princess Seams ---
-        float seam_d = abs(ax - 0.052) * mix(1.0, 1.8, 1.0 - front_w);
-        float seam_groove = 1.0 - smoothstep(0.0020, 0.0052, seam_d);
-        float seam_sheen = (1.0 - smoothstep(0.0040, 0.0110, seam_d)) * front_w * smoothstep(0.84, 0.94, y);
-        vec3 suit_base = vec3(0.048, 0.046, 0.072) * (1.0 - 0.22 * seam_groove);
+        // Warm Luminous Porcelain Skin (warm peachy-rose shadow tint -> ZERO gray patches!)
+        vec3 skin_albedo = vec3(0.980, 0.862, 0.790);
+        float shadow_t = 1.0 - smoothstep(0.08, 0.66, wrap_l);
+        vec3 skin_tint = mix(skin_albedo, vec3(0.92, 0.71, 0.65), shadow_t * 0.34);
+        float skin_spec = pow(max(dot(N, H1), 0.0), 26.0) * 0.10 + pow(max(dot(N, H3), 0.0), 20.0) * 0.06;
+        vec3 skin_rgb = skin_tint * diffuse_light + vec3(1.0, 0.96, 0.93) * skin_spec
+                      + vec3(0.98, 0.72, 0.84) * (fresnel * 0.08);
 
-        float spec_tight = pow(max(dot(N, H1), 0.0), 96.0) * 1.15;
-        float spec_broad = pow(max(dot(N, H1), 0.0), 18.0) * 0.28;
-        float spec_front = pow(max(dot(N, H3), 0.0), 42.0) * 0.42;
-        float spec_neon  = pow(max(dot(N, H2), 0.0), 34.0) * 0.38;
-        vec3 patent_rgb = suit_base * (diffuse_light * 0.92 + vec3(0.05, 0.04, 0.08))
-                        + vec3(0.96, 0.97, 1.00) * (spec_tight + spec_broad + spec_front * 0.85 + seam_sheen * 0.16)
-                        + vec3(0.56, 0.86, 1.00) * spec_neon
-                        + vec3(0.76, 0.82, 1.00) * (fresnel * 0.44);
-
-        // --- Material 3: Crisp Uniform-Width Crimson-Red Trim ---
-        vec3 crim_base = vec3(0.88, 0.10, 0.21);
-        float crim_spec = pow(max(dot(N, H1), 0.0), 40.0) * 0.42 + pow(max(dot(N, H3), 0.0), 28.0) * 0.22;
-        vec3 crim_rgb = crim_base * (diffuse_light * 0.96) + vec3(1.0, 0.82, 0.86) * crim_spec
-                      + vec3(1.0, 0.35, 0.55) * (fresnel * 0.20);
-
-        // --- Material 4: Sheer Black Fishnet Stockings (Fresnel Skin Translucency + Diamond Weave!) ---
-        // Cylindrical coordinates around each leg's exact contrapposto axis (zero projection stretch!)
-        float t_leg = clamp((y - 0.086) / (0.835 - 0.086), 0.0, 1.0);
+        // Sheer Black Fishnet Stockings (Fresnel skin translucency + fwidth anti-aliased diamond weave!)
+        float t_leg = clamp((y - 0.082) / (0.835 - 0.082), 0.0, 1.0);
         vec2 leg_c_l = mix(vec2(-0.076, -0.014), vec2(-0.090, -0.008), t_leg);
         vec2 leg_c_r = mix(vec2( 0.088,  0.002), vec2( 0.074,  0.004), t_leg);
         vec2 leg_c = (lx < 0.0) ? leg_c_l : leg_c_r;
@@ -635,32 +638,19 @@ void main() {
         float fw = clamp(fwidth(net_d) * 1.25, 0.030, 0.16);
         float net_thread = 1.0 - smoothstep(0.072 - fw, 0.072 + fw, net_d);
 
-        // View-dependent sheer black nylon: warm skin softly glows through center, deep black at silhouette!
         float sheer_opacity = mix(0.93, 0.44, pow(ndv, 0.82));
         vec3 nylon_dark = vec3(0.048, 0.042, 0.064);
         vec3 sheer_base = mix(skin_rgb * 0.96, nylon_dark * (diffuse_light + vec3(0.06)), sheer_opacity);
-        // Overlay fine dark diamond fishnet threads + subtle satin nylon sheen
         vec3 fishnet_rgb = mix(sheer_base, nylon_dark * 0.45, net_thread * 0.58);
         float nylon_spec = pow(max(dot(N, H1), 0.0), 32.0) * 0.22 + pow(max(dot(N, H3), 0.0), 24.0) * 0.14;
         fishnet_rgb += vec3(0.84, 0.86, 0.96) * nylon_spec + vec3(0.45, 0.55, 0.78) * (fresnel * 0.14);
 
-        // --- Composite razor-clean anti-aliased garment boundaries! ---
-        float trim_half = 0.0065;
-        float aa = 0.0014;
-        // Outside bodysuit: below bottom edge (and not arm) = fishnet stockings; above top edge = bare skin!
-        float is_stocking = smoothstep(-aa, aa, sd_bot - trim_half) * (1.0 - arm_excl);
-        vec3 outer_rgb = mix(skin_rgb, fishnet_rgb, is_stocking);
-
-        // Inside bodysuit vs outside
-        float in_suit = 1.0 - smoothstep(-trim_half - aa, -trim_half + aa, sd_suit);
-        // Uniform crimson trim strictly along bodysuit boundary (zero stray nubs!)
-        float on_trim = (1.0 - smoothstep(trim_half - aa, trim_half + aa, abs(sd_suit))) * (1.0 - arm_excl);
-
-        final_rgb = mix(outer_rgb, patent_rgb, in_suit);
-        final_rgb = mix(final_rgb, crim_rgb, on_trim);
+        float is_stocking = (1.0 - smoothstep(y_bot - 0.006, y_bot + 0.006, y)) * (1.0 - arm_excl);
+        final_rgb = mix(skin_rgb, fishnet_rgb, is_stocking);
     } else {
         // =====================================================================
-        // ACCESSORIES, HANDS, SHOES, CHOKER, TAIL, TRAY, HEAD, HAIR & EARS
+        // CHANNEL E (uv.x in [-0.5, 0.5]): ACCESSORIES, 3D CRIMSON PIPING,
+        // HANDS, SHOES, CHOKER, TAIL, TRAY, LEGACY FACE & SMOOTH EARS
         // =====================================================================
         float gloss = clamp(vUv.y, 0.0, 1.0);
         float is_patent = smoothstep(0.75, 0.92, gloss);
@@ -672,10 +662,9 @@ void main() {
         float rim_neon = pow(max(dot(N, H2), 0.0), 28.0) * (0.28 * is_patent);
 
         vec3 base_lit = vColor.rgb * diffuse_light;
-        // Subtle warm skin shading continuity for hands/face (gloss ~ 0.16)
         if (gloss > 0.12 && gloss < 0.22 && vColor.r > 0.90 && vColor.g > 0.80) {
             float shadow_t = 1.0 - smoothstep(0.08, 0.58, wrap_l);
-            vec3 skin_tint = mix(vColor.rgb, vec3(0.94, 0.72, 0.68), shadow_t * 0.32);
+            vec3 skin_tint = mix(vColor.rgb, vec3(0.94, 0.74, 0.68), shadow_t * 0.30);
             base_lit = skin_tint * diffuse_light;
         }
         final_rgb = base_lit
@@ -685,7 +674,6 @@ void main() {
     }
 
     final_rgb *= clamp(uLightLevel, 0.25, 1.0);
-    // Subtle diegetic raycast hover warm-gold highlight
     final_rgb += vec3(0.98, 0.84, 0.26) * (uHighlightBoost * 0.24);
     FragColor = vec4(final_rgb, vColor.a);
 }

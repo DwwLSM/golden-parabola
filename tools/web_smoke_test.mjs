@@ -839,70 +839,141 @@ try {
   });
   if (!rootDevHidden) throw new Error('Expected #dev-channel-badge hidden on root /');
 
-  // 9b. Verify 50/50 Nightclub Bunny Server variants & ear poses + capture 4-Angle Close-Up Craft Frames (v0.1.11)!
+  // 9b. Verify v0.1.12 30/34/34/2 Nightclub Bunny Variants, 9:1 Face Style, Smooth Ears & Close-Up Craft Frames!
   await forcePlan(page, 0, 202, 'cyber_nightclub_v1', 'classic');
   await page.evaluate(() => document.getElementById('banter-toast')?.classList.remove('show'));
 
-  // AnimeBunnyGirl + Drooped second ear: 4 dedicated close-up inspection angles!
-  await page.evaluate(() => window.Module._gp_web_force_bunny_variant(1, 1));
+  // AnimeStraightDrop (34%) + ProceduralAnime Face (90%) + Smooth Drooped Ear (50%)
+  await page.evaluate(() => window.Module._gp_web_force_bunny_config(1, 1, 0));
   await waitFrames(page, 2);
-  const animeDroopHud = await page.evaluate(() => ({
+  const animeStraightHud = await page.evaluate(() => ({
     variant: window.__gpLastHud?.bunny_variant,
+    face: window.__gpLastHud?.bunny_face_style,
     ear: window.__gpLastHud?.bunny_ear_pose,
   }));
-  if (animeDroopHud.variant !== 'anime_bunny_girl' || animeDroopHud.ear !== 'drooped') {
-    throw new Error('Expected anime_bunny_girl + drooped, got ' + JSON.stringify(animeDroopHud));
+  if (animeStraightHud.variant !== 'anime_straight_drop' ||
+      animeStraightHud.face !== 'procedural_anime' ||
+      animeStraightHud.ear !== 'drooped') {
+    throw new Error('Expected anime_straight_drop + procedural_anime + drooped, got ' + JSON.stringify(animeStraightHud));
   }
-  // Temporarily hide #hover-prompt & #crosshair during close-up sculpt audit captures so 100% of body is unobstructed!
+
+  // Temporarily hide #hover-prompt during close-up sculpt audit captures so 100% of character is unobstructed!
   await page.evaluate(() => {
     const hp = document.getElementById('hover-prompt');
     if (hp) hp.style.visibility = 'hidden';
   });
 
-  // Angle 1: Front Close-Up (Upper Body — shoulders/collarbone, snug choker, teardrop bust, ^ ^ twin-triangle neckline, hands)
-  await moveDoorFrame(1.36, 2.52, 0.02, -0.32);
-  await maybeCapture(page, '01_v0111_bunny_front_closeup.png');
+  // Shot 1: Front Close-Up (Straight-Drop lower peak, physical bodysuit shell + 3D trim, separated cleavage, visible choker, smooth forearms, procedural 2D anime face + Bezier bangs + smooth drooped ear!)
+  await moveDoorFrame(1.22, 2.52, -0.08, -0.22);
+  await maybeCapture(page, '01_v0112_bunny_straight_front_closeup.png');
 
-  // Angle 2: Three-Quarter Front (Full Body — contrapposto S-curve, teardrop profile, clean front hem, sheer fishnets, garter, red-sole heels)
-  await moveDoorFrame(-0.18, 2.02, -0.50, -0.34);
-  await maybeCapture(page, '02_v0111_bunny_34_front_full.png');
+  // Shot 2: Macro Head & Face Close-Up (256x256 procedural anime eyes/eyelashes/blush/smile, tapered chin, Bezier bangs & smooth drooped ear!)
+  await moveDoorFrame(1.14, 2.94, -0.05, -0.06);
+  await maybeCapture(page, '02_v0112_bunny_face_macro.png');
 
-  // Angle 3: Side Profile (gravity-shaped teardrop bust contour, waist-to-hip S-curve, deep open back, clean calf profile)
-  await moveDoorFrame(2.86, 3.68, 1.40, -0.34);
-  await maybeCapture(page, '03_v0111_bunny_side_profile.png');
+  // Shot 3: Three-Quarter Front Full Body (contrapposto S-curve, smooth 24-seg legs/forearms, straight-drop diagonal hem, fishnets, red-sole heels!)
+  await moveDoorFrame(-0.18, 2.02, -0.50, -0.32);
+  await maybeCapture(page, '03_v0112_bunny_straight_34_full.png');
 
-  // Angle 4: Direct Back Close-Up (deep low open bare back w/ spine groove, plush glutes + narrow rear strap, bunny tail, zero calf bumps)
-  await moveDoorFrame(1.38, 5.14, -2.84, -0.34);
-  await maybeCapture(page, '04_v0111_bunny_back_closeup.png');
+  // Shot 4: Back Close-Up (11-strand flowing Bezier high ponytail clearing white bunny tail, deep low open back, plush glutes, smooth legs!)
+  await moveDoorFrame(1.38, 5.14, -2.84, -0.32);
+  await maybeCapture(page, '04_v0112_bunny_back_closeup.png');
 
-  // Angle 4b: Direct Back Upper-Body Macro Close-Up (spine groove, open-back trim, bunny tail & rear glutes)
-  await moveDoorFrame(1.30, 4.66, -2.80, -0.36);
-  await maybeCapture(page, '05_v0111_bunny_back_upper_macro.png');
+  // Shot 5: Side Profile (clean straight diagonal drop with ZERO upward side hook, smooth curved arms, tapered chin & nose!)
+  await moveDoorFrame(2.86, 3.68, 1.40, -0.30);
+  await maybeCapture(page, '05_v0112_bunny_side_profile.png');
 
+  // Shot 6: Comparison Shot — AnimeHighScoop (34%) + Upright Smooth Ears + ProceduralAnime Face!
+  await page.evaluate(() => window.Module._gp_web_force_bunny_config(2, 0, 0));
+  await waitFrames(page, 2);
+  const animeScoopHud = await page.evaluate(() => ({
+    variant: window.__gpLastHud?.bunny_variant,
+    face: window.__gpLastHud?.bunny_face_style,
+    ear: window.__gpLastHud?.bunny_ear_pose,
+  }));
+  if (animeScoopHud.variant !== 'anime_high_scoop' || animeScoopHud.ear !== 'upright') {
+    throw new Error('Expected anime_high_scoop + upright, got ' + JSON.stringify(animeScoopHud));
+  }
+  await moveDoorFrame(1.22, 2.52, -0.08, -0.22);
+  await maybeCapture(page, '06_v0112_bunny_high_scoop_front.png');
+
+  // Verify 10% LegacyClassic face & 2% RetroV0110 Easter Egg & 30% ClassicDeadpan all render cleanly with 0 errors!
+  await page.evaluate(() => window.Module._gp_web_force_bunny_config(1, 0, 1));
+  await waitFrames(page, 2);
+  const legHud = await page.evaluate(() => window.__gpLastHud?.bunny_face_style);
+  if (legHud !== 'legacy_classic') throw new Error('Expected legacy_classic face, got ' + legHud);
+
+  await page.evaluate(() => window.Module._gp_web_force_bunny_config(3, 1, 0));
+  await waitFrames(page, 2);
+  const retroHud = await page.evaluate(() => window.__gpLastHud?.bunny_variant);
+  if (retroHud !== 'retro_v0110') throw new Error('Expected retro_v0110 variant, got ' + retroHud);
+
+  await page.evaluate(() => window.Module._gp_web_force_bunny_config(0, 0, 0));
+  await waitFrames(page, 2);
+
+  // Restore #hover-prompt visibility
   await page.evaluate(() => {
     const hp = document.getElementById('hover-prompt');
     if (hp) hp.style.visibility = '';
   });
 
-  // AnimeBunnyGirl + Upright both ears: Front Full-Body check
-  await page.evaluate(() => window.Module._gp_web_force_bunny_variant(1, 0));
-  await waitFrames(page, 2);
-  const animeUpHud = await page.evaluate(() => ({
-    variant: window.__gpLastHud?.bunny_variant,
-    ear: window.__gpLastHud?.bunny_ear_pose,
-  }));
-  if (animeUpHud.variant !== 'anime_bunny_girl' || animeUpHud.ear !== 'upright') {
-    throw new Error('Expected anime_bunny_girl + upright, got ' + JSON.stringify(animeUpHud));
+  // 9b-2. v0.1.12 Hold-Shift Crouch E2E Test (Lobby / Nightclub Exterior POV -> Lowered Eye Height -> Stand Up!)
+  await page.evaluate(() => window.Module._gp_web_force_bunny_config(1, 1, 0));
+  await moveDoorFrame(1.22, 2.35, -0.06, 0.04);
+  const standEye = await page.evaluate(() => window.__gpLastHud?.eye_height ?? 0);
+  if (Math.abs(standEye - 1.62) > 0.05) {
+    throw new Error('Expected standing eye_height ~1.62m before crouch, got ' + standEye);
   }
-  await moveDoorFrame(1.48, 1.96, 0.06, -0.24);
-  await maybeCapture(page, '06_v0111_bunny_front_upright.png');
+  await page.keyboard.down('ShiftLeft');
+  await page.waitForFunction(
+    () => window.__gpLastHud?.crouching === true && (window.__gpLastHud?.eye_height ?? 2.0) < 1.12,
+    null,
+    { timeout: 5000 }
+  );
+  await waitFrames(page, 4);
+  const crouchSt = await page.evaluate(() => ({
+    crouching: window.__gpLastHud?.crouching,
+    eye_height: window.__gpLastHud?.eye_height,
+  }));
+  await maybeCapture(page, '07_v0112_crouch_pov.png');
+  await page.keyboard.up('ShiftLeft');
+  await page.waitForFunction(
+    () => window.__gpLastHud?.crouching === false && (window.__gpLastHud?.eye_height ?? 0) > 1.54,
+    null,
+    { timeout: 5000 }
+  );
+  console.log('[smoke] 9a. v0.1.12 Bunny Variants (30/34/34/2 + 9:1 Face + Smooth Ears) & Hold-Shift Crouch PASSED:', JSON.stringify(crouchSt));
 
-  // ClassicDeadpan preserved at 50% (front view)
-  await page.evaluate(() => window.Module._gp_web_force_bunny_variant(0, 0));
-  await waitFrames(page, 2);
-  await moveDoorFrame(1.10, 1.82, 0.00, -0.24);
-  await maybeCapture(page, '07_v0111_classic_bunny_deadpan.png');
-  console.log('[smoke] 9a. 50/50 AnimeBunnyGirl (4-Angle SDF Sculpt + Upright) & ClassicDeadpan verified & captured PASSED');
+  // 9b-3. v0.1.12 Esc Pause Menu "Restart Round / 重新开始" E2E Test!
+  const preRestart = await page.evaluate(() => ({
+    round: window.__gpLastHud?.round ?? 0,
+    beat: window.__gpLastHud?.beat ?? -1,
+  }));
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(
+    () => (window.__gpLastHud?.beat === 12 || window.__gpLastHud?.beat === 13) &&
+          getComputedStyle(document.getElementById('modal-pause')).display === 'flex',
+    null,
+    { timeout: 5000 }
+  );
+  await assertPointerUnlocked(page, 'PauseModal-Restart');
+  const restartBtnText = await page.evaluate(() => document.getElementById('btn-pause-restart')?.textContent || '');
+  if (!restartBtnText.includes('重新开始') && !restartBtnText.includes('Restart')) {
+    throw new Error('Expected localized Restart Round button inside #modal-pause, got: ' + restartBtnText);
+  }
+  await maybeCapture(page, '08_v0112_pause_restart_modal.png');
+
+  await page.click('#btn-pause-restart');
+  await page.waitForFunction(
+    (prevR) => window.__gpLastHud?.beat === 0 &&
+               window.__gpLastHud?.round === prevR + 1 &&
+               (window.__gpLastHud?.hold_it ?? 1) < 0.15 &&
+               window.__gpLastHud?.wet_pants === false &&
+               getComputedStyle(document.getElementById('modal-pause')).display === 'none',
+    preRestart.round,
+    { timeout: 6000 }
+  );
+  console.log('[smoke] 9b-3. Esc Pause Modal "Restart Round / 重新开始" PASSED:', restartBtnText);
 
   // 9c. Automatic Post-Aiming Walk-Out Exit through Open Door on Rotated Topology (Unwashed & Washed!)
   async function runWalkOutExitTest(washFirst) {

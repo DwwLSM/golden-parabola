@@ -268,16 +268,26 @@ inline void populate_round_environment(
     round.theme_id = th ? th->id : std::string("institutional_office_v1");
     round.exterior_venue = build_exterior_venue_spec(round.theme_id);
     {
-        // Deterministic 50/50 Nightclub Bunny Server variant & 50/50 second-ear pose per round seed
+        // Deterministic 30/34/34/2 Nightclub Bunny Server variant, 90/10 face style & 50/50 ear pose
         const uint64_t bseed = splitmix64(
             round.seed ^
             (static_cast<uint64_t>(round.round_index) * 0x9E3779B97F4A7C15ULL) ^
             (static_cast<uint64_t>(round.rule_version) << 44U) ^
             0xB0441E55A11CE001ULL);
         Pcg32 bunny_rng(bseed, 0x5EEDB044ULL);
-        round.exterior_venue.bunny_variant = bunny_rng.next_bool(0.50f)
-            ? BunnyServerVariant::AnimeBunnyGirl
-            : BunnyServerVariant::ClassicDeadpan;
+        const float vr = bunny_rng.next_float01();
+        if (vr < 0.30f) {
+            round.exterior_venue.bunny_variant = BunnyServerVariant::ClassicDeadpan;
+        } else if (vr < 0.64f) {
+            round.exterior_venue.bunny_variant = BunnyServerVariant::AnimeStraightDrop;
+        } else if (vr < 0.98f) {
+            round.exterior_venue.bunny_variant = BunnyServerVariant::AnimeHighScoop;
+        } else {
+            round.exterior_venue.bunny_variant = BunnyServerVariant::RetroV0110;
+        }
+        round.exterior_venue.bunny_face_style = bunny_rng.next_bool(0.90f)
+            ? BunnyFaceStyle::ProceduralAnime
+            : BunnyFaceStyle::LegacyClassic;
         round.exterior_venue.bunny_ear_pose = bunny_rng.next_bool(0.50f)
             ? BunnyEarPose::Drooped
             : BunnyEarPose::Upright;

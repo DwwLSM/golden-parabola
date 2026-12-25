@@ -213,6 +213,7 @@ public:
         u_bunny_amb_ = get_loc(prog_bunny_, "uAmbientColor");
         u_bunny_llvl_ = get_loc(prog_bunny_, "uLightLevel");
         u_bunny_hl_ = get_loc(prog_bunny_, "uHighlightBoost");
+        u_bunny_face_tex_ = get_loc(prog_bunny_, "uFaceTex");
 
         u_hud_vp_ = get_loc(prog_hud_, "uViewport");
         u_tex2d_vp_ = get_loc(prog_tex2d_, "uViewport");
@@ -530,7 +531,7 @@ public:
         glDisable(GL_BLEND);
     }
 
-    void draw_bunny_mesh(MeshHandle handle, const SceneUniforms& u) noexcept override {
+    void draw_bunny_mesh(MeshHandle handle, TextureHandle face_tex, const SceneUniforms& u) noexcept override {
         if (!handle.valid() || handle.id > meshes_.size()) return;
         const auto& gm = meshes_[handle.id - 1u];
         if (gm.index_count <= 0) return;
@@ -550,9 +551,18 @@ public:
         gl_uni_1f(u_bunny_llvl_, u.light_level);
         gl_uni_1f(u_bunny_hl_, u.highlight_boost);
 
+        if (face_tex.valid() && face_tex.id <= textures_.size()) {
+            gl_active_tex(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, textures_[face_tex.id - 1u].gl_id);
+            gl_uni_1i(u_bunny_face_tex_, 0);
+        }
+
         gl_bind_vao(gm.vao);
         glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
         gl_bind_vao(0);
+        if (face_tex.valid() && face_tex.id <= textures_.size()) {
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
     }
 
     void draw_hud_triangles(std::span<const Vertex2D> vertices, int viewport_w, int viewport_h) noexcept override {
@@ -784,7 +794,7 @@ private:
     GLint u_splat_vp_{-1}, u_splat_model_{-1}, u_splat_cam_{-1}, u_splat_ldir_{-1}, u_splat_llvl_{-1};
     GLint u_wtis_vp_{-1}, u_wtis_model_{-1}, u_wtis_cam_{-1}, u_wtis_ldir_{-1}, u_wtis_llvl_{-1};
     GLint u_bunny_vp_{-1}, u_bunny_model_{-1}, u_bunny_time_{-1}, u_bunny_cam_{-1};
-    GLint u_bunny_ldir_{-1}, u_bunny_lcol_{-1}, u_bunny_amb_{-1}, u_bunny_llvl_{-1}, u_bunny_hl_{-1};
+    GLint u_bunny_ldir_{-1}, u_bunny_lcol_{-1}, u_bunny_amb_{-1}, u_bunny_llvl_{-1}, u_bunny_hl_{-1}, u_bunny_face_tex_{-1};
     GLint u_hud_vp_{-1}, u_tex2d_vp_{-1}, u_tex2d_tex_{-1};
 
     std::vector<GpuMesh> meshes_;

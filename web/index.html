@@ -352,8 +352,9 @@
       <h3 id="pause-title" style="justify-content:center;">游戏已暂停</h3>
       <p id="pause-sub" style="font-size:13px;color:#c2d4c8;margin:0 0 14px 0;">点击继续返回男厕。</p>
       <div style="display:flex;flex-direction:column;gap:8px;">
-        <button class="btn btn-gold" onclick="resumePointerLock()">继续游玩 / Resume</button>
-        <button class="btn" onclick="gpCall('gp_web_interact_mirror')">镜子设置 / Mirror Settings</button>
+        <button id="btn-pause-resume" class="btn btn-gold" onclick="resumePointerLock()">继续游玩 / Resume</button>
+        <button id="btn-pause-restart" class="btn" onclick="restartRoundFromPause()">重新开始 / Restart Round</button>
+        <button id="btn-pause-mirror" class="btn" onclick="gpCall('gp_web_interact_mirror')">镜子设置 / Mirror Settings</button>
       </div>
     </div>
   </div>
@@ -741,6 +742,13 @@
       }
     }
 
+    function restartRoundFromPause() {
+      document.getElementById('modal-pause').style.display = 'none';
+      releaseBrowserPointerLockIfNeeded();
+      cardRenderedRound = -1;
+      gpCall('gp_web_restart_round');
+    }
+
     function pickDrink(id) {
       if (engineReady) Module.ccall('gp_web_select_drink', null, ['string'], [id]);
     }
@@ -835,7 +843,8 @@
         vendingTitle: '门口自动售货机（饮料 Build）', mirrorTitle: '镜子设置态（憋意已暂停）',
         boardTitle: '卫生评比表 & 15 项异常图鉴（憋意已暂停）', daily: '开启每日一厕', close: '返回大厅',
         score: '分数', coins: '体面币', codex: '图鉴', raw: '原', bestD: '桌面最高', bestT: '触屏最高', rounds: '通关轮数', streak: '最佳连胜',
-        free: '免费', owned: '已拥有', equipped: '已装备', pause: '游戏已暂停', ptrLost: '指针锁已松开 — 点击继续返回站位'
+        free: '免费', owned: '已拥有', equipped: '已装备', pause: '游戏已暂停', ptrLost: '指针锁已松开 — 点击继续返回站位',
+        pauseResume: '继续游玩', pauseRestart: '重新开始', pauseMirror: '镜子设置'
       },
       'zh-TW': {
         rush: '憋不住了 (Rush)', sinkCover: '洗手盆假裝濺濕', washHands: '去洗手台洗手 (+250)', exitWashed: '清爽出門結算', exitUnwashed: '不洗手直接開溜', pianoBtn: '鋼琴音遊 (4軌)', vending: '售貨機飲料', mirror: '鏡子設定', board: '評比表/圖鑑', themeLbl: '男廁主題 / Restroom Theme',
@@ -853,7 +862,8 @@
         vendingTitle: '門口自動售貨機（飲料 Build）', mirrorTitle: '鏡子設定態（憋意已暫停）',
         boardTitle: '衛生評比表 & 15 項異常圖鑑（憋意已暫停）', daily: '開啟每日一廁', close: '返回大廳',
         score: '分數', coins: '體面幣', codex: '圖鑑', raw: '原', bestD: '桌面最高', bestT: '觸控最高', rounds: '通關輪數', streak: '最佳連勝',
-        free: '免費', owned: '已擁有', equipped: '已裝備', pause: '遊戲已暫停', ptrLost: '指標鎖已解除 — 點擊繼續返回站位'
+        free: '免費', owned: '已擁有', equipped: '已裝備', pause: '遊戲已暫停', ptrLost: '指標鎖已解除 — 點擊繼續返回站位',
+        pauseResume: '繼續遊玩', pauseRestart: '重新開始', pauseMirror: '鏡子設定'
       },
       'en-US': {
         rush: 'Rush! (Space)', sinkCover: 'Cover Up at Sink', washHands: 'Wash Hands (+250)', exitWashed: 'Exit Cleanly', exitUnwashed: 'Sneak Out Unwashed', pianoBtn: 'Piano Rhythm (4-Lane)', vending: 'Vending Drinks', mirror: 'Mirror Settings', board: 'Board & Codex', themeLbl: 'Restroom Theme',
@@ -871,7 +881,8 @@
         vendingTitle: 'Vending Machine (Drink Builds)', mirrorTitle: 'Mirror Settings (Tension Paused)',
         boardTitle: 'Hygiene Board & 15-Anomaly Codex', daily: 'Daily Toilet', close: 'Return to Lobby',
         score: 'Score', coins: 'Coins', codex: 'Codex', raw: 'Raw', bestD: 'Desktop Best', bestT: 'Touch Best', rounds: 'Rounds', streak: 'Streak',
-        free: 'FREE', owned: 'OWNED', equipped: 'EQUIPPED', pause: 'GAME PAUSED', ptrLost: 'Pointer Lock released — Click Resume'
+        free: 'FREE', owned: 'OWNED', equipped: 'EQUIPPED', pause: 'GAME PAUSED', ptrLost: 'Pointer Lock released — Click Resume',
+        pauseResume: 'Resume', pauseRestart: 'Restart Round', pauseMirror: 'Mirror Settings'
       }
     };
 
@@ -891,6 +902,9 @@
       document.getElementById('btn-close-vending').textContent = s.close;
       document.getElementById('btn-close-mirror').textContent = s.close;
       document.getElementById('btn-close-board').textContent = s.close;
+      document.getElementById('btn-pause-resume').textContent = s.pauseResume;
+      document.getElementById('btn-pause-restart').textContent = s.pauseRestart;
+      document.getElementById('btn-pause-mirror').textContent = s.pauseMirror;
     }
 
     function syncVendingList(data, s) {

@@ -45,6 +45,7 @@ struct UiPointerState {
 
 struct DesktopUiActions {
     bool resume_clicked{false};
+    bool restart_round_clicked{false};
     bool open_mirror_clicked{false};
     bool toggle_fullscreen_clicked{false};
     bool quit_clicked{false};
@@ -1143,7 +1144,7 @@ private:
                           const UiPointerState& ptr, float w, float h, DesktopUiActions& act) {
         add_rect(0, 0, w, h, {0.02f, 0.04f, 0.03f, 0.56f});
         const float pw = 420.0f;
-        const float ph = 316.0f;
+        const float ph = 368.0f;
         const float px = (w - pw) * 0.5f;
         const float py = (h - ph) * 0.5f;
         add_panel(px, py, pw, ph, {0.07f, 0.11f, 0.09f, 0.96f}, {0.98f, 0.82f, 0.24f, 0.92f});
@@ -1158,6 +1159,8 @@ private:
         float by = py + 92.0f;
         if (draw_button(bx, by, bw, 42.0f, loc.get("pause.resume"), ptr, true)) act.resume_clicked = true;
         by += 52.0f;
+        if (draw_button(bx, by, bw, 40.0f, loc.get("pause.restart"), ptr)) act.restart_round_clicked = true;
+        by += 50.0f;
         if (draw_button(bx, by, bw, 40.0f, loc.get("pause.settings"), ptr)) act.open_mirror_clicked = true;
         by += 50.0f;
         if (draw_button(bx, by, bw, 40.0f, loc.get("pause.fullscreen"), ptr)) act.toggle_fullscreen_clicked = true;

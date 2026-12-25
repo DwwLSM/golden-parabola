@@ -312,6 +312,7 @@ struct SessionSnapshot {
 
     bool bunny_girl_present{false};
     BunnyServerVariant bunny_server_variant{BunnyServerVariant::ClassicDeadpan};
+    BunnyFaceStyle bunny_face_style{BunnyFaceStyle::ProceduralAnime};
     BunnyEarPose bunny_ear_pose{BunnyEarPose::Upright};
     Vec3 bunny_girl_pos{0.0f, 0.0f, 0.0f};
     float bunny_girl_yaw{0.0f};
@@ -319,6 +320,10 @@ struct SessionSnapshot {
     bool bunny_girl_reply_active{false};
     float bunny_girl_reply_timer{0.0f};
     bool bunny_girl_drink_claimed{false};
+
+    // v0.1.12 Lobby / Exterior Hold-Shift Crouch State
+    bool player_crouching{false};
+    float player_eye_height{1.62f};
 };
 
 class GameSession {
@@ -536,6 +541,13 @@ public:
         if (ad_service_) {
             ad_service_->maybe_show_interstitial(save_.total_rounds_completed);
         }
+        start_new_run(base_seed_, next_idx, daily_challenge_, rule_version_);
+    }
+
+    // Pause-menu "Restart Round" — cleanly starts a fresh Lobby round (resets timers, Hold-It,
+    // pickups, wet-pants/tissues, splats, crouch & beat) without triggering interstitial ads!
+    void restart_round() {
+        const uint32_t next_idx = daily_challenge_ ? 1u : (round_.round_index + 1u);
         start_new_run(base_seed_, next_idx, daily_challenge_, rule_version_);
     }
 
@@ -935,7 +947,7 @@ public:
     void debug_move_in_door_frame(float lx, float lz, float yaw_from_door_outward, float pitch = 0.0f, bool open_door = true) noexcept {
         if (open_door) snap_.lobby_door_open = true;
         const auto& fp = round_.floor_plan;
-        snap_.player_pos = fp.door_pose.to_world({lx, 1.62f, lz});
+        snap_.player_pos = fp.door_pose.to_world({lx, snap_.player_eye_height, lz});
         // player_yaw = -fp.door_pose.yaw faces local -Z (into restroom); adding kPi faces local +Z (outward into venue!)
         snap_.player_yaw = -fp.door_pose.yaw + kPi + yaw_from_door_outward;
         snap_.player_pitch = clamp_val(pitch, -1.15f, 1.25f);
@@ -943,12 +955,18 @@ public:
         update_lobby_raycast();
     }
 
-    // Deterministic helper for tests & visual inspection of Bunny Server variants & ear poses
-    void debug_set_bunny_variant(BunnyServerVariant variant, BunnyEarPose ear_pose) noexcept {
+    // Deterministic helper for tests & visual inspection of Bunny Server variants, face styles & ear poses
+    void debug_set_bunny_variant(
+        BunnyServerVariant variant,
+        BunnyEarPose ear_pose,
+        BunnyFaceStyle face_style = BunnyFaceStyle::ProceduralAnime) noexcept
+    {
         round_.exterior_venue.bunny_variant = variant;
         round_.exterior_venue.bunny_ear_pose = ear_pose;
+        round_.exterior_venue.bunny_face_style = face_style;
         snap_.bunny_server_variant = variant;
         snap_.bunny_ear_pose = ear_pose;
+        snap_.bunny_face_style = face_style;
     }
 
     // Interactive Sink:
@@ -1991,8 +2009,21 @@ private:
             }
         }
 
+        // Smooth Hold-Shift Crouch during Lobby & exterior exploration (1.62 m standing <-> 1.00 m crouched)
+        static constexpr float kStandEyeY = 1.62f;
+        static constexpr float kCrouchEyeY = 1.00f;
+        snap_.player_crouching = in.crouch_held;
+        const float target_eye_y = in.crouch_held ? kCrouchEyeY : kStandEyeY;
+        const float crouch_ease = 1.0f - std::exp(-dt * 13.0f);
+        snap_.player_eye_height = lerp_f(snap_.player_eye_height, target_eye_y, crouch_ease);
+        if (std::fabs(snap_.player_eye_height - target_eye_y) < 0.0015f) {
+            snap_.player_eye_height = target_eye_y;
+        }
+        snap_.player_pos.y = snap_.player_eye_height;
+
         const auto& fp = round_.floor_plan;
-        const float walk_speed = 2.6f;
+        const float crouch_t = clamp_val((kStandEyeY - snap_.player_eye_height) / (kStandEyeY - kCrouchEyeY), 0.0f, 1.0f);
+        const float walk_speed = lerp_f(2.6f, 1.50f, crouch_t);
         const float sy = std::sin(snap_.player_yaw);
         const float cy = std::cos(snap_.player_yaw);
         const Vec3 fwd{sy, 0.0f, -cy};
@@ -2000,6 +2031,7 @@ private:
         const Vec3 desired_pos = snap_.player_pos + (fwd * in.move_forward + right * in.move_strafe) * (walk_speed * dt);
         snap_.player_pos = round_.exterior_venue.resolve_combined_walk(
             fp, snap_.lobby_door_open, snap_.player_pos, desired_pos);
+        snap_.player_pos.y = snap_.player_eye_height;
         const Vec3 door_local = fp.door_pose.to_local(snap_.player_pos);
         snap_.player_outside_restroom = (door_local.z > 0.06f);
 
@@ -2232,6 +2264,9 @@ private:
     void step_approach(float dt, const SemanticInputFrame& in, bool pulse, AudioCueEvents& cues) {
         step_dynamic_room_events(dt, cues);
         if (pulse || in.rush_pressed) approach_rushing_ = true;
+        // Smoothly stand back up if approaching a urinal from crouched Lobby exploration
+        snap_.player_crouching = false;
+        snap_.player_eye_height = lerp_f(snap_.player_eye_height, 1.62f, 1.0f - std::exp(-dt * 12.0f));
         advance_hold_it_tension(dt, 0.024f, cues);
         if (snap_.beat != GameBeat::Approach) return; // WetPants gracefully returns player to Lobby!
 
@@ -3341,6 +3376,7 @@ private:
         snap_.last_pickup_name_key = "";
         snap_.bunny_girl_present = ev.has_bunny_girl;
         snap_.bunny_server_variant = ev.bunny_variant;
+        snap_.bunny_face_style = ev.bunny_face_style;
         snap_.bunny_ear_pose = ev.bunny_ear_pose;
         snap_.bunny_girl_pos = ev.has_bunny_girl ? fp.door_pose.to_world(ev.bunny_girl_local_pos) : Vec3{};
         snap_.bunny_girl_yaw = fp.door_pose.yaw + ev.bunny_girl_default_yaw;

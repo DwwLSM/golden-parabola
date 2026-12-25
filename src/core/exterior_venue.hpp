@@ -45,17 +45,38 @@ enum class ExteriorVenueKind : uint8_t {
 };
 
 enum class BunnyServerVariant : uint8_t {
-    ClassicDeadpan = 0, // 50% — original v0.1.9 flat-chested deadpan male bunny server gag
-    AnimeBunnyGirl      // 50% — sculpted silver-haired stylized anime bunny girl
+    ClassicDeadpan = 0, // 30% — original v0.1.9 flat-chested deadpan male bunny server gag
+    AnimeStraightDrop,  // 34% — sculpted anime bunny girl, straight-drop lower-peak cut (zero side scoop)
+    AnimeHighScoop,     // 34% — sculpted anime bunny girl, tall high-peak scooped v0.1.11 cut
+    RetroV0110          //  2% — nostalgic v0.1.10 pure-ellipsoid anime bunny girl easter egg
+};
+
+enum class BunnyFaceStyle : uint8_t {
+    ProceduralAnime = 0, // 90% — sculpted anime head + 256x256 procedural 2D face texture
+    LegacyClassic        // 10% — earlier 3D-primitive doll face
 };
 
 enum class BunnyEarPose : uint8_t {
     Upright = 0, // 50% — both bunny ears standing tall upright
-    Drooped      // 50% — second ear playfully bent/drooped forward from mid-ear hinge
+    Drooped      // 50% — second ear smoothly curved/drooped forward (no bulky hinge ball)
 };
 
+[[nodiscard]] constexpr bool is_sculpted_anime_bunny(BunnyServerVariant v) noexcept {
+    return v == BunnyServerVariant::AnimeStraightDrop || v == BunnyServerVariant::AnimeHighScoop;
+}
+
 [[nodiscard]] constexpr const char* bunny_server_variant_id(BunnyServerVariant v) noexcept {
-    return (v == BunnyServerVariant::AnimeBunnyGirl) ? "anime_bunny_girl" : "classic_deadpan";
+    switch (v) {
+        case BunnyServerVariant::AnimeStraightDrop: return "anime_straight_drop";
+        case BunnyServerVariant::AnimeHighScoop:    return "anime_high_scoop";
+        case BunnyServerVariant::RetroV0110:        return "retro_v0110";
+        case BunnyServerVariant::ClassicDeadpan:
+        default:                                    return "classic_deadpan";
+    }
+}
+
+[[nodiscard]] constexpr const char* bunny_face_style_id(BunnyFaceStyle f) noexcept {
+    return (f == BunnyFaceStyle::LegacyClassic) ? "legacy_classic" : "procedural_anime";
 }
 
 [[nodiscard]] constexpr const char* bunny_ear_pose_id(BunnyEarPose p) noexcept {
@@ -167,6 +188,7 @@ struct ExteriorVenueSpec {
     // Interactive Nightclub Bunny Girl Server NPC (in door_pose local space)
     bool has_bunny_girl{false};
     BunnyServerVariant bunny_variant{BunnyServerVariant::ClassicDeadpan};
+    BunnyFaceStyle bunny_face_style{BunnyFaceStyle::ProceduralAnime};
     BunnyEarPose bunny_ear_pose{BunnyEarPose::Upright};
     Vec3 bunny_girl_local_pos{1.10f, 0.0f, 3.65f};
     float bunny_girl_default_yaw{kPi}; // Faces -Z toward arriving foyer player!

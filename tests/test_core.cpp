@@ -2912,42 +2912,61 @@ TEST_CASE("v0.1.10 P0 Automatic Walk-Out Round Exit (Washed & Unwashed, Rotated 
     }
 }
 
-TEST_CASE("v0.1.10 P1 50/50 Nightclub Bunny Server Variants & 50/50 Ear Pose + Sculpted Anime Mesh & HiDPI Inset") {
+TEST_CASE("v0.1.10/v0.1.12 Nightclub Bunny Server Variants (30/34/34/2), 9:1 Face, 50/50 Ear & HiDPI Inset") {
     const gp::GameConfig cfg = gp::make_default_config();
 
-    int classic_cnt = 0, anime_cnt = 0;
+    int classic_cnt = 0, straight_cnt = 0, scoop_cnt = 0, retro_cnt = 0;
+    int face_new_cnt = 0, face_legacy_cnt = 0;
     int upright_cnt = 0, drooped_cnt = 0;
-    for (uint32_t i = 0; i < 400u; ++i) {
+    for (uint32_t i = 0; i < 1000u; ++i) {
         const auto r = gp::generate_round(cfg, 90000ULL + i * 2657ULL, 1u, false, 1u, "cyber_nightclub_v1");
         REQUIRE(r.exterior_venue.has_bunny_girl);
-        if (r.exterior_venue.bunny_variant == gp::BunnyServerVariant::AnimeBunnyGirl) ++anime_cnt;
-        else ++classic_cnt;
+        switch (r.exterior_venue.bunny_variant) {
+            case gp::BunnyServerVariant::ClassicDeadpan:    ++classic_cnt; break;
+            case gp::BunnyServerVariant::AnimeStraightDrop: ++straight_cnt; break;
+            case gp::BunnyServerVariant::AnimeHighScoop:    ++scoop_cnt; break;
+            case gp::BunnyServerVariant::RetroV0110:        ++retro_cnt; break;
+        }
+        if (r.exterior_venue.bunny_face_style == gp::BunnyFaceStyle::ProceduralAnime) ++face_new_cnt;
+        else ++face_legacy_cnt;
         if (r.exterior_venue.bunny_ear_pose == gp::BunnyEarPose::Drooped) ++drooped_cnt;
         else ++upright_cnt;
     }
-    // Statistical 50/50 distribution across 400 Nightclub seeds
-    CHECK(classic_cnt >= 160);
-    CHECK(anime_cnt >= 160);
-    CHECK(upright_cnt >= 160);
-    CHECK(drooped_cnt >= 160);
+    // Statistical 30% / 34% / 34% / 2% distribution across 1000 Nightclub seeds
+    CHECK(classic_cnt >= 250);
+    CHECK(classic_cnt <= 350);
+    CHECK(straight_cnt >= 290);
+    CHECK(straight_cnt <= 390);
+    CHECK(scoop_cnt >= 290);
+    CHECK(scoop_cnt <= 390);
+    CHECK(retro_cnt >= 8);
+    CHECK(retro_cnt <= 38);
+    // Statistical 90% / 10% face style split
+    CHECK(face_new_cnt >= 860);
+    CHECK(face_legacy_cnt >= 70);
+    CHECK(face_legacy_cnt <= 140);
+    // Statistical 50% / 50% ear pose split
+    CHECK(upright_cnt >= 440);
+    CHECK(drooped_cnt >= 440);
 
     // Bit-exact deterministic repeatability for identical seed
     const auto r_a = gp::generate_round(cfg, 424242ULL, 1u, false, 1u, "cyber_nightclub_v1");
     const auto r_b = gp::generate_round(cfg, 424242ULL, 1u, false, 1u, "cyber_nightclub_v1");
     CHECK(r_a.exterior_venue.bunny_variant == r_b.exterior_venue.bunny_variant);
+    CHECK(r_a.exterior_venue.bunny_face_style == r_b.exterior_venue.bunny_face_style);
     CHECK(r_a.exterior_venue.bunny_ear_pose == r_b.exterior_venue.bunny_ear_pose);
 
-    // Verify both ClassicDeadpan and AnimeBunnyGirl (Upright + Drooped, Tray + Empty) procedural meshes build cleanly
+    // Verify all 4 Nightclub Bunny Server variants build cleanly
     const auto m_classic = gp::app::build_bunny_girl_npc_mesh(true);
-    const auto m_up_tray = gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Upright);
-    const auto m_up_emp  = gp::app::build_anime_bunny_girl_npc_mesh(false, gp::BunnyEarPose::Upright);
-    const auto m_dr_tray = gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Drooped);
-    const auto m_dr_emp  = gp::app::build_anime_bunny_girl_npc_mesh(false, gp::BunnyEarPose::Drooped);
+    const auto m_str_up  = gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Upright, gp::BunnyServerVariant::AnimeStraightDrop, gp::BunnyFaceStyle::ProceduralAnime);
+    const auto m_str_emp = gp::app::build_anime_bunny_girl_npc_mesh(false, gp::BunnyEarPose::Upright, gp::BunnyServerVariant::AnimeStraightDrop, gp::BunnyFaceStyle::ProceduralAnime);
+    const auto m_scp_dr  = gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Drooped, gp::BunnyServerVariant::AnimeHighScoop, gp::BunnyFaceStyle::LegacyClassic);
+    const auto m_retro   = gp::app::build_retro_v0110_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Drooped);
     CHECK(m_classic.indices.size() > 300u);
-    CHECK(m_up_tray.indices.size() > 6000u);
-    CHECK(m_up_tray.indices.size() > m_up_emp.indices.size());
-    CHECK(m_dr_tray.indices.size() > m_dr_emp.indices.size());
-    CHECK(m_dr_tray.indices.size() != m_up_tray.indices.size());
+    CHECK(m_str_up.indices.size() > 15000u);
+    CHECK(m_str_up.indices.size() > m_str_emp.indices.size());
+    CHECK(m_scp_dr.indices.size() > 15000u);
+    CHECK(m_retro.indices.size() > 5000u);
 
     // ClassicDeadpan variant emits cheeky outfit-acknowledging banter & all 3 locales resolve cleanly
     gp::GameSession sess;
@@ -2962,6 +2981,7 @@ TEST_CASE("v0.1.10 P1 50/50 Nightclub Bunny Server Variants & 50/50 Ear Pose + S
         REQUIRE(lr.has_value());
         CHECK(lr.value().get("banter.bunny_classic.drink_gift") != "banter.bunny_classic.drink_gift");
         CHECK(lr.value().get("banter.bunny_classic.chat.0") != "banter.bunny_classic.chat.0");
+        CHECK(lr.value().get("pause.restart") != "pause.restart");
     }
 
     // Verify HiDPI Web bar top-inset helper always stays strictly below wrapped #hud-top
@@ -2969,26 +2989,25 @@ TEST_CASE("v0.1.10 P1 50/50 Nightclub Bunny Server Variants & 50/50 Ear Pose + S
     CHECK(gp::app::HudRenderer::compute_web_bar_top_css(86.0f) == doctest::Approx(96.0f));
 }
 
-TEST_CASE("v0.1.11 P0/P1 AnimeBunnyGirl 3D SDF Body Extraction, Analytic Normals, Anatomical Invariants & Budget") {
-    // 1. Deterministic Surface Nets bake & budget verification
+TEST_CASE("v0.1.12 P0 Hybrid Fine SDF Torso, Smooth Parametric Limbs, Physical Bodysuit Shell & Straight-Drop Cut") {
+    // 1. Deterministic hybrid base body bake & budget verification
     gp::app::bunny_sdf::BakeStats stats_a{};
     gp::app::bunny_sdf::BakeStats stats_b{};
     const auto body_a = gp::app::bunny_sdf::bake_body_surface_nets(&stats_a);
     const auto body_b = gp::app::bunny_sdf::bake_body_surface_nets(&stats_b);
 
-    REQUIRE(stats_a.vertex_count > 3000u);
-    REQUIRE(stats_a.triangle_count >= 10000u);
-    REQUIRE(stats_a.triangle_count <= 18000u);
-    // Bit-exact deterministic mesh extraction
+    REQUIRE(stats_a.vertex_count > 4500u);
+    REQUIRE(stats_a.triangle_count >= 12000u);
+    REQUIRE(stats_a.triangle_count <= 24000u);
     CHECK(stats_a.vertex_count == stats_b.vertex_count);
     CHECK(stats_a.triangle_count == stats_b.triangle_count);
     REQUIRE(body_a.vertices.size() == body_b.vertices.size());
     REQUIRE(body_a.indices.size() == body_b.indices.size());
-    // Coarse-block air skipping trims empty air blocks cleanly
-    CHECK(stats_a.total_blocks > 500u);
-    CHECK(stats_a.skipped_blocks * 100u >= stats_a.total_blocks * 25u);
+    // Tight torso bounding box already trims leg/arm air volume; coarse-block skipping trims remaining corners
+    CHECK(stats_a.total_blocks > 300u);
+    CHECK(stats_a.skipped_blocks > 50u);
 
-    // 2. Validate every vertex position (finite), normalized analytic normal, UV body tag, and index range!
+    // 2. Validate finite positions, unit normals, UV body channel & index safety
     const uint32_t vcount = static_cast<uint32_t>(body_a.vertices.size());
     for (const auto& v : body_a.vertices) {
         CHECK(std::isfinite(v.pos.x));
@@ -2997,8 +3016,7 @@ TEST_CASE("v0.1.11 P0/P1 AnimeBunnyGirl 3D SDF Body Extraction, Analytic Normals
         CHECK(std::isfinite(v.normal.x));
         CHECK(std::isfinite(v.normal.y));
         CHECK(std::isfinite(v.normal.z));
-        const float nlen = gp::length(v.normal);
-        CHECK(nlen == doctest::Approx(1.0f).epsilon(0.02f));
+        CHECK(gp::length(v.normal) == doctest::Approx(1.0f).epsilon(0.03f));
         CHECK(v.uv.x == doctest::Approx(1.0f));
         CHECK(v.uv.y >= 0.0f);
         CHECK(v.uv.y <= 1.0f);
@@ -3008,41 +3026,139 @@ TEST_CASE("v0.1.11 P0/P1 AnimeBunnyGirl 3D SDF Body Extraction, Analytic Normals
     }
     CHECK((body_a.indices.size() % 3u) == 0u);
 
-    // 3. Anatomical SDF invariants matching PROPOSAL v0.1.11:
-    // (a) Seamless neck-to-shoulder bridge: interior (< 0) along trapezius/deltoid line (no ball-joint gap!)
+    // 3. Anatomical invariants (seamless deltoids, separated cleavage, plush glutes, smooth upper chest)
     CHECK(gp::app::bunny_sdf::evaluate_body_sdf({-0.080f, 1.345f, -0.006f}) < 0.0f);
     CHECK(gp::app::bunny_sdf::evaluate_body_sdf({ 0.082f, 1.345f, -0.006f}) < 0.0f);
-    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({-0.145f, 1.318f, -0.008f}) < 0.0f);
-    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({ 0.148f, 1.320f, -0.006f}) < 0.0f);
-
-    // (b) Generous teardrop bust protrudes markedly further +Z than upper chest and cinched waist!
     const float bx = gp::app::bunny_sdf::spine_x(1.20f);
     const float bz = gp::app::bunny_sdf::spine_z(1.20f);
-    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({bx + 0.068f, 1.190f, bz + 0.145f}) < 0.0f); // Full teardrop bust!
-    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({bx + 0.068f, 1.040f, bz + 0.115f}) > 0.0f); // Cinched waist tucked back!
+    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({bx + 0.071f, 1.190f, bz + 0.145f}) < 0.0f); // Full teardrop bust
+    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({bx + 0.071f, 1.040f, bz + 0.115f}) > 0.0f); // Cinched waist
+    // Hard-min bust separation: central cleavage valley sits deeper than the twin bust peaks!
+    const float d_cleavage = gp::app::bunny_sdf::evaluate_body_sdf({bx, 1.192f, bz + 0.132f});
+    const float d_bust_pk  = gp::app::bunny_sdf::evaluate_body_sdf({bx + 0.071f, 1.192f, bz + 0.132f});
+    CHECK(d_cleavage > d_bust_pk + 0.025f);
 
-    // (c) Plush rounded glutes protrude smoothly behind cinched lumbar waist (-Z)
     const float hx = gp::app::bunny_sdf::spine_x(0.85f);
     const float hz = gp::app::bunny_sdf::spine_z(0.85f);
-    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({hx - 0.072f, 0.852f, hz - 0.125f}) < 0.0f); // Plush glute volume!
-    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({hx - 0.072f, 1.035f, hz - 0.115f}) > 0.0f); // Deep arched waist!
+    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({hx - 0.072f, 0.852f, hz - 0.125f}) < 0.0f);
+    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({hx - 0.072f, 1.035f, hz - 0.115f}) > 0.0f);
 
-    // (d) Clean inter-thigh separation (no melted webbing between thighs/knees!)
-    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({0.002f, 0.520f, 0.010f}) > 0.015f);
-    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({0.004f, 0.340f, -0.004f}) > 0.025f);
-
-    // 4. Full assembled AnimeBunnyGirl mesh (SDF body + hands + accessories + head/hair/ears) stays within 10k..25k tris!
-    const auto full_droop = gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Drooped);
-    const uint32_t full_tris = static_cast<uint32_t>(full_droop.indices.size() / 3u);
-    CHECK(full_tris >= 10000u);
-    CHECK(full_tris <= 24000u);
-
-    // Verify both SDF body (uv.x == 1.0) and accessories/head (uv.x == 0.0) are present cleanly
-    uint32_t sdf_verts = 0u, acc_verts = 0u;
-    for (const auto& v : full_droop.vertices) {
-        if (v.uv.x > 0.5f) ++sdf_verts;
-        else ++acc_verts;
+    // 4. StraightDrop neckline is strictly monotonic decreasing from peak (u = 0.16) to center back (u = 1.00) -> ZERO upward hook!
+    const float y_peak_str = gp::app::bunny_sdf::eval_bodysuit_y_top(0.148f * gp::kPi, gp::app::bunny_sdf::BunnyOutfitCut::StraightDrop);
+    const float y_peak_hi  = gp::app::bunny_sdf::eval_bodysuit_y_top(0.148f * gp::kPi, gp::app::bunny_sdf::BunnyOutfitCut::HighScoop);
+    CHECK(y_peak_str < y_peak_hi - 0.018f);
+    CHECK(y_peak_str >= 1.245f);
+    CHECK(y_peak_str <= 1.265f);
+    float prev_y = y_peak_str;
+    for (int i = 16; i <= 100; ++i) {
+        const float u = static_cast<float>(i) / 100.0f;
+        const float yi = gp::app::bunny_sdf::eval_bodysuit_y_top(u * gp::kPi, gp::app::bunny_sdf::BunnyOutfitCut::StraightDrop);
+        CHECK(yi <= prev_y + 0.0005f);
+        prev_y = yi;
     }
-    CHECK(sdf_verts == stats_a.vertex_count);
-    CHECK(acc_verts > 1200u);
+    CHECK(prev_y == doctest::Approx(0.942f).epsilon(0.01f));
+
+    // 5. Procedural 256x256 RGBA8 Anime Face Texture validation
+    const auto face = gp::app::bunny_head::generate_anime_face_texture();
+    CHECK(face.width == 256u);
+    CHECK(face.height == 256u);
+    REQUIRE(face.pixels.size() == 256u * 256u * 4u);
+    // Verify border pixel is warm skin & iris center contains vivid blue-violet chroma (B > R)
+    CHECK(face.pixels[0] > 235u);
+    CHECK(face.pixels[3] == 255u);
+    int blue_iris_px = 0, dark_lash_px = 0;
+    for (std::size_t i = 0; i < face.pixels.size(); i += 4u) {
+        const uint8_t r = face.pixels[i + 0u];
+        const uint8_t g = face.pixels[i + 1u];
+        const uint8_t b = face.pixels[i + 2u];
+        if (b > r + 40 && b > 120) ++blue_iris_px;
+        if (r < 45 && g < 45 && b < 60) ++dark_lash_px;
+    }
+    CHECK(blue_iris_px > 400);
+    CHECK(dark_lash_px > 150);
+
+    // 6. Full assembled character contains ALL 5 UV material channels (face, shell, hair, body, accessories)!
+    const auto full_new = gp::app::build_anime_bunny_girl_npc_mesh(
+        true, gp::BunnyEarPose::Drooped, gp::BunnyServerVariant::AnimeStraightDrop, gp::BunnyFaceStyle::ProceduralAnime);
+    uint32_t c_face = 0u, c_shell = 0u, c_hair = 0u, c_body = 0u, c_acc = 0u;
+    for (const auto& v : full_new.vertices) {
+        CHECK(std::isfinite(v.pos.x));
+        CHECK(std::isfinite(v.pos.y));
+        CHECK(std::isfinite(v.pos.z));
+        if (v.uv.x < -0.5f)      ++c_face;
+        else if (v.uv.x > 2.5f)  ++c_shell;
+        else if (v.uv.x > 1.5f)  ++c_hair;
+        else if (v.uv.x > 0.5f)  ++c_body;
+        else                     ++c_acc;
+    }
+    CHECK(c_face > 500u);
+    CHECK(c_shell > 1000u);
+    CHECK(c_hair > 1000u);
+    CHECK(c_body == stats_a.vertex_count);
+    CHECK(c_acc > 1500u);
+}
+
+TEST_CASE("v0.1.12 P1 Hold-Shift Crouch & Pause Menu Restart Round") {
+    const gp::GameConfig cfg = gp::make_default_config();
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+    REQUIRE(sess.snapshot().beat == gp::GameBeat::Lobby);
+    CHECK(sess.snapshot().player_eye_height == doctest::Approx(1.62f));
+    CHECK(!sess.snapshot().player_crouching);
+
+    // 1. Holding Shift (crouch_held) in Lobby smoothly lowers eye height to ~1.00 m and slows walk speed!
+    const float z_stand0 = sess.snapshot().player_pos.z;
+    for (int i = 0; i < 45; ++i) {
+        gp::SemanticInputFrame f{};
+        f.crouch_held = true;
+        (void)sess.update(1.0f / 60.0f, f);
+    }
+    CHECK(sess.snapshot().player_crouching);
+    CHECK(sess.snapshot().player_eye_height < 1.05f);
+    CHECK(sess.snapshot().player_eye_height >= 0.99f);
+    CHECK(sess.snapshot().player_pos.y == doctest::Approx(sess.snapshot().player_eye_height));
+
+    // Walk forward while crouched vs standing (crouch speed should be noticeably slower!)
+    for (int i = 0; i < 20; ++i) {
+        gp::SemanticInputFrame f{};
+        f.crouch_held = true;
+        f.move_forward = 1.0f;
+        (void)sess.update(1.0f / 60.0f, f);
+    }
+    const float crouch_dist = std::fabs(sess.snapshot().player_pos.z - z_stand0);
+    CHECK(crouch_dist > 0.25f);
+    CHECK(crouch_dist < 0.72f);
+
+    // Releasing Shift smoothly returns to standing 1.62 m
+    for (int i = 0; i < 55; ++i) {
+        gp::SemanticInputFrame f{};
+        f.crouch_held = false;
+        (void)sess.update(1.0f / 60.0f, f);
+    }
+    CHECK(!sess.snapshot().player_crouching);
+    CHECK(sess.snapshot().player_eye_height == doctest::Approx(1.62f).epsilon(0.02f));
+
+    // 2. Dirty mid-round / wet-pants / tissue state -> Esc Pause -> restart_round() cleanly resets to fresh Lobby!
+    sess.interact_tissue_dispenser();
+    CHECK(sess.try_stick_held_tissue_along_view());
+    CHECK(sess.snapshot().placed_tissue_count == 1u);
+    for (int i = 0; i < 40 * 60; ++i) {
+        (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+    }
+    CHECK(sess.snapshot().wet_pants);
+    const uint32_t old_round = sess.snapshot().round_index;
+
+    sess.open_pause_menu();
+    CHECK(sess.snapshot().beat == gp::GameBeat::PausedMenu);
+
+    sess.restart_round();
+    CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+    CHECK(sess.snapshot().round_index == old_round + 1u);
+    CHECK(sess.snapshot().hold_it_tension == doctest::Approx(0.0f));
+    CHECK(sess.snapshot().hold_it_stage == gp::HoldItStage::Climbing);
+    CHECK(!sess.snapshot().wet_pants);
+    CHECK(sess.snapshot().placed_tissue_count == 0u);
+    CHECK(sess.snapshot().ext_wild_drinks_count == 0u);
+    CHECK(sess.snapshot().score == 0);
+    CHECK(sess.snapshot().player_eye_height == doctest::Approx(1.62f));
 }

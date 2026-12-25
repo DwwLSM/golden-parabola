@@ -155,6 +155,7 @@ struct SemanticInputFrame {
 
     // Semantic discrete / hold actions
     bool hold_breath{false};        // RMB / LT / Touch breath button
+    bool crouch_held{false};        // Left/Right Shift in Lobby & exterior exploration
     bool pulse_pressed{false};      // Space / Gamepad A / Touch tap: cough light, final drop, QTE, rush, push door
     bool secondary_pressed{false};  // RMB / Pull door / Alt interact
     bool interact_pressed{false};   // E key: interact with fixture OR open PianoRhythm on piano

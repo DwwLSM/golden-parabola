@@ -521,12 +521,12 @@ void main() {
     vec3 H2 = normalize(L2 + V);
     vec3 H3 = normalize(L3 + V);
 
-    // Soft anime beauty lighting (creamy sculptural gradients without harsh dark bands)
-    float wrap_l = clamp(dot(N, L1) * 0.55 + 0.45, 0.0, 1.0);
-    float soft_cel = mix(0.58, 1.00, smoothstep(0.16, 0.78, wrap_l));
-    vec3 diffuse_light = uAmbientColor * 0.88 + uLightColor * (soft_cel * 0.68)
-                       + vec3(0.20, 0.16, 0.28) * (ndl2 * 0.52)
-                       + vec3(0.24, 0.21, 0.23) * (ndl3 * 0.46);
+    // Balanced anime beauty lighting (preserves sculptural collarbone, cleavage & spine groove without blowing out!)
+    float wrap_l = clamp(dot(N, L1) * 0.58 + 0.42, 0.0, 1.0);
+    float soft_cel = mix(0.50, 1.00, smoothstep(0.14, 0.82, wrap_l));
+    vec3 diffuse_light = uAmbientColor * 0.66 + uLightColor * (soft_cel * 0.56)
+                       + vec3(0.16, 0.13, 0.24) * (ndl2 * 0.34)
+                       + vec3(0.20, 0.17, 0.18) * (ndl3 * 0.26);
 
     vec3 final_rgb = vec3(0.0);
 
@@ -558,17 +558,17 @@ void main() {
         float u_ang = abs(atan(lx, lz + 1e-6)) / 3.14159265;
 
         // --- TOP EDGE: Tall Sharp Twin-Triangle (^ ^) Front Peaks + Deep Central V + Deep Low Open Back ---
-        float peak_x = 0.070;
+        float peak_x = 0.072;
         float dx_pk = ax - peak_x;
-        float tri_r = sqrt(dx_pk * dx_pk + 0.0042 * 0.0042);
-        float front_slope = mix(1.56, 1.88, smoothstep(-0.006, 0.006, dx_pk));
-        float y_top_front = 1.263 - front_slope * tri_r;
+        float tri_r = sqrt(dx_pk * dx_pk + 0.0040 * 0.0040);
+        float front_slope = mix(1.68, 1.62, smoothstep(-0.006, 0.006, dx_pk));
+        float y_top_front = 1.288 - front_slope * tri_r;
 
         // Deep low open bare back dipping gracefully down to right above the fluffy bunny tail (y = 0.942)!
-        float bt = smoothstep(0.44, 1.00, u_ang);
-        float y_top_back = mix(1.148, 0.942, pow(bt, 0.84));
+        float bt = smoothstep(0.42, 1.00, u_ang);
+        float y_top_back = mix(1.168, 0.942, pow(bt, 0.86));
 
-        float front_w = smoothstep(-0.014, 0.032, lz);
+        float front_w = smoothstep(-0.016, 0.028, lz);
         float y_top = mix(y_top_back, y_top_front, front_w);
         float slope_top = mix(1.38, sqrt(1.0 + front_slope * front_slope), front_w);
         float sd_top = (y - y_top) / slope_top;
@@ -590,13 +590,13 @@ void main() {
         float arm_excl = smoothstep(0.30, 0.56, arm_mask);
         float sd_suit = mix(sd_suit_raw, 0.08, arm_excl);
 
-        // --- Material 1: Luminous Porcelain Skin (with warm subtle subsurface terminator tint) ---
-        vec3 skin_albedo = vec3(0.985, 0.875, 0.805);
-        float shadow_t = 1.0 - smoothstep(0.08, 0.58, wrap_l);
-        vec3 skin_tint = mix(skin_albedo, vec3(0.94, 0.72, 0.68), shadow_t * 0.32);
-        float skin_spec = pow(max(dot(N, H1), 0.0), 22.0) * 0.13 + pow(max(dot(N, H3), 0.0), 18.0) * 0.08;
-        vec3 skin_rgb = skin_tint * diffuse_light + vec3(1.0, 0.96, 0.94) * skin_spec
-                      + vec3(0.98, 0.68, 0.86) * (fresnel * 0.11);
+        // --- Material 1: Warm Luminous Porcelain Skin (crisp sculptural shading on clavicle, cleavage & spine!) ---
+        vec3 skin_albedo = vec3(0.975, 0.855, 0.780);
+        float shadow_t = 1.0 - smoothstep(0.06, 0.64, wrap_l);
+        vec3 skin_tint = mix(skin_albedo, vec3(0.86, 0.63, 0.58), shadow_t * 0.40);
+        float skin_spec = pow(max(dot(N, H1), 0.0), 24.0) * 0.11 + pow(max(dot(N, H3), 0.0), 20.0) * 0.06;
+        vec3 skin_rgb = skin_tint * diffuse_light + vec3(1.0, 0.95, 0.92) * skin_spec
+                      + vec3(0.96, 0.68, 0.84) * (fresnel * 0.09);
 
         // --- Material 2: Glossy Jet-Black Patent-Leather Bodysuit + Vertical Princess Seams ---
         float seam_d = abs(ax - 0.052) * mix(1.0, 1.8, 1.0 - front_w);

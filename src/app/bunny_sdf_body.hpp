@@ -204,72 +204,72 @@ namespace bunny_sdf {
     // Subtle anatomical vertical spine groove along the deep open bare back (y in [0.90, 1.32], lz < -0.02)!
     if (p.y > 0.88f && p.y < 1.34f && lz < -0.015f) {
         const float groove_env = smoothstep_f(0.89f, 0.98f, p.y) * (1.0f - smoothstep_f(1.24f, 1.33f, p.y));
-        const float groove_x = std::exp(-(lx * lx) / (2.0f * 0.017f * 0.017f));
-        const float back_mask = smoothstep_f(-0.015f, -0.048f, lz);
-        d += 0.0072f * groove_env * groove_x * back_mask;
+        const float groove_x = std::exp(-(lx * lx) / (2.0f * 0.018f * 0.018f));
+        const float back_mask = smoothstep_f(-0.015f, -0.046f, lz);
+        d += 0.0102f * groove_env * groove_x * back_mask;
     }
 
     // Subtle collarbone / suprasternal hollow on upper front chest (y ~ 1.32 .. 1.35)
     if (p.y > 1.29f && p.y < 1.38f && lz > 0.01f) {
-        const float hollow_x = std::exp(-(lx * lx) / (2.0f * 0.018f * 0.018f));
+        const float hollow_x = std::exp(-(lx * lx) / (2.0f * 0.020f * 0.020f));
         const float hollow_y = std::exp(-((p.y - 1.346f) * (p.y - 1.346f)) / (2.0f * 0.014f * 0.014f));
-        d += 0.0055f * hollow_x * hollow_y;
+        d += 0.0072f * hollow_x * hollow_y;
     }
 
     return d;
 }
 
-// Sculpted arm curves (returns SDF of both arms + deltoid shoulder bridges)
+// Sculpted arm curves (slender feminine deltoids, smooth curved elbows & graceful forearms!)
 [[nodiscard]] inline float sd_arms(Vec3 p) noexcept {
     // Left arm (-X, viewer's left): poised stylishly with soft curved elbow resting near hip!
-    const Vec3 l0{-0.118f, 1.326f, -0.006f}; // Trapezius/deltoid inner bridge
-    const Vec3 l1{-0.156f, 1.308f, -0.008f}; // Rounded outer deltoid cap
-    const Vec3 l2{-0.196f, 1.212f, -0.016f}; // Smooth upper arm
-    const Vec3 l3{-0.220f, 1.116f, -0.010f}; // Soft natural curved elbow apex (NO broken-straw angle!)
-    const Vec3 l4{-0.204f, 1.036f,  0.014f}; // Upper forearm curve
+    const Vec3 l0{-0.116f, 1.324f, -0.006f}; // Trapezius/deltoid inner bridge
+    const Vec3 l1{-0.154f, 1.306f, -0.008f}; // Slender rounded outer deltoid cap
+    const Vec3 l2{-0.194f, 1.212f, -0.014f}; // Smooth slender upper arm
+    const Vec3 l3{-0.218f, 1.116f, -0.008f}; // Soft natural curved elbow apex (NO broken-straw angle!)
+    const Vec3 l4{-0.202f, 1.036f,  0.014f}; // Upper forearm curve
     const Vec3 l5{-0.172f, 0.964f,  0.038f}; // Slender wrist entering white cuff
 
-    float dl = sd_round_cone(p, l0, l1, 0.044f, 0.042f);
-    dl = smin_poly(dl, sd_round_cone(p, l1, l2, 0.040f, 0.033f), 0.024f);
-    dl = smin_poly(dl, sd_round_cone(p, l2, l3, 0.033f, 0.029f), 0.024f);
-    dl = smin_poly(dl, sd_round_cone(p, l3, l4, 0.029f, 0.026f), 0.024f);
-    dl = smin_poly(dl, sd_round_cone(p, l4, l5, 0.026f, 0.021f), 0.018f);
+    float dl = sd_round_cone(p, l0, l1, 0.037f, 0.035f);
+    dl = smin_poly(dl, sd_round_cone(p, l1, l2, 0.034f, 0.029f), 0.022f);
+    dl = smin_poly(dl, sd_round_cone(p, l2, l3, 0.029f, 0.026f), 0.024f);
+    dl = smin_poly(dl, sd_round_cone(p, l3, l4, 0.026f, 0.024f), 0.024f);
+    dl = smin_poly(dl, sd_round_cone(p, l4, l5, 0.024f, 0.020f), 0.018f);
 
     // Right arm (+X, viewer's right): raised smoothly holding up the silver serving tray!
-    const Vec3 r0{0.122f, 1.328f, -0.006f};
-    const Vec3 r1{0.160f, 1.310f, -0.004f};
-    const Vec3 r2{0.200f, 1.222f,  0.020f};
-    const Vec3 r3{0.222f, 1.150f,  0.072f}; // Soft curved elbow!
-    const Vec3 r4{0.236f, 1.192f,  0.144f};
+    const Vec3 r0{0.120f, 1.326f, -0.006f};
+    const Vec3 r1{0.158f, 1.308f, -0.004f};
+    const Vec3 r2{0.198f, 1.222f,  0.020f};
+    const Vec3 r3{0.220f, 1.152f,  0.072f}; // Soft curved elbow!
+    const Vec3 r4{0.236f, 1.194f,  0.144f};
     const Vec3 r5{0.248f, 1.242f,  0.212f}; // Slender wrist entering white cuff under tray
 
-    float dr = sd_round_cone(p, r0, r1, 0.044f, 0.042f);
-    dr = smin_poly(dr, sd_round_cone(p, r1, r2, 0.040f, 0.033f), 0.024f);
-    dr = smin_poly(dr, sd_round_cone(p, r2, r3, 0.033f, 0.029f), 0.024f);
-    dr = smin_poly(dr, sd_round_cone(p, r3, r4, 0.029f, 0.026f), 0.024f);
-    dr = smin_poly(dr, sd_round_cone(p, r4, r5, 0.026f, 0.021f), 0.018f);
+    float dr = sd_round_cone(p, r0, r1, 0.037f, 0.035f);
+    dr = smin_poly(dr, sd_round_cone(p, r1, r2, 0.034f, 0.029f), 0.022f);
+    dr = smin_poly(dr, sd_round_cone(p, r2, r3, 0.029f, 0.026f), 0.024f);
+    dr = smin_poly(dr, sd_round_cone(p, r3, r4, 0.026f, 0.024f), 0.024f);
+    dr = smin_poly(dr, sd_round_cone(p, r4, r5, 0.024f, 0.020f), 0.018f);
 
     return std::fmin(dl, dr);
 }
 
-// Sculpted shoulder/trapezius/collarbone bridge (blends neck smoothly into deltoids!)
+// Sculpted shoulder/trapezius/collarbone bridge (blends neck smoothly into slender deltoids!)
 [[nodiscard]] inline float sd_shoulders_trapezius(Vec3 p) noexcept {
     const float sx_n = spine_x(1.36f);
     const float sz_n = spine_z(1.36f);
-    const Vec3 neck_l{sx_n - 0.030f, 1.376f, sz_n - 0.004f};
-    const Vec3 neck_r{sx_n + 0.030f, 1.376f, sz_n - 0.004f};
-    const Vec3 sh_l{-0.148f, 1.318f, -0.008f};
-    const Vec3 sh_r{ 0.152f, 1.320f, -0.006f};
+    const Vec3 neck_l{sx_n - 0.028f, 1.372f, sz_n - 0.004f};
+    const Vec3 neck_r{sx_n + 0.028f, 1.372f, sz_n - 0.004f};
+    const Vec3 sh_l{-0.148f, 1.314f, -0.008f};
+    const Vec3 sh_r{ 0.152f, 1.316f, -0.006f};
 
-    float d = sd_round_cone(p, neck_l, sh_l, 0.036f, 0.040f);
-    d = smin_poly(d, sd_round_cone(p, neck_r, sh_r, 0.036f, 0.040f), 0.024f);
+    float d = sd_round_cone(p, neck_l, sh_l, 0.031f, 0.035f);
+    d = smin_poly(d, sd_round_cone(p, neck_r, sh_r, 0.031f, 0.035f), 0.022f);
 
     // Subtle slender clavicle ridges sweeping softly from sternum to shoulders
     const Vec3 clav_c{sx_n, 1.334f, sz_n + 0.044f};
     const Vec3 clav_l{-0.126f, 1.342f, 0.014f};
     const Vec3 clav_r{ 0.130f, 1.344f, 0.014f};
-    d = smin_poly(d, sd_capsule(p, clav_c, clav_l, 0.014f), 0.016f);
-    d = smin_poly(d, sd_capsule(p, clav_c, clav_r, 0.014f), 0.016f);
+    d = smin_poly(d, sd_capsule(p, clav_c, clav_l, 0.013f), 0.015f);
+    d = smin_poly(d, sd_capsule(p, clav_c, clav_r, 0.013f), 0.015f);
     return d;
 }
 
@@ -643,7 +643,7 @@ inline void tag_accessory_range(MeshData& m, std::size_t start_vert, float gloss
 // White Buttoned Wrist Cuffs, Crimson Arm Bands, Thigh Garter, Fluffy Tail,
 // Glossy Red-Sole Stiletto Pumps & Metallic Serving Tray + Drinks!
 inline void append_hands_and_body_accessories(MeshData& m, bool holding_tray_drink) {
-    const Vec4 skin{0.985f, 0.875f, 0.805f, 1.0f};
+    const Vec4 skin{0.975f, 0.855f, 0.780f, 1.0f};
     const Vec4 suit_blk{0.055f, 0.052f, 0.078f, 1.0f};
     const Vec4 suit_hi{0.11f, 0.11f, 0.16f, 1.0f};
     const Vec4 crimson{0.88f, 0.11f, 0.21f, 1.0f};
@@ -693,18 +693,18 @@ inline void append_hands_and_body_accessories(MeshData& m, bool holding_tray_dri
     }
 
     // -------------------------------------------------------------------------
-    // 2. Glossy Black Thigh Garter Band + Crimson Accent Bow (Snug on -X Weight Thigh!)
+    // 2. Glossy Black Thigh Garter Band + Crimson Accent Bow (Snug OUTSIDE -X Weight Thigh!)
     // -------------------------------------------------------------------------
     {
         const std::size_t s0 = m.vertices.size();
-        // Matches SDF -X thigh centerline at y = 0.675: (-0.092, 0.675, -0.004), r ~ 0.073
-        m.add_tapered_limb({-0.092f, 0.662f, -0.004f}, {-0.091f, 0.688f, -0.005f}, 0.0748f, 0.0758f, 20, garter, false);
-        tag_accessory_range(m, s0, 0.88f);
+        // Matches SDF -X thigh centerline at y = 0.655 (~0.079m radius after smin -> wrap cleanly at 0.084m!)
+        m.add_tapered_limb({-0.091f, 0.642f, -0.003f}, {-0.092f, 0.674f, -0.004f}, 0.0825f, 0.0848f, 22, garter, false);
+        tag_accessory_range(m, s0, 0.90f);
         const std::size_t s1 = m.vertices.size();
-        m.add_ellipsoid({-0.092f, 0.675f, 0.072f}, {0.016f, 0.011f, 0.009f}, 6, 10, crimson);
-        m.add_ellipsoid({-0.105f, 0.675f, 0.070f}, {0.011f, 0.008f, 0.007f}, 5, 8, crimson, 0.0f, -0.25f, 0.25f);
-        m.add_ellipsoid({-0.079f, 0.675f, 0.070f}, {0.011f, 0.008f, 0.007f}, 5, 8, crimson, 0.0f,  0.25f, -0.25f);
-        tag_accessory_range(m, s1, 0.55f);
+        m.add_ellipsoid({-0.092f, 0.658f, 0.083f}, {0.016f, 0.011f, 0.009f}, 6, 10, crimson);
+        m.add_ellipsoid({-0.106f, 0.658f, 0.080f}, {0.012f, 0.009f, 0.007f}, 5, 8, crimson, 0.0f, -0.25f, 0.25f);
+        m.add_ellipsoid({-0.078f, 0.658f, 0.080f}, {0.012f, 0.009f, 0.007f}, 5, 8, crimson, 0.0f,  0.25f, -0.25f);
+        tag_accessory_range(m, s1, 0.58f);
     }
 
     // -------------------------------------------------------------------------
@@ -726,37 +726,37 @@ inline void append_hands_and_body_accessories(MeshData& m, bool holding_tray_dri
     }
 
     // -------------------------------------------------------------------------
-    // 4. Snug Lower Collar Choker & Dimensional 3D Black Bowtie (Seated Right Above Collarbone!)
+    // 4. Snug Lower Collar Choker & Dimensional 3D Black Bowtie (360-deg Clean Wrap Above Collarbone!)
     // -------------------------------------------------------------------------
     {
-        const float ny = 1.374f;
+        const float ny = 1.384f;
         const float nx = spine_x(ny);
         const float nz = spine_z(ny);
         const std::size_t s0 = m.vertices.size();
-        // Seated low & snug around neck base (y = 1.362 .. 1.385, zero floating mid-neck gap!)
-        m.add_tapered_limb({nx, 1.362f, nz}, {nx, 1.385f, nz}, 0.0445f, 0.0420f, 18, suit_blk, true);
+        // Seated low & snug around neck base (y = 1.374 .. 1.397, clears SDF neck cleanly 360 deg!)
+        m.add_tapered_limb({nx, 1.374f, nz}, {nx, 1.397f, nz}, 0.0495f, 0.0462f, 18, suit_blk, true);
         // Sculpted 3D Bowtie wings + pinched center knot!
-        m.add_ellipsoid({nx - 0.028f, 1.372f, nz + 0.046f}, {0.026f, 0.015f, 0.011f}, 8, 12, suit_blk, 0.0f, -0.18f,  0.14f);
-        m.add_ellipsoid({nx + 0.028f, 1.372f, nz + 0.046f}, {0.026f, 0.015f, 0.011f}, 8, 12, suit_blk, 0.0f,  0.18f, -0.14f);
-        m.add_ellipsoid({nx - 0.018f, 1.356f, nz + 0.047f}, {0.009f, 0.016f, 0.007f}, 6, 8,  suit_blk, 0.12f, 0.0f,   0.32f);
-        m.add_ellipsoid({nx + 0.018f, 1.356f, nz + 0.047f}, {0.009f, 0.016f, 0.007f}, 6, 8,  suit_blk, 0.12f, 0.0f,  -0.32f);
-        m.add_ellipsoid({nx,          1.372f, nz + 0.050f}, {0.011f, 0.012f, 0.012f}, 8, 10, suit_hi);
-        tag_accessory_range(m, s0, 0.88f);
+        m.add_ellipsoid({nx - 0.029f, 1.384f, nz + 0.050f}, {0.027f, 0.015f, 0.011f}, 8, 12, suit_blk, 0.0f, -0.18f,  0.14f);
+        m.add_ellipsoid({nx + 0.029f, 1.384f, nz + 0.050f}, {0.027f, 0.015f, 0.011f}, 8, 12, suit_blk, 0.0f,  0.18f, -0.14f);
+        m.add_ellipsoid({nx - 0.018f, 1.368f, nz + 0.051f}, {0.009f, 0.016f, 0.007f}, 6, 8,  suit_blk, 0.12f, 0.0f,   0.32f);
+        m.add_ellipsoid({nx + 0.018f, 1.368f, nz + 0.051f}, {0.009f, 0.016f, 0.007f}, 6, 8,  suit_blk, 0.12f, 0.0f,  -0.32f);
+        m.add_ellipsoid({nx,          1.384f, nz + 0.054f}, {0.011f, 0.012f, 0.012f}, 8, 10, suit_hi);
+        tag_accessory_range(m, s0, 0.90f);
     }
 
     // -------------------------------------------------------------------------
     // 5. Thin Crimson Upper-Arm Bands & Crisp White Buttoned Wrist Cuffs
     // -------------------------------------------------------------------------
     {
-        // Left bicep crimson band (matches l1->l2 arm segment)
-        const Vec3 l1{-0.156f, 1.308f, -0.008f};
-        const Vec3 l2{-0.196f, 1.212f, -0.016f};
-        const Vec3 r1{ 0.160f, 1.310f, -0.004f};
-        const Vec3 r2{ 0.200f, 1.222f,  0.020f};
+        // Left & right bicep crimson bands (cleanly outside slender SDF bicep -> ZERO skin poke-through!)
+        const Vec3 l1{-0.154f, 1.306f, -0.008f};
+        const Vec3 l2{-0.194f, 1.212f, -0.014f};
+        const Vec3 r1{ 0.158f, 1.308f, -0.004f};
+        const Vec3 r2{ 0.198f, 1.222f,  0.020f};
         const std::size_t sb = m.vertices.size();
-        m.add_tapered_limb(lerp_v3(l1, l2, 0.44f), lerp_v3(l1, l2, 0.56f), 0.0375f, 0.0365f, 16, crimson, false);
-        m.add_tapered_limb(lerp_v3(r1, r2, 0.44f), lerp_v3(r1, r2, 0.56f), 0.0375f, 0.0365f, 16, crimson, false);
-        tag_accessory_range(m, sb, 0.62f);
+        m.add_tapered_limb(lerp_v3(l1, l2, 0.42f), lerp_v3(l1, l2, 0.56f), 0.0390f, 0.0378f, 16, crimson, false);
+        m.add_tapered_limb(lerp_v3(r1, r2, 0.42f), lerp_v3(r1, r2, 0.56f), 0.0390f, 0.0378f, 16, crimson, false);
+        tag_accessory_range(m, sb, 0.65f);
 
         // Crisp white flared wrist cuffs (left near hip, right under serving tray)
         const Vec3 l4{-0.204f, 1.036f,  0.014f};

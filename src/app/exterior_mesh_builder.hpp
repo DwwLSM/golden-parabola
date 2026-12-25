@@ -631,7 +631,7 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
     // (Cleanly seated on seamless SDF neck top at x = +0.002, y = 1.442, z = -0.004;
     //  Part 2 / v0.1.12 will sculpt head/hair/ponytail/ears in dedicated pass.)
     // -------------------------------------------------------------------------
-    const Vec4 skin{0.985f, 0.875f, 0.805f, 1.0f};
+    const Vec4 skin{0.975f, 0.855f, 0.780f, 1.0f};
     const Vec4 skin_warm{0.95f, 0.80f, 0.74f, 1.0f};
     const Vec4 blush{0.98f, 0.64f, 0.70f, 1.0f};
     const Vec4 suit_blk{0.055f, 0.052f, 0.078f, 1.0f};

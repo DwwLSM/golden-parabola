@@ -853,6 +853,12 @@ try {
   if (animeDroopHud.variant !== 'anime_bunny_girl' || animeDroopHud.ear !== 'drooped') {
     throw new Error('Expected anime_bunny_girl + drooped, got ' + JSON.stringify(animeDroopHud));
   }
+  // Temporarily hide #hover-prompt & #crosshair during close-up sculpt audit captures so 100% of body is unobstructed!
+  await page.evaluate(() => {
+    const hp = document.getElementById('hover-prompt');
+    if (hp) hp.style.visibility = 'hidden';
+  });
+
   // Angle 1: Front Close-Up (Upper Body — shoulders/collarbone, snug choker, teardrop bust, ^ ^ twin-triangle neckline, hands)
   await moveDoorFrame(1.36, 2.52, 0.02, -0.32);
   await maybeCapture(page, '01_v0111_bunny_front_closeup.png');
@@ -872,6 +878,11 @@ try {
   // Angle 4b: Direct Back Upper-Body Macro Close-Up (spine groove, open-back trim, bunny tail & rear glutes)
   await moveDoorFrame(1.30, 4.66, -2.80, -0.36);
   await maybeCapture(page, '05_v0111_bunny_back_upper_macro.png');
+
+  await page.evaluate(() => {
+    const hp = document.getElementById('hover-prompt');
+    if (hp) hp.style.visibility = '';
+  });
 
   // AnimeBunnyGirl + Upright both ears: Front Full-Body check
   await page.evaluate(() => window.Module._gp_web_force_bunny_variant(1, 0));

@@ -268,7 +268,7 @@ inline void populate_round_environment(
     round.theme_id = th ? th->id : std::string("institutional_office_v1");
     round.exterior_venue = build_exterior_venue_spec(round.theme_id);
     {
-        // Deterministic 30/34/34/2 Nightclub Bunny Server variant, 90/10 face style & 50/50 ear pose
+        // Deterministic 15/15/34/34/2 Nightclub Bunny Server variant, 90/10 face style & 50/50 ear pose
         const uint64_t bseed = splitmix64(
             round.seed ^
             (static_cast<uint64_t>(round.round_index) * 0x9E3779B97F4A7C15ULL) ^
@@ -276,8 +276,10 @@ inline void populate_round_environment(
             0xB0441E55A11CE001ULL);
         Pcg32 bunny_rng(bseed, 0x5EEDB044ULL);
         const float vr = bunny_rng.next_float01();
-        if (vr < 0.30f) {
+        if (vr < 0.15f) {
             round.exterior_venue.bunny_variant = BunnyServerVariant::ClassicDeadpan;
+        } else if (vr < 0.30f) {
+            round.exterior_venue.bunny_variant = BunnyServerVariant::GreasyUncle;
         } else if (vr < 0.64f) {
             round.exterior_venue.bunny_variant = BunnyServerVariant::AnimeStraightDrop;
         } else if (vr < 0.98f) {
@@ -291,6 +293,66 @@ inline void populate_round_environment(
         round.exterior_venue.bunny_ear_pose = bunny_rng.next_bool(0.50f)
             ? BunnyEarPose::Drooped
             : BunnyEarPose::Upright;
+    }
+    if (round.exterior_venue.kind == ExteriorVenueKind::School90s) {
+        // Deterministic per-round 90s School randomness (time-of-day mood, chalkboard, motto,
+        // Tuck Shop keeper 50/50 Auntie vs Uncle, Peeking Dean & Napping Classmate encounters!)
+        const uint64_t sseed = splitmix64(
+            round.seed ^
+            (static_cast<uint64_t>(round.round_index) * 0xBF58476D1CE4E5B9ULL) ^
+            (static_cast<uint64_t>(round.rule_version) << 42U) ^
+            0x5C40019090CAFE01ULL);
+        Pcg32 sch_rng(sseed, 0x905C4001ULL);
+
+        // 50% Sunlit Afternoon / 25% Rainy Recess / 25% Evening Self-Study Dusk
+        const float mr = sch_rng.next_float01();
+        if (mr < 0.50f) {
+            round.exterior_venue.school_mood = SchoolTimeMood::SunlitAfternoon;
+        } else if (mr < 0.75f) {
+            round.exterior_venue.school_mood = SchoolTimeMood::RainyRecess;
+        } else {
+            round.exterior_venue.school_mood = SchoolTimeMood::EveningDusk;
+        }
+        round.exterior_venue.school_chalkboard = static_cast<SchoolChalkboardKind>(sch_rng.next_bounded(4u));
+        round.exterior_venue.school_motto_variant = static_cast<uint8_t>(sch_rng.next_bounded(3u));
+        round.exterior_venue.school_hallway_flavor = static_cast<uint8_t>(sch_rng.next_bounded(3u));
+        round.exterior_venue.school_pa_variant = static_cast<uint8_t>(sch_rng.next_bounded(3u));
+        round.exterior_venue.school_prop_seed = sch_rng.next_u32();
+
+        // 50% Warm Auntie vs 50% Grumpy-Funny Uncle behind Tuck Shop counter
+        round.exterior_venue.school_has_keeper = true;
+        round.exterior_venue.school_keeper_variant = sch_rng.next_bool(0.50f)
+            ? SchoolKeeperVariant::GrumpyUncle
+            : SchoolKeeperVariant::WarmAuntie;
+
+        // Per-round Campus Encounters: spawn 1..2 of (Peeking Homeroom Dean, Napping/Tissue Classmate)
+        const bool spawn_dean = sch_rng.next_bool(0.72f);
+        const bool spawn_mate = sch_rng.next_bool(0.72f) || !spawn_dean;
+        round.exterior_venue.school_has_dean = spawn_dean;
+        round.exterior_venue.school_dean_at_window = sch_rng.next_bool(0.65f);
+        if (round.exterior_venue.school_dean_at_window) {
+            // Classic high-school horror-comedy: peering right through the newly open interior window!
+            round.exterior_venue.school_dean_local_pos = {-0.60f, 0.0f, 3.18f};
+            round.exterior_venue.school_dean_default_yaw = kPi;
+        } else {
+            // Standing sternly in the hallway near lockers
+            round.exterior_venue.school_dean_local_pos = {-3.95f, 0.0f, 1.55f};
+            round.exterior_venue.school_dean_default_yaw = kHalfPi;
+        }
+
+        round.exterior_venue.school_has_classmate = spawn_mate;
+        // Pick a desk that doesn't collide with the comic book (0) or math quiz (3) if possible, or any of the 6!
+        static constexpr uint8_t kSafeMateDesks[4] = {1u, 2u, 4u, 5u};
+        const uint8_t desk_idx = kSafeMateDesks[sch_rng.next_bounded(4u)];
+        round.exterior_venue.school_classmate_desk = desk_idx;
+        static constexpr Vec3 kDeskCenters[6] = {
+            {-2.85f, 0.0f, 4.02f}, {-0.95f, 0.0f, 4.02f},
+            {-2.85f, 0.0f, 5.32f}, {-0.95f, 0.0f, 5.32f},
+            {-2.85f, 0.0f, 6.62f}, {-0.95f, 0.0f, 6.62f}
+        };
+        const Vec3 dc = kDeskCenters[desk_idx];
+        round.exterior_venue.school_classmate_local_pos = {dc.x + 0.30f, 0.0f, dc.z};
+        round.exterior_venue.school_classmate_default_yaw = -kHalfPi;
     }
 
     const auto& fp = round.floor_plan;

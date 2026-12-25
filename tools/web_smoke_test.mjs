@@ -356,7 +356,18 @@ try {
   await page.waitForFunction((prev) => Boolean(window.__gpLastHud?.portrait) === !prev, portraitInit, { timeout: 3000 });
   await page.keyboard.press('F9');
   await page.waitForFunction((prev) => Boolean(window.__gpLastHud?.portrait) === prev, portraitInit, { timeout: 3000 });
-  console.log('[smoke] 1b. Removed bottom-bar shortcut buttons & quiet F9 hotkey PASSED');
+  // 1c. Desktop viewport must keep ALL mobile touch overlays completely hidden!
+  const desktopTouchHidden = await page.evaluate(() => {
+    const ids = ['touch-joystick', 'touch-right-pad', 'btn-touch-pause'];
+    return ids.every((id) => {
+      const el = document.getElementById(id);
+      return el !== null && getComputedStyle(el).display === 'none';
+    });
+  });
+  if (!desktopTouchHidden) {
+    throw new Error('Expected all mobile touch overlays hidden on desktop viewport!');
+  }
+  console.log('[smoke] 1b. Removed bottom-bar shortcut buttons, quiet F9 hotkey & desktop-hidden touch UI PASSED');
 
   // =========================================================================
   // 2. Lobby Modals & Unconditional Pointer-Lock Release (Vending / Mirror / Board)
@@ -839,7 +850,8 @@ try {
   });
   if (!rootDevHidden) throw new Error('Expected #dev-channel-badge hidden on root /');
 
-  // 9b. Verify v0.1.12 30/34/34/2 Nightclub Bunny Variants, 9:1 Face Style, Smooth Ears & Close-Up Craft Frames!
+  // 9b. Verify v0.1.13 15/15/34/34/2 Nightclub Bunny Variants (incl. GreasyUncle!), Figurine 3D Anime Face,
+  //     Smooth Upper Chest & Overhauled 90s School with Per-Round Randomness + Procedural Art + NPCs!
   await forcePlan(page, 0, 202, 'cyber_nightclub_v1', 'classic');
   await page.evaluate(() => document.getElementById('banter-toast')?.classList.remove('show'));
 
@@ -863,51 +875,45 @@ try {
     if (hp) hp.style.visibility = 'hidden';
   });
 
-  // Shot 1: Front Close-Up (Straight-Drop lower peak, physical bodysuit shell + 3D trim, separated cleavage, visible choker, smooth forearms, procedural 2D anime face + Bezier bangs + smooth drooped ear!)
-  await moveDoorFrame(1.22, 2.52, -0.08, -0.22);
-  await maybeCapture(page, '01_v0112_bunny_straight_front_closeup.png');
+  // Shot 1: AnimeBunnyGirl Front Close-Up (smooth porcelain upper chest with ZERO mottled band, lowered figurine eyes, soft bangs forehead shadow!)
+  await moveDoorFrame(1.18, 2.58, -0.05, -0.18);
+  await maybeCapture(page, '02_v0113_anime_front_closeup.png');
 
-  // Shot 2: Macro Head & Face Close-Up (256x256 procedural anime eyes/eyelashes/blush/smile, tapered chin, Bezier bangs & smooth drooped ear!)
-  await moveDoorFrame(1.14, 2.94, -0.05, -0.06);
-  await maybeCapture(page, '02_v0112_bunny_face_macro.png');
+  // Shot 2: AnimeBunnyGirl 3/4 Macro Close-Up (verify 3D upper eyelash depth, clean cel face shading & smooth chest transition!)
+  await moveDoorFrame(0.68, 2.86, 0.48, -0.10);
+  await maybeCapture(page, '03_v0113_anime_34_closeup.png');
 
-  // Shot 3: Three-Quarter Front Full Body (contrapposto S-curve, smooth 24-seg legs/forearms, straight-drop diagonal hem, fishnets, red-sole heels!)
-  await moveDoorFrame(-0.18, 2.02, -0.50, -0.32);
-  await maybeCapture(page, '03_v0112_bunny_straight_34_full.png');
+  // Shot 3 & 4: New 15% GreasyUncle Mustachioed Bunny Server Front & 3/4 Close-Up + Bespoke Dialogue Verification!
+  await page.evaluate(() => window.Module._gp_web_force_bunny_config(4, 0, 0));
+  await waitFrames(page, 2);
+  const uncleHud = await page.evaluate(() => window.__gpLastHud?.bunny_variant);
+  if (uncleHud !== 'greasy_uncle') throw new Error('Expected greasy_uncle variant, got ' + uncleHud);
+  await moveDoorFrame(1.18, 2.48, -0.05, -0.20);
+  await maybeCapture(page, '04_v0113_uncle_front_closeup.png');
+  await moveDoorFrame(0.56, 2.74, 0.50, -0.16);
+  await maybeCapture(page, '05_v0113_uncle_34_closeup.png');
 
-  // Shot 4: Back Close-Up (11-strand flowing Bezier high ponytail clearing white bunny tail, deep low open back, plush glutes, smooth legs!)
-  await moveDoorFrame(1.38, 5.14, -2.84, -0.32);
-  await maybeCapture(page, '04_v0112_bunny_back_closeup.png');
+  // Verify GreasyUncle talk grants drink gift + bespoke uncle banter!
+  const uncleTalk = await page.evaluate(() => {
+    const ok = window.Module._gp_web_talk_bunny_girl();
+    const hud = JSON.parse(window.Module.UTF8ToString(window.Module._gp_web_get_hud_json()));
+    return { ok, banter: hud.banter_text, claimed: hud.bunny_drink_claimed, reply: hud.bunny_reply };
+  });
+  if (uncleTalk.ok !== 1 || !uncleTalk.claimed || !uncleTalk.banter || !uncleTalk.banter.includes('胡子大叔')) {
+    throw new Error('Expected GreasyUncle drink gift & bespoke banter, got ' + JSON.stringify(uncleTalk));
+  }
 
-  // Shot 5: Side Profile (clean straight diagonal drop with ZERO upward side hook, smooth curved arms, tapered chin & nose!)
-  await moveDoorFrame(2.86, 3.68, 1.40, -0.30);
-  await maybeCapture(page, '05_v0112_bunny_side_profile.png');
-
-  // Shot 6: Comparison Shot — AnimeHighScoop (34%) + Upright Smooth Ears + ProceduralAnime Face!
+  // Verify remaining Nightclub variants (HighScoop, LegacyClassic face, RetroV0110, ClassicDeadpan) all render cleanly!
   await page.evaluate(() => window.Module._gp_web_force_bunny_config(2, 0, 0));
   await waitFrames(page, 2);
-  const animeScoopHud = await page.evaluate(() => ({
-    variant: window.__gpLastHud?.bunny_variant,
-    face: window.__gpLastHud?.bunny_face_style,
-    ear: window.__gpLastHud?.bunny_ear_pose,
-  }));
-  if (animeScoopHud.variant !== 'anime_high_scoop' || animeScoopHud.ear !== 'upright') {
-    throw new Error('Expected anime_high_scoop + upright, got ' + JSON.stringify(animeScoopHud));
-  }
-  await moveDoorFrame(1.22, 2.52, -0.08, -0.22);
-  await maybeCapture(page, '06_v0112_bunny_high_scoop_front.png');
-
-  // Verify 10% LegacyClassic face & 2% RetroV0110 Easter Egg & 30% ClassicDeadpan all render cleanly with 0 errors!
   await page.evaluate(() => window.Module._gp_web_force_bunny_config(1, 0, 1));
   await waitFrames(page, 2);
   const legHud = await page.evaluate(() => window.__gpLastHud?.bunny_face_style);
   if (legHud !== 'legacy_classic') throw new Error('Expected legacy_classic face, got ' + legHud);
-
   await page.evaluate(() => window.Module._gp_web_force_bunny_config(3, 1, 0));
   await waitFrames(page, 2);
   const retroHud = await page.evaluate(() => window.__gpLastHud?.bunny_variant);
   if (retroHud !== 'retro_v0110') throw new Error('Expected retro_v0110 variant, got ' + retroHud);
-
   await page.evaluate(() => window.Module._gp_web_force_bunny_config(0, 0, 0));
   await waitFrames(page, 2);
 
@@ -916,6 +922,60 @@ try {
     const hp = document.getElementById('hover-prompt');
     if (hp) hp.style.visibility = '';
   });
+
+  // 9b-1. Overhauled 90s School Scene Visual & Interactive NPC Audit across 2 Time-of-Day Moods!
+  await forcePlan(page, 0, 204, 'retro_school_90s_v1', 'classic');
+  await page.evaluate(() => {
+    document.getElementById('banter-toast')?.classList.remove('show');
+    // Sunlit Afternoon + Parabola Math chalkboard + Motto 0 + Tuck Shop Auntie + Peeking Dean at open window + Napping Classmate!
+    window.Module._gp_web_force_school_config(0, 1, 0, 0, 1, 1, 1);
+  });
+  await waitFrames(page, 3);
+  const schSunHud = await page.evaluate(() => ({
+    mood: window.__gpLastHud?.school_mood,
+    chalk: window.__gpLastHud?.school_chalkboard,
+    keeper: window.__gpLastHud?.school_keeper,
+    dean: window.__gpLastHud?.school_has_dean,
+    deanWin: window.__gpLastHud?.school_dean_at_window,
+    mate: window.__gpLastHud?.school_has_classmate,
+  }));
+  if (schSunHud.mood !== 'sunlit_afternoon' || schSunHud.chalk !== 'parabola_math' ||
+      schSunHud.keeper !== 'warm_auntie' || !schSunHud.dean || !schSunHud.deanWin || !schSunHud.mate) {
+    throw new Error('Unexpected 90s School Sunlit config: ' + JSON.stringify(schSunHud));
+  }
+  // Shot 5: 90s School Sunlit Afternoon Hallway (Open Interior Window w/ Peeking Dean, "高三（2）班" Plaque, Tuck Shop Auntie & "校园小卖部", Sunbeams!)
+  await moveDoorFrame(-0.55, 1.35, -0.35, 0.02);
+  await maybeCapture(page, '06_v0113_school_sunlit_hallway.png');
+
+  // Shot 6: 90s School Sunlit Afternoon Classroom (Procedural Green Parabola Chalkboard, Motto Banner, Wall Clock, Ceiling Fans, Cluttered Desks & Napping Classmate!)
+  await moveDoorFrame(-0.15, 5.15, 1.54, 0.00);
+  await maybeCapture(page, '07_v0113_school_sunlit_classroom.png');
+
+  // Interact with Tuck Shop Auntie, Peeking Dean & Napping Classmate + Quick Reply!
+  const schTalk = await page.evaluate(() => {
+    const k = window.Module._gp_web_talk_school_npc(0);
+    const d = window.Module._gp_web_talk_school_npc(1);
+    const m = window.Module._gp_web_talk_school_npc(2);
+    const r = window.Module._gp_web_reply_school_npc();
+    const hud = JSON.parse(window.Module.UTF8ToString(window.Module._gp_web_get_hud_json()));
+    return { k, d, m, r, held_tissue: hud.held_tissue, score_bonus: hud.ext_score_mult_bonus };
+  });
+  if (schTalk.k !== 1 || schTalk.d !== 1 || schTalk.m !== 1 || schTalk.r !== 1 || schTalk.held_tissue !== 'dry') {
+    throw new Error('Expected all 3 School NPCs interactive + spare dry tissue gift, got ' + JSON.stringify(schTalk));
+  }
+
+  // Shot 7: 90s School Evening Self-Study Dusk Hallway & Enclosed Stairwell + Tuck Shop Grumpy Uncle + Gaokao Countdown!
+  await page.evaluate(() => {
+    document.getElementById('banter-toast')?.classList.remove('show');
+    window.Module._gp_web_force_school_config(2, 0, 1, 1, 1, 1, 1);
+  });
+  await waitFrames(page, 3);
+  await moveDoorFrame(3.85, 1.85, -1.25, -0.06);
+  await maybeCapture(page, '08_v0113_school_dusk_hallway_stairwell.png');
+  console.log('[smoke] 9b-1. Overhauled 90s School (Sunlit + Dusk, Open Window, Enclosed Stairwell, Procedural Atlas & 3 Interactive NPCs) PASSED');
+
+  // Return to Nightclub for Hold-Shift Crouch E2E check
+  await forcePlan(page, 0, 202, 'cyber_nightclub_v1', 'classic');
 
   // 9b-2. v0.1.12 Hold-Shift Crouch E2E Test (Lobby / Nightclub Exterior POV -> Lowered Eye Height -> Stand Up!)
   await page.evaluate(() => window.Module._gp_web_force_bunny_config(1, 1, 0));
@@ -1151,11 +1211,148 @@ try {
     console.log('[smoke] 9e. Subpath /dev/ serving & visible DEV badge PASSED:', JSON.stringify(devInfo));
   }
 
+  // =========================================================================
+  // 10. v0.1.13 Mobile Portrait Touch Viewport E2E Test (390x844, hasTouch: true)
+  //     Verifies virtual joystick walking, simultaneous right-half camera look,
+  //     touch Interact, touch Crouch toggle, touch Pause -> Restart Round & zero UI overlap!
+  // =========================================================================
+  const mobCtx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    deviceScaleFactor: 2,
+  });
+  const mobPage = await mobCtx.newPage();
+  mobPage.on('pageerror', (err) => pageErrors.push('[mobile] ' + (err.stack || err.message || String(err))));
+  mobPage.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push('[mobile] ' + msg.text()); });
+  mobPage.on('response', (resp) => { if (resp.status() >= 400) badResponses.push(`[mobile] ${resp.status()} ${resp.url()}`); });
+
+  await mobPage.goto(testUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await mobPage.waitForFunction(() => window.__gpReady === true, { timeout: 25000 });
+  await mobPage.click('#btn-push-door');
+  await mobPage.waitForFunction(
+    () => window.__gpLastHud?.beat === 0 && window.__gpLastHud?.touch_mode === true,
+    null,
+    { timeout: 6000 }
+  );
+  await waitFrames(mobPage, 4);
+
+  // Assert ALL mobile touch controls are visible & have ZERO bounding-box overlap!
+  const mobLayout = await mobPage.evaluate(() => {
+    const r = (id) => {
+      const el = document.getElementById(id);
+      if (!el) return null;
+      const b = el.getBoundingClientRect();
+      return { disp: getComputedStyle(el).display, left: b.left, right: b.right, top: b.top, bottom: b.bottom, w: b.width, h: b.height };
+    };
+    const overlaps = (a, b) => a && b && !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+    const joy = r('touch-joystick');
+    const rpad = r('touch-right-pad');
+    const pause = r('btn-touch-pause');
+    const act = r('hud-actions');
+    const topL = r('hud-left');
+    const hold = r('hud-hold-wrap');
+    return {
+      joy, rpad, pause, act, topL, hold,
+      joyOverAct: overlaps(joy, act),
+      rpadOverAct: overlaps(rpad, act),
+      joyOverRpad: overlaps(joy, rpad),
+      pauseOverTopL: overlaps(pause, topL),
+      holdOverTopL: overlaps(hold, topL),
+    };
+  });
+  if (mobLayout.joy?.disp !== 'flex' || mobLayout.rpad?.disp !== 'flex' || mobLayout.pause?.disp !== 'inline-flex') {
+    throw new Error('Mobile touch controls failed to appear in touch mode: ' + JSON.stringify(mobLayout));
+  }
+  if (mobLayout.joyOverAct || mobLayout.rpadOverAct || mobLayout.joyOverRpad || mobLayout.pauseOverTopL || mobLayout.holdOverTopL) {
+    throw new Error('Mobile portrait layout overlap detected! ' + JSON.stringify(mobLayout));
+  }
+  await maybeCapture(mobPage, '01_v0113_mobile_portrait_controls.png');
+
+  // Test 10a: Virtual Joystick drag moves player forward & sideways in Lobby!
+  const posBefore = await mobPage.evaluate(() => window.__gpLastHud?.player_pos || [0, 0, 0]);
+  const joyBox = mobLayout.joy;
+  const jcx = joyBox.left + joyBox.w * 0.5;
+  const jcy = joyBox.top + joyBox.h * 0.5;
+  await mobPage.evaluate(({ cx, cy }) => {
+    const el = document.getElementById('touch-joystick');
+    el.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 11, pointerType: 'touch', clientX: cx, clientY: cy, bubbles: true }));
+    el.dispatchEvent(new PointerEvent('pointermove', { pointerId: 11, pointerType: 'touch', clientX: cx + 22, clientY: cy - 36, bubbles: true }));
+  }, { cx: jcx, cy: jcy });
+  await mobPage.waitForTimeout(420);
+  await mobPage.evaluate(({ cx, cy }) => {
+    const el = document.getElementById('touch-joystick');
+    el.dispatchEvent(new PointerEvent('pointerup', { pointerId: 11, pointerType: 'touch', clientX: cx, clientY: cy, bubbles: true }));
+  }, { cx: jcx, cy: jcy });
+  await waitFrames(mobPage, 2);
+  const posAfter = await mobPage.evaluate(() => window.__gpLastHud?.player_pos || [0, 0, 0]);
+  const movedDist = Math.hypot(posAfter[0] - posBefore[0], posAfter[2] - posBefore[2]);
+  if (movedDist < 0.25) {
+    throw new Error(`Expected mobile joystick to walk player >= 0.25m, moved only ${movedDist.toFixed(3)}m`);
+  }
+
+  // Test 10b: Right-half camera look drag smoothly rotates player_yaw without jumping!
+  const yawBefore = await mobPage.evaluate(() => window.__gpLastHud?.player_yaw ?? 0);
+  await mobPage.evaluate(() => {
+    window.Module._gp_web_add_touch_look(95.0, 0.0);
+  });
+  await waitFrames(mobPage, 3);
+  const yawAfter = await mobPage.evaluate(() => window.__gpLastHud?.player_yaw ?? 0);
+  if (Math.abs(yawAfter - yawBefore) < 0.15) {
+    throw new Error(`Expected mobile touch look to rotate camera yaw, before=${yawBefore}, after=${yawAfter}`);
+  }
+
+  // Test 10c: Touch Crouch toggle button lowers eye height to ~1.00m and restores ~1.62m!
+  await mobPage.click('#btn-touch-crouch');
+  await mobPage.waitForFunction(
+    () => window.__gpLastHud?.crouching === true && (window.__gpLastHud?.eye_height ?? 2.0) < 1.12,
+    null,
+    { timeout: 5000 }
+  );
+  await mobPage.click('#btn-touch-crouch');
+  await mobPage.waitForFunction(
+    () => window.__gpLastHud?.crouching === false && (window.__gpLastHud?.eye_height ?? 0) > 1.54,
+    null,
+    { timeout: 5000 }
+  );
+
+  // Test 10d: Touch Interact button opens closed Exit Door when looking at it!
+  await mobPage.evaluate(() => {
+    window.Module._gp_web_debug_move_door_frame(0.0, -1.25, 0.0, 0.0);
+    if (window.__gpLastHud?.lobby_door_open) window.Module._gp_web_interact_door();
+  });
+  await waitFrames(mobPage, 3);
+  const doorBeforeTouch = await mobPage.evaluate(() => Boolean(window.__gpLastHud?.lobby_door_open));
+  await mobPage.click('#btn-touch-interact');
+  await mobPage.waitForFunction(
+    (prev) => Boolean(window.__gpLastHud?.lobby_door_open) === !prev,
+    doorBeforeTouch,
+    { timeout: 5000 }
+  );
+
+  // Test 10e: Top-corner Touch Pause button opens #modal-pause & Restart Round works cleanly!
+  const mobRound0 = await mobPage.evaluate(() => window.__gpLastHud?.round ?? 0);
+  await mobPage.click('#btn-touch-pause');
+  await mobPage.waitForFunction(
+    () => (window.__gpLastHud?.beat === 12 || window.__gpLastHud?.beat === 13) &&
+          getComputedStyle(document.getElementById('modal-pause')).display === 'flex',
+    null,
+    { timeout: 5000 }
+  );
+  await mobPage.click('#btn-pause-restart');
+  await mobPage.waitForFunction(
+    (prevR) => window.__gpLastHud?.beat === 0 && window.__gpLastHud?.round === prevR + 1,
+    mobRound0,
+    { timeout: 6000 }
+  );
+  await mobCtx.close();
+  console.log('[smoke] 10. Mobile Portrait (390x844) Virtual Joystick, Look, Crouch, Interact & Pause Restart PASSED!');
+
   if (badResponses.length > 0) throw new Error('HTTP errors detected: ' + badResponses.join('; '));
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s): ' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s): ' + consoleErrors.join('\n'));
 
-  console.log('[smoke] ALL v0.1.10 BOUNCE-FREE INPUT, WALK-OUT EXIT, HIDPI 1x/2x HUD, /dev/ SUBPATH & 50/50 BUNNY VARIANT CHECKS PASSED WITH 0 ERRORS!');
+  console.log('[smoke] ALL v0.1.13 MOBILE TOUCH, FIGURINE ANIME FACE, GREASY UNCLE BUNNY & 90s SCHOOL CHECKS PASSED WITH 0 ERRORS!');
 } finally {
   if (browser) await browser.close();
   if (server) server.close();

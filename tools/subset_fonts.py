@@ -25,6 +25,8 @@ import sys
 def collect_chars(paths: list[pathlib.Path]) -> set[str]:
     chars: set[str] = set(chr(c) for c in range(32, 127))  # Printable ASCII
     chars.update("—…·°×÷±「」『』《》【】（）！？，。、：；“”‘’¥$€£★☆♪♫↑↓←→简体繁體中文English")
+    # Procedural 90s School chalkboard, motto banners, retro plaques & bulletin board calligraphy
+    chars.update("高三（2）班距离高考天少壮不努力全力以赴二次函数黄金抛物线开口向下顶点入射角静音卫生值日表擦黑板扫教室倒垃圾评比一二三四五六组优秀课间涂鸦走廊禁止奔跑好好学习天天向上向前一小步文明一大步校园小卖部汽水酸梅汤冰棍零食男洗手间光荣榜公告模范奖通知上新课程表安全提示勤洗手蹲下起身互动")
 
     def walk(obj: object) -> None:
         if isinstance(obj, str):

@@ -45,10 +45,35 @@ enum class ExteriorVenueKind : uint8_t {
 };
 
 enum class BunnyServerVariant : uint8_t {
-    ClassicDeadpan = 0, // 30% — original v0.1.9 flat-chested deadpan male bunny server gag
+    ClassicDeadpan = 0, // 15% — original v0.1.9 flat-chested deadpan male bunny server gag
+    GreasyUncle,        // 15% — mustachioed greasy uncle in glossy bunny suit + dad-bod + slick hair
     AnimeStraightDrop,  // 34% — sculpted anime bunny girl, straight-drop lower-peak cut (zero side scoop)
     AnimeHighScoop,     // 34% — sculpted anime bunny girl, tall high-peak scooped v0.1.11 cut
     RetroV0110          //  2% — nostalgic v0.1.10 pure-ellipsoid anime bunny girl easter egg
+};
+
+enum class SchoolTimeMood : uint8_t {
+    SunlitAfternoon = 0, // 50% — golden sunlit afternoon with angled window sunbeams
+    RainyRecess,         // 25% — overcast cool misty rainy recess
+    EveningDusk          // 25% — warm amber evening self-study dusk + lit fluorescents
+};
+
+enum class SchoolChalkboardKind : uint8_t {
+    GaokaoCountdown = 0,
+    ParabolaMath,
+    DutyRoster,
+    ChalkDoodles
+};
+
+enum class SchoolKeeperVariant : uint8_t {
+    WarmAuntie = 0, // 50% — warm-hearted Tuck Shop Auntie
+    GrumpyUncle     // 50% — grumpy-funny Tuck Shop Uncle
+};
+
+enum class SchoolNpcRole : uint8_t {
+    TuckShopKeeper = 0,
+    PeekingDean,
+    NappingClassmate
 };
 
 enum class BunnyFaceStyle : uint8_t {
@@ -67,12 +92,36 @@ enum class BunnyEarPose : uint8_t {
 
 [[nodiscard]] constexpr const char* bunny_server_variant_id(BunnyServerVariant v) noexcept {
     switch (v) {
+        case BunnyServerVariant::GreasyUncle:       return "greasy_uncle";
         case BunnyServerVariant::AnimeStraightDrop: return "anime_straight_drop";
         case BunnyServerVariant::AnimeHighScoop:    return "anime_high_scoop";
         case BunnyServerVariant::RetroV0110:        return "retro_v0110";
         case BunnyServerVariant::ClassicDeadpan:
         default:                                    return "classic_deadpan";
     }
+}
+
+[[nodiscard]] constexpr const char* school_time_mood_id(SchoolTimeMood m) noexcept {
+    switch (m) {
+        case SchoolTimeMood::RainyRecess: return "rainy_recess";
+        case SchoolTimeMood::EveningDusk: return "evening_dusk";
+        case SchoolTimeMood::SunlitAfternoon:
+        default:                          return "sunlit_afternoon";
+    }
+}
+
+[[nodiscard]] constexpr const char* school_chalkboard_id(SchoolChalkboardKind k) noexcept {
+    switch (k) {
+        case SchoolChalkboardKind::GaokaoCountdown: return "gaokao_countdown";
+        case SchoolChalkboardKind::DutyRoster:      return "duty_roster";
+        case SchoolChalkboardKind::ChalkDoodles:    return "chalk_doodles";
+        case SchoolChalkboardKind::ParabolaMath:
+        default:                                    return "parabola_math";
+    }
+}
+
+[[nodiscard]] constexpr const char* school_keeper_id(SchoolKeeperVariant k) noexcept {
+    return (k == SchoolKeeperVariant::GrumpyUncle) ? "grumpy_uncle" : "warm_auntie";
 }
 
 [[nodiscard]] constexpr const char* bunny_face_style_id(BunnyFaceStyle f) noexcept {
@@ -158,8 +207,8 @@ struct ExteriorWallBox {
 struct ExteriorVenueSpec {
     static constexpr std::size_t kMaxZones = 4;
     static constexpr std::size_t kMaxPortals = 4;
-    static constexpr std::size_t kMaxObstacles = 16;
-    static constexpr std::size_t kMaxWallBoxes = 24;
+    static constexpr std::size_t kMaxObstacles = 20;
+    static constexpr std::size_t kMaxWallBoxes = 28;
     static constexpr std::size_t kMaxPickups = 10;
 
     ExteriorVenueKind kind{ExteriorVenueKind::Office};
@@ -192,6 +241,29 @@ struct ExteriorVenueSpec {
     BunnyEarPose bunny_ear_pose{BunnyEarPose::Upright};
     Vec3 bunny_girl_local_pos{1.10f, 0.0f, 3.65f};
     float bunny_girl_default_yaw{kPi}; // Faces -Z toward arriving foyer player!
+
+    // v0.1.13 90s School Randomized Atmosphere, Procedural Graphics & Interactive Campus NPCs
+    SchoolTimeMood school_mood{SchoolTimeMood::SunlitAfternoon};
+    SchoolChalkboardKind school_chalkboard{SchoolChalkboardKind::ParabolaMath};
+    uint8_t school_motto_variant{0};   // 0..2 rotating retro classroom motto banners
+    uint8_t school_hallway_flavor{0};  // 0=basketball, 1=mop_bucket, 2=soda_crates
+    uint8_t school_pa_variant{0};      // 0..2 campus PA announcement lines
+    uint32_t school_prop_seed{1};      // deterministic per-round desk clutter seed
+
+    bool school_has_keeper{false};
+    SchoolKeeperVariant school_keeper_variant{SchoolKeeperVariant::WarmAuntie};
+    Vec3 school_keeper_local_pos{3.00f, 0.0f, 0.28f};
+    float school_keeper_default_yaw{0.0f}; // Faces +Z across counter toward hallway
+
+    bool school_has_dean{false};
+    bool school_dean_at_window{true};
+    Vec3 school_dean_local_pos{-0.60f, 0.0f, 3.18f};
+    float school_dean_default_yaw{kPi}; // Peering -Z through open classroom window into hallway
+
+    bool school_has_classmate{false};
+    uint8_t school_classmate_desk{0}; // 0..5 desk index
+    Vec3 school_classmate_local_pos{-2.53f, 0.0f, 4.02f};
+    float school_classmate_default_yaw{-kHalfPi}; // Seated facing -X chalkboard
 
     void add_zone(float min_x, float max_x, float min_z, float max_z) noexcept {
         if (zone_count >= kMaxZones) return;
@@ -353,28 +425,40 @@ struct ExteriorVenueSpec {
             v.add_portal(-3.16f, -2.34f, 2.25f, 3.35f); // Hallway <-> Classroom doorway
             v.add_portal( 6.08f,  7.12f, 0.44f, 2.42f); // Hallway <-> Balcony Overlook arch
 
-            // Solid Obstacles (verified >= 1.05m aisles everywhere!)
+            // Solid Obstacles (verified comfortable walkable aisles everywhere!)
             v.add_obstacle(-5.05f, -1.55f, 0.06f, 0.56f, 1.95f); // Hallway lockers
             v.add_obstacle(-1.32f, -0.82f, 0.06f, 0.44f, 0.96f); // Drinking fountain
             v.add_obstacle( 1.45f,  4.55f, 0.06f, 0.80f, 0.96f); // Tuck Shop / Canteen counter (小卖部)
+            v.add_obstacle( 4.62f,  5.28f, 0.06f, 0.72f, 0.92f); // Tuck Shop Ice-Cream Freezer (冷饮冰柜)
             v.add_obstacle(-5.15f, -4.45f, 4.65f, 5.75f, 1.02f); // Classroom Teacher's Podium
-            v.add_obstacle(-3.20f, -2.30f, 3.85f, 4.50f, 0.78f); // Desk Cluster 0A
-            v.add_obstacle(-3.20f, -2.30f, 5.65f, 6.30f, 0.78f); // Desk Cluster 0B
-            v.add_obstacle(-1.25f, -0.35f, 3.85f, 4.50f, 0.78f); // Desk Cluster 1A
-            v.add_obstacle(-1.25f, -0.35f, 5.65f, 6.30f, 0.78f); // Desk Cluster 1B
-            v.add_obstacle( 7.75f,  9.20f, 0.06f, 1.55f, 1.08f); // Stairwell descending shaft guardrail
+            // 6 Student Desk & Chair Clusters (2 columns x 3 rows!)
+            v.add_obstacle(-3.19f, -2.41f, 3.74f, 4.30f, 0.78f); // Desk 0 (Row 0, Col A)
+            v.add_obstacle(-1.29f, -0.51f, 3.74f, 4.30f, 0.78f); // Desk 1 (Row 0, Col B)
+            v.add_obstacle(-3.19f, -2.41f, 5.04f, 5.60f, 0.78f); // Desk 2 (Row 1, Col A)
+            v.add_obstacle(-1.29f, -0.51f, 5.04f, 5.60f, 0.78f); // Desk 3 (Row 1, Col B)
+            v.add_obstacle(-3.19f, -2.41f, 6.34f, 6.90f, 0.78f); // Desk 4 (Row 2, Col A)
+            v.add_obstacle(-1.29f, -0.51f, 6.34f, 6.90f, 0.78f); // Desk 5 (Row 2, Col B)
+            v.add_obstacle( 7.72f,  9.20f, 0.06f, 1.98f, 1.08f); // Enclosed stairwell descending shaft + handrail
 
             // Architectural wall boxes for crisp raycast occlusion & wet-tissue sticking
+            // (Classroom interior partition splits cleanly around the OPEN glass window x in [-1.65, 0.45], y in [1.26, 2.26]!)
             v.add_wall_box({-5.80f, 0.0f, 0.04f}, {-0.55f, 3.0f, 0.08f}); // Restroom-side left
             v.add_wall_box({ 0.55f, 0.0f, 0.04f}, { 9.20f, 3.0f, 0.08f}); // Restroom-side right
             v.add_wall_box({-5.84f, 0.0f, 0.06f}, {-5.78f, 3.0f, 7.60f}); // Far left wall (Hall + Chalkboard)
             v.add_wall_box({-5.80f, 0.0f, 2.76f}, {-3.45f, 3.0f, 2.84f}); // Classroom partition left of doorway
-            v.add_wall_box({-2.05f, 0.0f, 2.76f}, { 0.84f, 3.0f, 2.84f}); // Classroom partition right of doorway
+            v.add_wall_box({-2.05f, 0.0f, 2.76f}, {-1.65f, 3.0f, 2.84f}); // Partition pier between doorway & window
+            v.add_wall_box({ 0.45f, 0.0f, 2.76f}, { 0.84f, 3.0f, 2.84f}); // Partition pier right of window
+            v.add_wall_box({-1.65f, 0.0f, 2.76f}, { 0.45f, 1.26f, 2.84f}); // Partition lower wall below interior window
+            v.add_wall_box({-1.65f, 2.26f, 2.76f}, { 0.45f, 3.0f, 2.84f}); // Partition lintel above interior window
             v.add_wall_box({ 0.78f, 0.0f, 2.80f}, { 0.84f, 3.0f, 7.60f}); // Classroom right wall
             v.add_wall_box({-5.80f, 0.0f, 7.58f}, { 0.80f, 1.05f, 7.64f}); // Classroom window sill wall
             v.add_wall_box({ 0.80f, 0.0f, 2.78f}, { 6.60f, 1.05f, 2.84f}); // Hallway outer window sill
             v.add_wall_box({ 9.18f, 0.0f, 0.06f}, { 9.24f, 3.0f, 3.40f}); // Stairwell outer wall
             v.add_wall_box({ 6.60f, 0.0f, 3.36f}, { 9.20f, 1.12f, 3.44f}); // Balcony Overlook parapet
+
+            v.school_has_keeper = true;
+            v.school_keeper_local_pos = {3.00f, 0.0f, 0.28f};
+            v.school_keeper_default_yaw = 0.0f;
 
             // 4 Theme-Authentic Wild Drinks
             {
@@ -463,7 +547,7 @@ struct ExteriorVenueSpec {
                 p.banter_key = "banter.pickup.ext_comic_book";
                 p.category = ExteriorPickupCategory::HoldItPause;
                 p.mesh_kind = ExteriorPickupMeshKind::PaperBook;
-                p.local_pos = {-2.75f, 0.78f, 4.18f}; // Classroom Student Desk Row 0
+                p.local_pos = {-2.85f, 0.78f, 4.02f}; // Classroom Student Desk 0
                 p.primary_color = {0.98f, 0.38f, 0.26f, 1.0f};
                 p.accent_color  = {0.99f, 0.92f, 0.32f, 1.0f};
                 p.pause_seconds = 6.5f;
@@ -476,7 +560,7 @@ struct ExteriorVenueSpec {
                 p.banter_key = "banter.pickup.ext_math_quiz";
                 p.category = ExteriorPickupCategory::HoldItPause;
                 p.mesh_kind = ExteriorPickupMeshKind::PaperBook;
-                p.local_pos = {-0.80f, 0.78f, 5.98f}; // Classroom Student Desk Row 1
+                p.local_pos = {-0.95f, 0.78f, 5.32f}; // Classroom Student Desk 3
                 p.primary_color = {0.96f, 0.96f, 0.94f, 1.0f};
                 p.accent_color  = {0.88f, 0.20f, 0.22f, 1.0f};
                 p.pause_seconds = 6.0f;

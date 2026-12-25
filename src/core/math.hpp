@@ -26,6 +26,7 @@
 namespace gp {
 
 inline constexpr float kPi = 3.14159265358979323846f;
+inline constexpr float kHalfPi = 1.57079632679489661923f;
 inline constexpr float kTwoPi = 6.28318530717958647692f;
 inline constexpr float kDegToRad = kPi / 180.0f;
 inline constexpr float kRadToDeg = 180.0f / kPi;

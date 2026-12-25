@@ -194,10 +194,10 @@ struct BunnyBodyRecipe {
     static constexpr float kRx[kN] = {
         0.072f, 0.132f, 0.156f, 0.120f, 0.088f, 0.104f, 0.118f, 0.124f, 0.054f, 0.036f
     };
-    // Convex, gently tapering upper chest front depth (0.060 at 1.310 -> 0.044 at 1.362)
-    // eliminates the dark horizontal trough right above the neckline peaks!
+    // Smooth, monotonically convex upper chest front depth (zero micro-inflection ripples
+    // right above the twin-triangle neckline peaks!)
     static constexpr float kRzFront[kN] = {
-        0.062f, 0.082f, 0.088f, 0.072f, 0.062f, 0.072f, 0.070f, 0.060f, 0.044f, 0.037f
+        0.062f, 0.082f, 0.088f, 0.072f, 0.062f, 0.071f, 0.068f, 0.058f, 0.045f, 0.037f
     };
     static constexpr float kRzBack[kN] = {
         0.064f, 0.086f, 0.092f, 0.072f, 0.060f, 0.068f, 0.068f, 0.056f, 0.044f, 0.037f
@@ -239,13 +239,7 @@ struct BunnyBodyRecipe {
         d += 0.0092f * groove_env * groove_x * back_mask;
     }
 
-    // Whisper-soft suprasternal collarbone dimple (delicate anime accent, NEVER a dark concave trough!)
-    if (p.y > 1.31f && p.y < 1.38f && lz > 0.015f) {
-        const float hollow_x = std::exp(-(lx * lx) / (2.0f * 0.018f * 0.018f));
-        const float hollow_y = std::exp(-((p.y - 1.352f) * (p.y - 1.352f)) / (2.0f * 0.012f * 0.012f));
-        d += 0.0026f * hollow_x * hollow_y;
-    }
-
+    // Keep upper chest smooth and convex (zero concave dimple ripples above red peaks!)
     return d;
 }
 
@@ -381,8 +375,11 @@ inline void sample_leg_spline(bool is_right, float u, Vec3& out_c, float& out_rx
 // Torso + Bust + Glutes + Upper-Thigh SDF WITHOUT arms (used to project the physical bodysuit shell cleanly!)
 [[nodiscard]] inline float evaluate_torso_shell_sdf(Vec3 p) noexcept {
     float d = sd_torso_core(p);
-    d = smin_poly(d, sd_shoulders_trapezius(p), 0.030f);
-    d = smin_poly(d, sd_teardrop_bust(p),       0.026f);
+    d = smin_poly(d, sd_shoulders_trapezius(p), 0.034f);
+    // Gentler upward bust-to-chest-wall smin blend across y in [1.23, 1.33] eliminates upper-chest
+    // curvature transition ripples while strictly keeping hard min(left, right) cleavage inside sd_teardrop_bust!
+    const float k_bust_wall = lerp_f(0.026f, 0.042f, smoothstep_f(1.225f, 1.320f, p.y));
+    d = smin_poly(d, sd_teardrop_bust(p),       k_bust_wall);
     d = smin_poly(d, sd_plush_glutes(p),        0.034f);
     d = smin_poly(d, sd_upper_thigh_sockets(p), 0.028f);
     return d;
@@ -1130,6 +1127,43 @@ struct BakeStats {
             m.vertices[v].pos = pos;
             m.vertices[v].normal = normalize_safe(evaluate_body_grad(pos), m.vertices[v].normal);
             m.vertices[v].uv.y = evaluate_arm_mask(pos);
+        }
+
+        // 2-pass targeted normal smoothing strictly across the front upper chest/décolletage
+        // (y in [1.23, 1.39], front z > 0.005, excluding sharp cleavage valley |lx| < 0.016 and arms)
+        // so specular/cel transitions stay glass-smooth with ZERO mottled banding!
+        for (int npass = 0; npass < 2; ++npass) {
+            std::vector<Vec3> n_acc(sdf_vcount, Vec3{0.0f, 0.0f, 0.0f});
+            std::vector<uint32_t> n_deg(sdf_vcount, 0u);
+            for (std::size_t k = 0; k + 2u < m.indices.size(); k += 3u) {
+                const uint32_t i0 = m.indices[k + 0u];
+                const uint32_t i1 = m.indices[k + 1u];
+                const uint32_t i2 = m.indices[k + 2u];
+                if (i0 >= sdf_vcount || i1 >= sdf_vcount || i2 >= sdf_vcount) continue;
+                const Vec3 n0 = m.vertices[i0].normal;
+                const Vec3 n1 = m.vertices[i1].normal;
+                const Vec3 n2 = m.vertices[i2].normal;
+                n_acc[i0] = n_acc[i0] + n1 + n2; n_deg[i0] += 2u;
+                n_acc[i1] = n_acc[i1] + n0 + n2; n_deg[i1] += 2u;
+                n_acc[i2] = n_acc[i2] + n0 + n1; n_deg[i2] += 2u;
+            }
+            for (std::size_t v = 0; v < sdf_vcount; ++v) {
+                if (n_deg[v] == 0u) continue;
+                const Vec3& p = m.vertices[v].pos;
+                const float lx = std::fabs(p.x - spine_x(p.y));
+                const float lz = p.z - spine_z(p.y);
+                const float chest_w = smoothstep_f(1.225f, 1.265f, p.y) *
+                                      (1.0f - smoothstep_f(1.365f, 1.400f, p.y)) *
+                                      smoothstep_f(0.005f, 0.032f, lz) *
+                                      smoothstep_f(0.012f, 0.028f, lx) *
+                                      (1.0f - smoothstep_f(0.20f, 0.45f, m.vertices[v].uv.y));
+                if (chest_w > 0.01f) {
+                    const Vec3 avg_n = normalize_safe(n_acc[v], m.vertices[v].normal);
+                    m.vertices[v].normal = normalize_safe(
+                        lerp_v3(m.vertices[v].normal, avg_n, 0.62f * chest_w),
+                        m.vertices[v].normal);
+                }
+            }
         }
     }
 

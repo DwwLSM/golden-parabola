@@ -297,6 +297,12 @@ public:
             dyn_banner = tbuf;
             banner_text = dyn_banner;
             banner_border = {1.0f, 0.26f, 0.22f, 1.0f};
+        } else if (sn.beat == GameBeat::Lobby && sn.school_npc_reply_active) {
+            const char* rk = "hud.school_reply_keeper";
+            if (sn.school_npc_reply_role == SchoolNpcRole::PeekingDean) rk = "hud.school_reply_dean";
+            else if (sn.school_npc_reply_role == SchoolNpcRole::NappingClassmate) rk = "hud.school_reply_classmate";
+            banner_text = loc.get(rk);
+            banner_border = {0.98f, 0.84f, 0.30f, 1.0f};
         } else if (sn.beat == GameBeat::Lobby && sn.bunny_girl_reply_active) {
             banner_text = loc.get("hud.bunny_reply_prompt");
             banner_border = {1.0f, 0.44f, 0.78f, 1.0f};
@@ -564,7 +570,18 @@ public:
             return std::string(loc.get("hover.auntie_chat"));
         }
         if (sn.hovered_target == LobbyTarget::BunnyGirlNpc) {
+            if (sn.bunny_server_variant == BunnyServerVariant::GreasyUncle) {
+                return std::string(loc.get(sn.bunny_girl_drink_claimed ? "hover.bunny_uncle_chat" : "hover.bunny_uncle_drink"));
+            }
             return std::string(loc.get(sn.bunny_girl_drink_claimed ? "hover.bunny_chat" : "hover.bunny_drink"));
+        }
+        if (sn.hovered_target == LobbyTarget::SchoolNpc && sn.hovered_school_npc >= 0) {
+            if (sn.hovered_school_npc == 0) {
+                const bool is_u = (sn.school_keeper_variant == SchoolKeeperVariant::GrumpyUncle);
+                return std::string(loc.get(is_u ? "hover.school_keeper_uncle" : "hover.school_keeper_auntie"));
+            }
+            if (sn.hovered_school_npc == 1) return std::string(loc.get("hover.school_dean"));
+            return std::string(loc.get("hover.school_classmate"));
         }
         if (sn.hovered_target == LobbyTarget::ExteriorPickup && sn.hovered_pickup_index >= 0 &&
             sn.hovered_pickup_index < static_cast<int8_t>(session.current_round().exterior_venue.pickup_count)) {

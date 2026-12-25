@@ -458,6 +458,7 @@ uniform float uTime;
 out vec3 vLocalPos;
 out vec3 vWorldPos;
 out vec3 vNormal;
+out vec3 vHeadFwd;
 out vec4 vColor;
 out vec2 vUv;
 
@@ -481,6 +482,7 @@ void main() {
     vec4 wp = uModel * vec4(anim_pos, 1.0);
     vWorldPos = wp.xyz;
     vNormal = normalize(mat3(uModel) * aNormal);
+    vHeadFwd = normalize(mat3(uModel) * vec3(0.0, 0.06, 1.0));
     vColor = aColor;
     vUv = aUv;
     gl_Position = uViewProj * wp;
@@ -491,6 +493,7 @@ inline constexpr const char* kBunnyFragBody = R"GLSL(
 in vec3 vLocalPos;
 in vec3 vWorldPos;
 in vec3 vNormal;
+in vec3 vHeadFwd;
 in vec4 vColor;
 in vec2 vUv;
 
@@ -532,18 +535,33 @@ void main() {
 
     if (vUv.x < -0.5) {
         // =====================================================================
-        // CHANNEL A (uv.x < -0.5): PROCEDURAL 256x256 2D ANIME FACE TEXTURE
+        // CHANNEL A (uv.x < -0.5): FIGURINE-GRADE 3D ANIME FACE (NORMAL TRANSFER
+        //   + CLEAN 2-TONE CEL RAMP + SOFT BANGS FOREHEAD CAST SHADOW!)
         // =====================================================================
-        vec2 fuv = clamp(vec2(-(vUv.x + 1.0), vUv.y), vec2(0.005), vec2(0.995));
+        vec2 fuv = clamp(vec2(-(vUv.x + 1.0), vUv.y), vec2(0.004), vec2(0.996));
         vec3 face_tex = texture(uFaceTex, fuv).rgb;
-        // Soft, luminous anime face ramp so eyes, blush & delicate lips stay crisp and radiant!
-        float face_wrap = clamp(dot(N, L1) * 0.38 + 0.62, 0.0, 1.0);
-        float face_sh = 1.0 - smoothstep(0.24, 0.72, face_wrap);
-        vec3 warm_face = mix(face_tex, face_tex * vec3(0.98, 0.86, 0.84), face_sh * 0.26);
-        vec3 face_light = uAmbientColor * 0.78 + uLightColor * (mix(0.70, 1.00, face_wrap) * 0.52)
-                        + vec3(0.20, 0.18, 0.20) * (ndl3 * 0.28);
-        final_rgb = warm_face * clamp(face_light, vec3(0.55), vec3(1.12))
-                  + vec3(0.98, 0.78, 0.88) * (fresnel * 0.06);
+        float is_porcelain_anime = smoothstep(0.93, 0.96, vColor.r);
+
+        // Anime Face Normal Transfer: flatten spherical head normals strongly toward forward face plane
+        // so cheeks & chin stay luminous with ZERO muddy 3D ball darkness!
+        vec3 Nf = normalize(mix(N, normalize(vHeadFwd), mix(0.48, 0.78, is_porcelain_anime)));
+        float fn_l = clamp(dot(Nf, L1) * 0.50 + 0.50, 0.0, 1.0);
+        float fcel = smoothstep(0.28, 0.56, fn_l);
+        // Subtle warm edge shadow only at grazing temples/jaw
+        float side_edge = 1.0 - clamp(dot(N, normalize(vHeadFwd)), 0.0, 1.0);
+        float edge_sh = smoothstep(0.32, 0.85, side_edge) * (1.0 - fcel * 0.55);
+
+        vec3 warm_face = mix(face_tex, face_tex * vec3(0.98, 0.84, 0.82), clamp((1.0 - fcel) * 0.22 + edge_sh * 0.16, 0.0, 0.30));
+
+        // Soft scalloped bangs cast shadow across upper forehead so 3D Bezier bangs & 2D face share one lighting world!
+        float bang_wave = 0.59 + 0.028 * cos((fuv.x - 0.50) * 28.0) - 0.035 * abs(fuv.x - 0.50);
+        float bangs_shadow = smoothstep(bang_wave - 0.045, bang_wave + 0.040, fuv.y) * is_porcelain_anime;
+        warm_face = mix(warm_face, warm_face * vec3(0.87, 0.84, 0.90), bangs_shadow * 0.65);
+
+        vec3 face_light = uAmbientColor * 0.78 + uLightColor * (mix(0.84, 1.00, fcel) * 0.54)
+                        + vec3(0.22, 0.20, 0.22) * (max(dot(Nf, L3), 0.0) * 0.28);
+        final_rgb = warm_face * clamp(face_light, vec3(0.68), vec3(1.10))
+                  + vec3(0.98, 0.80, 0.88) * (fresnel * 0.05);
     } else if (vUv.x > 2.5) {
         // =====================================================================
         // CHANNEL B (uv.x > 2.5): PHYSICAL PATENT-LEATHER BODYSUIT SHELL (+2.8 mm)
@@ -615,13 +633,20 @@ void main() {
         float bot_front_w = smoothstep(0.54, 0.46, u_ang);
         float y_bot = mix(y_bot_back, y_bot_front, bot_front_w) + 0.012;
 
-        // Warm Luminous Porcelain Skin (warm peachy-rose shadow tint -> ZERO gray patches!)
-        vec3 skin_albedo = vec3(0.980, 0.862, 0.790);
-        float shadow_t = 1.0 - smoothstep(0.08, 0.66, wrap_l);
-        vec3 skin_tint = mix(skin_albedo, vec3(0.92, 0.71, 0.65), shadow_t * 0.34);
-        float skin_spec = pow(max(dot(N, H1), 0.0), 26.0) * 0.10 + pow(max(dot(N, H3), 0.0), 20.0) * 0.06;
-        vec3 skin_rgb = skin_tint * diffuse_light + vec3(1.0, 0.96, 0.93) * skin_spec
-                      + vec3(0.98, 0.72, 0.84) * (fresnel * 0.08);
+        // Warm Matte-Velvet Luminous Porcelain Skin (ZERO white plastic specular -> ZERO gray-white chest banding!)
+        vec3 skin_albedo = vColor.rgb;
+        float wrap_skin = clamp(dot(N, L1) * 0.42 + 0.58, 0.0, 1.0);
+        float skin_cel = mix(0.76, 1.00, smoothstep(0.18, 0.78, wrap_skin));
+        float shadow_t = 1.0 - smoothstep(0.14, 0.66, wrap_skin);
+        vec3 skin_tint = mix(skin_albedo, skin_albedo * vec3(0.95, 0.83, 0.81), shadow_t * 0.30);
+        vec3 skin_light = uAmbientColor * 0.74 + uLightColor * (skin_cel * 0.56)
+                        + vec3(0.14, 0.12, 0.18) * (ndl2 * 0.22)
+                        + vec3(0.24, 0.20, 0.19) * (ndl3 * 0.26);
+        // Ultra-soft warm velvet peach glow only (no harsh white plastic specular flashes!)
+        float velvet_sheen = pow(max(dot(N, H3), 0.0), 8.0) * 0.025;
+        vec3 skin_rgb = skin_tint * clamp(skin_light, vec3(0.56), vec3(1.12))
+                      + vec3(1.00, 0.90, 0.86) * velvet_sheen
+                      + vec3(0.98, 0.76, 0.84) * (fresnel * 0.05);
 
         // Sheer Black Fishnet Stockings (Fresnel skin translucency + fwidth anti-aliased diamond weave!)
         float t_leg = clamp((y - 0.082) / (0.835 - 0.082), 0.0, 1.0);
@@ -676,6 +701,39 @@ void main() {
     final_rgb *= clamp(uLightLevel, 0.25, 1.0);
     final_rgb += vec3(0.98, 0.84, 0.26) * (uHighlightBoost * 0.24);
     FragColor = vec4(final_rgb, vColor.a);
+}
+)GLSL";
+
+// -----------------------------------------------------------------------------
+// 4d. Textured 3D Scene Panel Shader (Procedural Retro School Chalkboards,
+//     Plaques, Motto Banners & Bulletin Boards — GLSL 330 Core / 300 ES Common Subset)
+// -----------------------------------------------------------------------------
+inline constexpr const char* kTex3DFragBody = R"GLSL(
+in vec3 vWorldPos;
+in vec3 vNormal;
+in vec4 vColor;
+in vec2 vUv;
+
+uniform sampler2D uTex;
+uniform vec3 uLightDir;
+uniform vec3 uLightColor;
+uniform vec3 uAmbientColor;
+uniform float uLightLevel;
+uniform float uHighlightBoost;
+
+out vec4 FragColor;
+
+void main() {
+    vec4 texel = texture(uTex, vUv);
+    if (texel.a < 0.02) discard;
+    vec3 N = normalize(vNormal);
+    vec3 L = normalize(uLightDir);
+    float ndl = max(dot(N, L), 0.0);
+    float cel = mix(0.66, 1.00, smoothstep(0.15, 0.70, ndl));
+    vec3 rgb = texel.rgb * vColor.rgb * (uAmbientColor * 0.76 + uLightColor * (cel * 0.72));
+    rgb *= clamp(uLightLevel, 0.25, 1.0);
+    rgb += vec3(0.98, 0.84, 0.26) * (uHighlightBoost * 0.22);
+    FragColor = vec4(rgb, texel.a * vColor.a);
 }
 )GLSL";
 

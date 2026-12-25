@@ -222,7 +222,75 @@
       position: fixed; top: 56%; left: 50%; transform: translateX(-50%);
       background: var(--panel); border: 1px solid rgba(245, 200, 56, 0.8);
       color: #f9eb9b; padding: 7px 15px; border-radius: 99px; font-size: 13px;
-      font-weight: 600; display: none; z-index: 17; pointer-events: none;
+      font-weight: 600; display: none; z-index: 22; pointer-events: auto; cursor: pointer;
+    }
+    /* =========================================================================
+       Mobile Touch Controls (Strictly hidden on desktop; auto-shown in touch_mode!)
+       ========================================================================= */
+    #btn-touch-pause {
+      display: none; align-items: center; justify-content: center;
+      width: 38px; height: 38px; padding: 0; border-radius: 10px;
+      background: var(--panel); border: 1px solid rgba(245, 200, 56, 0.55);
+      color: var(--gold); font-size: 18px; font-weight: 800;
+      cursor: pointer; pointer-events: auto; flex-shrink: 0; backdrop-filter: blur(6px);
+    }
+    #touch-joystick {
+      position: fixed; bottom: max(76px, calc(env(safe-area-inset-bottom) + 66px)); left: 18px;
+      width: 118px; height: 118px; border-radius: 50%;
+      background: rgba(16, 26, 22, 0.52); border: 2px solid rgba(194, 214, 199, 0.44);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38); backdrop-filter: blur(5px);
+      display: none; align-items: center; justify-content: center;
+      z-index: 23; pointer-events: auto; touch-action: none;
+    }
+    #touch-joy-knob {
+      width: 48px; height: 48px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #ffe680 0%, #e6ac24 100%);
+      border: 2px solid rgba(255, 255, 255, 0.72);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+      pointer-events: none; will-change: transform;
+    }
+    #touch-right-pad {
+      position: fixed; bottom: max(76px, calc(env(safe-area-inset-bottom) + 66px)); right: 16px;
+      display: none; flex-direction: column; align-items: flex-end; gap: 10px;
+      z-index: 23; pointer-events: none;
+    }
+    .touch-act-btn {
+      min-width: 78px; height: 48px; padding: 0 14px; border-radius: 99px;
+      background: rgba(16, 26, 22, 0.82); border: 1.5px solid rgba(194, 214, 199, 0.45);
+      color: #eef4f0; font-size: 13px; font-weight: 800; letter-spacing: 0.4px;
+      cursor: pointer; pointer-events: auto; touch-action: none; backdrop-filter: blur(6px);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+      transition: transform 0.08s ease, background 0.14s ease, border-color 0.14s ease;
+    }
+    .touch-act-btn:active { transform: scale(0.94); }
+    #btn-touch-interact.ready {
+      background: linear-gradient(180deg, #fae064 0%, #d99c18 100%);
+      color: #131c17; border-color: #fff3b0;
+      box-shadow: 0 0 18px rgba(245, 200, 56, 0.55);
+    }
+    #btn-touch-crouch.active {
+      background: rgba(56, 224, 120, 0.32); border-color: var(--green); color: #dcffec;
+    }
+    @media (max-width: 640px) {
+      #hud-top { left: 10px; right: 10px; gap: 6px; font-size: 11px; }
+      .pill { padding: 6px 9px; gap: 6px; border-radius: 9px; }
+      #style-badge { min-width: 30px; height: 24px; font-size: 13px; padding: 0 5px; }
+      #hud-hold-wrap { left: 10px; width: 176px; padding: 5px 9px; }
+      #hud-buff-bar { left: 10px; max-width: 225px; }
+      #hud-banner { font-size: 12px; padding: 6px 12px; max-width: calc(100vw - 24px); white-space: normal; text-align: center; }
+      #banter-toast { right: 10px; max-width: 240px; font-size: 12px; padding: 8px 11px; }
+      #hover-prompt { font-size: 12px; padding: 6px 12px; max-width: calc(100vw - 32px); text-align: center; }
+      #hud-actions { bottom: max(10px, env(safe-area-inset-bottom)); gap: 5px; width: calc(100vw - 16px); }
+      #hud-actions .btn { padding: 7px 9px; font-size: 11.5px; }
+      #touch-joystick { bottom: max(64px, calc(env(safe-area-inset-bottom) + 56px)); left: 14px; width: 112px; height: 112px; }
+      #touch-right-pad { bottom: max(64px, calc(env(safe-area-inset-bottom) + 56px)); right: 14px; gap: 9px; }
+      #hud-tissue-pill { bottom: max(196px, calc(env(safe-area-inset-bottom) + 188px)); right: 10px; font-size: 11px; max-width: 220px; }
+    }
+    @media (max-height: 460px) {
+      #touch-joystick { width: 96px; height: 96px; bottom: 56px; left: 14px; }
+      #touch-joy-knob { width: 40px; height: 40px; }
+      #touch-right-pad { bottom: 56px; right: 14px; flex-direction: row; gap: 8px; }
+      .touch-act-btn { min-width: 72px; height: 42px; font-size: 12px; }
     }
     #toast {
       position: fixed; bottom: max(76px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
@@ -313,9 +381,12 @@
   <!-- In-Viewport Top HUD Pills -->
   <div id="hud-top" style="display:none;">
     <div class="pill" id="hud-left">R1 · 常温矿泉水 · 分数 0</div>
-    <div class="pill" id="hud-right-pill">
-      <span id="style-badge">D</span>
-      <span id="hud-right">28 dB</span>
+    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+      <div class="pill" id="hud-right-pill">
+        <span id="style-badge">D</span>
+        <span id="hud-right">28 dB</span>
+      </div>
+      <button id="btn-touch-pause" aria-label="Pause" onclick="gpCall('gp_web_open_pause')">☰</button>
     </div>
   </div>
 
@@ -334,9 +405,18 @@
   <div id="hud-gesture-meta"><span id="gesture-title">男厕舞曲节拍轨</span><span id="gesture-verdict"></span></div>
   <div id="combo-popup"></div>
   <div id="banter-toast"></div>
-  <div id="hover-prompt"></div>
+  <div id="hover-prompt" onclick="gpCall('gp_web_trigger_interact')"></div>
   <div id="hud-tissue-pill"></div>
   <div id="toast"></div>
+
+  <!-- Mobile Touch Controls (Auto-shown ONLY in touch_mode during Lobby / Free-Roam!) -->
+  <div id="touch-joystick" aria-label="Move Joystick">
+    <div id="touch-joy-knob"></div>
+  </div>
+  <div id="touch-right-pad">
+    <button id="btn-touch-crouch" class="touch-act-btn">蹲下</button>
+    <button id="btn-touch-interact" class="touch-act-btn">互动 (E)</button>
+  </div>
 
   <!-- Clean Diegetic Bottom Action Bar (Only top-level Lobby toggles; walk up & Click/E on 3D fixtures directly!) -->
   <div id="hud-actions" style="display:none;">
@@ -554,6 +634,128 @@
     let lastReportedTopInset = -1;
     let toastTimer = null;
     let banterTimer = null;
+    let touchControlsActive = ('ontouchstart' in window || navigator.maxTouchPoints > 0 ||
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches));
+    let joyActiveId = null;
+
+    function resetTouchJoystick() {
+      joyActiveId = null;
+      const knob = document.getElementById('touch-joy-knob');
+      if (knob) knob.style.transform = 'translate(0px, 0px)';
+      if (engineReady && window.Module && Module._gp_web_set_touch_move) {
+        Module._gp_web_set_touch_move(0, 0);
+      }
+    }
+
+    function updateTouchJoystickFromClient(clientX, clientY) {
+      const base = document.getElementById('touch-joystick');
+      const knob = document.getElementById('touch-joy-knob');
+      if (!base || !knob) return;
+      const r = base.getBoundingClientRect();
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
+      const maxR = Math.max(24, r.width * 0.36);
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR && dist > 1e-4) {
+        dx = (dx / dist) * maxR;
+        dy = (dy / dist) * maxR;
+      }
+      knob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+      let nx = dx / maxR;
+      let ny = -dy / maxR; // Pushing up on screen = +forward!
+      if (Math.hypot(nx, ny) < 0.08) { nx = 0; ny = 0; }
+      if (engineReady && window.Module && Module._gp_web_set_touch_move) {
+        Module._gp_web_set_touch_move(nx, ny);
+      }
+    }
+
+    window.addEventListener('touchstart', () => {
+      if (!touchControlsActive) {
+        touchControlsActive = true;
+        if (engineReady && window.Module && Module._gp_web_set_touch_mode) {
+          Module._gp_web_set_touch_mode(1);
+        }
+      }
+    }, { passive: true, capture: true });
+
+    (function initTouchControls() {
+      const joy = document.getElementById('touch-joystick');
+      if (joy) {
+        joy.addEventListener('touchstart', e => {
+          e.preventDefault(); e.stopPropagation();
+          resumeWebAudioOnGesture();
+          touchControlsActive = true;
+          if (joyActiveId === null && e.changedTouches.length > 0) {
+            const t = e.changedTouches[0];
+            joyActiveId = t.identifier;
+            updateTouchJoystickFromClient(t.clientX, t.clientY);
+          }
+        }, { passive: false });
+        joy.addEventListener('touchmove', e => {
+          e.preventDefault(); e.stopPropagation();
+          for (let i = 0; i < e.changedTouches.length; ++i) {
+            const t = e.changedTouches[i];
+            if (t.identifier === joyActiveId) {
+              updateTouchJoystickFromClient(t.clientX, t.clientY);
+              break;
+            }
+          }
+        }, { passive: false });
+        const endTouch = e => {
+          e.preventDefault(); e.stopPropagation();
+          for (let i = 0; i < e.changedTouches.length; ++i) {
+            if (e.changedTouches[i].identifier === joyActiveId) {
+              resetTouchJoystick();
+              break;
+            }
+          }
+        };
+        joy.addEventListener('touchend', endTouch, { passive: false });
+        joy.addEventListener('touchcancel', endTouch, { passive: false });
+
+        // Pointer fallback for Playwright / touch-enabled styluses
+        joy.addEventListener('pointerdown', e => {
+          if (e.pointerType === 'mouse' && !touchControlsActive) return;
+          if (joyActiveId !== null) return;
+          e.preventDefault(); e.stopPropagation();
+          joyActiveId = 'p' + e.pointerId;
+          try { joy.setPointerCapture(e.pointerId); } catch (_) {}
+          updateTouchJoystickFromClient(e.clientX, e.clientY);
+        });
+        joy.addEventListener('pointermove', e => {
+          if (joyActiveId !== 'p' + e.pointerId) return;
+          e.preventDefault(); e.stopPropagation();
+          updateTouchJoystickFromClient(e.clientX, e.clientY);
+        });
+        const endPtr = e => {
+          if (joyActiveId !== 'p' + e.pointerId) return;
+          e.preventDefault(); e.stopPropagation();
+          resetTouchJoystick();
+        };
+        joy.addEventListener('pointerup', endPtr);
+        joy.addEventListener('pointercancel', endPtr);
+      }
+
+      const bindTouchBtn = (id, fn) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        let lastFire = 0;
+        const fire = e => {
+          e.preventDefault(); e.stopPropagation();
+          const now = performance.now();
+          if (now - lastFire < 110) return;
+          lastFire = now;
+          resumeWebAudioOnGesture();
+          fn();
+        };
+        el.addEventListener('touchstart', fire, { passive: false });
+        el.addEventListener('click', fire);
+      };
+      bindTouchBtn('btn-touch-crouch', () => gpCall('gp_web_toggle_crouch'));
+      bindTouchBtn('btn-touch-interact', () => gpCall('gp_web_trigger_interact'));
+    })();
 
     // Wrap-safe & HiDPI-safe dynamic vertical anchoring for HTML + WebGL 2D HUD elements
     function syncHudClearance(showHoldGauge) {
@@ -647,7 +849,8 @@
         showFatalError('Engine reported not ready when opening door.');
         return;
       }
-      if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
+      if (touchControlsActive || 'ontouchstart' in window || navigator.maxTouchPoints > 0) {
+        touchControlsActive = true;
         if (Module._gp_web_set_touch_mode) Module._gp_web_set_touch_mode(1);
       }
       gpCall('gp_web_trigger_door_open');
@@ -844,7 +1047,8 @@
         boardTitle: '卫生评比表 & 15 项异常图鉴（憋意已暂停）', daily: '开启每日一厕', close: '返回大厅',
         score: '分数', coins: '体面币', codex: '图鉴', raw: '原', bestD: '桌面最高', bestT: '触屏最高', rounds: '通关轮数', streak: '最佳连胜',
         free: '免费', owned: '已拥有', equipped: '已装备', pause: '游戏已暂停', ptrLost: '指针锁已松开 — 点击继续返回站位',
-        pauseResume: '继续游玩', pauseRestart: '重新开始', pauseMirror: '镜子设置'
+        pauseResume: '继续游玩', pauseRestart: '重新开始', pauseMirror: '镜子设置',
+        touchInteract: '互动 (E)', touchCrouch: '蹲下', touchStand: '起身'
       },
       'zh-TW': {
         rush: '憋不住了 (Rush)', sinkCover: '洗手盆假裝濺濕', washHands: '去洗手台洗手 (+250)', exitWashed: '清爽出門結算', exitUnwashed: '不洗手直接開溜', pianoBtn: '鋼琴音遊 (4軌)', vending: '售貨機飲料', mirror: '鏡子設定', board: '評比表/圖鑑', themeLbl: '男廁主題 / Restroom Theme',
@@ -863,7 +1067,8 @@
         boardTitle: '衛生評比表 & 15 項異常圖鑑（憋意已暫停）', daily: '開啟每日一廁', close: '返回大廳',
         score: '分數', coins: '體面幣', codex: '圖鑑', raw: '原', bestD: '桌面最高', bestT: '觸控最高', rounds: '通關輪數', streak: '最佳連勝',
         free: '免費', owned: '已擁有', equipped: '已裝備', pause: '遊戲已暫停', ptrLost: '指標鎖已解除 — 點擊繼續返回站位',
-        pauseResume: '繼續遊玩', pauseRestart: '重新開始', pauseMirror: '鏡子設定'
+        pauseResume: '繼續遊玩', pauseRestart: '重新開始', pauseMirror: '鏡子設定',
+        touchInteract: '互動 (E)', touchCrouch: '蹲下', touchStand: '起身'
       },
       'en-US': {
         rush: 'Rush! (Space)', sinkCover: 'Cover Up at Sink', washHands: 'Wash Hands (+250)', exitWashed: 'Exit Cleanly', exitUnwashed: 'Sneak Out Unwashed', pianoBtn: 'Piano Rhythm (4-Lane)', vending: 'Vending Drinks', mirror: 'Mirror Settings', board: 'Board & Codex', themeLbl: 'Restroom Theme',
@@ -882,7 +1087,8 @@
         boardTitle: 'Hygiene Board & 15-Anomaly Codex', daily: 'Daily Toilet', close: 'Return to Lobby',
         score: 'Score', coins: 'Coins', codex: 'Codex', raw: 'Raw', bestD: 'Desktop Best', bestT: 'Touch Best', rounds: 'Rounds', streak: 'Streak',
         free: 'FREE', owned: 'OWNED', equipped: 'EQUIPPED', pause: 'GAME PAUSED', ptrLost: 'Pointer Lock released — Click Resume',
-        pauseResume: 'Resume', pauseRestart: 'Restart Round', pauseMirror: 'Mirror Settings'
+        pauseResume: 'Resume', pauseRestart: 'Restart Round', pauseMirror: 'Mirror Settings',
+        touchInteract: 'Interact', touchCrouch: 'Crouch', touchStand: 'Stand'
       }
     };
 
@@ -905,6 +1111,10 @@
       document.getElementById('btn-pause-resume').textContent = s.pauseResume;
       document.getElementById('btn-pause-restart').textContent = s.pauseRestart;
       document.getElementById('btn-pause-mirror').textContent = s.pauseMirror;
+      const ti = document.getElementById('btn-touch-interact');
+      if (ti) ti.textContent = s.touchInteract;
+      const tc = document.getElementById('btn-touch-crouch');
+      if (tc) tc.textContent = s.touchCrouch;
     }
 
     function syncVendingList(data, s) {
@@ -1123,6 +1333,33 @@
           document.getElementById('btn-mirror').style.display = inLobbyContext ? 'inline-block' : 'none';
           document.getElementById('btn-board').style.display = inLobbyContext ? 'inline-block' : 'none';
 
+          // Mobile Touch Controls visibility & live reactive state (strictly hidden on desktop!)
+          const isTouch = Boolean(touchControlsActive || data.touch_mode);
+          const showTouchRoam = isTouch && doorOpen && (data.beat === 0);
+          const joyEl = document.getElementById('touch-joystick');
+          const rpadEl = document.getElementById('touch-right-pad');
+          const pauseBtnEl = document.getElementById('btn-touch-pause');
+          if (joyEl) {
+            joyEl.style.display = showTouchRoam ? 'flex' : 'none';
+            if (!showTouchRoam && joyActiveId !== null) resetTouchJoystick();
+          }
+          if (rpadEl) rpadEl.style.display = showTouchRoam ? 'flex' : 'none';
+          if (pauseBtnEl) pauseBtnEl.style.display = (isTouch && doorOpen) ? 'inline-flex' : 'none';
+          if (showTouchRoam) {
+            const cBtn = document.getElementById('btn-touch-crouch');
+            if (cBtn) {
+              cBtn.classList.toggle('active', Boolean(data.crouching));
+              cBtn.textContent = data.crouching ? s.touchStand : s.touchCrouch;
+            }
+            const iBtn = document.getElementById('btn-touch-interact');
+            if (iBtn) {
+              const hasTarget = (data.hovered_target > 0) ||
+                (data.held_tissue && data.held_tissue !== 'none') ||
+                Boolean(data.auntie_reply) || Boolean(data.bunny_reply) || Boolean(data.school_npc_reply);
+              iBtn.classList.toggle('ready', hasTarget);
+            }
+          }
+
           // Event Banner
           const banner = document.getElementById('hud-banner');
           let msg = '';
@@ -1130,6 +1367,19 @@
             const ts = (data.tremble_sec || 0).toFixed(1);
             msg = data.locale === 'en-US' ? `LEGS SHAKING! ${ts}s LEFT — GET TO A URINAL!`
                 : (data.locale === 'zh-TW' ? `腿開始發抖了！還能硬撐 ${ts} 秒，快衝小便池！` : `腿开始发抖了！还能硬撑 ${ts} 秒，快冲小便池！`);
+          }
+          else if (data.beat === 0 && data.school_npc_reply) {
+            const role = data.school_npc_reply_role || 0;
+            if (role === 1) {
+              msg = data.locale === 'en-US' ? '[Space] "Yes, Teacher! Heading straight back to class!" (+10 Coins)'
+                  : (data.locale === 'zh-TW' ? '[Space] 「報告主任！馬上回教室刷題！」（緩解尷尬 +10 體面幣）' : '[Space] “报告主任！马上回教室刷题！”（缓解尴尬 +10 体面币）');
+            } else if (role === 2) {
+              msg = data.locale === 'en-US' ? '[Space] "Thanks buddy, I owe you a soda!" (+10 Coins)'
+                  : (data.locale === 'zh-TW' ? '[Space] 「謝了兄弟，下課請你喝橘子汽水！」（+10 體面幣）' : '[Space] “谢了兄弟，下课请你喝橘子汽水！”（+10 体面币）');
+            } else {
+              msg = data.locale === 'en-US' ? '[Space] "Thanks! Best tuck shop on campus!" (+10 Coins)'
+                  : (data.locale === 'zh-TW' ? '[Space] 「謝謝老闆！咱校福利社最良心！」（+10 體面幣）' : '[Space] “谢谢老板！咱校小卖部最良心！”（+10 体面币）');
+            }
           }
           else if (data.beat === 0 && data.bunny_reply) {
             msg = data.locale === 'en-US' ? '[Space] "Cheers! Save me a seat!" (-8% Tension +10 Coins)'

@@ -82,7 +82,8 @@ enum class LobbyTarget : uint8_t {
     PianoBody,
     CleaningAuntie,
     ExteriorPickup,
-    BunnyGirlNpc
+    BunnyGirlNpc,
+    SchoolNpc
 };
 
 enum class CringeEndingType : uint8_t {
@@ -320,6 +321,30 @@ struct SessionSnapshot {
     bool bunny_girl_reply_active{false};
     float bunny_girl_reply_timer{0.0f};
     bool bunny_girl_drink_claimed{false};
+
+    // v0.1.13 90s School Randomized Atmosphere & Interactive Campus NPCs
+    SchoolTimeMood school_mood{SchoolTimeMood::SunlitAfternoon};
+    SchoolChalkboardKind school_chalkboard{SchoolChalkboardKind::ParabolaMath};
+    uint8_t school_motto_variant{0};
+    uint8_t school_hallway_flavor{0};
+    SchoolKeeperVariant school_keeper_variant{SchoolKeeperVariant::WarmAuntie};
+    int8_t hovered_school_npc{-1}; // 0=Keeper, 1=Dean, 2=Classmate
+    bool school_keeper_present{false};
+    Vec3 school_keeper_pos{};
+    float school_keeper_yaw{0.0f};
+    bool school_keeper_gift_claimed{false};
+    bool school_dean_present{false};
+    bool school_dean_at_window{true};
+    Vec3 school_dean_pos{};
+    float school_dean_yaw{0.0f};
+    bool school_classmate_present{false};
+    uint8_t school_classmate_desk{0};
+    Vec3 school_classmate_pos{};
+    float school_classmate_yaw{0.0f};
+    bool school_classmate_helped{false};
+    bool school_npc_reply_active{false};
+    float school_npc_reply_timer{0.0f};
+    SchoolNpcRole school_npc_reply_role{SchoolNpcRole::TuckShopKeeper};
 
     // v0.1.12 Lobby / Exterior Hold-Shift Crouch State
     bool player_crouching{false};
@@ -878,25 +903,37 @@ public:
         }
 
         const bool is_classic = (snap_.bunny_server_variant == BunnyServerVariant::ClassicDeadpan);
-        const char* line_key = is_classic ? "banter.bunny_classic.chat.0" : "banter.bunny.chat.0";
+        const bool is_uncle   = (snap_.bunny_server_variant == BunnyServerVariant::GreasyUncle);
+        const char* line_key = is_uncle
+            ? "banter.bunny_uncle.chat.0"
+            : (is_classic ? "banter.bunny_classic.chat.0" : "banter.bunny.chat.0");
         if (snap_.hold_it_stage == HoldItStage::WetPants || snap_.wet_pants) {
-            line_key = "banter.bunny.wet_pants";
+            line_key = is_uncle ? "banter.bunny_uncle.wet_pants" : "banter.bunny.wet_pants";
         } else if (snap_.hold_it_stage == HoldItStage::Trembling) {
-            line_key = "banter.bunny.trembling";
+            line_key = is_uncle ? "banter.bunny_uncle.trembling" : "banter.bunny.trembling";
         } else if (snap_.held_tissue == HeldTissueState::Wet || snap_.placed_wet_tissue_count > 0u) {
-            line_key = "banter.bunny.wet_tissue";
+            line_key = is_uncle ? "banter.bunny_uncle.wet_tissue" : "banter.bunny.wet_tissue";
         } else if (!snap_.bunny_girl_drink_claimed) {
             snap_.bunny_girl_drink_claimed = true;
             snap_.last_pickup_name_key = "pickup.club_bunny_special.name";
+            const char* gift_key = is_uncle
+                ? "banter.bunny_uncle.drink_gift"
+                : (is_classic ? "banter.bunny_classic.drink_gift" : "banter.bunny.drink_gift");
             apply_wild_drink_effects(
                 0.42f, 0.38f, 0.0f, 0.015f, 1.35f, 0.10f,
                 true, {1.00f, 0.54f, 0.78f, 0.94f}, false,
-                is_classic ? "banter.bunny_classic.drink_gift" : "banter.bunny.drink_gift", out_cues);
+                gift_key, out_cues);
             line_key = nullptr; // Already emitted gift banter!
         } else {
-            line_key = ((bunny_talk_count_ & 1u) == 0u)
-                ? (is_classic ? "banter.bunny_classic.chat.0" : "banter.bunny.chat.0")
-                : "banter.bunny.chat.1";
+            if (is_uncle) {
+                line_key = ((bunny_talk_count_ & 1u) == 0u)
+                    ? "banter.bunny_uncle.chat.0"
+                    : "banter.bunny_uncle.chat.1";
+            } else {
+                line_key = ((bunny_talk_count_ & 1u) == 0u)
+                    ? (is_classic ? "banter.bunny_classic.chat.0" : "banter.bunny.chat.0")
+                    : "banter.bunny.chat.1";
+            }
         }
 
         // Also allow claiming the complimentary tray drink on a follow-up talk if player wasn't WetPants
@@ -930,12 +967,13 @@ public:
         if (snap_.hold_it_stage == HoldItStage::Climbing) {
             snap_.hold_it_tension = std::fmax(0.0f, snap_.hold_it_tension - 0.08f);
         }
+        const bool is_uncle = (snap_.bunny_server_variant == BunnyServerVariant::GreasyUncle);
         if (!bunny_replied_this_round_) {
             bunny_replied_this_round_ = true;
             save_.dignity_coins += 10;
-            emit_banter("banter.bunny.reply.0", true);
+            emit_banter(is_uncle ? "banter.bunny_uncle.reply.0" : "banter.bunny.reply.0", true);
         } else {
-            emit_banter("banter.bunny.reply.1", true);
+            emit_banter(is_uncle ? "banter.bunny_uncle.reply.1" : "banter.bunny.reply.1", true);
         }
         bunny_talking_timer_ = std::fmin(bunny_talking_timer_, 1.5f);
         if (out_cues) out_cues->bunny_girl_chime = true;
@@ -967,6 +1005,131 @@ public:
         snap_.bunny_server_variant = variant;
         snap_.bunny_ear_pose = ear_pose;
         snap_.bunny_face_style = face_style;
+    }
+
+    // Interactive 90s School Campus NPCs (Tuck Shop Keeper, Peeking Dean, Napping/Tissue Classmate)
+    bool interact_school_npc(SchoolNpcRole role, AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby || snap_.exterior_venue_kind != ExteriorVenueKind::School90s) return false;
+        const bool is_wet = (snap_.hold_it_stage == HoldItStage::WetPants || snap_.wet_pants);
+        const bool is_trem = (snap_.hold_it_stage == HoldItStage::Trembling);
+
+        if (role == SchoolNpcRole::TuckShopKeeper) {
+            if (!snap_.school_keeper_present) return false;
+            const bool is_uncle = (snap_.school_keeper_variant == SchoolKeeperVariant::GrumpyUncle);
+            const Vec3 to_p = snap_.player_pos - snap_.school_keeper_pos;
+            if (length_sq({to_p.x, 0.0f, to_p.z}) > 1e-4f) {
+                snap_.school_keeper_yaw = std::atan2(to_p.x, to_p.z);
+            }
+            const char* lk = is_uncle ? "banter.school_keeper_uncle.chat.0" : "banter.school_keeper_auntie.chat.0";
+            if (is_wet) {
+                lk = is_uncle ? "banter.school_keeper_uncle.wet" : "banter.school_keeper_auntie.wet";
+            } else if (!snap_.school_keeper_gift_claimed) {
+                snap_.school_keeper_gift_claimed = true;
+                ++snap_.ext_hold_items_count;
+                if (snap_.hold_it_stage == HoldItStage::Climbing) {
+                    snap_.hold_it_tension = clamp_val(snap_.hold_it_tension - 0.18f, 0.0f, 1.0f);
+                } else if (snap_.hold_it_stage == HoldItStage::Trembling) {
+                    snap_.tremble_remaining_sec = clamp_val(snap_.tremble_remaining_sec + 3.0f, 0.0f, 10.0f);
+                }
+                snap_.ext_score_mult_bonus = clamp_val(snap_.ext_score_mult_bonus + 0.15f, 0.0f, 1.15f);
+                lk = is_uncle ? "banter.school_keeper_uncle.gift" : "banter.school_keeper_auntie.gift";
+            }
+            emit_banter(lk, true);
+            snap_.school_npc_reply_active = true;
+            snap_.school_npc_reply_timer = 5.5f;
+            snap_.school_npc_reply_role = SchoolNpcRole::TuckShopKeeper;
+            if (out_cues) out_cues->pickup_extension = true;
+            else pending_pickup_ext_cue_ = true;
+            return true;
+        }
+
+        if (role == SchoolNpcRole::PeekingDean) {
+            if (!snap_.school_dean_present) return false;
+            const Vec3 to_p = snap_.player_pos - snap_.school_dean_pos;
+            if (length_sq({to_p.x, 0.0f, to_p.z}) > 1e-4f) {
+                snap_.school_dean_yaw = std::atan2(to_p.x, to_p.z);
+            }
+            const char* lk = snap_.school_dean_at_window ? "banter.school_dean.window" : "banter.school_dean.hallway";
+            if (is_wet) lk = "banter.school_dean.wet";
+            else if (is_trem) lk = "banter.school_dean.trembling";
+            else if (snap_.held_tissue == HeldTissueState::Wet || snap_.placed_wet_tissue_count > 0u) lk = "banter.school_dean.tissue";
+            emit_banter(lk, true);
+            snap_.school_npc_reply_active = true;
+            snap_.school_npc_reply_timer = 5.5f;
+            snap_.school_npc_reply_role = SchoolNpcRole::PeekingDean;
+            if (out_cues) out_cues->qte_success = true;
+            return true;
+        }
+
+        if (role == SchoolNpcRole::NappingClassmate) {
+            if (!snap_.school_classmate_present) return false;
+            const char* lk = "banter.school_classmate.chat.0";
+            if (is_wet) {
+                lk = "banter.school_classmate.wet";
+            } else if (!snap_.school_classmate_helped) {
+                snap_.school_classmate_helped = true;
+                ++snap_.ext_hold_items_count;
+                snap_.hold_it_pause_remaining = clamp_val(snap_.hold_it_pause_remaining + 4.0f, 0.0f, 14.0f);
+                if (snap_.held_tissue == HeldTissueState::None) {
+                    snap_.held_tissue = HeldTissueState::Dry;
+                    if (out_cues) out_cues->tissue_grab = true;
+                    else pending_tissue_grab_cue_ = true;
+                    lk = "banter.school_classmate.tissue_gift";
+                } else {
+                    lk = "banter.school_classmate.tip";
+                }
+            }
+            emit_banter(lk, true);
+            snap_.school_npc_reply_active = true;
+            snap_.school_npc_reply_timer = 5.5f;
+            snap_.school_npc_reply_role = SchoolNpcRole::NappingClassmate;
+            if (out_cues) out_cues->pickup_extension = true;
+            else pending_pickup_ext_cue_ = true;
+            return true;
+        }
+        return false;
+    }
+
+    bool reply_to_school_npc(AudioCueEvents* out_cues = nullptr) {
+        if (!snap_.school_npc_reply_active || snap_.exterior_venue_kind != ExteriorVenueKind::School90s) return false;
+        snap_.school_npc_reply_active = false;
+        snap_.school_npc_reply_timer = 0.0f;
+        snap_.embarrassment = std::fmax(0.0f, snap_.embarrassment - 12.0f);
+        if (!school_npc_replied_this_round_) {
+            school_npc_replied_this_round_ = true;
+            save_.dignity_coins += 10;
+            const char* rk = "banter.school_npc.reply_keeper";
+            if (snap_.school_npc_reply_role == SchoolNpcRole::PeekingDean) rk = "banter.school_npc.reply_dean";
+            else if (snap_.school_npc_reply_role == SchoolNpcRole::NappingClassmate) rk = "banter.school_npc.reply_classmate";
+            emit_banter(rk, true);
+        } else {
+            emit_banter("banter.school_npc.reply_again", true);
+        }
+        if (out_cues) out_cues->qte_success = true;
+        return true;
+    }
+
+    void debug_set_school_config(
+        SchoolTimeMood mood,
+        SchoolChalkboardKind chalkboard,
+        uint8_t motto,
+        SchoolKeeperVariant keeper,
+        bool has_dean = true,
+        bool dean_at_window = true,
+        bool has_classmate = true) noexcept
+    {
+        auto& ev = round_.exterior_venue;
+        ev.school_mood = mood;
+        ev.school_chalkboard = chalkboard;
+        ev.school_motto_variant = motto % 3u;
+        ev.school_keeper_variant = keeper;
+        ev.school_has_keeper = true;
+        ev.school_has_dean = has_dean;
+        ev.school_dean_at_window = dean_at_window;
+        ev.school_dean_local_pos = dean_at_window ? Vec3{-0.60f, 0.0f, 3.18f} : Vec3{-3.95f, 0.0f, 1.55f};
+        ev.school_dean_default_yaw = dean_at_window ? kPi : kHalfPi;
+        ev.school_has_classmate = has_classmate;
+        sync_exterior_venue_snapshot();
     }
 
     // Interactive Sink:
@@ -1624,6 +1787,7 @@ private:
         int8_t best_stall = -1;
         int8_t best_piano_key = -1;
         int8_t best_pickup = -1;
+        int8_t best_school_npc = -1;
         const auto& fp = round_.floor_plan;
         const auto& ev = round_.exterior_venue;
 
@@ -1797,7 +1961,31 @@ private:
                 best_stall = -1;
                 best_piano_key = -1;
                 best_pickup = -1;
+                best_school_npc = -1;
             }
+        }
+
+        // 9. v0.1.13 90s School Interactive Campus NPCs (Tuck Shop Keeper, Peeking Dean, Classmate)
+        if (snap_.exterior_venue_kind == ExteriorVenueKind::School90s) {
+            auto test_school_npc = [&](bool present, Vec3 pos, float max_y, float reach, int8_t role_id) {
+                if (!present) return;
+                float t = 0.0f;
+                if (ray_hits_aabb(snap_.player_pos, dir,
+                                  {pos.x - 0.36f, 0.00f, pos.z - 0.36f},
+                                  {pos.x + 0.36f, max_y, pos.z + 0.36f}, t) &&
+                    t < best_t && t <= reach) {
+                    best_t = t;
+                    best = LobbyTarget::SchoolNpc;
+                    best_urinal = -1;
+                    best_stall = -1;
+                    best_piano_key = -1;
+                    best_pickup = -1;
+                    best_school_npc = role_id;
+                }
+            };
+            test_school_npc(snap_.school_keeper_present, snap_.school_keeper_pos, 1.76f, 4.4f, 0);
+            test_school_npc(snap_.school_dean_present, snap_.school_dean_pos, 1.82f, 5.0f, 1);
+            test_school_npc(snap_.school_classmate_present, snap_.school_classmate_pos, 1.38f, 4.2f, 2);
         }
 
         snap_.hovered_target = best;
@@ -1805,6 +1993,7 @@ private:
         snap_.hovered_stall_index = best_stall;
         snap_.hovered_piano_key = best_piano_key;
         snap_.hovered_pickup_index = best_pickup;
+        snap_.hovered_school_npc = best_school_npc;
     }
 
     void advance_hold_it_tension(float dt, float rate, AudioCueEvents& cues) noexcept {
@@ -1958,6 +2147,14 @@ private:
                 snap_.bunny_girl_yaw += dy * clamp_val(dt * 3.5f, 0.0f, 1.0f);
             }
         }
+
+        // 4. v0.1.13 90s School NPC quick-reply timer
+        if (snap_.school_npc_reply_active) {
+            snap_.school_npc_reply_timer = std::fmax(0.0f, snap_.school_npc_reply_timer - dt);
+            if (snap_.school_npc_reply_timer <= 0.0f) {
+                snap_.school_npc_reply_active = false;
+            }
+        }
     }
 
     void step_lobby(float dt, const SemanticInputFrame& in, bool pulse, bool secondary, bool interact, bool primary_click, bool first_substep, AudioCueEvents& cues) {
@@ -2034,6 +2231,15 @@ private:
         snap_.player_pos.y = snap_.player_eye_height;
         const Vec3 door_local = fp.door_pose.to_local(snap_.player_pos);
         snap_.player_outside_restroom = (door_local.z > 0.06f);
+        // Trigger retro 90s School PA bell/announcement subtitle once when first stepping into the school hallway
+        if (snap_.player_outside_restroom && !school_pa_banter_done_ &&
+            snap_.exterior_venue_kind == ExteriorVenueKind::School90s && !snap_.post_aim_phase) {
+            school_pa_banter_done_ = true;
+            static constexpr const char* kPaKeys[3] = {
+                "banter.school_pa.0", "banter.school_pa.1", "banter.school_pa.2"
+            };
+            emit_banter(kPaKeys[round_.exterior_venue.school_pa_variant % 3u], false);
+        }
 
         // Automatic post-aiming exit when walking straight out through the open entrance door
         // (works across all 9 topologies for both washed & unwashed branches; never fires pre-aiming!)
@@ -2045,7 +2251,11 @@ private:
         // Update contextual diegetic raycast hover target
         update_lobby_raycast();
 
-        // Quick [Space] replies to Talkable Cleaning Auntie OR Nightclub Bunny Girl take clean priority over Rush!
+        // Quick [Space] replies to Talkable Cleaning Auntie, Nightclub Bunny Girl, OR School NPCs take priority over Rush!
+        if (pulse && snap_.school_npc_reply_active) {
+            (void)reply_to_school_npc(&cues);
+            return;
+        }
         if (pulse && snap_.bunny_girl_reply_active) {
             (void)reply_to_bunny_girl(&cues);
             return;
@@ -2104,6 +2314,10 @@ private:
         // Contextual [E / Click] interact with hovered diegetic station OR stick held Dry/Wet tissue onto any surface!
         if (interact || primary_click) {
             if (snap_.held_tissue != HeldTissueState::None) {
+                if (snap_.hovered_target == LobbyTarget::SchoolNpc && snap_.hovered_school_npc >= 0) {
+                    (void)interact_school_npc(static_cast<SchoolNpcRole>(snap_.hovered_school_npc), &cues);
+                    return;
+                }
                 if (snap_.hovered_target == LobbyTarget::BunnyGirlNpc) {
                     (void)interact_bunny_girl(&cues);
                     return;
@@ -2134,6 +2348,10 @@ private:
                 }
             }
 
+            if (snap_.hovered_target == LobbyTarget::SchoolNpc && snap_.hovered_school_npc >= 0) {
+                (void)interact_school_npc(static_cast<SchoolNpcRole>(snap_.hovered_school_npc), &cues);
+                return;
+            }
             if (snap_.hovered_target == LobbyTarget::BunnyGirlNpc) {
                 (void)interact_bunny_girl(&cues);
                 return;
@@ -3384,6 +3602,31 @@ private:
         snap_.bunny_girl_reply_active = false;
         snap_.bunny_girl_reply_timer = 0.0f;
         snap_.bunny_girl_drink_claimed = false;
+
+        // Sync 90s School randomized atmosphere & interactive campus NPCs
+        snap_.school_mood = ev.school_mood;
+        snap_.school_chalkboard = ev.school_chalkboard;
+        snap_.school_motto_variant = ev.school_motto_variant;
+        snap_.school_hallway_flavor = ev.school_hallway_flavor;
+        snap_.school_keeper_variant = ev.school_keeper_variant;
+        snap_.hovered_school_npc = -1;
+        snap_.school_keeper_present = ev.school_has_keeper;
+        snap_.school_keeper_pos = ev.school_has_keeper ? fp.door_pose.to_world(ev.school_keeper_local_pos) : Vec3{};
+        snap_.school_keeper_yaw = fp.door_pose.yaw + ev.school_keeper_default_yaw;
+        snap_.school_keeper_gift_claimed = false;
+        snap_.school_dean_present = ev.school_has_dean;
+        snap_.school_dean_at_window = ev.school_dean_at_window;
+        snap_.school_dean_pos = ev.school_has_dean ? fp.door_pose.to_world(ev.school_dean_local_pos) : Vec3{};
+        snap_.school_dean_yaw = fp.door_pose.yaw + ev.school_dean_default_yaw;
+        snap_.school_classmate_present = ev.school_has_classmate;
+        snap_.school_classmate_desk = ev.school_classmate_desk;
+        snap_.school_classmate_pos = ev.school_has_classmate ? fp.door_pose.to_world(ev.school_classmate_local_pos) : Vec3{};
+        snap_.school_classmate_yaw = fp.door_pose.yaw + ev.school_classmate_default_yaw;
+        snap_.school_classmate_helped = false;
+        snap_.school_npc_reply_active = false;
+        snap_.school_npc_reply_timer = 0.0f;
+        school_npc_replied_this_round_ = false;
+        school_pa_banter_done_ = false;
     }
 
     void apply_wild_drink_effects(
@@ -3539,6 +3782,8 @@ private:
     bool pending_pickup_drink_cue_{false};
     bool pending_pickup_ext_cue_{false};
     bool pending_bunny_chime_cue_{false};
+    bool school_npc_replied_this_round_{false};
+    bool school_pa_banter_done_{false};
     InputMode last_input_mode_{InputMode::Desktop};
     GameBeat pre_pause_beat_{GameBeat::Lobby};
     GameBeat pre_modal_beat_{GameBeat::Lobby};

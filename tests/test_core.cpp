@@ -5,6 +5,7 @@
 #include "app/hud_renderer.hpp"
 #include "app/mesh_builder.hpp"
 #include "app/particle_system.hpp"
+#include "app/school_graphics.hpp"
 #include "core/acoustics.hpp"
 #include "core/ad_service.hpp"
 #include "core/config_loader.hpp"
@@ -2912,10 +2913,10 @@ TEST_CASE("v0.1.10 P0 Automatic Walk-Out Round Exit (Washed & Unwashed, Rotated 
     }
 }
 
-TEST_CASE("v0.1.10/v0.1.12 Nightclub Bunny Server Variants (30/34/34/2), 9:1 Face, 50/50 Ear & HiDPI Inset") {
+TEST_CASE("v0.1.10/v0.1.13 Nightclub Bunny Server 5-Way Split (15/15/34/34/2), GreasyUncle, 9:1 Face, 50/50 Ear & HiDPI Inset") {
     const gp::GameConfig cfg = gp::make_default_config();
 
-    int classic_cnt = 0, straight_cnt = 0, scoop_cnt = 0, retro_cnt = 0;
+    int classic_cnt = 0, uncle_cnt = 0, straight_cnt = 0, scoop_cnt = 0, retro_cnt = 0;
     int face_new_cnt = 0, face_legacy_cnt = 0;
     int upright_cnt = 0, drooped_cnt = 0;
     for (uint32_t i = 0; i < 1000u; ++i) {
@@ -2923,6 +2924,7 @@ TEST_CASE("v0.1.10/v0.1.12 Nightclub Bunny Server Variants (30/34/34/2), 9:1 Fac
         REQUIRE(r.exterior_venue.has_bunny_girl);
         switch (r.exterior_venue.bunny_variant) {
             case gp::BunnyServerVariant::ClassicDeadpan:    ++classic_cnt; break;
+            case gp::BunnyServerVariant::GreasyUncle:       ++uncle_cnt; break;
             case gp::BunnyServerVariant::AnimeStraightDrop: ++straight_cnt; break;
             case gp::BunnyServerVariant::AnimeHighScoop:    ++scoop_cnt; break;
             case gp::BunnyServerVariant::RetroV0110:        ++retro_cnt; break;
@@ -2932,9 +2934,11 @@ TEST_CASE("v0.1.10/v0.1.12 Nightclub Bunny Server Variants (30/34/34/2), 9:1 Fac
         if (r.exterior_venue.bunny_ear_pose == gp::BunnyEarPose::Drooped) ++drooped_cnt;
         else ++upright_cnt;
     }
-    // Statistical 30% / 34% / 34% / 2% distribution across 1000 Nightclub seeds
-    CHECK(classic_cnt >= 250);
-    CHECK(classic_cnt <= 350);
+    // Statistical 15% / 15% / 34% / 34% / 2% 5-way distribution across 1000 Nightclub seeds
+    CHECK(classic_cnt >= 110);
+    CHECK(classic_cnt <= 195);
+    CHECK(uncle_cnt >= 110);
+    CHECK(uncle_cnt <= 195);
     CHECK(straight_cnt >= 290);
     CHECK(straight_cnt <= 390);
     CHECK(scoop_cnt >= 290);
@@ -2956,19 +2960,34 @@ TEST_CASE("v0.1.10/v0.1.12 Nightclub Bunny Server Variants (30/34/34/2), 9:1 Fac
     CHECK(r_a.exterior_venue.bunny_face_style == r_b.exterior_venue.bunny_face_style);
     CHECK(r_a.exterior_venue.bunny_ear_pose == r_b.exterior_venue.bunny_ear_pose);
 
-    // Verify all 4 Nightclub Bunny Server variants build cleanly
+    // Verify all 5 Nightclub Bunny Server variants build cleanly (including GreasyUncle!)
     const auto m_classic = gp::app::build_bunny_girl_npc_mesh(true);
+    const auto m_uncle_t = gp::app::build_greasy_uncle_bunny_mesh(true);
+    const auto m_uncle_e = gp::app::build_greasy_uncle_bunny_mesh(false);
     const auto m_str_up  = gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Upright, gp::BunnyServerVariant::AnimeStraightDrop, gp::BunnyFaceStyle::ProceduralAnime);
     const auto m_str_emp = gp::app::build_anime_bunny_girl_npc_mesh(false, gp::BunnyEarPose::Upright, gp::BunnyServerVariant::AnimeStraightDrop, gp::BunnyFaceStyle::ProceduralAnime);
     const auto m_scp_dr  = gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Drooped, gp::BunnyServerVariant::AnimeHighScoop, gp::BunnyFaceStyle::LegacyClassic);
     const auto m_retro   = gp::app::build_retro_v0110_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Drooped);
     CHECK(m_classic.indices.size() > 300u);
+    CHECK(m_uncle_t.indices.size() > 4000u);
+    CHECK(m_uncle_t.indices.size() > m_uncle_e.indices.size());
     CHECK(m_str_up.indices.size() > 15000u);
     CHECK(m_str_up.indices.size() > m_str_emp.indices.size());
     CHECK(m_scp_dr.indices.size() > 15000u);
     CHECK(m_retro.indices.size() > 5000u);
 
-    // ClassicDeadpan variant emits cheeky outfit-acknowledging banter & all 3 locales resolve cleanly
+    // Verify GreasyUncle face texture (256x256) contains warm tanned skin + dark mustache & beard stubble
+    const auto uface = gp::app::bunny_head::generate_greasy_uncle_face_texture();
+    CHECK(uface.width == 256u);
+    CHECK(uface.height == 256u);
+    REQUIRE(uface.pixels.size() == 256u * 256u * 4u);
+    int dark_stache_px = 0;
+    for (std::size_t i = 0; i < uface.pixels.size(); i += 4u) {
+        if (uface.pixels[i] < 45u && uface.pixels[i + 1u] < 45u && uface.pixels[i + 2u] < 45u) ++dark_stache_px;
+    }
+    CHECK(dark_stache_px > 400);
+
+    // ClassicDeadpan & GreasyUncle variants emit distinct localized hospitality banter & drink gifts
     gp::GameSession sess;
     sess.init(cfg, gp::SaveData{});
     sess.select_theme("cyber_nightclub_v1");
@@ -2976,11 +2995,24 @@ TEST_CASE("v0.1.10/v0.1.12 Nightclub Bunny Server Variants (30/34/34/2), 9:1 Fac
     CHECK(sess.interact_bunny_girl());
     CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.bunny_classic.drink_gift");
 
+    sess.start_new_run(424242ULL, 1u, false, 1u);
+    sess.select_theme("cyber_nightclub_v1");
+    sess.debug_set_bunny_variant(gp::BunnyServerVariant::GreasyUncle, gp::BunnyEarPose::Upright);
+    CHECK(std::string(gp::bunny_server_variant_id(sess.snapshot().bunny_server_variant)) == "greasy_uncle");
+    CHECK(sess.interact_bunny_girl());
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.bunny_uncle.drink_gift");
+    CHECK(sess.snapshot().bunny_girl_drink_claimed);
+    CHECK(sess.reply_to_bunny_girl());
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.bunny_uncle.reply.0");
+
     for (const char* loc_id : {"zh-CN", "zh-TW", "en-US"}) {
         auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
         REQUIRE(lr.has_value());
         CHECK(lr.value().get("banter.bunny_classic.drink_gift") != "banter.bunny_classic.drink_gift");
         CHECK(lr.value().get("banter.bunny_classic.chat.0") != "banter.bunny_classic.chat.0");
+        CHECK(lr.value().get("banter.bunny_uncle.drink_gift") != "banter.bunny_uncle.drink_gift");
+        CHECK(lr.value().get("banter.bunny_uncle.chat.0") != "banter.bunny_uncle.chat.0");
+        CHECK(lr.value().get("hover.bunny_uncle_drink") != "hover.bunny_uncle_drink");
         CHECK(lr.value().get("pause.restart") != "pause.restart");
     }
 
@@ -3058,11 +3090,11 @@ TEST_CASE("v0.1.12 P0 Hybrid Fine SDF Torso, Smooth Parametric Limbs, Physical B
     }
     CHECK(prev_y == doctest::Approx(0.942f).epsilon(0.01f));
 
-    // 5. Procedural 256x256 RGBA8 Anime Face Texture validation
+    // 5. Figurine-Grade Procedural 512x512 RGBA8 Anime Face Texture validation
     const auto face = gp::app::bunny_head::generate_anime_face_texture();
-    CHECK(face.width == 256u);
-    CHECK(face.height == 256u);
-    REQUIRE(face.pixels.size() == 256u * 256u * 4u);
+    CHECK(face.width == 512u);
+    CHECK(face.height == 512u);
+    REQUIRE(face.pixels.size() == 512u * 512u * 4u);
     // Verify border pixel is warm skin & iris center contains vivid blue-violet chroma (B > R)
     CHECK(face.pixels[0] > 235u);
     CHECK(face.pixels[3] == 255u);
@@ -3074,8 +3106,8 @@ TEST_CASE("v0.1.12 P0 Hybrid Fine SDF Torso, Smooth Parametric Limbs, Physical B
         if (b > r + 40 && b > 120) ++blue_iris_px;
         if (r < 45 && g < 45 && b < 60) ++dark_lash_px;
     }
-    CHECK(blue_iris_px > 400);
-    CHECK(dark_lash_px > 150);
+    CHECK(blue_iris_px > 2000);
+    CHECK(dark_lash_px > 800);
 
     // 6. Full assembled character contains ALL 5 UV material channels (face, shell, hair, body, accessories)!
     const auto full_new = gp::app::build_anime_bunny_girl_npc_mesh(
@@ -3161,4 +3193,145 @@ TEST_CASE("v0.1.12 P1 Hold-Shift Crouch & Pause Menu Restart Round") {
     CHECK(sess.snapshot().ext_wild_drinks_count == 0u);
     CHECK(sess.snapshot().score == 0);
     CHECK(sess.snapshot().player_eye_height == doctest::Approx(1.62f));
+}
+
+TEST_CASE("v0.1.13 P0/P1 Mobile Touch Parity & 90s School Randomized Moods, Procedural Atlas & Interactive NPCs") {
+    const gp::GameConfig cfg = gp::make_default_config();
+
+    // 1. Mobile Touch Mode Parity: movement, crouch toggle, interact & pause mutate Lobby identically to Desktop!
+    {
+        gp::GameSession desk, touch;
+        desk.init(cfg, gp::SaveData{});
+        touch.init(cfg, gp::SaveData{});
+        desk.start_new_run(777ULL, 1u, false, 1u, static_cast<int>(gp::FloorPlanKind::Classic));
+        touch.start_new_run(777ULL, 1u, false, 1u, static_cast<int>(gp::FloorPlanKind::Classic));
+
+        for (int i = 0; i < 30; ++i) {
+            gp::SemanticInputFrame fd{};
+            fd.mode = gp::InputMode::Desktop;
+            fd.move_forward = 0.85f;
+            fd.move_strafe = -0.35f;
+            fd.crouch_held = true;
+            (void)desk.update(1.0f / 60.0f, fd);
+
+            gp::SemanticInputFrame ft = fd;
+            ft.mode = gp::InputMode::Touch;
+            (void)touch.update(1.0f / 60.0f, ft);
+        }
+        CHECK(touch.snapshot().player_pos.x == doctest::Approx(desk.snapshot().player_pos.x).epsilon(1e-4f));
+        CHECK(touch.snapshot().player_pos.z == doctest::Approx(desk.snapshot().player_pos.z).epsilon(1e-4f));
+        CHECK(touch.snapshot().player_eye_height == doctest::Approx(desk.snapshot().player_eye_height).epsilon(1e-4f));
+        CHECK(touch.snapshot().player_crouching);
+
+        gp::SemanticInputFrame tp{};
+        tp.mode = gp::InputMode::Touch;
+        tp.pause_pressed = true;
+        (void)touch.update(1.0f / 60.0f, tp);
+        CHECK(touch.snapshot().beat == gp::GameBeat::PausedMenu);
+        touch.restart_round();
+        CHECK(touch.snapshot().beat == gp::GameBeat::Lobby);
+        CHECK(!touch.snapshot().player_crouching);
+    }
+
+    // 2. 90s School Deterministic Per-Round Randomness (50/25/25 Mood, 4 Chalkboards, 50/50 Keeper, 1-2 Encounters!)
+    int mood_sun = 0, mood_rain = 0, mood_dusk = 0;
+    int cb_cnt[4]{};
+    int kp_auntie = 0, kp_uncle = 0;
+    int dean_cnt = 0, dean_win_cnt = 0, mate_cnt = 0;
+    for (uint32_t i = 0; i < 400u; ++i) {
+        const auto r = gp::generate_round(cfg, 50000ULL + i * 1997ULL, 1u, false, 1u, "retro_school_90s_v1");
+        const auto& ev = r.exterior_venue;
+        REQUIRE(ev.kind == gp::ExteriorVenueKind::School90s);
+        if (ev.school_mood == gp::SchoolTimeMood::SunlitAfternoon) ++mood_sun;
+        else if (ev.school_mood == gp::SchoolTimeMood::RainyRecess) ++mood_rain;
+        else ++mood_dusk;
+        ++cb_cnt[static_cast<int>(ev.school_chalkboard) & 3];
+        CHECK(ev.school_has_keeper);
+        if (ev.school_keeper_variant == gp::SchoolKeeperVariant::WarmAuntie) ++kp_auntie;
+        else ++kp_uncle;
+        CHECK((ev.school_has_dean || ev.school_has_classmate)); // Always >= 1 campus encounter!
+        if (ev.school_has_dean) {
+            ++dean_cnt;
+            if (ev.school_dean_at_window) ++dean_win_cnt;
+        }
+        if (ev.school_has_classmate) ++mate_cnt;
+    }
+    CHECK(mood_sun >= 165);
+    CHECK(mood_rain >= 65);
+    CHECK(mood_dusk >= 65);
+    for (int k = 0; k < 4; ++k) CHECK(cb_cnt[k] >= 65);
+    CHECK(kp_auntie >= 160);
+    CHECK(kp_uncle >= 160);
+    CHECK(dean_cnt >= 240);
+    CHECK(dean_win_cnt >= 120);
+    CHECK(mate_cnt >= 240);
+
+    // 3. Open Interior Classroom Window Raycast Sightline -> Peeking Dean + School NPC Interactions!
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+    sess.start_new_run(88421ULL, 1u, false, 1u, static_cast<int>(gp::FloorPlanKind::Classic));
+    sess.select_theme("retro_school_90s_v1");
+    sess.debug_set_school_config(gp::SchoolTimeMood::SunlitAfternoon, gp::SchoolChalkboardKind::ParabolaMath,
+                                 0u, gp::SchoolKeeperVariant::WarmAuntie, true, true, true);
+    // Stand in the hallway looking straight through the newly OPEN interior window at Peeking Dean (-0.60, 1.55, 3.18)!
+    sess.debug_move_in_door_frame(-0.60f, 1.85f, 0.0f, -0.04f, true);
+    CHECK(sess.snapshot().hovered_target == gp::LobbyTarget::SchoolNpc);
+    CHECK(sess.snapshot().hovered_school_npc == 1); // Raycast passes cleanly through open window to hit Dean!
+
+    CHECK(sess.interact_school_npc(gp::SchoolNpcRole::TuckShopKeeper));
+    CHECK(sess.snapshot().school_keeper_gift_claimed);
+    CHECK(sess.snapshot().ext_score_mult_bonus > 0.10f);
+    CHECK(sess.interact_school_npc(gp::SchoolNpcRole::NappingClassmate));
+    CHECK(sess.snapshot().school_classmate_helped);
+    CHECK(sess.snapshot().held_tissue == gp::HeldTissueState::Dry);
+    CHECK(sess.snapshot().hold_it_pause_remaining >= 3.9f);
+    CHECK(sess.reply_to_school_npc());
+
+    // 4. Procedural 512x512 Retro School Atlas & Overhauled School Meshes Validation (Zero NaN/OOB!)
+    const std::string font_p = std::string(GP_ASSETS_DIR) + "/fonts/gp_ui_subset.ttf";
+    for (int m = 0; m < 3; ++m) {
+        const auto atlas = gp::app::school_gfx::generate_school_atlas(
+            static_cast<gp::SchoolTimeMood>(m),
+            static_cast<gp::SchoolChalkboardKind>(m),
+            static_cast<uint8_t>(m),
+            font_p);
+        CHECK(atlas.width == 512u);
+        CHECK(atlas.height == 512u);
+        REQUIRE(atlas.pixels.size() == 512u * 512u * 4u);
+        // Verify chalkboard green & crimson motto pixels exist cleanly
+        int green_board = 0, red_banner = 0;
+        for (std::size_t i = 0; i < atlas.pixels.size(); i += 4u) {
+            const uint8_t r = atlas.pixels[i], g = atlas.pixels[i + 1u], b = atlas.pixels[i + 2u];
+            if (g > r + 25 && g > b + 10 && g < 110) ++green_board;
+            if (r > 150 && g < 60 && b < 60) ++red_banner;
+        }
+        CHECK(green_board > 20000);
+        CHECK(red_banner > 4000);
+    }
+
+    const auto panels = gp::app::school_gfx::build_school_graphics_panels_mesh();
+    CHECK(panels.indices.size() == 7u * 6u); // 7 textured retro panels!
+    CHECK(gp::app::build_school_ceiling_fan_mesh().indices.size() > 60u);
+    CHECK(gp::app::build_school_npc_mesh(gp::SchoolNpcRole::TuckShopKeeper, gp::SchoolKeeperVariant::WarmAuntie).indices.size() > 150u);
+    CHECK(gp::app::build_school_npc_mesh(gp::SchoolNpcRole::TuckShopKeeper, gp::SchoolKeeperVariant::GrumpyUncle).indices.size() > 150u);
+    CHECK(gp::app::build_school_npc_mesh(gp::SchoolNpcRole::PeekingDean, gp::SchoolKeeperVariant::WarmAuntie).indices.size() > 150u);
+    CHECK(gp::app::build_school_npc_mesh(gp::SchoolNpcRole::NappingClassmate, gp::SchoolKeeperVariant::WarmAuntie).indices.size() > 150u);
+
+    // 5. All new v0.1.13 90s School & GreasyUncle localization keys resolve cleanly in zh-CN, zh-TW, en-US
+    static constexpr const char* kV0113Keys[] = {
+        "hover.bunny_uncle_drink", "hover.bunny_uncle_chat",
+        "banter.bunny_uncle.drink_gift", "banter.bunny_uncle.chat.0", "banter.bunny_uncle.reply.0",
+        "hover.school_keeper_auntie", "hover.school_keeper_uncle", "hover.school_dean", "hover.school_classmate",
+        "hud.school_reply_keeper", "hud.school_reply_dean", "hud.school_reply_classmate",
+        "banter.school_keeper_auntie.gift", "banter.school_keeper_uncle.gift",
+        "banter.school_dean.window", "banter.school_classmate.tissue_gift",
+        "banter.school_pa.0", "banter.school_pa.1", "banter.school_pa.2"
+    };
+    for (const char* loc_id : {"zh-CN", "zh-TW", "en-US"}) {
+        auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
+        REQUIRE(lr.has_value());
+        for (const char* k : kV0113Keys) {
+            CHECK(lr.value().get(k) != k);
+        }
+    }
 }

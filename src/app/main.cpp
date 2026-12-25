@@ -18,6 +18,7 @@
 #include "app/mesh_builder.hpp"
 #include "app/particle_system.hpp"
 #include "app/platform_bridge.hpp"
+#include "app/school_graphics.hpp"
 #include "app/ui_overlay.hpp"
 #include "audio/audio_engine.hpp"
 #include "core/config_loader.hpp"
@@ -77,9 +78,25 @@ struct AppState {
     gp::rhi::MeshHandle mesh_exterior_venue{};
     gp::rhi::MeshHandle mesh_bunny_girl_tray{};
     gp::rhi::MeshHandle mesh_bunny_girl_empty{};
+    gp::rhi::MeshHandle mesh_bunny_uncle_tray{};
+    gp::rhi::MeshHandle mesh_bunny_uncle_empty{};
     gp::rhi::MeshHandle mesh_bunny_anime{};
     gp::rhi::MeshHandle mesh_bunny_retro{};
     gp::rhi::TextureHandle tex_bunny_face{};
+    gp::rhi::TextureHandle tex_uncle_face{};
+    gp::rhi::TextureHandle tex_school_atlas{};
+    gp::rhi::MeshHandle mesh_school_panels{};
+    gp::rhi::MeshHandle mesh_school_fan{};
+    gp::rhi::MeshHandle mesh_school_keeper_auntie{};
+    gp::rhi::MeshHandle mesh_school_keeper_uncle{};
+    gp::rhi::MeshHandle mesh_school_dean{};
+    gp::rhi::MeshHandle mesh_school_classmate{};
+    gp::SchoolTimeMood cached_school_mood{gp::SchoolTimeMood::SunlitAfternoon};
+    gp::SchoolChalkboardKind cached_school_chalk{gp::SchoolChalkboardKind::ParabolaMath};
+    uint8_t cached_school_motto{255u};
+    uint8_t cached_school_flavor{255u};
+    uint32_t cached_school_prop_seed{0u};
+    bool cached_school_built{false};
     gp::BunnyServerVariant cached_anime_variant{gp::BunnyServerVariant::AnimeStraightDrop};
     gp::BunnyFaceStyle cached_anime_face{gp::BunnyFaceStyle::ProceduralAnime};
     gp::BunnyEarPose cached_anime_ear{gp::BunnyEarPose::Upright};
@@ -186,8 +203,14 @@ struct AppState {
     // Desktop Mouse Pointer State for Interactive In-Viewport Menus
     gp::app::UiPointerState ui_ptr{};
 
-    // Multi-touch tracking
+    // Multi-touch tracking + Virtual Mobile Touch Controls (WebAssembly Portrait & Landscape!)
     TouchFinger fingers[4]{};
+    float touch_move_strafe{0.0f};
+    float touch_move_forward{0.0f};
+    float touch_look_dx{0.0f};
+    float touch_look_dy{0.0f};
+    bool touch_crouch_toggled{false};
+    bool touch_interact_queued{false};
 
     // Pending one-shot frame inputs accumulated from SDL events
     gp::SemanticInputFrame frame_input{};
@@ -318,15 +341,24 @@ void apply_active_theme(AppState& app) {
     const auto& theme = app.session.current_theme();
     const auto& rnd = app.session.current_round();
     const auto& fp = rnd.floor_plan;
+    const bool theme_changed = (app.active_theme_id != theme.id);
+    const auto& ev_cur = rnd.exterior_venue;
+    const bool school_changed = (ev_cur.kind == gp::ExteriorVenueKind::School90s) && (
+        !app.cached_school_built ||
+        app.cached_school_mood != ev_cur.school_mood ||
+        app.cached_school_chalk != ev_cur.school_chalkboard ||
+        app.cached_school_motto != ev_cur.school_motto_variant ||
+        app.cached_school_flavor != ev_cur.school_hallway_flavor ||
+        app.cached_school_prop_seed != ev_cur.school_prop_seed);
     if (app.active_theme_id == theme.id &&
         app.active_has_window == fp.has_window &&
         app.active_stall_count == fp.stall_count &&
         app.active_floor_plan == fp.kind &&
         app.active_room_seed == rnd.seed &&
-        app.active_room_round == rnd.round_index) {
+        app.active_room_round == rnd.round_index &&
+        !school_changed) {
         return;
     }
-    const bool theme_changed = (app.active_theme_id != theme.id);
     const bool room_switched = (app.active_floor_plan != fp.kind ||
                                 app.active_room_seed != rnd.seed ||
                                 app.active_room_round != rnd.round_index);
@@ -348,8 +380,26 @@ void apply_active_theme(AppState& app) {
     if (fp.stall_count > 0u) {
         replace(app.mesh_stall_enclosure, gp::app::build_stall_enclosure_mesh(theme, fp.stall_count));
     }
-    if (theme_changed) {
+    if (theme_changed || school_changed) {
         replace(app.mesh_exterior_venue, gp::app::build_exterior_venue_mesh(rnd.exterior_venue));
+        if (ev_cur.kind == gp::ExteriorVenueKind::School90s) {
+            const auto atlas = gp::app::school_gfx::generate_school_atlas(
+                ev_cur.school_mood, ev_cur.school_chalkboard, ev_cur.school_motto_variant,
+                app.assets_dir + "/fonts/gp_ui_subset.ttf");
+            if (app.tex_school_atlas.valid()) {
+                app.rhi.update_texture_rgba8(app.tex_school_atlas, atlas.width, atlas.height, atlas.pixels.data());
+            } else {
+                app.tex_school_atlas = app.rhi.create_texture_rgba8(atlas.width, atlas.height, atlas.pixels.data(), true);
+            }
+            app.cached_school_mood = ev_cur.school_mood;
+            app.cached_school_chalk = ev_cur.school_chalkboard;
+            app.cached_school_motto = ev_cur.school_motto_variant;
+            app.cached_school_flavor = ev_cur.school_hallway_flavor;
+            app.cached_school_prop_seed = ev_cur.school_prop_seed;
+            app.cached_school_built = true;
+        }
+    }
+    if (theme_changed) {
         for (uint8_t pi = 0; pi < rnd.exterior_venue.pickup_count && pi < gp::ExteriorVenueSpec::kMaxPickups; ++pi) {
             const auto& pk = rnd.exterior_venue.pickups[pi];
             replace(app.mesh_ext_pickups[pi],
@@ -602,7 +652,12 @@ void poll_events(AppState& app) {
                         break;
                     }
                 }
-                if (ev.tfinger.y < 0.42f && !is_modal_or_pause_beat(app.session.snapshot().beat)) {
+                // Upper-screen tap pulse applies only to Aiming/FinalDrop/Exit beats (NEVER hijack Lobby look!)
+                const auto tb = app.session.snapshot().beat;
+                if (ev.tfinger.y < 0.42f &&
+                    (tb == gp::GameBeat::Aiming || tb == gp::GameBeat::FinalDrop ||
+                     tb == gp::GameBeat::ExitFaucet || tb == gp::GameBeat::ExitStealthWash ||
+                     tb == gp::GameBeat::ExitDoor)) {
                     app.frame_input.pulse_pressed = true;
                 }
                 break;
@@ -619,17 +674,20 @@ void poll_events(AppState& app) {
                         break;
                     }
                 }
-                if (!is_modal_or_pause_beat(app.session.snapshot().beat)) {
-                    if (ev.tfinger.x > 0.84f) {
+                const auto tb = app.session.snapshot().beat;
+                if (!is_modal_or_pause_beat(tb) &&
+                    std::fabs(ev.tfinger.dx) < 0.35f && std::fabs(ev.tfinger.dy) < 0.35f) {
+                    if (tb == gp::GameBeat::Aiming && ev.tfinger.x > 0.84f) {
                         app.throttle_val = gp::clamp_val(1.25f - ev.tfinger.y * 0.70f, 0.55f, 1.25f);
                         app.frame_input.pressure_throttle = app.throttle_val;
-                    } else if (active_idx == 1 && app.session.snapshot().beat == gp::GameBeat::Aiming) {
+                    } else if (active_idx == 1 && tb == gp::GameBeat::Aiming) {
                         app.frame_input.split_steer_axis += ev.tfinger.dx * 24.0f;
                     } else {
-                        app.frame_input.look_delta_x += ev.tfinger.dx * 320.0f;
+                        app.frame_input.look_delta_x += ev.tfinger.dx * 360.0f;
                         app.frame_input.look_delta_y -= ev.tfinger.dy * 320.0f;
                         app.frame_input.aim_delta_yaw += ev.tfinger.dx * 1.65f;
                         app.frame_input.aim_delta_pitch -= ev.tfinger.dy * 1.45f;
+                        if (tb == gp::GameBeat::Lobby) app.station_return_timer = 0.0f;
                     }
                 }
                 break;
@@ -693,6 +751,43 @@ void poll_events(AppState& app) {
             set_pointer_lock(app, false);
         }
     }
+
+    // Merge virtual mobile touch controls (joystick locomotion, right-side look, crouch toggle, interact)
+    if (cur_beat != gp::GameBeat::Lobby) {
+        app.touch_crouch_toggled = false;
+        app.touch_move_strafe = 0.0f;
+        app.touch_move_forward = 0.0f;
+    }
+    if (!is_modal_or_pause_beat(cur_beat)) {
+        if (cur_beat == gp::GameBeat::Lobby) {
+            app.frame_input.move_strafe = gp::clamp_val(app.frame_input.move_strafe + app.touch_move_strafe, -1.0f, 1.0f);
+            app.frame_input.move_forward = gp::clamp_val(app.frame_input.move_forward + app.touch_move_forward, -1.0f, 1.0f);
+            if (app.touch_crouch_toggled) {
+                app.frame_input.crouch_held = true;
+            }
+        }
+        if (std::fabs(app.touch_look_dx) > 1e-4f || std::fabs(app.touch_look_dy) > 1e-4f) {
+            app.frame_input.look_delta_x += app.touch_look_dx;
+            app.frame_input.look_delta_y += app.touch_look_dy;
+            app.frame_input.aim_delta_yaw += app.touch_look_dx * 0.0045f;
+            app.frame_input.aim_delta_pitch += app.touch_look_dy * 0.0040f;
+            if (cur_beat == gp::GameBeat::Lobby) app.station_return_timer = 0.0f;
+        }
+        if (app.touch_interact_queued) {
+            const auto& sn_t = app.session.snapshot();
+            if (cur_beat == gp::GameBeat::Lobby &&
+                (sn_t.auntie_reply_active || sn_t.bunny_girl_reply_active || sn_t.school_npc_reply_active)) {
+                app.frame_input.pulse_pressed = true;
+            } else if (cur_beat == gp::GameBeat::Lobby && sn_t.hovered_target == gp::LobbyTarget::PianoKey) {
+                app.frame_input.primary_click_pressed = true;
+            } else {
+                app.frame_input.interact_pressed = true;
+            }
+        }
+    }
+    app.touch_look_dx = 0.0f;
+    app.touch_look_dy = 0.0f;
+    app.touch_interact_queued = false;
 
     float mx = 0.0f, my = 0.0f;
     const SDL_MouseButtonFlags mb = SDL_GetMouseState(&mx, &my);
@@ -990,19 +1085,34 @@ void render_scene(AppState& app, int w, int h, float dt) {
     {
         const gp::Vec3 saved_amb = u.ambient_color;
         const gp::Vec3 saved_lcol = u.light_color;
+        const gp::Vec3 saved_ldir = u.light_dir;
         const float saved_lvl = u.light_level;
         const auto& ev = rnd.exterior_venue;
         if (ev.kind == gp::ExteriorVenueKind::Nightclub) {
-            // Vivid neon ambiance so bar, velvet VIP booths & Bunny Girl NPC pop cleanly!
+            // Vivid neon ambiance so bar, velvet VIP booths & Bunny Server NPC pop cleanly!
             u.ambient_color = {0.42f, 0.34f, 0.56f};
             u.light_color = {0.86f, 0.88f, 1.00f};
             u.light_level = 1.0f;
             u.glossiness = 0.42f;
         } else if (ev.kind == gp::ExteriorVenueKind::School90s) {
-            u.ambient_color = {0.44f, 0.42f, 0.36f};
-            u.light_color = {1.00f, 0.96f, 0.84f};
+            if (ev.school_mood == gp::SchoolTimeMood::RainyRecess) {
+                u.light_dir = gp::normalize_safe({0.25f, 0.90f, 0.35f}, {0.0f, 1.0f, 0.0f});
+                u.ambient_color = {0.36f, 0.42f, 0.48f};
+                u.light_color = {0.78f, 0.86f, 0.96f};
+                u.glossiness = 0.34f;
+            } else if (ev.school_mood == gp::SchoolTimeMood::EveningDusk) {
+                u.light_dir = gp::normalize_safe({0.42f, 0.78f, -0.46f}, {0.0f, 1.0f, 0.0f});
+                u.ambient_color = {0.42f, 0.34f, 0.38f};
+                u.light_color = {1.00f, 0.84f, 0.62f};
+                u.glossiness = 0.22f;
+            } else {
+                // Golden Sunlit Afternoon
+                u.light_dir = gp::normalize_safe({0.54f, 0.76f, -0.36f}, {0.0f, 1.0f, 0.0f});
+                u.ambient_color = {0.48f, 0.44f, 0.36f};
+                u.light_color = {1.00f, 0.95f, 0.80f};
+                u.glossiness = 0.18f;
+            }
             u.light_level = 1.0f;
-            u.glossiness = 0.16f;
         } else {
             u.ambient_color = {0.38f, 0.41f, 0.40f};
             u.light_color = {0.96f, 0.99f, 1.00f};
@@ -1013,6 +1123,57 @@ void render_scene(AppState& app, int w, int h, float dt) {
         u.model = door_frame_mat;
         u.highlight_boost = 0.0f;
         app.rhi.draw_scene_mesh(app.mesh_exterior_venue, u);
+
+        // 90s School Procedural Textured Chalkboard/Plaques/Motto/Bulletin/Clock + Rotating Ceiling Fans + Interactive NPCs!
+        if (ev.kind == gp::ExteriorVenueKind::School90s) {
+            if (app.mesh_school_panels.valid() && app.tex_school_atlas.valid()) {
+                u.model = door_frame_mat;
+                u.highlight_boost = 0.0f;
+                app.rhi.draw_textured_3d_mesh(app.mesh_school_panels, app.tex_school_atlas, u);
+            }
+            // 2 Slowly Rotating Retro Classroom Ceiling Fans
+            if (app.mesh_school_fan.valid()) {
+                u.glossiness = 0.30f;
+                const gp::Vec3 fan_pos[2] = {{-3.15f, 3.0f, 4.65f}, {-1.25f, 3.0f, 6.05f}};
+                for (int fi = 0; fi < 2; ++fi) {
+                    const float spin = app.time_sec * (2.6f + 0.3f * static_cast<float>(fi));
+                    u.model = door_frame_mat * gp::Mat4::translate(fan_pos[fi]) * gp::Mat4::rotate_y(spin);
+                    app.rhi.draw_scene_mesh(app.mesh_school_fan, u);
+                }
+            }
+            // Tuck Shop Keeper (50% Warm Auntie vs 50% Grumpy Uncle) behind counter!
+            if (sn.school_keeper_present) {
+                const bool hov = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::SchoolNpc && sn.hovered_school_npc == 0);
+                const float bob = 0.008f * std::sin(app.time_sec * 3.0f);
+                u.glossiness = 0.20f;
+                u.highlight_boost = hov ? (pulse_hl * 0.70f) : 0.0f;
+                u.model = gp::Mat4::translate({sn.school_keeper_pos.x, sn.school_keeper_pos.y + bob, sn.school_keeper_pos.z}) *
+                          gp::Mat4::rotate_y(sn.school_keeper_yaw);
+                const auto km = (sn.school_keeper_variant == gp::SchoolKeeperVariant::GrumpyUncle)
+                    ? app.mesh_school_keeper_uncle : app.mesh_school_keeper_auntie;
+                app.rhi.draw_scene_mesh(km, u);
+            }
+            // Peeking Homeroom Teacher / Dean (peering through open interior window OR patrolling hallway!)
+            if (sn.school_dean_present) {
+                const bool hov = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::SchoolNpc && sn.hovered_school_npc == 1);
+                const float peer = sn.school_dean_at_window ? (0.045f * std::sin(app.time_sec * 1.6f)) : (0.08f * std::sin(app.time_sec * 1.8f));
+                u.glossiness = 0.24f;
+                u.highlight_boost = hov ? (pulse_hl * 0.75f) : 0.0f;
+                u.model = gp::Mat4::translate(sn.school_dean_pos) * gp::Mat4::rotate_y(sn.school_dean_yaw + peer);
+                app.rhi.draw_scene_mesh(app.mesh_school_dean, u);
+            }
+            // Napping / Tissue-Borrowing Classmate seated at randomized classroom desk!
+            if (sn.school_classmate_present) {
+                const bool hov = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::SchoolNpc && sn.hovered_school_npc == 2);
+                const float nod = 0.008f * std::sin(app.time_sec * 2.2f);
+                u.glossiness = 0.18f;
+                u.highlight_boost = hov ? (pulse_hl * 0.75f) : 0.0f;
+                u.model = gp::Mat4::translate({sn.school_classmate_pos.x, sn.school_classmate_pos.y + nod, sn.school_classmate_pos.z}) *
+                          gp::Mat4::rotate_y(sn.school_classmate_yaw);
+                app.rhi.draw_scene_mesh(app.mesh_school_classmate, u);
+            }
+            u.highlight_boost = 0.0f;
+        }
 
         // Render uncollected Wild Drinks & Hold-It Extension Pickups with crisp hover highlight!
         for (uint8_t pi = 0; pi < ev.pickup_count && pi < gp::ExteriorVenueSpec::kMaxPickups; ++pi) {
@@ -1032,18 +1193,19 @@ void render_scene(AppState& app, int w, int h, float dt) {
         }
         u.highlight_boost = 0.0f;
 
-        // Render Interactive Nightclub Bunny Server NPC (30% ClassicDeadpan / 34% AnimeStraightDrop /
-        // 34% AnimeHighScoop / 2% RetroV0110 + 90/10 Face Style + 50/50 Smooth Ear Pose!)
+        // Render Interactive Nightclub Bunny Server NPC (15% ClassicDeadpan / 15% GreasyUncle /
+        // 34% AnimeStraightDrop / 34% AnimeHighScoop / 2% RetroV0110 + 90/10 Face + 50/50 Ear Pose!)
         if (sn.bunny_girl_present && sn.beat != gp::GameBeat::WeddingEnding) {
             const bool bhov = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::BunnyGirlNpc);
             const bool is_sculpted = gp::is_sculpted_anime_bunny(sn.bunny_server_variant);
+            const bool is_uncle = (sn.bunny_server_variant == gp::BunnyServerVariant::GreasyUncle);
             const bool is_retro = (sn.bunny_server_variant == gp::BunnyServerVariant::RetroV0110);
             const bool hold_drink = !sn.bunny_girl_drink_claimed;
-            const float idle_sway = sn.bunny_girl_talking ? 0.0f : ((is_sculpted ? 0.025f : 0.06f) * std::sin(app.time_sec * 2.0f));
-            // Keep sculpted AnimeBunnyGirl's stiletto heels firmly planted (breathing runs in prog_bunny_ VS!)
-            const float idle_bob  = is_sculpted ? 0.0f : (0.010f * std::sin(app.time_sec * 3.8f));
-            u.glossiness = (is_sculpted || is_retro) ? 0.56f : 0.38f;
-            u.highlight_boost = bhov ? (pulse_hl * 0.55f) : (is_sculpted ? 0.0f : 0.10f);
+            const float idle_sway = sn.bunny_girl_talking ? 0.0f : ((is_sculpted || is_uncle ? 0.025f : 0.06f) * std::sin(app.time_sec * 2.0f));
+            // Keep bunny-shader heels firmly planted (breathing runs in prog_bunny_ VS!)
+            const float idle_bob  = (is_sculpted || is_uncle) ? 0.0f : (0.010f * std::sin(app.time_sec * 3.8f));
+            u.glossiness = (is_sculpted || is_uncle || is_retro) ? 0.56f : 0.38f;
+            u.highlight_boost = bhov ? (pulse_hl * 0.55f) : ((is_sculpted || is_uncle) ? 0.0f : 0.10f);
             u.model = gp::Mat4::translate({sn.bunny_girl_pos.x, sn.bunny_girl_pos.y + idle_bob, sn.bunny_girl_pos.z}) *
                       gp::Mat4::rotate_y(sn.bunny_girl_yaw + idle_sway);
 
@@ -1067,6 +1229,9 @@ void render_scene(AppState& app, int w, int h, float dt) {
                     app.cached_anime_built = true;
                 }
                 app.rhi.draw_bunny_mesh(app.mesh_bunny_anime, app.tex_bunny_face, u);
+            } else if (is_uncle) {
+                const gp::rhi::MeshHandle umesh = hold_drink ? app.mesh_bunny_uncle_tray : app.mesh_bunny_uncle_empty;
+                app.rhi.draw_bunny_mesh(umesh, app.tex_uncle_face, u);
             } else if (is_retro) {
                 if (!app.cached_retro_built ||
                     app.cached_retro_ear != sn.bunny_ear_pose ||
@@ -1090,6 +1255,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
 
         u.ambient_color = saved_amb;
         u.light_color = saved_lcol;
+        u.light_dir = saved_ldir;
         u.light_level = saved_lvl;
         u.highlight_boost = 0.0f;
         u.model = gp::Mat4::identity();
@@ -1919,6 +2085,35 @@ EMSCRIPTEN_KEEPALIVE void gp_web_set_touch_mode(int enabled) {
     if (g_app->touch_mode) set_pointer_lock(*g_app, false);
 }
 
+EMSCRIPTEN_KEEPALIVE void gp_web_set_touch_move(float strafe, float forward) {
+    if (!g_app) return;
+    g_app->touch_mode = true;
+    g_app->touch_move_strafe = std::isfinite(strafe) ? gp::clamp_val(strafe, -1.0f, 1.0f) : 0.0f;
+    g_app->touch_move_forward = std::isfinite(forward) ? gp::clamp_val(forward, -1.0f, 1.0f) : 0.0f;
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_add_touch_look(float dx, float dy) {
+    if (!g_app) return;
+    g_app->touch_mode = true;
+    if (std::isfinite(dx) && std::fabs(dx) < 300.0f) g_app->touch_look_dx += dx;
+    if (std::isfinite(dy) && std::fabs(dy) < 300.0f) g_app->touch_look_dy += dy;
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_trigger_interact() {
+    if (!g_app) return;
+    g_app->audio.resume_from_user_gesture();
+    g_app->touch_interact_queued = true;
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_toggle_crouch() {
+    if (!g_app) return;
+    if (g_app->session.snapshot().beat != gp::GameBeat::Lobby) {
+        g_app->touch_crouch_toggled = false;
+        return;
+    }
+    g_app->touch_crouch_toggled = !g_app->touch_crouch_toggled;
+}
+
 EMSCRIPTEN_KEEPALIVE void gp_web_toggle_portrait() {
     if (!g_app) return;
     g_app->portrait_preview = !g_app->portrait_preview;
@@ -2071,9 +2266,33 @@ EMSCRIPTEN_KEEPALIVE void gp_web_force_bunny_config(int variant, int ear_pose, i
     if (variant == 1)      v = gp::BunnyServerVariant::AnimeStraightDrop;
     else if (variant == 2) v = gp::BunnyServerVariant::AnimeHighScoop;
     else if (variant == 3) v = gp::BunnyServerVariant::RetroV0110;
+    else if (variant == 4) v = gp::BunnyServerVariant::GreasyUncle;
     const auto p = (ear_pose == 1) ? gp::BunnyEarPose::Drooped : gp::BunnyEarPose::Upright;
     const auto f = (face_style == 1) ? gp::BunnyFaceStyle::LegacyClassic : gp::BunnyFaceStyle::ProceduralAnime;
     g_app->session.debug_set_bunny_variant(v, p, f);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_force_school_config(int mood, int chalkboard, int motto, int keeper, int has_dean, int dean_at_window, int has_classmate) {
+    if (!g_app) return;
+    const auto m = (mood == 1) ? gp::SchoolTimeMood::RainyRecess
+                 : ((mood == 2) ? gp::SchoolTimeMood::EveningDusk : gp::SchoolTimeMood::SunlitAfternoon);
+    const auto cb = static_cast<gp::SchoolChalkboardKind>(gp::clamp_val(chalkboard, 0, 3));
+    const auto kp = (keeper == 1) ? gp::SchoolKeeperVariant::GrumpyUncle : gp::SchoolKeeperVariant::WarmAuntie;
+    g_app->session.debug_set_school_config(m, cb, static_cast<uint8_t>(motto % 3), kp,
+                                           has_dean != 0, dean_at_window != 0, has_classmate != 0);
+    apply_active_theme(*g_app);
+}
+
+EMSCRIPTEN_KEEPALIVE int gp_web_talk_school_npc(int role) {
+    if (!g_app || role < 0 || role > 2) return 0;
+    g_app->audio.resume_from_user_gesture();
+    return g_app->session.interact_school_npc(static_cast<gp::SchoolNpcRole>(role)) ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE int gp_web_reply_school_npc() {
+    if (!g_app) return 0;
+    g_app->audio.resume_from_user_gesture();
+    return g_app->session.reply_to_school_npc() ? 1 : 0;
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_force_bunny_variant(int variant, int ear_pose) {
@@ -2084,6 +2303,9 @@ EMSCRIPTEN_KEEPALIVE void gp_web_restart_round() {
     if (!g_app) return;
     g_app->particles.reset();
     g_app->cam_initialized = false;
+    g_app->touch_crouch_toggled = false;
+    g_app->touch_move_strafe = 0.0f;
+    g_app->touch_move_forward = 0.0f;
     set_pointer_lock(*g_app, false);
     g_app->session.restart_round();
     apply_active_theme(*g_app);
@@ -2449,6 +2671,19 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"bunny_drink_claimed", sn.bunny_girl_drink_claimed},
         {"crouching", sn.player_crouching},
         {"eye_height", sn.player_eye_height},
+        {"touch_mode", g_app->touch_mode},
+        {"player_pos", {sn.player_pos.x, sn.player_pos.y, sn.player_pos.z}},
+        {"player_yaw", sn.player_yaw},
+        {"player_pitch", sn.player_pitch},
+        {"school_mood", gp::school_time_mood_id(sn.school_mood)},
+        {"school_chalkboard", gp::school_chalkboard_id(sn.school_chalkboard)},
+        {"school_motto", sn.school_motto_variant},
+        {"school_keeper", gp::school_keeper_id(sn.school_keeper_variant)},
+        {"school_has_dean", sn.school_dean_present},
+        {"school_dean_at_window", sn.school_dean_at_window},
+        {"school_has_classmate", sn.school_classmate_present},
+        {"school_npc_reply", sn.school_npc_reply_active},
+        {"school_npc_reply_role", static_cast<int>(sn.school_npc_reply_role)},
         {"dpi_scale", g_app->last_dpi_scale},
         {"hud_top_inset_css", g_app->hud_top_inset_css},
         {"hud_bar_top_css", gp::app::HudRenderer::compute_web_bar_top_css(g_app->hud_top_inset_css)},
@@ -2581,11 +2816,36 @@ int main(int argc, char* argv[]) {
     app.mesh_exterior_venue = upload(gp::app::build_exterior_venue_mesh(init_rnd.exterior_venue));
     app.mesh_bunny_girl_tray = upload(gp::app::build_bunny_girl_npc_mesh(true));
     app.mesh_bunny_girl_empty = upload(gp::app::build_bunny_girl_npc_mesh(false));
+    app.mesh_bunny_uncle_tray = upload(gp::app::build_greasy_uncle_bunny_mesh(true));
+    app.mesh_bunny_uncle_empty = upload(gp::app::build_greasy_uncle_bunny_mesh(false));
+    app.mesh_school_panels = upload(gp::app::school_gfx::build_school_graphics_panels_mesh());
+    app.mesh_school_fan = upload(gp::app::build_school_ceiling_fan_mesh());
+    app.mesh_school_keeper_auntie = upload(gp::app::build_school_npc_mesh(gp::SchoolNpcRole::TuckShopKeeper, gp::SchoolKeeperVariant::WarmAuntie));
+    app.mesh_school_keeper_uncle = upload(gp::app::build_school_npc_mesh(gp::SchoolNpcRole::TuckShopKeeper, gp::SchoolKeeperVariant::GrumpyUncle));
+    app.mesh_school_dean = upload(gp::app::build_school_npc_mesh(gp::SchoolNpcRole::PeekingDean, gp::SchoolKeeperVariant::WarmAuntie));
+    app.mesh_school_classmate = upload(gp::app::build_school_npc_mesh(gp::SchoolNpcRole::NappingClassmate, gp::SchoolKeeperVariant::WarmAuntie));
     {
-        // Generate procedural 256x256 RGBA anime face texture once in C++ memory & upload to GPU!
+        // Generate procedural 512x512 RGBA figurine anime face + 256x256 Greasy Uncle face once in C++ memory!
         const auto face_img = gp::app::bunny_head::generate_anime_face_texture();
         app.tex_bunny_face = app.rhi.create_texture_rgba8(
             face_img.width, face_img.height, face_img.pixels.data(), true);
+        const auto uncle_img = gp::app::bunny_head::generate_greasy_uncle_face_texture();
+        app.tex_uncle_face = app.rhi.create_texture_rgba8(
+            uncle_img.width, uncle_img.height, uncle_img.pixels.data(), true);
+        // Generate initial 512x512 procedural 90s School signage/chalkboard atlas!
+        const auto sch_atlas = gp::app::school_gfx::generate_school_atlas(
+            init_rnd.exterior_venue.school_mood,
+            init_rnd.exterior_venue.school_chalkboard,
+            init_rnd.exterior_venue.school_motto_variant,
+            app.assets_dir + "/fonts/gp_ui_subset.ttf");
+        app.tex_school_atlas = app.rhi.create_texture_rgba8(
+            sch_atlas.width, sch_atlas.height, sch_atlas.pixels.data(), true);
+        app.cached_school_mood = init_rnd.exterior_venue.school_mood;
+        app.cached_school_chalk = init_rnd.exterior_venue.school_chalkboard;
+        app.cached_school_motto = init_rnd.exterior_venue.school_motto_variant;
+        app.cached_school_flavor = init_rnd.exterior_venue.school_hallway_flavor;
+        app.cached_school_prop_seed = init_rnd.exterior_venue.school_prop_seed;
+        app.cached_school_built = (init_rnd.exterior_venue.kind == gp::ExteriorVenueKind::School90s);
         // Bake fine SDF torso + smooth limbs ONCE at startup and upload default sculpted variant!
         const auto anime_md = gp::app::build_anime_bunny_girl_npc_mesh(
             true, gp::BunnyEarPose::Upright, gp::BunnyServerVariant::AnimeStraightDrop,

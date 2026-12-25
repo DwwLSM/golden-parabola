@@ -26,7 +26,8 @@
 #include "core/math.hpp"
 #include "rhi/rhi.hpp"
 
-#ifndef GP_NO_STB_TRUETYPE_IMPL
+#if !defined(GP_NO_STB_TRUETYPE_IMPL) && !defined(GP_STBTT_IMPL_DEFINED)
+#define GP_STBTT_IMPL_DEFINED 1
 #define STB_TRUETYPE_IMPLEMENTATION
 #endif
 #include <stb_truetype.h>

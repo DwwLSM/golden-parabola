@@ -65,8 +65,8 @@ struct BunnyHeadRecipe {
     Vec3 iris_mid{0.28f, 0.35f, 0.89f};
     Vec3 iris_glow{0.62f, 0.82f, 1.00f};
     Vec3 brow_color{0.62f, 0.65f, 0.75f};
-    Vec3 blush_color{0.98f, 0.56f, 0.64f};
-    Vec3 lip_color{0.76f, 0.34f, 0.42f};
+    Vec3 blush_color{0.99f, 0.50f, 0.59f};
+    Vec3 lip_color{0.72f, 0.24f, 0.34f};
 };
 
 // Complete Reusable Stylized Character Recipe (Body + Head + Hair + Ears)
@@ -118,7 +118,7 @@ struct BunnyCharacterRecipe {
     const Vec3 sclera_shade{0.81f, 0.82f, 0.92f};
     const Vec3 pupil_col{0.06f, 0.07f, 0.20f};
     const Vec3 limbal_col{0.09f, 0.10f, 0.29f};
-    const Vec3 nose_shade{0.85f, 0.65f, 0.59f};
+    const Vec3 nose_shade{0.76f, 0.52f, 0.48f};
     const Vec3 lip_blush{0.96f, 0.60f, 0.67f};
 
     auto eval_face_pixel = [&](float u, float v) noexcept -> Vec3 {
@@ -130,22 +130,22 @@ struct BunnyCharacterRecipe {
 
         // --- A. Soft Warm Anime Cheek Blush + Subtle Highlight Dot ---
         {
-            const float bx = (ax - 0.212f) / 0.088f;
-            const float by = (v - 0.338f) / 0.044f;
+            const float bx = (ax - 0.205f) / 0.094f;
+            const float by = (v - 0.336f) / 0.048f;
             const float br2 = bx * bx + by * by;
-            if (br2 < 2.4f) {
-                const float blush_a = 0.38f * std::exp(-br2 * 1.40f);
+            if (br2 < 2.6f) {
+                const float blush_a = 0.52f * std::exp(-br2 * 1.32f);
                 col = mix3(col, recipe.blush_color, blush_a);
             }
             // Delicate diagonal anime blush strokes + tiny glossy figurine cheek highlight
-            if (ax > 0.165f && ax < 0.260f && v > 0.308f && v < 0.366f) {
+            if (ax > 0.158f && ax < 0.258f && v > 0.304f && v < 0.368f) {
                 for (int hi = -1; hi <= 1; ++hi) {
-                    const float hc = 0.212f + static_cast<float>(hi) * 0.020f;
-                    const float dy = v - 0.338f;
+                    const float hc = 0.205f + static_cast<float>(hi) * 0.020f;
+                    const float dy = v - 0.336f;
                     const float dx = (ax - hc) - dy * 0.45f;
-                    const float stroke = (1.0f - sstep(0.0018f, 0.0038f, std::fabs(dx)))
-                                       * (1.0f - sstep(0.010f, 0.016f, std::fabs(dy)));
-                    col = mix3(col, {0.96f, 0.46f, 0.57f}, stroke * 0.20f);
+                    const float stroke = (1.0f - sstep(0.0024f, 0.0048f, std::fabs(dx)))
+                                       * (1.0f - sstep(0.012f, 0.019f, std::fabs(dy)));
+                    col = mix3(col, {0.95f, 0.38f, 0.50f}, stroke * 0.36f);
                 }
             }
         }
@@ -278,32 +278,33 @@ struct BunnyCharacterRecipe {
 
         // --- D. Delicate Anime Nose Shadow Accent & Pinpoint Highlight ---
         {
-            const float nx = (sx - 0.004f) / 0.010f;
-            const float ny = (v - 0.346f) / 0.013f;
+            const float nx = (sx - 0.005f) / 0.012f;
+            const float ny = (v - 0.348f) / 0.016f;
             const float nr = std::sqrt(nx * nx + ny * ny);
-            const float ns = 1.0f - sstep(0.45f, 1.05f, nr);
-            col = mix3(col, nose_shade, ns * 0.44f);
+            const float ns = 1.0f - sstep(0.42f, 1.05f, nr);
+            col = mix3(col, nose_shade, ns * 0.62f);
 
-            const float hx_n = (sx + 0.003f) / 0.0065f;
-            const float hy_n = (v - 0.352f) / 0.0085f;
+            const float hx_n = (sx + 0.004f) / 0.008f;
+            const float hy_n = (v - 0.354f) / 0.010f;
             const float nh = 1.0f - sstep(0.35f, 1.00f, std::sqrt(hx_n * hx_n + hy_n * hy_n));
-            col = mix3(col, {1.0f, 0.96f, 0.93f}, nh * 0.34f);
+            col = mix3(col, {1.0f, 0.97f, 0.95f}, nh * 0.42f);
         }
 
-        // --- E. Cute Raised Upturned Anime Smile + Soft Rosy Lower Lip (v = 0.288) ---
+        // --- E. Cute Raised Upturned Anime Smile + Soft Rosy Lower Lip (v = 0.282, crisp at gameplay distance!) ---
         {
-            const float mx = sx / 0.048f;
-            if (std::fabs(mx) < 1.20f) {
-                const float mouth_y = 0.288f + 0.011f * (mx * mx) - 0.0025f * (1.0f - mx * mx);
+            const float mx = sx / 0.064f;
+            if (std::fabs(mx) < 1.24f) {
+                const float mouth_y = 0.282f + 0.015f * (mx * mx) - 0.003f * (1.0f - mx * mx);
                 const float md = std::fabs(v - mouth_y);
-                const float m_len = 1.0f - sstep(0.78f, 1.06f, std::fabs(mx));
-                const float m_thick = lerp_f(0.0044f, 0.0022f, std::fabs(mx));
-                const float m_line = (1.0f - sstep(m_thick - 0.0016f, m_thick + 0.0018f, md)) * m_len;
-                const float lx_n = sx / 0.034f;
-                const float ly_n = (v - (mouth_y - 0.010f)) / 0.010f;
-                const float lip_g = (1.0f - sstep(0.35f, 1.05f, std::sqrt(lx_n * lx_n + ly_n * ly_n)));
-                col = mix3(col, lip_blush, lip_g * 0.48f);
-                col = mix3(col, recipe.lip_color, m_line * 0.94f);
+                const float m_len = 1.0f - sstep(0.76f, 1.06f, std::fabs(mx));
+                const float m_thick = lerp_f(0.0115f, 0.0056f, std::fabs(mx));
+                const float m_line = (1.0f - sstep(m_thick - 0.0028f, m_thick + 0.0032f, md)) * m_len;
+                // Soft coral-rose lower lip sheen + playful tiny center open-smile warmth
+                const float lx_n = sx / 0.046f;
+                const float ly_n = (v - (mouth_y - 0.012f)) / 0.016f;
+                const float lip_g = (1.0f - sstep(0.30f, 1.05f, std::sqrt(lx_n * lx_n + ly_n * ly_n)));
+                col = mix3(col, lip_blush, lip_g * 0.64f);
+                col = mix3(col, recipe.lip_color, m_line * 0.96f);
             }
         }
 

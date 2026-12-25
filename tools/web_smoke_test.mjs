@@ -880,7 +880,7 @@ try {
   await maybeCapture(page, '02_v0113_anime_front_closeup.png');
 
   // Shot 2: AnimeBunnyGirl 3/4 Macro Close-Up (verify 3D upper eyelash depth, clean cel face shading & smooth chest transition!)
-  await moveDoorFrame(0.68, 2.86, 0.48, -0.10);
+  await moveDoorFrame(0.62, 2.95, -0.46, -0.14);
   await maybeCapture(page, '03_v0113_anime_34_closeup.png');
 
   // Shot 3 & 4: New 15% GreasyUncle Mustachioed Bunny Server Front & 3/4 Close-Up + Bespoke Dialogue Verification!
@@ -890,7 +890,7 @@ try {
   if (uncleHud !== 'greasy_uncle') throw new Error('Expected greasy_uncle variant, got ' + uncleHud);
   await moveDoorFrame(1.18, 2.48, -0.05, -0.20);
   await maybeCapture(page, '04_v0113_uncle_front_closeup.png');
-  await moveDoorFrame(0.56, 2.74, 0.50, -0.16);
+  await moveDoorFrame(0.58, 2.88, -0.48, -0.16);
   await maybeCapture(page, '05_v0113_uncle_34_closeup.png');
 
   // Verify GreasyUncle talk grants drink gift + bespoke uncle banter!
@@ -1261,7 +1261,8 @@ try {
       holdOverTopL: overlaps(hold, topL),
     };
   });
-  if (mobLayout.joy?.disp !== 'flex' || mobLayout.rpad?.disp !== 'flex' || mobLayout.pause?.disp !== 'inline-flex') {
+  if (mobLayout.joy?.disp !== 'flex' || mobLayout.rpad?.disp !== 'flex' ||
+      (mobLayout.pause?.disp !== 'flex' && mobLayout.pause?.disp !== 'inline-flex')) {
     throw new Error('Mobile touch controls failed to appear in touch mode: ' + JSON.stringify(mobLayout));
   }
   if (mobLayout.joyOverAct || mobLayout.rpadOverAct || mobLayout.joyOverRpad || mobLayout.pauseOverTopL || mobLayout.holdOverTopL) {

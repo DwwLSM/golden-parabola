@@ -360,8 +360,8 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
 
         // Per-Round Randomized Hallway Flavor Prop (0=Basketball near Balcony, 1=Mop & Bucket, 2=Extra Soda Crates)
         if (ev.school_hallway_flavor == 0u) {
-            m.add_ellipsoid({7.15f, 0.125f, 2.65f}, {0.125f, 0.125f, 0.125f}, 10, 14, {0.92f, 0.42f, 0.12f, 1.0f});
-            m.add_box({7.15f, 0.125f, 2.65f}, {0.128f, 0.012f, 0.128f}, {0.14f, 0.12f, 0.12f, 1.0f});
+            m.add_ellipsoid({7.15f, 0.125f, 2.65f}, {0.125f, 0.125f, 0.125f}, 12, 16, {0.92f, 0.42f, 0.12f, 1.0f});
+            m.add_cylinder_y({7.15f, 0.120f, 2.65f}, 0.126f, 0.126f, 0.010f, 18, {0.14f, 0.12f, 0.12f, 1.0f}, false);
         } else if (ev.school_hallway_flavor == 1u) {
             m.add_cylinder_y({5.95f, 0.00f, 0.42f}, 0.13f, 0.16f, 0.32f, 12, {0.96f, 0.82f, 0.18f, 1.0f});
             m.add_tapered_limb({5.95f, 0.14f, 0.42f}, {5.78f, 1.38f, 0.26f}, 0.018f, 0.016f, 8, wood, true);
@@ -850,25 +850,30 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
     // 4. Broad Bare Upper Chest, Neck, Muscular Arms (CHANNEL D arm_mask = 1.0 -> pure warm skin!)
     {
         const std::size_t s = m.vertices.size();
-        m.add_elliptic_frustum({0.0f, 1.235f, 0.002f}, {0.196f, 0.114f}, {0.0f, 1.360f, -0.004f}, {0.228f, 0.104f}, 18, skin, false, true);
-        m.add_elliptic_frustum({0.0f, 1.350f, -0.004f}, {0.125f, 0.082f}, {0.0f, 1.462f, 0.002f}, {0.064f, 0.062f}, 14, skin, false, true);
-        // Subtle hairy chest accent patch (hilarious deadpan detail!)
-        m.add_ellipsoid({0.0f, 1.295f, 0.106f}, {0.072f, 0.042f, 0.012f}, 6, 10, {0.36f, 0.28f, 0.24f, 1.0f});
+        m.add_elliptic_frustum({0.0f, 1.235f, 0.002f}, {0.196f, 0.114f}, {0.0f, 1.352f, -0.004f}, {0.222f, 0.106f}, 18, skin, false, true);
+        m.add_elliptic_frustum({0.0f, 1.345f, -0.004f}, {0.132f, 0.084f}, {0.0f, 1.462f, 0.002f}, {0.064f, 0.062f}, 14, skin, false, true);
+        // Subtle comedic organic V-tufts of chest hair (zero flat brown sticker disc!)
+        const Vec4 chest_hair{0.26f, 0.20f, 0.18f, 1.0f};
+        m.add_tapered_limb({ 0.000f, 1.268f, 0.112f}, { 0.000f, 1.318f, 0.108f}, 0.008f, 0.004f, 6, chest_hair, true);
+        m.add_tapered_limb({-0.010f, 1.278f, 0.111f}, {-0.036f, 1.312f, 0.106f}, 0.007f, 0.003f, 6, chest_hair, true);
+        m.add_tapered_limb({ 0.010f, 1.278f, 0.111f}, { 0.036f, 1.312f, 0.106f}, 0.007f, 0.003f, 6, chest_hair, true);
+        m.add_tapered_limb({-0.008f, 1.294f, 0.110f}, {-0.052f, 1.326f, 0.102f}, 0.006f, 0.002f, 6, chest_hair, true);
+        m.add_tapered_limb({ 0.008f, 1.294f, 0.110f}, { 0.052f, 1.326f, 0.102f}, 0.006f, 0.002f, 6, chest_hair, true);
 
-        // Left arm proudly resting on hip!
-        const Vec3 l_sh{-0.232f, 1.340f, 0.000f}, l_el{-0.315f, 1.145f, -0.012f}, l_wr{-0.210f, 0.990f, 0.055f};
-        m.add_ellipsoid(l_sh, {0.066f, 0.062f, 0.062f}, 8, 12, skin);
-        m.add_tapered_limb(l_sh, l_el, 0.056f, 0.046f, 12, skin, true);
-        m.add_ellipsoid(l_el, {0.046f, 0.046f, 0.046f}, 8, 10, skin);
-        m.add_tapered_limb(l_el, l_wr, 0.045f, 0.036f, 12, skin, true);
-        m.add_ellipsoid({-0.192f, 0.972f, 0.070f}, {0.036f, 0.036f, 0.032f}, 8, 10, skin);
+        // Left arm proudly resting on hip (shoulders tucked cleanly into upper chest)!
+        const Vec3 l_sh{-0.214f, 1.320f, 0.000f}, l_el{-0.305f, 1.140f, -0.012f}, l_wr{-0.206f, 0.990f, 0.055f};
+        m.add_ellipsoid(l_sh, {0.058f, 0.056f, 0.056f}, 8, 12, skin);
+        m.add_tapered_limb(l_sh, l_el, 0.054f, 0.045f, 12, skin, true);
+        m.add_ellipsoid(l_el, {0.045f, 0.045f, 0.045f}, 8, 10, skin);
+        m.add_tapered_limb(l_el, l_wr, 0.044f, 0.036f, 12, skin, true);
+        m.add_ellipsoid({-0.190f, 0.972f, 0.070f}, {0.036f, 0.036f, 0.032f}, 8, 10, skin);
 
         // Right arm confidently holding the gleaming serving tray!
-        const Vec3 r_sh{0.232f, 1.340f, 0.000f}, r_el{0.305f, 1.165f, 0.058f}, r_wr{0.285f, 1.245f, 0.235f};
-        m.add_ellipsoid(r_sh, {0.066f, 0.062f, 0.062f}, 8, 12, skin);
-        m.add_tapered_limb(r_sh, r_el, 0.056f, 0.046f, 12, skin, true);
-        m.add_ellipsoid(r_el, {0.046f, 0.046f, 0.046f}, 8, 10, skin);
-        m.add_tapered_limb(r_el, r_wr, 0.045f, 0.036f, 12, skin, true);
+        const Vec3 r_sh{0.214f, 1.320f, 0.000f}, r_el{0.295f, 1.160f, 0.058f}, r_wr{0.285f, 1.245f, 0.235f};
+        m.add_ellipsoid(r_sh, {0.058f, 0.056f, 0.056f}, 8, 12, skin);
+        m.add_tapered_limb(r_sh, r_el, 0.054f, 0.045f, 12, skin, true);
+        m.add_ellipsoid(r_el, {0.045f, 0.045f, 0.045f}, 8, 10, skin);
+        m.add_tapered_limb(r_el, r_wr, 0.044f, 0.036f, 12, skin, true);
         m.add_ellipsoid({0.285f, 1.268f, 0.265f}, {0.044f, 0.022f, 0.044f}, 8, 10, skin);
         tag_uv(s, {1.0f, 1.0f}); // Pure skin (arm_mask = 1.0)
     }

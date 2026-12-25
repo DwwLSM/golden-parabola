@@ -457,31 +457,6 @@ public:
         glDisable(GL_BLEND);
     }
 
-    void draw_bunny_mesh(MeshHandle handle, const SceneUniforms& u) noexcept override {
-        if (!handle.valid() || handle.id > meshes_.size()) return;
-        const auto& gm = meshes_[handle.id - 1u];
-        if (gm.index_count <= 0) return;
-
-        glDisable(GL_BLEND);
-        glDepthMask(GL_TRUE);
-        glDisable(GL_CULL_FACE);
-
-        gl_use_prog(prog_bunny_);
-        gl_uni_mat4(u_bunny_vp_, u.view_proj.m);
-        gl_uni_mat4(u_bunny_model_, u.model.m);
-        gl_uni_1f(u_bunny_time_, u.time_sec);
-        gl_uni_3f(u_bunny_cam_, u.cam_pos.x, u.cam_pos.y, u.cam_pos.z);
-        gl_uni_3f(u_bunny_ldir_, u.light_dir.x, u.light_dir.y, u.light_dir.z);
-        gl_uni_3f(u_bunny_lcol_, u.light_color.x, u.light_color.y, u.light_color.z);
-        gl_uni_3f(u_bunny_amb_, u.ambient_color.x, u.ambient_color.y, u.ambient_color.z);
-        gl_uni_1f(u_bunny_llvl_, u.light_level);
-        gl_uni_1f(u_bunny_hl_, u.highlight_boost);
-
-        gl_bind_vao(gm.vao);
-        glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
-        gl_bind_vao(0);
-    }
-
     void draw_particle_mesh(MeshHandle handle, const SceneUniforms& u) noexcept override {
         if (!handle.valid() || handle.id > meshes_.size()) return;
         const auto& gm = meshes_[handle.id - 1u];
@@ -503,31 +478,6 @@ public:
 
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
-    }
-
-    void draw_bunny_mesh(MeshHandle handle, const SceneUniforms& u) noexcept override {
-        if (!handle.valid() || handle.id > meshes_.size()) return;
-        const auto& gm = meshes_[handle.id - 1u];
-        if (gm.index_count <= 0) return;
-
-        glDisable(GL_BLEND);
-        glDepthMask(GL_TRUE);
-        glDisable(GL_CULL_FACE);
-
-        gl_use_prog(prog_bunny_);
-        gl_uni_mat4(u_bunny_vp_, u.view_proj.m);
-        gl_uni_mat4(u_bunny_model_, u.model.m);
-        gl_uni_1f(u_bunny_time_, u.time_sec);
-        gl_uni_3f(u_bunny_cam_, u.cam_pos.x, u.cam_pos.y, u.cam_pos.z);
-        gl_uni_3f(u_bunny_ldir_, u.light_dir.x, u.light_dir.y, u.light_dir.z);
-        gl_uni_3f(u_bunny_lcol_, u.light_color.x, u.light_color.y, u.light_color.z);
-        gl_uni_3f(u_bunny_amb_, u.ambient_color.x, u.ambient_color.y, u.ambient_color.z);
-        gl_uni_1f(u_bunny_llvl_, u.light_level);
-        gl_uni_1f(u_bunny_hl_, u.highlight_boost);
-
-        gl_bind_vao(gm.vao);
-        glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
-        gl_bind_vao(0);
     }
 
     void draw_splat_mesh(MeshHandle handle, const SceneUniforms& u) noexcept override {
@@ -553,31 +503,6 @@ public:
 
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
-    }
-
-    void draw_bunny_mesh(MeshHandle handle, const SceneUniforms& u) noexcept override {
-        if (!handle.valid() || handle.id > meshes_.size()) return;
-        const auto& gm = meshes_[handle.id - 1u];
-        if (gm.index_count <= 0) return;
-
-        glDisable(GL_BLEND);
-        glDepthMask(GL_TRUE);
-        glDisable(GL_CULL_FACE);
-
-        gl_use_prog(prog_bunny_);
-        gl_uni_mat4(u_bunny_vp_, u.view_proj.m);
-        gl_uni_mat4(u_bunny_model_, u.model.m);
-        gl_uni_1f(u_bunny_time_, u.time_sec);
-        gl_uni_3f(u_bunny_cam_, u.cam_pos.x, u.cam_pos.y, u.cam_pos.z);
-        gl_uni_3f(u_bunny_ldir_, u.light_dir.x, u.light_dir.y, u.light_dir.z);
-        gl_uni_3f(u_bunny_lcol_, u.light_color.x, u.light_color.y, u.light_color.z);
-        gl_uni_3f(u_bunny_amb_, u.ambient_color.x, u.ambient_color.y, u.ambient_color.z);
-        gl_uni_1f(u_bunny_llvl_, u.light_level);
-        gl_uni_1f(u_bunny_hl_, u.highlight_boost);
-
-        gl_bind_vao(gm.vao);
-        glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
-        gl_bind_vao(0);
     }
 
     void draw_wet_tissue_mesh(MeshHandle handle, const SceneUniforms& u) noexcept override {

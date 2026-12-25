@@ -529,9 +529,47 @@ struct MeshData {
     m.add_box_pose(fp.sink_pose, {0.0f, 1.055f, 0.415f}, {0.020f, 0.024f, 0.018f}, chrome);
     m.add_box_pose(fp.sink_pose, {0.0f, 0.955f, 0.208f}, {0.016f, 0.012f, 0.008f}, {0.92f, 0.16f, 0.18f, 1.0f});
 
-    // 6. Hand Dryer (transformed cleanly by fp.dryer_pose!)
-    m.add_box_pose(fp.dryer_pose, {0.0f, 1.28f, 0.16f}, {0.18f, 0.22f, 0.14f}, {0.92f, 0.94f, 0.95f, 1.0f});
+    // (6. Flush Detailed Interactive Hand Dryer is rendered separately via build_hand_dryer_mesh at fp.dryer_pose!)
 
+    return m;
+}
+
+// Detailed Flush Wall-Mounted Hand Dryer (backplate strictly at z = 0.000 -> ZERO floating gap!)
+// Features recessed dark bottom air-vent slot, chrome nozzle lip, metallic faceplate badge & red IR sensor LED!
+[[nodiscard]] inline MeshData build_hand_dryer_mesh(const RestroomTheme& th) {
+    MeshData m;
+    const Vec4 gasket{0.18f, 0.21f, 0.22f, 1.0f};
+    const Vec4 body{0.93f, 0.95f, 0.96f, 1.0f};
+    const Vec4 bevel{0.84f, 0.87f, 0.89f, 1.0f};
+    const Vec4 vent_dark{0.08f, 0.10f, 0.12f, 1.0f};
+    const Vec4 chrome{th.pipe_chrome_rgb, 1.0f};
+    const Vec4 badge{0.58f, 0.65f, 0.70f, 1.0f};
+    const Vec4 ir_led{0.98f, 0.14f, 0.16f, 1.0f};
+
+    // 1. Flush wall-mounting rear gasket plate (strictly z in [0.000, 0.018] — zero wall gap!)
+    m.add_box({0.0f, 1.28f, 0.009f}, {0.165f, 0.205f, 0.009f}, gasket);
+    // 2. Sculpted main enameled housing body (z in [0.018, 0.168]) + tapered front cowl (z in [0.168, 0.184])
+    m.add_box({0.0f, 1.29f, 0.093f}, {0.158f, 0.190f, 0.075f}, body);
+    m.add_box({0.0f, 1.295f, 0.174f}, {0.138f, 0.165f, 0.010f}, body);
+    // Subtle beveled top cap & side accent ribs
+    m.add_box({0.0f, 1.484f, 0.090f}, {0.146f, 0.009f, 0.070f}, bevel);
+    m.add_box({-0.159f, 1.29f, 0.092f}, {0.004f, 0.160f, 0.056f}, bevel);
+    m.add_box({ 0.159f, 1.29f, 0.092f}, {0.004f, 0.160f, 0.056f}, bevel);
+    // Top intake ventilation louver slits
+    for (int li = -1; li <= 1; ++li) {
+        m.add_box({0.0f, 1.494f, 0.068f + static_cast<float>(li) * 0.024f}, {0.105f, 0.003f, 0.006f}, vent_dark);
+    }
+    // 3. Recessed dark bottom air-vent slot + gleaming chrome nozzle lip!
+    m.add_box({0.0f, 1.095f, 0.102f}, {0.118f, 0.014f, 0.054f}, vent_dark);
+    m.add_box({0.0f, 1.084f, 0.106f}, {0.096f, 0.010f, 0.036f}, chrome);
+    m.add_box({0.0f, 1.076f, 0.106f}, {0.076f, 0.005f, 0.022f}, vent_dark);
+    // 4. Brushed metallic faceplate brand badge + sleek recessed stripe
+    m.add_box({0.0f, 1.375f, 0.186f}, {0.084f, 0.024f, 0.004f}, chrome);
+    m.add_box({0.0f, 1.375f, 0.190f}, {0.064f, 0.011f, 0.002f}, badge);
+    m.add_box({0.0f, 1.265f, 0.185f}, {0.108f, 0.005f, 0.003f}, bevel);
+    // 5. Tiny glowing red infrared sensor lens & LED indicator along lower front lip!
+    m.add_box({0.0f, 1.158f, 0.185f}, {0.030f, 0.014f, 0.004f}, vent_dark);
+    m.add_box({0.0f, 1.158f, 0.189f}, {0.008f, 0.008f, 0.003f}, ir_led);
     return m;
 }
 
@@ -549,18 +587,28 @@ struct MeshData {
 [[nodiscard]] inline MeshData build_mirror_fixture_mesh(const RestroomTheme& th) {
     MeshData m;
     const Vec4 chrome{th.pipe_chrome_rgb, 1.0f};
-    m.add_box({0.0f, 1.62f, 0.06f}, {0.88f, 0.56f, 0.03f}, {0.66f, 0.80f, 0.86f, 1.0f});
-    m.add_box({0.0f, 1.62f, 0.04f}, {0.92f, 0.60f, 0.02f}, chrome);
+    // Back frame strictly proud of wall (+1.8 cm) and glass cleanly proud of frame (ZERO coplanar overlap!)
+    m.add_box({0.0f, 1.62f, 0.036f}, {0.92f, 0.60f, 0.018f}, chrome);
+    m.add_box({0.0f, 1.62f, 0.068f}, {0.88f, 0.56f, 0.013f}, {0.66f, 0.80f, 0.86f, 1.0f});
     return m;
 }
 
+// Wall Hygiene Scoreboard: strictly proud of wall (+1.6 cm backing frame), non-overlapping header & chart layers -> ZERO Z-fighting!
 [[nodiscard]] inline MeshData build_hygiene_board_mesh() {
     MeshData m;
-    m.add_box({0.0f, 1.56f, 0.05f}, {0.42f, 0.45f, 0.03f}, {0.95f, 0.93f, 0.84f, 1.0f});
-    m.add_box({0.0f, 1.92f, 0.04f}, {0.42f, 0.08f, 0.04f}, {0.16f, 0.46f, 0.32f, 1.0f});
-    m.add_box({0.0f, 1.62f, 0.09f}, {0.30f, 0.04f, 0.01f}, {0.26f, 0.52f, 0.40f, 1.0f});
-    m.add_box({0.0f, 1.46f, 0.09f}, {0.24f, 0.04f, 0.01f}, {0.88f, 0.68f, 0.18f, 1.0f});
-    m.add_box({0.0f, 1.30f, 0.09f}, {0.32f, 0.04f, 0.01f}, {0.72f, 0.28f, 0.24f, 1.0f});
+    const Vec4 frame_dk{0.18f, 0.24f, 0.22f, 1.0f};
+    const Vec4 board_cr{0.95f, 0.93f, 0.84f, 1.0f};
+    const Vec4 header_g{0.16f, 0.46f, 0.32f, 1.0f};
+    // 1. Clean backing frame mounted +1.6 cm proud of wall (z in [0.016, 0.042])
+    m.add_box({0.0f, 1.56f, 0.029f}, {0.445f, 0.475f, 0.013f}, frame_dk);
+    // 2. Cream board body (y in [1.110, 1.836], z in [0.043, 0.068]) — strictly below header!
+    m.add_box({0.0f, 1.473f, 0.0555f}, {0.415f, 0.363f, 0.0125f}, board_cr);
+    // 3. Green header plaque (y in [1.842, 2.008], z in [0.043, 0.077]) — strictly separate Y & proud Z!
+    m.add_box({0.0f, 1.925f, 0.060f}, {0.415f, 0.083f, 0.017f}, header_g);
+    // 4. Score chart bars strictly proud of cream board face (z in [0.070, 0.082])
+    m.add_box({0.0f, 1.66f, 0.076f}, {0.30f, 0.038f, 0.006f}, {0.26f, 0.52f, 0.40f, 1.0f});
+    m.add_box({0.0f, 1.50f, 0.076f}, {0.24f, 0.038f, 0.006f}, {0.88f, 0.68f, 0.18f, 1.0f});
+    m.add_box({0.0f, 1.34f, 0.076f}, {0.32f, 0.038f, 0.006f}, {0.72f, 0.28f, 0.24f, 1.0f});
     return m;
 }
 

@@ -88,6 +88,9 @@ struct AppState {
     gp::rhi::MeshHandle mesh_school_panels{};
     gp::rhi::MeshHandle mesh_school_glass{};
     gp::rhi::MeshHandle mesh_school_fan{};
+    gp::rhi::MeshHandle mesh_school_locker_door_a{};
+    gp::rhi::MeshHandle mesh_school_locker_door_b{};
+    std::array<gp::rhi::MeshHandle, 7> mesh_school_locker_props{};
     gp::rhi::MeshHandle mesh_school_keeper_auntie{};
     gp::rhi::MeshHandle mesh_school_keeper_uncle{};
     gp::rhi::MeshHandle mesh_school_dean{};
@@ -118,6 +121,7 @@ struct AppState {
     gp::rhi::MeshHandle mesh_piano_keys{};
     gp::rhi::MeshHandle mesh_mirror{};
     gp::rhi::MeshHandle mesh_board{};
+    gp::rhi::MeshHandle mesh_hand_dryer{};
     gp::rhi::MeshHandle mesh_vending{};
     gp::rhi::MeshHandle mesh_exit_door{};
     gp::rhi::MeshHandle mesh_door_sign_push{};
@@ -202,6 +206,7 @@ struct AppState {
     uint32_t active_room_round{0};
     float lobby_door_angle_smooth{0.0f};
     std::array<float, 3> stall_door_angle_smooth{0.0f, 0.0f, 0.0f};
+    std::array<float, gp::ExteriorVenueSpec::kSchoolLockerCount> school_locker_angle_smooth{};
 
     // Desktop Mouse Pointer State for Interactive In-Viewport Menus
     gp::app::UiPointerState ui_ptr{};
@@ -375,6 +380,7 @@ void apply_active_theme(AppState& app) {
         app.cam_initialized = false;
         app.lobby_door_angle_smooth = rnd.open_door_event ? 1.68f : 0.0f;
         app.stall_door_angle_smooth = {0.0f, 0.0f, 0.0f};
+        app.school_locker_angle_smooth.fill(0.0f);
     }
     auto replace = [&](gp::rhi::MeshHandle h, const gp::app::MeshData& md) {
         if (h.valid()) app.rhi.replace_static_mesh(h, md.vertices, md.indices);
@@ -384,6 +390,7 @@ void apply_active_theme(AppState& app) {
         replace(app.mesh_stall_enclosure, gp::app::build_stall_enclosure_mesh(theme, fp.stall_count));
     }
     if (theme_changed || school_changed) {
+        app.school_locker_angle_smooth.fill(0.0f);
         replace(app.mesh_exterior_venue, gp::app::build_exterior_venue_mesh(rnd.exterior_venue));
         if (ev_cur.kind == gp::ExteriorVenueKind::School90s) {
             replace(app.mesh_school_glass, gp::app::build_school_glass_mesh(ev_cur.school_mood));
@@ -413,6 +420,7 @@ void apply_active_theme(AppState& app) {
         replace(app.mesh_toilet, gp::app::build_toilet_mesh(theme));
         replace(app.mesh_tissue_dispenser, gp::app::build_tissue_dispenser_mesh(theme));
         replace(app.mesh_mirror, gp::app::build_mirror_fixture_mesh(theme));
+        replace(app.mesh_hand_dryer, gp::app::build_hand_dryer_mesh(theme));
         replace(app.mesh_exit_door, gp::app::build_exit_door_mesh(theme));
         replace(app.mesh_urinal, gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Classic));
         replace(app.mesh_urinal_compact, gp::app::build_urinal_mesh(theme, gp::PorcelainSizeVariant::Compact));
@@ -1209,6 +1217,42 @@ void render_scene(AppState& app, int w, int h, float dt) {
                 u.highlight_boost = 0.0f;
                 app.rhi.draw_textured_3d_mesh(app.mesh_school_panels, app.tex_school_atlas, u);
             }
+            // 90s School 7 Hinged Openable Interactive Hallway Lockers + Interior 3D Comedy Props!
+            for (uint8_t li = 0; li < gp::ExteriorVenueSpec::kSchoolLockerCount; ++li) {
+                const bool is_open = sn.school_locker_open[li];
+                const float target_la = is_open ? -1.66f : 0.0f;
+                app.school_locker_angle_smooth[li] = gp::lerp_f(
+                    app.school_locker_angle_smooth[li], target_la, gp::clamp_val(dt * 11.0f, 0.0f, 1.0f));
+                const float jam_w = (sn.school_locker_jam_idx == static_cast<int8_t>(li) && sn.school_locker_jam_wiggle > 0.01f)
+                    ? (0.07f * std::sin(app.time_sec * 52.0f) * sn.school_locker_jam_wiggle) : 0.0f;
+                const bool lhov = (sn.beat == gp::GameBeat::Lobby &&
+                                   sn.hovered_target == gp::LobbyTarget::SchoolLocker &&
+                                   sn.hovered_school_locker == static_cast<int8_t>(li));
+                const gp::Vec3 hpos = gp::ExteriorVenueSpec::school_locker_hinge_local(li);
+                u.glossiness = 0.36f;
+                u.highlight_boost = lhov ? (pulse_hl * 0.78f) : 0.0f;
+                u.model = door_frame_mat * gp::Mat4::translate(hpos) *
+                          gp::Mat4::rotate_y(app.school_locker_angle_smooth[li] + jam_w);
+                app.rhi.draw_scene_mesh((li % 2u == 0u) ? app.mesh_school_locker_door_a : app.mesh_school_locker_door_b, u);
+
+                // Draw interior 3D prop inside recessed cabinet (keep funny props visible; hide claimed useful pickups!)
+                const auto content = static_cast<gp::SchoolLockerContent>(sn.school_locker_content[li]);
+                const bool is_useful = (content == gp::SchoolLockerContent::SpareTissue ||
+                                        content == gp::SchoolLockerContent::HoldItItem);
+                const bool show_prop = (content != gp::SchoolLockerContent::Empty &&
+                                        content != gp::SchoolLockerContent::Jammed) &&
+                                       (!is_useful || !sn.school_locker_looted[li]);
+                const std::size_t pidx = static_cast<std::size_t>(content);
+                if (show_prop && pidx < app.mesh_school_locker_props.size() && app.mesh_school_locker_props[pidx].valid()) {
+                    const float lx = gp::ExteriorVenueSpec::school_locker_center_x(li);
+                    u.glossiness = 0.28f;
+                    u.highlight_boost = (lhov && is_open) ? 0.35f : 0.0f;
+                    u.model = door_frame_mat * gp::Mat4::translate({lx, 0.0f, 0.30f});
+                    app.rhi.draw_scene_mesh(app.mesh_school_locker_props[pidx], u);
+                }
+            }
+            u.highlight_boost = 0.0f;
+
             // 2 Slowly Rotating Retro Classroom Ceiling Fans
             if (app.mesh_school_fan.valid()) {
                 u.glossiness = 0.30f;
@@ -1449,6 +1493,12 @@ void render_scene(AppState& app, int w, int h, float dt) {
     u.glossiness = 0.18f;
     u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::HygieneBoard) ? pulse_hl : 0.0f;
     app.rhi.draw_scene_mesh(app.mesh_board, u);
+
+    u.model = fp.dryer_pose.to_mat4();
+    u.glossiness = 0.62f;
+    u.highlight_boost = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::HandDryer)
+        ? pulse_hl : (sn.hand_dryer_blast_timer > 0.0f ? 0.35f : 0.0f);
+    app.rhi.draw_scene_mesh(app.mesh_hand_dryer, u);
 
     u.model = fp.vending_pose.to_mat4();
     u.glossiness = 0.42f;
@@ -1712,9 +1762,11 @@ void render_scene(AppState& app, int w, int h, float dt) {
     for (uint8_t di = 0; di < fp.divider_count; ++di) {
         const auto& div = fp.dividers[di];
         if (div.broken) {
+            // Pivot broken tilt cleanly around lower wall bracket (y = 0.68 m) matching compute_divider_world_aabb() 1:1!
             u.model = div.pose.to_mat4() *
-                      gp::Mat4::translate({0.0f, div.drop_y, 0.0f}) *
-                      gp::Mat4::rotate_z(div.tilt_z);
+                      gp::Mat4::translate({0.0f, 0.68f + div.drop_y, 0.0f}) *
+                      gp::Mat4::rotate_z(div.tilt_z) *
+                      gp::Mat4::translate({0.0f, -0.68f, 0.0f});
             app.rhi.draw_scene_mesh(app.mesh_broken_divider, u);
         } else {
             u.model = div.pose.to_mat4();
@@ -2387,6 +2439,18 @@ EMSCRIPTEN_KEEPALIVE int gp_web_reply_school_npc() {
     return g_app->session.reply_to_school_npc() ? 1 : 0;
 }
 
+EMSCRIPTEN_KEEPALIVE int gp_web_interact_school_locker(int idx) {
+    if (!g_app || idx < 0 || idx >= static_cast<int>(gp::ExteriorVenueSpec::kSchoolLockerCount)) return 0;
+    g_app->audio.resume_from_user_gesture();
+    return g_app->session.interact_school_locker(static_cast<uint8_t>(idx)) ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE int gp_web_interact_hand_dryer() {
+    if (!g_app) return 0;
+    g_app->audio.resume_from_user_gesture();
+    return g_app->session.interact_hand_dryer() ? 1 : 0;
+}
+
 EMSCRIPTEN_KEEPALIVE void gp_web_force_bunny_variant(int variant, int ear_pose) {
     gp_web_force_bunny_config(variant, ear_pose, 0);
 }
@@ -2612,6 +2676,18 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         });
     }
 
+    nlohmann::json lockers_arr = nlohmann::json::array();
+    for (std::size_t li = 0; li < gp::ExteriorVenueSpec::kSchoolLockerCount; ++li) {
+        const auto& lk = ev_j.school_lockers[li];
+        lockers_arr.push_back({
+            {"index", li},
+            {"open", lk.is_open},
+            {"jammed", lk.jammed},
+            {"looted", lk.looted},
+            {"content", gp::school_locker_content_id(lk.content)}
+        });
+    }
+
     const auto& p_imp = g_app->session.fluid().primary_chain().impact;
     const int hit_zone_i = p_imp.hit ? static_cast<int>(p_imp.zone) : 0;
     const bool auth_locked = is_pointer_locked_authoritative(*g_app);
@@ -2776,6 +2852,9 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"school_has_classmate", sn.school_classmate_present},
         {"school_npc_reply", sn.school_npc_reply_active},
         {"school_npc_reply_role", static_cast<int>(sn.school_npc_reply_role)},
+        {"hovered_school_locker", sn.hovered_school_locker},
+        {"school_lockers", lockers_arr},
+        {"hand_dryer_blast", sn.hand_dryer_blast_timer > 0.0f},
         {"dpi_scale", g_app->last_dpi_scale},
         {"hud_top_inset_css", g_app->hud_top_inset_css},
         {"hud_bar_top_css", gp::app::HudRenderer::compute_web_bar_top_css(g_app->hud_top_inset_css)},
@@ -2913,6 +2992,14 @@ int main(int argc, char* argv[]) {
     app.mesh_school_panels = upload(gp::app::school_gfx::build_school_graphics_panels_mesh());
     app.mesh_school_glass = upload(gp::app::build_school_glass_mesh(init_rnd.exterior_venue.school_mood));
     app.mesh_school_fan = upload(gp::app::build_school_ceiling_fan_mesh());
+    app.mesh_school_locker_door_a = upload(gp::app::build_school_locker_door_mesh(false));
+    app.mesh_school_locker_door_b = upload(gp::app::build_school_locker_door_mesh(true));
+    for (std::size_t ci = 0; ci < app.mesh_school_locker_props.size(); ++ci) {
+        const auto pm = gp::app::build_school_locker_prop_mesh(static_cast<gp::SchoolLockerContent>(ci));
+        if (!pm.indices.empty()) {
+            app.mesh_school_locker_props[ci] = upload(pm);
+        }
+    }
     app.mesh_school_keeper_auntie = upload(gp::app::build_school_npc_mesh(gp::SchoolNpcRole::TuckShopKeeper, gp::SchoolKeeperVariant::WarmAuntie));
     app.mesh_school_keeper_uncle = upload(gp::app::build_school_npc_mesh(gp::SchoolNpcRole::TuckShopKeeper, gp::SchoolKeeperVariant::GrumpyUncle));
     app.mesh_school_dean = upload(gp::app::build_school_npc_mesh(gp::SchoolNpcRole::PeekingDean, gp::SchoolKeeperVariant::WarmAuntie));
@@ -2971,6 +3058,7 @@ int main(int argc, char* argv[]) {
         gp::app::PianoKeyboardBuilder::kMaxVertices, gp::app::PianoKeyboardBuilder::kMaxIndices);
     app.mesh_mirror = upload(gp::app::build_mirror_fixture_mesh(theme));
     app.mesh_board = upload(gp::app::build_hygiene_board_mesh());
+    app.mesh_hand_dryer = upload(gp::app::build_hand_dryer_mesh(theme));
     app.mesh_vending = upload(gp::app::build_vending_machine_mesh());
     app.mesh_exit_door = upload(gp::app::build_exit_door_mesh(theme));
     app.mesh_door_sign_push = upload(gp::app::build_door_sign_mesh(true));

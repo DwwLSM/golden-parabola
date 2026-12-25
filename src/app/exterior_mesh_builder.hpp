@@ -439,12 +439,28 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
             }
         }
 
-        // Hallway Lockers (x in [-5.05, -1.55], z in [0.06, 0.56])
-        for (int li = 0; li < 7; ++li) {
-            const float lx = -4.80f + static_cast<float>(li) * 0.50f;
-            m.add_box({lx, 0.96f, 0.30f}, {0.235f, 0.96f, 0.24f}, (li % 2 == 0) ? locker_c : locker_d);
-            m.add_box({lx, 1.62f, 0.545f}, {0.13f, 0.06f, 0.008f}, {0.20f, 0.24f, 0.28f, 1.0f});
-            m.add_box({lx + 0.14f, 1.12f, 0.548f}, {0.015f, 0.07f, 0.014f}, {0.84f, 0.88f, 0.90f, 1.0f});
+        // Open-Front Recessed 90s Hallway Locker Bank (7 lockers, x in [-5.05, -1.55], z in [0.06, 0.54])
+        // Hinged swinging locker doors & randomized interior 90s comedy props render separately per locker!
+        {
+            const Vec4 locker_int{0.18f, 0.22f, 0.26f, 1.0f};
+            const Vec4 locker_shelf{0.30f, 0.36f, 0.42f, 1.0f};
+            // Shared outer back panel, top cap & plinth base spanning all 7 lockers
+            m.add_box({-3.30f, 0.96f, 0.095f}, {1.76f, 0.96f, 0.025f}, locker_int);
+            m.add_box({-3.30f, 1.905f, 0.31f}, {1.76f, 0.025f, 0.235f}, locker_d);
+            m.add_box({-3.30f, 0.025f, 0.31f}, {1.76f, 0.025f, 0.235f}, locker_d);
+            // 8 vertical steel compartment dividers enclosing all 7 recessed bays
+            for (int wi = 0; wi <= 7; ++wi) {
+                const float wx = -5.05f + static_cast<float>(wi) * 0.50f;
+                m.add_box({wx, 0.96f, 0.31f}, {0.016f, 0.95f, 0.232f}, (wi == 0 || wi == 7) ? locker_d : locker_int);
+            }
+            // Recessed interior shelves (upper book shelf y = 1.36, lower shoe deck y = 0.42) inside each bay
+            for (int li = 0; li < 7; ++li) {
+                const float lx = ExteriorVenueSpec::school_locker_center_x(static_cast<uint8_t>(li));
+                m.add_box({lx, 1.36f, 0.30f}, {0.232f, 0.014f, 0.20f}, locker_shelf);
+                m.add_box({lx, 0.42f, 0.30f}, {0.232f, 0.014f, 0.20f}, locker_shelf);
+                // Tiny brass coat hook mounted on interior back wall
+                m.add_box({lx, 1.24f, 0.135f}, {0.018f, 0.022f, 0.020f}, {0.80f, 0.68f, 0.34f, 1.0f});
+            }
         }
 
         // Drinking Fountain (x = -1.07, z = 0.25)
@@ -1698,6 +1714,110 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
     }
     // 3. Interior classroom-to-hallway window (subtle clear sheen at z = 2.80)
     add_pane_z(-1.61f, 0.41f, 1.30f, 2.22f, 2.80f);
+    return m;
+}
+
+// =============================================================================
+// 90s School Hinged Interactive Hallway Locker Door (Origin at Left Hinge X = 0!)
+// Swings cleanly 0 deg <-> 95 deg outward without clipping adjacent lockers!
+// =============================================================================
+[[nodiscard]] inline MeshData build_school_locker_door_mesh(bool alt_tone) {
+    MeshData m;
+    const Vec4 panel = alt_tone ? Vec4{0.38f, 0.46f, 0.52f, 1.0f} : Vec4{0.48f, 0.58f, 0.64f, 1.0f};
+    const Vec4 rim{panel.x * 0.84f, panel.y * 0.86f, panel.z * 0.88f, 1.0f};
+    const Vec4 vent{0.16f, 0.20f, 0.24f, 1.0f};
+    const Vec4 handle{0.86f, 0.89f, 0.92f, 1.0f};
+    const Vec4 plate{0.88f, 0.84f, 0.72f, 1.0f};
+
+    // Main steel locker door leaf (x in [0.00, 0.456], y in [0.04, 1.88])
+    m.add_box({0.228f, 0.96f, 0.00f}, {0.228f, 0.92f, 0.014f}, panel);
+    // Subtle recessed vertical edge trim
+    m.add_box({0.012f, 0.96f, 0.014f}, {0.012f, 0.91f, 0.004f}, rim);
+    m.add_box({0.444f, 0.96f, 0.014f}, {0.012f, 0.91f, 0.004f}, rim);
+    // Classic 3 upper & 3 lower ventilation louver slots
+    for (int vi = 0; vi < 3; ++vi) {
+        m.add_box({0.228f, 1.66f - static_cast<float>(vi) * 0.038f, 0.016f}, {0.125f, 0.010f, 0.004f}, vent);
+        m.add_box({0.228f, 0.28f - static_cast<float>(vi) * 0.036f, 0.016f}, {0.125f, 0.009f, 0.004f}, vent);
+    }
+    // Small brass/cream locker number nameplate above louvers
+    m.add_box({0.228f, 1.77f, 0.016f}, {0.054f, 0.026f, 0.004f}, plate);
+    // Chrome handle latch & padlock hasp on right edge
+    m.add_box({0.388f, 1.12f, 0.020f}, {0.022f, 0.068f, 0.008f}, vent);
+    m.add_box({0.388f, 1.12f, 0.032f}, {0.012f, 0.056f, 0.010f}, handle);
+    return m;
+}
+
+// =============================================================================
+// 90s School Locker Interior Comedy & Pickup 3D Props (Origin at Locker Center X, Y=0, Z=0.30!)
+// =============================================================================
+[[nodiscard]] inline MeshData build_school_locker_prop_mesh(SchoolLockerContent content) {
+    MeshData m;
+    switch (content) {
+        case SchoolLockerContent::SpareTissue: {
+            // Crisp white pocket tissue pack + protruding sheet on upper shelf (y = 1.38)
+            m.add_box({0.0f, 1.405f, 0.02f}, {0.095f, 0.030f, 0.065f}, {0.96f, 0.97f, 0.98f, 1.0f});
+            m.add_box({0.0f, 1.436f, 0.02f}, {0.088f, 0.006f, 0.058f}, {0.26f, 0.72f, 0.90f, 1.0f});
+            m.add_box({0.0f, 1.465f, 0.02f}, {0.042f, 0.028f, 0.006f}, {0.99f, 0.99f, 0.97f, 1.0f});
+            break;
+        }
+        case SchoolLockerContent::HoldItItem: {
+            // Frosty cyan cold-pack & peppermint tin tucked on upper shelf (y = 1.38)
+            m.add_box({-0.03f, 1.412f, 0.02f}, {0.085f, 0.036f, 0.064f}, {0.26f, 0.84f, 0.98f, 1.0f});
+            m.add_box({-0.03f, 1.450f, 0.02f}, {0.048f, 0.008f, 0.014f}, {0.96f, 0.99f, 1.00f, 1.0f});
+            m.add_box({-0.03f, 1.450f, 0.02f}, {0.014f, 0.008f, 0.048f}, {0.96f, 0.99f, 1.00f, 1.0f});
+            m.add_cylinder_y({0.095f, 1.374f, 0.04f}, 0.032f, 0.032f, 0.115f, 10, {0.20f, 0.86f, 0.56f, 1.0f});
+            break;
+        }
+        case SchoolLockerContent::ZeroPointExam: {
+            // 0-Point Red-Marked Math Exam Sheet propped upright on upper shelf!
+            const Vec4 paper{0.97f, 0.96f, 0.91f, 1.0f};
+            const Vec4 red{0.92f, 0.14f, 0.16f, 1.0f};
+            const Vec4 ink{0.24f, 0.28f, 0.34f, 1.0f};
+            m.add_box({0.0f, 1.54f, -0.02f}, {0.130f, 0.165f, 0.008f}, paper);
+            // Big bright red "0" score circle in top-right corner!
+            m.add_box({ 0.046f, 1.648f, -0.009f}, {0.036f, 0.008f, 0.004f}, red);
+            m.add_box({ 0.046f, 1.572f, -0.009f}, {0.036f, 0.008f, 0.004f}, red);
+            m.add_box({ 0.014f, 1.610f, -0.009f}, {0.008f, 0.040f, 0.004f}, red);
+            m.add_box({ 0.078f, 1.610f, -0.009f}, {0.008f, 0.040f, 0.004f}, red);
+            // Red double underline + red X marks + blue question lines
+            m.add_box({ 0.046f, 1.552f, -0.009f}, {0.044f, 0.005f, 0.004f}, red);
+            m.add_box({-0.042f, 1.620f, -0.009f}, {0.048f, 0.006f, 0.003f}, ink);
+            m.add_box({-0.010f, 1.500f, -0.009f}, {0.086f, 0.006f, 0.003f}, ink);
+            m.add_box({-0.010f, 1.455f, -0.009f}, {0.080f, 0.006f, 0.003f}, ink);
+            m.add_box({ 0.035f, 1.475f, -0.008f}, {0.042f, 0.007f, 0.004f}, red);
+            break;
+        }
+        case SchoolLockerContent::ConfiscatedManga: {
+            // Colorful Manga Tankobon Volume + Pink Sealed Love Letter tucked behind!
+            m.add_box({-0.035f, 1.412f, 0.02f}, {0.095f, 0.038f, 0.076f}, {0.98f, 0.56f, 0.14f, 1.0f});
+            m.add_box({-0.035f, 1.451f, 0.02f}, {0.078f, 0.006f, 0.058f}, {0.99f, 0.92f, 0.24f, 1.0f});
+            m.add_box({-0.035f, 1.456f, 0.02f}, {0.056f, 0.005f, 0.018f}, {0.88f, 0.16f, 0.22f, 1.0f});
+            // Pink folded love letter with crimson heart sticker!
+            m.add_box({ 0.075f, 1.455f, -0.02f}, {0.072f, 0.050f, 0.008f}, {0.99f, 0.78f, 0.86f, 1.0f});
+            m.add_box({ 0.075f, 1.455f, -0.011f}, {0.016f, 0.016f, 0.004f}, {0.94f, 0.16f, 0.30f, 1.0f});
+            break;
+        }
+        case SchoolLockerContent::SmellyGymShoe: {
+            // Forgotten single white-and-blue 90s canvas gym sneaker on lower deck (y = 0.44) + comedic green stink puffs!
+            const Vec4 sole{0.92f, 0.91f, 0.86f, 1.0f};
+            const Vec4 canvas{0.95f, 0.96f, 0.98f, 1.0f};
+            const Vec4 stripe{0.16f, 0.38f, 0.78f, 1.0f};
+            const Vec4 stink{0.58f, 0.86f, 0.28f, 1.0f};
+            m.add_box({0.0f, 0.452f, 0.02f}, {0.062f, 0.018f, 0.125f}, sole);
+            m.add_box({0.0f, 0.495f, 0.01f}, {0.056f, 0.034f, 0.108f}, canvas);
+            m.add_box({0.0f, 0.535f, -0.045f}, {0.050f, 0.036f, 0.052f}, canvas);
+            m.add_box({0.0f, 0.500f, 0.01f}, {0.059f, 0.010f, 0.082f}, stripe);
+            // 3 little cartoon green stink clouds drifting upward inside the locker!
+            m.add_ellipsoid({-0.03f, 0.65f, 0.02f}, {0.026f, 0.034f, 0.024f}, 5, 8, stink);
+            m.add_ellipsoid({ 0.04f, 0.74f, 0.04f}, {0.022f, 0.030f, 0.022f}, 5, 8, stink);
+            m.add_ellipsoid({ 0.00f, 0.84f, 0.01f}, {0.018f, 0.026f, 0.018f}, 5, 8, stink);
+            break;
+        }
+        case SchoolLockerContent::Empty:
+        case SchoolLockerContent::Jammed:
+        default:
+            break;
+    }
     return m;
 }
 

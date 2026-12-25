@@ -402,6 +402,20 @@
     "banter.school_npc.reply_again": "校园广播叮咚一声：“距离上课还有两分钟，请同学们抓紧时间！”",
     "banter.school_pa.0": "【校园广播】叮咚——课间十分钟到！请同学们文明如厕，走廊禁止奔跑！",
     "banter.school_pa.1": "【校园广播】高三（2）班值日生请注意，下节数学课讲解《黄金抛物线》压轴大题！",
-    "banter.school_pa.2": "【校园广播】小卖部新到玻璃瓶橘子汽水与冰袋酸梅汤，数量有限，喝完别忘回男厕！"
+    "banter.school_pa.2": "【校园广播】小卖部新到玻璃瓶橘子汽水与冰袋酸梅汤，数量有限，喝完别忘回男厕！",
+    "hover.hand_dryer": "烘手机 · 吹干双手 [点击 / E]",
+    "hover.school_locker_open": "储物柜 #%u · 打开 [点击 / E]",
+    "hover.school_locker_close": "储物柜 #%u · 关上 [点击 / E]",
+    "banter.hand_dryer.blast": "轰——！95 分贝工业级热风狂吹，手干没干不知道，整层楼都知道你上完厕所了！",
+    "banter.hand_dryer.washed": "涡扇级热风烘干完毕！双手干爽 100%，卫生格调 +40 分！",
+    "banter.hand_dryer.wet_pants": "想把裤子塞烘手机底下吹干？！这姿势太刑了，快去洗手盆假装溅湿吧！",
+    "banter.school_locker.jammed": "锁死了，锈得纹丝不动，根本撬不开！",
+    "banter.school_locker.empty": "除了粉笔灰和一张过期课表，柜子里空空如也。",
+    "banter.school_locker.already_empty": "这个储物柜已经被你翻空啦。",
+    "banter.school_locker.tissue": "在储物柜里翻出一包崭新备用纸巾！如厕应急安全感拉满！",
+    "banter.school_locker.hold_item": "血赚！柜子深处藏着冰敷袋与薄荷糖——憋意张力瞬间下降 22%！",
+    "banter.school_locker.exam": "柜里塞着一张鲜红大叉的 0 分数学试卷……看来有人在此毁尸灭迹（+80 乐子分）！",
+    "banter.school_locker.manga": "翻出被没收的漫画书和一封粉色情书！吃瓜吃入迷，憋意暂停 3.5 秒！",
+    "banter.school_locker.shoe": "呕！一只遗忘半学期的单只白球鞋，生化气味直冲天灵盖（+100 喜剧分）！"
   }
 }

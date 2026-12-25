@@ -353,6 +353,32 @@ inline void populate_round_environment(
         const Vec3 dc = kDeskCenters[desk_idx];
         round.exterior_venue.school_classmate_local_pos = {dc.x + 0.30f, 0.0f, dc.z};
         round.exterior_venue.school_classmate_default_yaw = -kHalfPi;
+
+        // v0.1.14.1 Deterministically populate all 7 Hallway Lockers with 1-2 useful pickups,
+        // 3 comedic inspectable 90s-school props, 1 jammed locker, and 1-2 empty lockers!
+        std::array<SchoolLockerContent, ExteriorVenueSpec::kSchoolLockerCount> pool = {
+            SchoolLockerContent::HoldItItem,
+            sch_rng.next_bool(0.75f) ? SchoolLockerContent::SpareTissue : SchoolLockerContent::Empty,
+            SchoolLockerContent::ZeroPointExam,
+            SchoolLockerContent::ConfiscatedManga,
+            SchoolLockerContent::SmellyGymShoe,
+            SchoolLockerContent::Jammed,
+            SchoolLockerContent::Empty
+        };
+        for (int i = static_cast<int>(ExteriorVenueSpec::kSchoolLockerCount) - 1; i > 0; --i) {
+            const uint32_t j = sch_rng.next_bounded(static_cast<uint32_t>(i + 1));
+            const auto tmp = pool[static_cast<std::size_t>(i)];
+            pool[static_cast<std::size_t>(i)] = pool[static_cast<std::size_t>(j)];
+            pool[static_cast<std::size_t>(j)] = tmp;
+        }
+        for (std::size_t li = 0; li < ExteriorVenueSpec::kSchoolLockerCount; ++li) {
+            SchoolLockerSpec ls{};
+            ls.content = pool[li];
+            ls.is_open = false;
+            ls.looted = false;
+            ls.jammed = (pool[li] == SchoolLockerContent::Jammed);
+            round.exterior_venue.school_lockers[li] = ls;
+        }
     }
 
     const auto& fp = round.floor_plan;
@@ -444,6 +470,7 @@ inline void populate_round_environment(
 
     bool has_out_of_order = false;
     UrinalStyle slot_styles[FloorPlanSpec::kMaxUrinals]{};
+    PorcelainSizeVariant slot_sizes[FloorPlanSpec::kMaxUrinals]{};
     for (uint8_t idx = 0u; idx < n_slots; ++idx) {
         auto& slot = round.urinals[idx];
         float mult = 1.0f;
@@ -478,6 +505,7 @@ inline void populate_round_environment(
         }
         if (idx < FloorPlanSpec::kMaxUrinals) {
             slot_styles[idx] = slot.style;
+            slot_sizes[idx] = slot.porcelain_size;
         }
 
         slot.condition = UrinalCondition::Working;
@@ -521,8 +549,8 @@ inline void populate_round_environment(
         slot.sticker_side_sign = env_rng.next_bool(0.5f) ? 1.0f : -1.0f;
     }
 
-    // Populate privacy dividers (Normal / Broken / None) matched strictly to non-trough wall slots!
-    populate_floor_plan_dividers(round.floor_plan, slot_styles, n_slots, env_rng);
+    // Populate privacy dividers (Normal / Broken / None) matched strictly to non-trough wall slots & exact sizes!
+    populate_floor_plan_dividers(round.floor_plan, slot_styles, n_slots, env_rng, slot_sizes);
 
     // Keep social neighbors on the SAME bank and never standing in front of an OutOfOrder urinal!
     for (uint8_t idx = 0u; idx < n_slots; ++idx) {

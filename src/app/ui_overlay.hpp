@@ -583,6 +583,18 @@ public:
             if (sn.hovered_school_npc == 1) return std::string(loc.get("hover.school_dean"));
             return std::string(loc.get("hover.school_classmate"));
         }
+        if (sn.hovered_target == LobbyTarget::SchoolLocker && sn.hovered_school_locker >= 0 &&
+            sn.hovered_school_locker < static_cast<int8_t>(ExteriorVenueSpec::kSchoolLockerCount)) {
+            const std::size_t li = static_cast<std::size_t>(sn.hovered_school_locker);
+            const char* fmt_key = sn.school_locker_open[li] ? "hover.school_locker_close" : "hover.school_locker_open";
+            char lbuf[160];
+            const std::string fmt(loc.get(fmt_key));
+            std::snprintf(lbuf, sizeof(lbuf), fmt.c_str(), static_cast<unsigned>(li + 1u));
+            return std::string(lbuf);
+        }
+        if (sn.hovered_target == LobbyTarget::HandDryer) {
+            return std::string(loc.get("hover.hand_dryer"));
+        }
         if (sn.hovered_target == LobbyTarget::ExteriorPickup && sn.hovered_pickup_index >= 0 &&
             sn.hovered_pickup_index < static_cast<int8_t>(session.current_round().exterior_venue.pickup_count)) {
             const auto& pk = session.current_round().exterior_venue.pickups[static_cast<std::size_t>(sn.hovered_pickup_index)];

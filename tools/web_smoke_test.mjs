@@ -1423,6 +1423,10 @@ try {
 
   // Also verify unlocked desktop mouse drag while staring directly at the closed Exit Door rotates yaw & does NOT open it!
   await page.evaluate(() => {
+    window.Module._gp_web_restart_round();
+  });
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 0, null, { timeout: 5000 });
+  await page.evaluate(() => {
     window.Module._gp_web_debug_move_door_frame(0.0, -1.25, 0.0, 0.0);
   });
   await waitFrames(page, 2);

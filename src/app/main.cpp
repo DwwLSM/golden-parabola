@@ -1018,10 +1018,11 @@ void render_scene(AppState& app, int w, int h, float dt) {
         if (sn.bunny_girl_present && sn.beat != gp::GameBeat::WeddingEnding) {
             const bool bhov = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::BunnyGirlNpc);
             const bool is_anime = (sn.bunny_server_variant == gp::BunnyServerVariant::AnimeBunnyGirl);
-            const float idle_sway = sn.bunny_girl_talking ? 0.0f : (0.06f * std::sin(app.time_sec * 2.4f));
-            const float idle_bob  = 0.010f * std::sin(app.time_sec * 3.8f);
+            const float idle_sway = sn.bunny_girl_talking ? 0.0f : ((is_anime ? 0.025f : 0.06f) * std::sin(app.time_sec * 2.0f));
+            // Keep AnimeBunnyGirl's stiletto heels firmly planted on the floor (organic breathing runs in prog_bunny_ VS!)
+            const float idle_bob  = is_anime ? 0.0f : (0.010f * std::sin(app.time_sec * 3.8f));
             u.glossiness = is_anime ? 0.56f : 0.38f;
-            u.highlight_boost = bhov ? (pulse_hl * 0.55f) : 0.10f;
+            u.highlight_boost = bhov ? (pulse_hl * 0.55f) : (is_anime ? 0.0f : 0.10f);
             u.model = gp::Mat4::translate({sn.bunny_girl_pos.x, sn.bunny_girl_pos.y + idle_bob, sn.bunny_girl_pos.z}) *
                       gp::Mat4::rotate_y(sn.bunny_girl_yaw + idle_sway);
             gp::rhi::MeshHandle bmesh = sn.bunny_girl_drink_claimed ? app.mesh_bunny_girl_empty : app.mesh_bunny_girl_tray;
@@ -1031,8 +1032,10 @@ void render_scene(AppState& app, int w, int h, float dt) {
                 } else {
                     bmesh = sn.bunny_girl_drink_claimed ? app.mesh_bunny_anime_upright_empty : app.mesh_bunny_anime_upright_tray;
                 }
+                app.rhi.draw_bunny_mesh(bmesh, u);
+            } else {
+                app.rhi.draw_scene_mesh(bmesh, u);
             }
-            app.rhi.draw_scene_mesh(bmesh, u);
         }
 
         u.ambient_color = saved_amb;

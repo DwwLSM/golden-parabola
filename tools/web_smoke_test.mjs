@@ -839,11 +839,11 @@ try {
   });
   if (!rootDevHidden) throw new Error('Expected #dev-channel-badge hidden on root /');
 
-  // 9b. Verify 50/50 Nightclub Bunny Server variants & ear poses + capture Front & Back/3/4 craft frames!
+  // 9b. Verify 50/50 Nightclub Bunny Server variants & ear poses + capture 4-Angle Close-Up Craft Frames (v0.1.11)!
   await forcePlan(page, 0, 202, 'cyber_nightclub_v1', 'classic');
   await page.evaluate(() => document.getElementById('banter-toast')?.classList.remove('show'));
 
-  // AnimeBunnyGirl + Drooped second ear: Front close-up & Back/3/4 view
+  // AnimeBunnyGirl + Drooped second ear: 4 dedicated close-up inspection angles!
   await page.evaluate(() => window.Module._gp_web_force_bunny_variant(1, 1));
   await waitFrames(page, 2);
   const animeDroopHud = await page.evaluate(() => ({
@@ -853,15 +853,27 @@ try {
   if (animeDroopHud.variant !== 'anime_bunny_girl' || animeDroopHud.ear !== 'drooped') {
     throw new Error('Expected anime_bunny_girl + drooped, got ' + JSON.stringify(animeDroopHud));
   }
-  // Front close-up (aim slightly beside center so yellow hover reticle doesn't cover torso silhouette!)
-  await moveDoorFrame(1.48, 1.96, 0.06, -0.24);
-  await maybeCapture(page, '01_v0110_anime_bunny_front_drooped.png');
+  // Angle 1: Front Close-Up (Upper Body — shoulders/collarbone, snug choker, teardrop bust, ^ ^ twin-triangle neckline, hands)
+  await moveDoorFrame(1.36, 2.52, 0.02, -0.32);
+  await maybeCapture(page, '01_v0111_bunny_front_closeup.png');
 
-  // Back / 3/4 view (shows sweeping silver ponytail, smooth bare back, bunny tail, crimson trim & drooped ear!)
-  await moveDoorFrame(0.05, 5.10, -2.35, -0.24);
-  await maybeCapture(page, '02_v0110_anime_bunny_back_drooped.png');
+  // Angle 2: Three-Quarter Front (Full Body — contrapposto S-curve, teardrop profile, clean front hem, sheer fishnets, garter, red-sole heels)
+  await moveDoorFrame(-0.18, 2.02, -0.50, -0.34);
+  await maybeCapture(page, '02_v0111_bunny_34_front_full.png');
 
-  // AnimeBunnyGirl + Upright both ears: Front close-up
+  // Angle 3: Side Profile (gravity-shaped teardrop bust contour, waist-to-hip S-curve, deep open back, clean calf profile)
+  await moveDoorFrame(2.86, 3.68, 1.40, -0.34);
+  await maybeCapture(page, '03_v0111_bunny_side_profile.png');
+
+  // Angle 4: Direct Back Close-Up (deep low open bare back w/ spine groove, plush glutes + narrow rear strap, bunny tail, zero calf bumps)
+  await moveDoorFrame(1.38, 5.14, -2.84, -0.34);
+  await maybeCapture(page, '04_v0111_bunny_back_closeup.png');
+
+  // Angle 4b: Direct Back Upper-Body Macro Close-Up (spine groove, open-back trim, bunny tail & rear glutes)
+  await moveDoorFrame(1.30, 4.66, -2.80, -0.36);
+  await maybeCapture(page, '05_v0111_bunny_back_upper_macro.png');
+
+  // AnimeBunnyGirl + Upright both ears: Front Full-Body check
   await page.evaluate(() => window.Module._gp_web_force_bunny_variant(1, 0));
   await waitFrames(page, 2);
   const animeUpHud = await page.evaluate(() => ({
@@ -872,14 +884,14 @@ try {
     throw new Error('Expected anime_bunny_girl + upright, got ' + JSON.stringify(animeUpHud));
   }
   await moveDoorFrame(1.48, 1.96, 0.06, -0.24);
-  await maybeCapture(page, '03_v0110_anime_bunny_front_upright.png');
+  await maybeCapture(page, '06_v0111_bunny_front_upright.png');
 
   // ClassicDeadpan preserved at 50% (front view)
   await page.evaluate(() => window.Module._gp_web_force_bunny_variant(0, 0));
   await waitFrames(page, 2);
   await moveDoorFrame(1.10, 1.82, 0.00, -0.24);
-  await maybeCapture(page, '04_v0110_classic_bunny_deadpan.png');
-  console.log('[smoke] 9a. 50/50 AnimeBunnyGirl (Front/Back, Drooped/Upright) & ClassicDeadpan verified & captured PASSED');
+  await maybeCapture(page, '07_v0111_classic_bunny_deadpan.png');
+  console.log('[smoke] 9a. 50/50 AnimeBunnyGirl (4-Angle SDF Sculpt + Upright) & ClassicDeadpan verified & captured PASSED');
 
   // 9c. Automatic Post-Aiming Walk-Out Exit through Open Door on Rotated Topology (Unwashed & Washed!)
   async function runWalkOutExitTest(washFirst) {

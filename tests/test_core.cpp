@@ -2968,3 +2968,81 @@ TEST_CASE("v0.1.10 P1 50/50 Nightclub Bunny Server Variants & 50/50 Ear Pose + S
     CHECK(gp::app::HudRenderer::compute_web_bar_top_css(48.0f) >= 64.0f);
     CHECK(gp::app::HudRenderer::compute_web_bar_top_css(86.0f) == doctest::Approx(96.0f));
 }
+
+TEST_CASE("v0.1.11 P0/P1 AnimeBunnyGirl 3D SDF Body Extraction, Analytic Normals, Anatomical Invariants & Budget") {
+    // 1. Deterministic Surface Nets bake & budget verification
+    gp::app::bunny_sdf::BakeStats stats_a{};
+    gp::app::bunny_sdf::BakeStats stats_b{};
+    const auto body_a = gp::app::bunny_sdf::bake_body_surface_nets(&stats_a);
+    const auto body_b = gp::app::bunny_sdf::bake_body_surface_nets(&stats_b);
+
+    REQUIRE(stats_a.vertex_count > 3000u);
+    REQUIRE(stats_a.triangle_count >= 10000u);
+    REQUIRE(stats_a.triangle_count <= 18000u);
+    // Bit-exact deterministic mesh extraction
+    CHECK(stats_a.vertex_count == stats_b.vertex_count);
+    CHECK(stats_a.triangle_count == stats_b.triangle_count);
+    REQUIRE(body_a.vertices.size() == body_b.vertices.size());
+    REQUIRE(body_a.indices.size() == body_b.indices.size());
+    // Coarse-block air skipping trims empty air blocks cleanly
+    CHECK(stats_a.total_blocks > 500u);
+    CHECK(stats_a.skipped_blocks * 100u >= stats_a.total_blocks * 25u);
+
+    // 2. Validate every vertex position (finite), normalized analytic normal, UV body tag, and index range!
+    const uint32_t vcount = static_cast<uint32_t>(body_a.vertices.size());
+    for (const auto& v : body_a.vertices) {
+        CHECK(std::isfinite(v.pos.x));
+        CHECK(std::isfinite(v.pos.y));
+        CHECK(std::isfinite(v.pos.z));
+        CHECK(std::isfinite(v.normal.x));
+        CHECK(std::isfinite(v.normal.y));
+        CHECK(std::isfinite(v.normal.z));
+        const float nlen = gp::length(v.normal);
+        CHECK(nlen == doctest::Approx(1.0f).epsilon(0.02f));
+        CHECK(v.uv.x == doctest::Approx(1.0f));
+        CHECK(v.uv.y >= 0.0f);
+        CHECK(v.uv.y <= 1.0f);
+    }
+    for (uint32_t idx : body_a.indices) {
+        CHECK(idx < vcount);
+    }
+    CHECK((body_a.indices.size() % 3u) == 0u);
+
+    // 3. Anatomical SDF invariants matching PROPOSAL v0.1.11:
+    // (a) Seamless neck-to-shoulder bridge: interior (< 0) along trapezius/deltoid line (no ball-joint gap!)
+    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({-0.080f, 1.345f, -0.006f}) < 0.0f);
+    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({ 0.082f, 1.345f, -0.006f}) < 0.0f);
+    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({-0.145f, 1.318f, -0.008f}) < 0.0f);
+    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({ 0.148f, 1.320f, -0.006f}) < 0.0f);
+
+    // (b) Generous teardrop bust protrudes markedly further +Z than upper chest and cinched waist!
+    const float bx = gp::app::bunny_sdf::spine_x(1.20f);
+    const float bz = gp::app::bunny_sdf::spine_z(1.20f);
+    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({bx + 0.068f, 1.190f, bz + 0.145f}) < 0.0f); // Full teardrop bust!
+    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({bx + 0.068f, 1.040f, bz + 0.115f}) > 0.0f); // Cinched waist tucked back!
+
+    // (c) Plush rounded glutes protrude smoothly behind cinched lumbar waist (-Z)
+    const float hx = gp::app::bunny_sdf::spine_x(0.85f);
+    const float hz = gp::app::bunny_sdf::spine_z(0.85f);
+    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({hx - 0.072f, 0.852f, hz - 0.125f}) < 0.0f); // Plush glute volume!
+    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({hx - 0.072f, 1.035f, hz - 0.115f}) > 0.0f); // Deep arched waist!
+
+    // (d) Clean inter-thigh separation (no melted webbing between thighs/knees!)
+    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({0.002f, 0.520f, 0.010f}) > 0.015f);
+    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({0.004f, 0.340f, -0.004f}) > 0.025f);
+
+    // 4. Full assembled AnimeBunnyGirl mesh (SDF body + hands + accessories + head/hair/ears) stays within 10k..25k tris!
+    const auto full_droop = gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Drooped);
+    const uint32_t full_tris = static_cast<uint32_t>(full_droop.indices.size() / 3u);
+    CHECK(full_tris >= 10000u);
+    CHECK(full_tris <= 24000u);
+
+    // Verify both SDF body (uv.x == 1.0) and accessories/head (uv.x == 0.0) are present cleanly
+    uint32_t sdf_verts = 0u, acc_verts = 0u;
+    for (const auto& v : full_droop.vertices) {
+        if (v.uv.x > 0.5f) ++sdf_verts;
+        else ++acc_verts;
+    }
+    CHECK(sdf_verts == stats_a.vertex_count);
+    CHECK(acc_verts > 1200u);
+}

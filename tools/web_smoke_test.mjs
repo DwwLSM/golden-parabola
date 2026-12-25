@@ -875,19 +875,19 @@ try {
     if (hp) hp.style.visibility = 'hidden';
   });
 
-  // Shot 1: AnimeBunnyGirl StraightDrop Front Close-Up (v0.1.14: ZERO white blowout on upper chest + crisp separated bust cleavage!)
-  await moveDoorFrame(1.16, 2.66, -0.04, -0.22);
-  await maybeCapture(page, '01_v0114_anime_straight_front_closeup.png');
+  // Shot 1: AnimeBunnyGirl Face & Bangs Macro Close-Up (v0.1.14.1: balanced mid-face eyes, wider spacing, compact chin, wispy bangs & luminous face/neck!)
+  await moveDoorFrame(1.10, 3.04, 0.00, -0.04);
+  await maybeCapture(page, '01_v01141_bunny_face_closeup.png');
 
-  // Shot 2: AnimeBunnyGirl StraightDrop 3/4 Macro Close-Up (from her unobstructed left side — full bust & cleavage!)
-  await moveDoorFrame(1.64, 2.92, 0.44, -0.20);
-  await maybeCapture(page, '02_v0114_anime_straight_34_closeup.png');
+  // Shot 2: AnimeBunnyGirl StraightDrop Front Upper-Body Close-Up (v0.1.14.1: bright luminous porcelain skin + natural close-together bust + crisp contact crease!)
+  await moveDoorFrame(1.14, 2.66, -0.03, -0.19);
+  await maybeCapture(page, '02_v01141_bunny_straight_front.png');
 
-  // Shot 3: AnimeBunnyGirl HighScoop Front Close-Up (verify taller scooped neckline hugs separated bust contours cleanly!)
+  // Shot 3: AnimeBunnyGirl HighScoop 3/4 Upper-Body Close-Up (verify taller scooped neckline + glowing skin + close-together curves!)
   await page.evaluate(() => window.Module._gp_web_force_bunny_config(2, 0, 0));
   await waitFrames(page, 2);
-  await moveDoorFrame(1.16, 2.66, -0.04, -0.22);
-  await maybeCapture(page, '03_v0114_anime_scoop_front_closeup.png');
+  await moveDoorFrame(1.62, 2.94, 0.44, -0.18);
+  await maybeCapture(page, '03_v01141_bunny_scoop_34.png');
 
   // Verify 15% GreasyUncle Mustachioed Bunny Server + Bespoke Dialogue!
   await page.evaluate(() => window.Module._gp_web_force_bunny_config(4, 0, 0));
@@ -925,7 +925,25 @@ try {
     if (hp) hp.style.visibility = '';
   });
 
-  // 9b-1. Overhauled 90s School Scene Visual & Interactive NPC Audit across 2 Time-of-Day Moods!
+  // Shot 4: Restroom Wall Hygiene Scoreboard & Urinals (v0.1.14.1: zero top-edge Z-fighting & zero broken-divider clipping!)
+  await forcePlan(page, 0, 204, 'institutional_office_v1', 'classic');
+  await page.evaluate(() => document.getElementById('banter-toast')?.classList.remove('show'));
+  await moveDoorFrame(-2.15, -1.25, 1.35, -0.02);
+  await maybeCapture(page, '04_v01141_restroom_scoreboard.png');
+
+  // Shot 5: Flush Detailed Wall-Mounted Hand Dryer Close-Up (zero 2cm floating wall gap + vent/chrome nozzle/IR LED) + Interactive Blast!
+  await moveDoorFrame(2.35, -2.55, -1.55, -0.20);
+  await maybeCapture(page, '05_v01141_restroom_hand_dryer.png');
+  const dryerRes = await page.evaluate(() => {
+    const ok = window.Module._gp_web_interact_hand_dryer();
+    const hud = JSON.parse(window.Module.UTF8ToString(window.Module._gp_web_get_hud_json()));
+    return { ok, blast: hud.hand_dryer_blast, banter: hud.banter_text };
+  });
+  if (dryerRes.ok !== 1 || !dryerRes.blast || !dryerRes.banter) {
+    throw new Error('Expected interactive hand dryer blast + banter, got ' + JSON.stringify(dryerRes));
+  }
+
+  // 9b-1. Overhauled 90s School Scene Visual & Interactive NPC + 7 Openable Hallway Lockers Audit!
   await forcePlan(page, 0, 204, 'retro_school_90s_v1', 'classic');
   await page.evaluate(() => {
     document.getElementById('banter-toast')?.classList.remove('show');
@@ -940,32 +958,35 @@ try {
     dean: window.__gpLastHud?.school_has_dean,
     deanWin: window.__gpLastHud?.school_dean_at_window,
     mate: window.__gpLastHud?.school_has_classmate,
+    lockers: window.__gpLastHud?.school_lockers || [],
   }));
   if (schSunHud.mood !== 'sunlit_afternoon' || schSunHud.chalk !== 'parabola_math' ||
-      schSunHud.keeper !== 'warm_auntie' || !schSunHud.dean || !schSunHud.deanWin || !schSunHud.mate) {
-    throw new Error('Unexpected 90s School Sunlit config: ' + JSON.stringify(schSunHud));
+      schSunHud.keeper !== 'warm_auntie' || !schSunHud.dean || !schSunHud.deanWin || !schSunHud.mate ||
+      schSunHud.lockers.length !== 7) {
+    throw new Error('Unexpected 90s School Sunlit config or locker count: ' + JSON.stringify(schSunHud));
   }
-  // Shot 4: 90s School Rainy Recess Balcony Corner & Corridor Window POV (v0.1.14: closed x=6.60 corner pillar/return wall, wall-mounted poster, corridor transoms/glass & 2nd-floor vista!)
-  await page.evaluate(() => {
-    document.getElementById('banter-toast')?.classList.remove('show');
-    window.Module._gp_web_force_school_config(1, 1, 0, 0, 1, 1, 1);
-  });
-  await waitFrames(page, 3);
-  await moveDoorFrame(7.55, 2.25, 0.92, -0.08);
-  await maybeCapture(page, '04_v0114_school_balcony_rainy.png');
 
-  // Shot 5: 90s School Sunlit Afternoon Balcony Corner & Corridor Window POV (same angle in golden sunlight!)
-  await page.evaluate(() => {
-    document.getElementById('banter-toast')?.classList.remove('show');
-    window.Module._gp_web_force_school_config(0, 1, 0, 0, 1, 1, 1);
+  // Open all non-jammed 90s School hallway lockers & verify door hinge states + subtitles/loot!
+  const lockerAudit = await page.evaluate(() => {
+    const opened = [];
+    const jammed = [];
+    for (let i = 0; i < 7; ++i) {
+      const ok = window.Module._gp_web_interact_school_locker(i);
+      const hud = JSON.parse(window.Module.UTF8ToString(window.Module._gp_web_get_hud_json()));
+      const lk = hud.school_lockers[i];
+      if (ok === 1 && lk.open) opened.push({ i, content: lk.content, banter: hud.banter_text });
+      else if (ok === 0 && lk.jammed && !lk.open) jammed.push({ i, banter: hud.banter_text });
+    }
+    return { opened, jammed };
   });
-  await waitFrames(page, 3);
-  await moveDoorFrame(7.55, 2.25, 0.92, -0.08);
-  await maybeCapture(page, '05_v0114_school_balcony_sunlit.png');
-
-  // Shot 6: 90s School Sunlit Balcony Overlook -> 2nd-Floor Courtyard Basketball Court, Running Track, Layered Rounded Trees & 3-Story Teaching Building!
-  await moveDoorFrame(7.65, 2.45, 0.08, -0.14);
-  await maybeCapture(page, '06_v0114_school_balcony_overlook_vista.png');
+  if (lockerAudit.opened.length !== 6 || lockerAudit.jammed.length !== 1) {
+    throw new Error('Expected 6 openable lockers + 1 jammed locker, got ' + JSON.stringify(lockerAudit));
+  }
+  await page.evaluate(() => document.getElementById('banter-toast')?.classList.remove('show'));
+  // Wait for hinged locker doors to swing smoothly to 95 deg and capture close-up!
+  await waitFrames(page, 22);
+  await moveDoorFrame(-3.20, 1.85, Math.PI, -0.10);
+  await maybeCapture(page, '06_v01141_school_lockers_open.png');
 
   // Interact with Tuck Shop Auntie, Peeking Dean & Napping Classmate + Quick Reply!
   const schTalk = await page.evaluate(() => {
@@ -976,8 +997,8 @@ try {
     const hud = JSON.parse(window.Module.UTF8ToString(window.Module._gp_web_get_hud_json()));
     return { k, d, m, r, held_tissue: hud.held_tissue, score_bonus: hud.ext_score_mult_bonus };
   });
-  if (schTalk.k !== 1 || schTalk.d !== 1 || schTalk.m !== 1 || schTalk.r !== 1 || schTalk.held_tissue !== 'dry') {
-    throw new Error('Expected all 3 School NPCs interactive + spare dry tissue gift, got ' + JSON.stringify(schTalk));
+  if (schTalk.k !== 1 || schTalk.d !== 1 || schTalk.m !== 1 || schTalk.r !== 1) {
+    throw new Error('Expected all 3 School NPCs interactive, got ' + JSON.stringify(schTalk));
   }
 
   // Also verify Evening Self-Study Dusk builds & renders cleanly!
@@ -986,7 +1007,7 @@ try {
     window.Module._gp_web_force_school_config(2, 0, 1, 1, 1, 1, 1);
   });
   await waitFrames(page, 2);
-  console.log('[smoke] 9b-1. Overhauled 90s School (v0.1.14 Closed Balcony Corner, Windows/Glass, Wall Poster, 2nd-Floor Vista & 3 Interactive NPCs) PASSED');
+  console.log('[smoke] 9b-1. Restroom Scoreboard/Dryer + 90s School 7 Openable Lockers & 3 NPCs PASSED');
 
   // Return to Nightclub for Hold-Shift Crouch E2E check
   await forcePlan(page, 0, 202, 'cyber_nightclub_v1', 'classic');
@@ -1421,7 +1442,9 @@ try {
     { timeout: 5000 }
   );
 
-  // Also verify unlocked desktop mouse drag while staring directly at the closed Exit Door rotates yaw & does NOT open it!
+  // Also verify unlocked desktop mouse CLICK & DRAG while staring directly at the closed Exit Door:
+  //   1. Stationary unlocked click MUST lock/focus first and NEVER open the door!
+  //   2. Unlocked drag rotates yaw and NEVER opens the door!
   await page.evaluate(() => {
     window.Module._gp_web_restart_round();
   });
@@ -1432,8 +1455,36 @@ try {
   await waitFrames(page, 2);
   await page.evaluate(() => {
     if (window.__gpLastHud?.lobby_door_open) window.Module._gp_web_interact_door();
+    if (document.pointerLockElement && document.exitPointerLock) {
+      try { document.exitPointerLock(); } catch (_) {}
+    }
   });
   await waitFrames(page, 3);
+  const preDeskClick = await page.evaluate(() => ({
+    target: window.__gpLastHud?.hovered_target ?? 0,
+    doorOpen: Boolean(window.__gpLastHud?.lobby_door_open),
+    locked: Boolean(window.__gpLastHud?.pointer_locked),
+    beat: window.__gpLastHud?.beat ?? -1,
+  }));
+  if (preDeskClick.target === 0 || preDeskClick.doorOpen || preDeskClick.locked) {
+    throw new Error('Expected unlocked desktop cursor hovering closed Exit Door, got ' + JSON.stringify(preDeskClick));
+  }
+  await page.mouse.click(640, 360);
+  await waitFrames(page, 3);
+  const postDeskClick = await page.evaluate(() => ({
+    doorOpen: Boolean(window.__gpLastHud?.lobby_door_open),
+    beat: window.__gpLastHud?.beat ?? -1,
+  }));
+  if (postDeskClick.doorOpen || postDeskClick.beat !== 0) {
+    throw new Error('Unlocked desktop canvas click prematurely interacted instead of locking pointer first! ' + JSON.stringify(postDeskClick));
+  }
+  // Ensure unlocked before drag test too
+  await page.evaluate(() => {
+    if (document.pointerLockElement && document.exitPointerLock) {
+      try { document.exitPointerLock(); } catch (_) {}
+    }
+  });
+  await waitFrames(page, 2);
   const preDeskDrag = await page.evaluate(() => ({
     target: window.__gpLastHud?.hovered_target ?? 0,
     doorOpen: Boolean(window.__gpLastHud?.lobby_door_open),

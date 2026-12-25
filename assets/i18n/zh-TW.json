@@ -402,6 +402,20 @@
     "banter.school_npc.reply_again": "校園廣播叮咚一聲：「距離上課還有兩分鐘，請同學們抓緊時間！」",
     "banter.school_pa.0": "【校園廣播】叮咚——下課十分鐘到！請同學們文明如廁，走廊禁止奔跑！",
     "banter.school_pa.1": "【校園廣播】高三（2）班值日生請注意，下節數學課講解《黃金拋物線》壓軸大題！",
-    "banter.school_pa.2": "【校園廣播】福利社新到玻璃瓶橘子汽水與冰袋酸梅湯，數量有限，喝完別忘回男廁！"
+    "banter.school_pa.2": "【校園廣播】福利社新到玻璃瓶橘子汽水與冰袋酸梅湯，數量有限，喝完別忘回男廁！",
+    "hover.hand_dryer": "烘手機 · 吹乾雙手 [點擊 / E]",
+    "hover.school_locker_open": "置物櫃 #%u · 打開 [點擊 / E]",
+    "hover.school_locker_close": "置物櫃 #%u · 關上 [點擊 / E]",
+    "banter.hand_dryer.blast": "轟——！95 分貝工業級熱風狂吹，手乾沒乾不知道，整層樓都知道你上完廁所了！",
+    "banter.hand_dryer.washed": "渦扇級熱風烘乾完畢！雙手乾爽 100%，衛生格調 +40 分！",
+    "banter.hand_dryer.wet_pants": "想把褲子塞烘手機底下吹乾？！這姿勢太尷尬了，快去洗手盆假裝濺濕吧！",
+    "banter.school_locker.jammed": "鎖死了，鏽得紋絲不動，根本撬不開！",
+    "banter.school_locker.empty": "除了粉筆灰和一張過期課表，櫃子裡空空如也。",
+    "banter.school_locker.already_empty": "這個置物櫃已經被你翻空啦。",
+    "banter.school_locker.tissue": "在置物櫃裡翻出一包嶄新備用衛生紙！如廁應急安全感拉滿！",
+    "banter.school_locker.hold_item": "賺翻！櫃子深處藏著冰敷袋與薄荷糖——憋意張力瞬間下降 22%！",
+    "banter.school_locker.exam": "櫃裡塞著一張鮮紅大叉的 0 分數學考卷……看來有人在此毀屍滅跡（+80 樂子分）！",
+    "banter.school_locker.manga": "翻出被沒收的漫畫書和一封粉色情書！吃瓜吃入迷，憋意暫停 3.5 秒！",
+    "banter.school_locker.shoe": "嘔！一隻遺忘半學期的單隻白球鞋，生化氣味直衝天靈蓋（+100 喜劇分）！"
   }
 }

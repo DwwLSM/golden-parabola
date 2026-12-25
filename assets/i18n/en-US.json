@@ -402,6 +402,20 @@
     "banter.school_npc.reply_again": "Campus PA chime: \"Two minutes until the bell — wrap up your recess break!\"",
     "banter.school_pa.0": "[Campus PA] Ding-dong! 10-minute recess begins — please use the restroom neatly and NO running in the hallway!",
     "banter.school_pa.1": "[Campus PA] Class 3-2 duty students: next math period covers the Golden Parabola vertex theorem!",
-    "banter.school_pa.2": "[Campus PA] Fresh glass-bottle orange soda & iced plum juice now stocked at the Tuck Shop!"
+    "banter.school_pa.2": "[Campus PA] Fresh glass-bottle orange soda & iced plum juice now stocked at the Tuck Shop!",
+    "hover.hand_dryer": "Hand Dryer · Blast Air [Click / E]",
+    "hover.school_locker_open": "Locker #%u · Open [Click / E]",
+    "hover.school_locker_close": "Locker #%u · Close [Click / E]",
+    "banter.hand_dryer.blast": "WHOOOOSH! 95 dB of warm hurricane air — dries hands and alerts the entire floor.",
+    "banter.hand_dryer.washed": "Jet-engine warm air! Hands 100% dry, eardrums -5%, bonus +40 Hygiene Style!",
+    "banter.hand_dryer.wet_pants": "Trying to blow-dry your trousers under the hand dryer?! Bold strategy — try the sink cover-up instead!",
+    "banter.school_locker.jammed": "Rusted padlock — jammed shut, won't budge a millimeter!",
+    "banter.school_locker.empty": "Just chalk dust and a forgotten timetable. Completely empty.",
+    "banter.school_locker.already_empty": "Already cleaned this locker out.",
+    "banter.school_locker.tissue": "Found a pristine spare pocket tissue pack inside the locker! Emergency insurance secured!",
+    "banter.school_locker.hold_item": "Jackpot! Stashed frosty cold-pack & mints inside the locker — Hold-It tension dropped by 22%!",
+    "banter.school_locker.exam": "A crumpled 0-point math exam circled in furious red ink... someone hid the evidence (+80 Style)!",
+    "banter.school_locker.manga": "Confiscated manga volume & a pink love letter tucked behind it! Instant distraction — Hold-It paused 3.5s!",
+    "banter.school_locker.shoe": "WHOA! A single gym shoe left here since midterms — potent bio-aura (+100 Comedy Score)!"
   }
 }

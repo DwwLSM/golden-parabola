@@ -2302,7 +2302,7 @@ TEST_CASE("v0.1.8 P1 500-Seed Floor-Plan Distribution (Classic Highest), Divider
         else if (fp.divider_state == gp::DividerState::Broken) {
             ++div_broken;
             for (uint8_t d = 0; d < fp.divider_count; ++d) {
-                if (fp.dividers[d].broken && std::fabs(fp.dividers[d].tilt_z) >= 0.20f) {
+                if (fp.dividers[d].broken && std::fabs(fp.dividers[d].tilt_z) >= 0.08f && std::fabs(fp.dividers[d].tilt_z) <= 0.22f) {
                     checked_broken_tilt = true;
                 }
             }
@@ -3356,12 +3356,20 @@ TEST_CASE("v0.1.14 P0/P1 Touch Look-vs-Interact Filter, Non-Blowout Skin, Separa
         CHECK(!drag_rel.fire_interact);
         CHECK(!drag_rel.request_pointer_lock);
 
-        // (b) Short stationary tap (< 8.5 px) on unlocked mouse triggers interact cleanly on up!
+        // (b) Short stationary click (< 8.5 px) on unlocked DESKTOP mouse while hovering a target
+        //     ALWAYS locks the pointer first and NEVER fires immediate interaction!
         CHECK(!tap.on_mouse_down(400.0f, 300.0f, false, true, false));
         tap.on_mouse_move(402.0f, 301.5f, 2.0f, 1.5f);
-        const auto tap_rel = tap.on_mouse_up(403.0f, 302.0f, true, false, false);
-        CHECK(tap_rel.fire_interact);
-        CHECK(!tap_rel.request_pointer_lock);
+        const auto desk_tap_rel = tap.on_mouse_up(403.0f, 302.0f, true, false, false);
+        CHECK(!desk_tap_rel.fire_interact);
+        CHECK(desk_tap_rel.request_pointer_lock);
+
+        // (b2) In touch_mode, a short stationary tap triggers interact cleanly on up!
+        CHECK(!tap.on_mouse_down(400.0f, 300.0f, false, true, false));
+        tap.on_mouse_move(402.0f, 301.5f, 2.0f, 1.5f);
+        const auto touch_tap_rel = tap.on_mouse_up(403.0f, 302.0f, true, true, false);
+        CHECK(touch_tap_rel.fire_interact);
+        CHECK(!touch_tap_rel.request_pointer_lock);
 
         // (c) Short click on empty space on desktop unlocked mouse requests pointer lock (not on touch!)
         CHECK(!tap.on_mouse_down(500.0f, 320.0f, false, false, false));
@@ -3420,16 +3428,18 @@ TEST_CASE("v0.1.14 P0/P1 Touch Look-vs-Interact Filter, Non-Blowout Skin, Separa
         CHECK(tap.on_finger_up(8, 203.0f, 382.0f, true));
     }
 
-    // 2. P0 Upper-Chest Non-Blowout Shader Invariant (clamped <= 0.94 + soft-knee + cleavage AO)
+    // 2. P0 Luminous Porcelain Skin Shader Invariant (restored v0.1.13 brightness + single-stage highlight shoulder!)
     {
         const std::string bfs(gp::rhi::shaders::kBunnyFragBody);
-        CHECK(bfs.find("vec3(0.94)") != std::string::npos);
-        CHECK(bfs.find("skin_excess") != std::string::npos);
+        CHECK(bfs.find("uAmbientColor * 0.74") != std::string::npos);
+        CHECK(bfs.find("uAmbientColor * 0.78") != std::string::npos);
+        CHECK(bfs.find("skin_over") != std::string::npos);
         CHECK(bfs.find("cleavage_ao") != std::string::npos);
+        CHECK(bfs.find("uAmbientColor * 0.54") == std::string::npos);
         CHECK(bfs.find("vec3(1.12)") == std::string::npos);
     }
 
-    // 3. P0 True Non-Glued Bust Cleavage & Tight Bodysuit Shell Conformance (Both StraightDrop & HighScoop!)
+    // 3. P0 Natural Close-Together Bust Proportions + Crisp Contact Cleavage (Both StraightDrop & HighScoop!)
     {
         for (gp::BunnyServerVariant var : {gp::BunnyServerVariant::AnimeStraightDrop, gp::BunnyServerVariant::AnimeHighScoop}) {
             const auto mesh = gp::app::build_anime_bunny_girl_npc_mesh(
@@ -3453,13 +3463,13 @@ TEST_CASE("v0.1.14 P0/P1 Touch Look-vs-Interact Filter, Non-Blowout Skin, Separa
                     const bool is_skin = (v.uv.x > 0.5f && v.uv.x <= 1.5f && v.uv.y < 0.25f);
                     const bool is_shell = (v.uv.x > 2.5f);
                     if (is_skin) {
-                        if (lx >= -0.095f && lx <= -0.055f) max_z_left_skin = std::fmax(max_z_left_skin, v.pos.z);
-                        if (lx >=  0.055f && lx <=  0.095f) max_z_right_skin = std::fmax(max_z_right_skin, v.pos.z);
-                        if (std::fabs(lx) <= 0.014f)        max_z_center_skin = std::fmax(max_z_center_skin, v.pos.z);
+                        if (lx >= -0.095f && lx <= -0.050f) max_z_left_skin = std::fmax(max_z_left_skin, v.pos.z);
+                        if (lx >=  0.050f && lx <=  0.095f) max_z_right_skin = std::fmax(max_z_right_skin, v.pos.z);
+                        if (std::fabs(lx) <= 0.012f)        max_z_center_skin = std::fmax(max_z_center_skin, v.pos.z);
                     } else if (is_shell) {
-                        if (lx >= -0.095f && lx <= -0.055f) max_z_left_shell = std::fmax(max_z_left_shell, v.pos.z);
-                        if (lx >=  0.055f && lx <=  0.095f) max_z_right_shell = std::fmax(max_z_right_shell, v.pos.z);
-                        if (std::fabs(lx) <= 0.016f)        max_z_center_shell = std::fmax(max_z_center_shell, v.pos.z);
+                        if (lx >= -0.095f && lx <= -0.050f) max_z_left_shell = std::fmax(max_z_left_shell, v.pos.z);
+                        if (lx >=  0.050f && lx <=  0.095f) max_z_right_shell = std::fmax(max_z_right_shell, v.pos.z);
+                        if (std::fabs(lx) <= 0.014f)        max_z_center_shell = std::fmax(max_z_center_shell, v.pos.z);
                     }
                 }
             }
@@ -3467,17 +3477,18 @@ TEST_CASE("v0.1.14 P0/P1 Touch Look-vs-Interact Filter, Non-Blowout Skin, Separa
                 CHECK(idx < mesh.vertices.size());
             }
 
-            // Left & right bust lobes must project well forward while the central sternum valley is deeply recessed!
-            CHECK(max_z_left_skin > 0.145f);
-            CHECK(max_z_right_skin > 0.145f);
-            CHECK(max_z_center_skin > 0.040f);
-            CHECK((std::fmin(max_z_left_skin, max_z_right_skin) - max_z_center_skin) >= 0.045f);
+            // Close-together lush bust: lobes project warmly (> 0.160m), meet naturally at center (NO wide flat gap!),
+            // AND still form a crisp central contact cleavage crease recessed >= 1.4 cm from bust apexes!
+            CHECK(max_z_left_skin > 0.160f);
+            CHECK(max_z_right_skin > 0.160f);
+            CHECK(max_z_center_skin > 0.105f);
+            CHECK((std::fmin(max_z_left_skin, max_z_right_skin) - max_z_center_skin) >= 0.014f);
 
-            // Physical +3.4 mm bodysuit shell also hugs separated lobes cleanly without bridging across center!
-            CHECK(max_z_left_shell > 0.148f);
-            CHECK(max_z_right_shell > 0.148f);
+            // Physical +3.4 mm bodysuit shell hugs the close-together bust & central V cleanly!
+            CHECK(max_z_left_shell > 0.162f);
+            CHECK(max_z_right_shell > 0.162f);
             if (max_z_center_shell > 0.0f) {
-                CHECK((std::fmin(max_z_left_shell, max_z_right_shell) - max_z_center_shell) >= 0.035f);
+                CHECK((std::fmin(max_z_left_shell, max_z_right_shell) - max_z_center_shell) >= 0.012f);
             }
         }
     }
@@ -3551,6 +3562,216 @@ TEST_CASE("v0.1.14 P0/P1 Touch Look-vs-Interact Filter, Non-Blowout Skin, Separa
                 CHECK(v.color.w < 0.45f);
             }
             for (const uint32_t idx : gm.indices) CHECK(idx < gm.vertices.size());
+        }
+    }
+}
+
+TEST_CASE("v0.1.14.1 P0/P1 Unlocked-Mouse Pointer Lock, Figurine Face Proportions, Zero Divider Clipping, Flush Dryer & 7 Openable School Lockers") {
+    const gp::GameConfig cfg = gp::make_default_config();
+
+    // 1. P0 True Figurine Anime Face Proportions (mid-face eyes v~0.475, wider spacing ec_x~0.180, mouth at v~0.220)
+    {
+        const auto face = gp::app::bunny_head::generate_anime_face_texture();
+        REQUIRE(face.width == 512u);
+        REQUIRE(face.height == 512u);
+
+        auto px_rgb = [&](uint32_t x, uint32_t y) -> std::array<uint8_t, 3> {
+            const std::size_t idx = (static_cast<std::size_t>(y) * 512u + static_cast<std::size_t>(x)) * 4u;
+            return {face.pixels[idx], face.pixels[idx + 1u], face.pixels[idx + 2u]};
+        };
+
+        // Measure iris pixel vertical centroid (v in [0,1]) and horizontal offset from center (|u - 0.5|)
+        double iris_v_sum = 0.0, iris_ax_sum = 0.0;
+        int iris_cnt = 0;
+        // Measure rosy lip pixel vertical centroid near centerline (|u - 0.5| < 0.08, v in [0.12, 0.34])
+        double lip_v_sum = 0.0;
+        int lip_cnt = 0;
+        for (uint32_t y = 0; y < 512u; ++y) {
+            const float v = (static_cast<float>(y) + 0.5f) / 512.0f;
+            for (uint32_t x = 0; x < 512u; ++x) {
+                const float u = (static_cast<float>(x) + 0.5f) / 512.0f;
+                const auto c = px_rgb(x, y);
+                if (c[2] > c[0] + 40 && c[2] > 120) {
+                    iris_v_sum += v;
+                    iris_ax_sum += std::fabs(u - 0.5f);
+                    ++iris_cnt;
+                }
+                if (std::fabs(u - 0.5f) < 0.07f && v > 0.12f && v < 0.34f &&
+                    c[0] > 150 && c[1] < 130 && c[2] < 140) {
+                    lip_v_sum += v;
+                    ++lip_cnt;
+                }
+            }
+        }
+        REQUIRE(iris_cnt > 1500);
+        REQUIRE(lip_cnt > 40);
+        const double iris_v = iris_v_sum / static_cast<double>(iris_cnt);
+        const double iris_ax = iris_ax_sum / static_cast<double>(iris_cnt);
+        const double lip_v = lip_v_sum / static_cast<double>(lip_cnt);
+
+        CHECK(iris_v >= 0.455);
+        CHECK(iris_v <= 0.505); // Centered right at mid-face!
+        CHECK(iris_ax >= 0.165); // Wider ~1 eye-width spacing (NOT cramped at 0.148)!
+        CHECK(lip_v >= 0.195);
+        CHECK(lip_v <= 0.250);  // Cleanly midway between nose & chin (eliminating giant empty chin)!
+    }
+
+    // 2. P1 Wall Hygiene Scoreboard Z-Fighting Prevention & Detailed Flush Hand Dryer (ZERO 2 cm floating wall gap!)
+    {
+        const auto board = gp::app::build_hygiene_board_mesh();
+        REQUIRE(board.indices.size() > 36u);
+        float min_z = 10.0f, max_z = -10.0f;
+        for (const auto& v : board.vertices) {
+            min_z = std::fmin(min_z, v.pos.z);
+            max_z = std::fmax(max_z, v.pos.z);
+        }
+        CHECK(min_z >= 0.015f); // Backing frame strictly proud of wall z = 0 (+1.6 cm)!
+        CHECK(max_z <= 0.090f);
+
+        const auto& th = cfg.themes.front();
+        const auto dryer = gp::app::build_hand_dryer_mesh(th);
+        REQUIRE(dryer.indices.size() > 150u); // Detailed housing + vent + chrome lip + badge + IR LED!
+        float d_min_z = 10.0f, d_max_z = -10.0f;
+        for (const auto& v : dryer.vertices) {
+            d_min_z = std::fmin(d_min_z, v.pos.z);
+            d_max_z = std::fmax(d_max_z, v.pos.z);
+        }
+        CHECK(d_min_z == doctest::Approx(0.0f).epsilon(0.002f)); // Flush against wall (ZERO floating gap)!
+        CHECK(d_max_z >= 0.175f);
+
+        gp::GameSession sess;
+        sess.init(cfg, gp::SaveData{});
+        gp::AudioCueEvents cues{};
+        CHECK(sess.interact_hand_dryer(&cues));
+        CHECK(cues.hand_dryer_blast);
+        CHECK(sess.snapshot().hand_dryer_blast_timer > 0.5f);
+        CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.hand_dryer.blast");
+    }
+
+    // 3. P1 ZERO Broken-Divider Clipping Across ALL 9 FloorPlanKind Topologies (180 rounds stress check!)
+    {
+        int broken_checked = 0;
+        for (int fk = 0; fk < 9; ++fk) {
+            const auto kind = static_cast<gp::FloorPlanKind>(fk);
+            int non_dense_tested = 0;
+            for (uint64_t s = 1; s <= 40 && non_dense_tested < 20; ++s) {
+                gp::Pcg32 rng(0xD171DE00ULL + static_cast<uint64_t>(fk) * 1000ULL + s, 0xCAFEBABEULL);
+                gp::FloorPlanSpec fp = gp::build_floor_plan_spec(kind, rng, 4u);
+                if (fp.ultra_dense_urinals) {
+                    CHECK(fp.divider_state == gp::DividerState::None);
+                    continue;
+                }
+                ++non_dense_tested;
+                fp.divider_state = gp::DividerState::Broken;
+                // Stress-test with mixed Oversized / Classic / VintageTrough / StainlessSteel urinals!
+                gp::UrinalStyle styles[gp::FloorPlanSpec::kMaxUrinals]{};
+                gp::PorcelainSizeVariant sizes[gp::FloorPlanSpec::kMaxUrinals]{};
+                for (uint8_t i = 0; i < fp.urinal_count; ++i) {
+                    styles[i] = (i == 0 && (s % 4 == 0)) ? gp::UrinalStyle::VintageTrough : gp::UrinalStyle::StandardPorcelain;
+                    sizes[i] = ((i + s) % 3 == 0) ? gp::PorcelainSizeVariant::Oversized : gp::PorcelainSizeVariant::Classic;
+                }
+                gp::populate_floor_plan_dividers(fp, styles, fp.urinal_count, rng, sizes);
+                for (uint8_t di = 0; di < fp.divider_count; ++di) {
+                    const auto& div = fp.dividers[di];
+                    if (div.broken) ++broken_checked;
+                    CHECK(gp::divider_clears_room(fp, div, styles, sizes, fp.urinal_count));
+                }
+            }
+            CHECK(non_dense_tested == 20);
+        }
+        CHECK(broken_checked >= 180);
+    }
+
+    // 4. P1 90s School 7 Openable Interactive Hallway Lockers (hinge toggle, deterministic contents, pickups & banter!)
+    {
+        gp::GameSession sess_a, sess_b;
+        sess_a.init(cfg, gp::SaveData{});
+        sess_b.init(cfg, gp::SaveData{});
+        sess_a.select_theme("retro_school_90s_v1");
+        sess_b.select_theme("retro_school_90s_v1");
+        sess_a.start_new_run(909090ULL, 1u, false, 1u, static_cast<int>(gp::FloorPlanKind::Classic));
+        sess_b.start_new_run(909090ULL, 1u, false, 1u, static_cast<int>(gp::FloorPlanKind::Classic));
+
+        // Deterministic locker contents across runs with the same seed!
+        for (std::size_t li = 0; li < gp::ExteriorVenueSpec::kSchoolLockerCount; ++li) {
+            CHECK(sess_a.snapshot().school_locker_content[li] == sess_b.snapshot().school_locker_content[li]);
+            CHECK(sess_a.snapshot().school_locker_jammed[li] == sess_b.snapshot().school_locker_jammed[li]);
+            CHECK(!sess_a.snapshot().school_locker_open[li]);
+        }
+
+        // Advance Hold-It tension slightly so HoldItItem relief drop is clearly measurable!
+        for (int i = 0; i < 60 * 10; ++i) {
+            (void)sess_a.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+        }
+        const float tension_before = sess_a.snapshot().hold_it_tension;
+        REQUIRE(tension_before > 0.25f);
+
+        int opened_count = 0;
+        int jammed_count = 0;
+        bool saw_exam = false, saw_manga = false, saw_shoe = false, saw_hold_item = false;
+        for (uint8_t li = 0; li < gp::ExteriorVenueSpec::kSchoolLockerCount; ++li) {
+            const auto content = static_cast<gp::SchoolLockerContent>(sess_a.snapshot().school_locker_content[li]);
+            gp::AudioCueEvents cues{};
+            const bool ok = sess_a.interact_school_locker(li, &cues);
+            if (content == gp::SchoolLockerContent::Jammed) {
+                CHECK(!ok);
+                CHECK(!sess_a.snapshot().school_locker_open[li]);
+                CHECK(cues.door_jammed);
+                CHECK(std::string(sess_a.snapshot().banter_loc_key) == "banter.school_locker.jammed");
+                ++jammed_count;
+            } else {
+                CHECK(ok);
+                CHECK(sess_a.snapshot().school_locker_open[li]);
+                CHECK(cues.locker_creak);
+                ++opened_count;
+                if (content == gp::SchoolLockerContent::ZeroPointExam)    saw_exam = true;
+                if (content == gp::SchoolLockerContent::ConfiscatedManga) saw_manga = true;
+                if (content == gp::SchoolLockerContent::SmellyGymShoe)    saw_shoe = true;
+                if (content == gp::SchoolLockerContent::HoldItItem)       saw_hold_item = true;
+
+                // Clicking open locker again cleanly closes it!
+                CHECK(sess_a.interact_school_locker(li, &cues));
+                CHECK(!sess_a.snapshot().school_locker_open[li]);
+            }
+        }
+        CHECK(jammed_count == 1);
+        CHECK(opened_count == 6);
+        CHECK(saw_exam);
+        CHECK(saw_manga);
+        CHECK(saw_shoe);
+        CHECK(saw_hold_item);
+        CHECK(sess_a.snapshot().hold_it_tension < tension_before - 0.15f);
+        CHECK(sess_a.snapshot().score >= 260); // 80 (exam) + 80 (manga) + 100 (shoe)
+
+        // Verify all locker doors & interior props build valid non-empty 3D geometry
+        CHECK(gp::app::build_school_locker_door_mesh(false).indices.size() >= 60u);
+        CHECK(gp::app::build_school_locker_door_mesh(true).indices.size() >= 60u);
+        for (auto ct : {gp::SchoolLockerContent::SpareTissue, gp::SchoolLockerContent::HoldItItem,
+                        gp::SchoolLockerContent::ZeroPointExam, gp::SchoolLockerContent::ConfiscatedManga,
+                        gp::SchoolLockerContent::SmellyGymShoe}) {
+            const auto pm = gp::app::build_school_locker_prop_mesh(ct);
+            CHECK(pm.indices.size() >= 36u);
+        }
+
+        // Verify raycast targets Locker #1 cleanly when standing in front of hallway lockers!
+        sess_a.debug_move_in_door_frame(-4.80f, 1.45f, gp::kPi, -0.05f, true);
+        CHECK(sess_a.snapshot().hovered_target == gp::LobbyTarget::SchoolLocker);
+        CHECK(sess_a.snapshot().hovered_school_locker == 0);
+
+        // Verify all new v0.1.14.1 localization keys exist in zh-CN, zh-TW, en-US
+        static constexpr const char* kV01141Keys[] = {
+            "hover.hand_dryer", "hover.school_locker_open", "hover.school_locker_close",
+            "banter.hand_dryer.blast", "banter.hand_dryer.washed", "banter.hand_dryer.wet_pants",
+            "banter.school_locker.jammed", "banter.school_locker.empty", "banter.school_locker.already_empty",
+            "banter.school_locker.tissue", "banter.school_locker.hold_item",
+            "banter.school_locker.exam", "banter.school_locker.manga", "banter.school_locker.shoe"
+        };
+        for (const char* loc_id : {"zh-CN", "zh-TW", "en-US"}) {
+            auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
+            REQUIRE(lr.has_value());
+            for (const char* k : kV01141Keys) {
+                CHECK(lr.value().get(k) != k);
+            }
         }
     }
 }

@@ -862,12 +862,147 @@ struct FloorPlanSpec {
     return fp;
 }
 
-// Populate privacy divider specs AFTER urinal styles (trough vs wall-mounted) are known!
+// Pure headless urinal half-width lookup matching mesh_builder.hpp 1:1
+[[nodiscard]] inline float urinal_slot_half_width(
+    UrinalStyle style,
+    PorcelainSizeVariant size_variant) noexcept
+{
+    if (style == UrinalStyle::VintageTrough) return 0.385f;
+    if (style == UrinalStyle::StandardPorcelain) {
+        if (size_variant == PorcelainSizeVariant::Compact)   return 0.160f;
+        if (size_variant == PorcelainSizeVariant::Oversized) return 0.290f;
+    }
+    return 0.225f;
+}
+
+// Compute exact world-space AABB for a privacy divider (normal or broken, pivoted at lower wall bracket y = 0.68 m)
+inline void compute_divider_world_aabb(
+    const UrinalDividerSpec& div,
+    Vec3& out_min,
+    Vec3& out_max) noexcept
+{
+    static constexpr float kPivotY = 0.68f;
+    const float lx0 = -0.030f, lx1 = 0.030f;
+    const float ly0 = div.broken ? 0.52f : 0.50f;
+    const float ly1 = div.broken ? 1.58f : 1.66f;
+    const float lz0 = -0.59f, lz1 = -0.04f;
+    const float c = std::cos(div.tilt_z);
+    const float s = std::sin(div.tilt_z);
+
+    out_min = { 1e9f,  1e9f,  1e9f};
+    out_max = {-1e9f, -1e9f, -1e9f};
+    for (float lx : {lx0, lx1}) {
+        for (float ly : {ly0, ly1}) {
+            const float dy = ly - kPivotY;
+            const float rx = lx * c - dy * s;
+            const float ry = kPivotY + div.drop_y + lx * s + dy * c;
+            for (float lz : {lz0, lz1}) {
+                const Vec3 w = div.pose.to_world({rx, ry, lz});
+                out_min.x = std::fmin(out_min.x, w.x);
+                out_min.y = std::fmin(out_min.y, w.y);
+                out_min.z = std::fmin(out_min.z, w.z);
+                out_max.x = std::fmax(out_max.x, w.x);
+                out_max.y = std::fmax(out_max.y, w.y);
+                out_max.z = std::fmax(out_max.z, w.z);
+            }
+        }
+    }
+}
+
+[[nodiscard]] inline bool aabb_overlap_3d(Vec3 a0, Vec3 a1, Vec3 b0, Vec3 b1, float pad = 0.0f) noexcept {
+    return (a0.x < b1.x + pad && a1.x > b0.x - pad &&
+            a0.y < b1.y + pad && a1.y > b0.y - pad &&
+            a0.z < b1.z + pad && a1.z > b0.z - pad);
+}
+
+inline void pose_box_world_aabb(Pose2D pose, Vec3 bmin, Vec3 bmax, Vec3& out_min, Vec3& out_max) noexcept {
+    out_min = { 1e9f, bmin.y,  1e9f};
+    out_max = {-1e9f, bmax.y, -1e9f};
+    for (float lx : {bmin.x, bmax.x}) {
+        for (float lz : {bmin.z, bmax.z}) {
+            const Vec3 w = pose.to_world({lx, 0.0f, lz});
+            out_min.x = std::fmin(out_min.x, w.x);
+            out_min.z = std::fmin(out_min.z, w.z);
+            out_max.x = std::fmax(out_max.x, w.x);
+            out_max.z = std::fmax(out_max.z, w.z);
+        }
+    }
+}
+
+// Strict headless check verifying a divider never intersects ANY adjacent urinal, side wall,
+// solid obstacle (sink/vending/stalls/piano), wall hygiene board, or hand dryer!
+[[nodiscard]] inline bool divider_clears_room(
+    const FloorPlanSpec& fp,
+    const UrinalDividerSpec& div,
+    const UrinalStyle* slot_styles,
+    const PorcelainSizeVariant* slot_sizes,
+    uint8_t slot_count) noexcept
+{
+    Vec3 dmin{}, dmax{};
+    compute_divider_world_aabb(div, dmin, dmax);
+    if (dmin.y < 0.25f || dmax.y > fp.ceiling_y - 0.15f) return false;
+
+    // 1. Must stay clear of every urinal bowl on all banks!
+    const uint8_t n = std::min<uint8_t>(slot_count, fp.urinal_count);
+    for (uint8_t i = 0; i < n; ++i) {
+        const UrinalStyle st = slot_styles ? slot_styles[i] : UrinalStyle::StandardPorcelain;
+        const PorcelainSizeVariant sz = slot_sizes ? slot_sizes[i] : PorcelainSizeVariant::Oversized;
+        const float hw = urinal_slot_half_width(st, sz);
+        Vec3 umin{}, umax{};
+        pose_box_world_aabb(fp.urinal_poses[i], {-hw, 0.30f, -0.59f}, {hw, 1.56f, -0.10f}, umin, umax);
+        if (aabb_overlap_3d(dmin, dmax, umin, umax, 0.020f)) {
+            return false;
+        }
+    }
+
+    // 2. Must stay clear of every non-mount room wall (side/opposite walls)
+    const Vec3 div_fwd = div.pose.dir_to_world({0.0f, 0.0f, 1.0f});
+    for (uint8_t wi = 0; wi < fp.wall_count; ++wi) {
+        const auto& ws = fp.walls[wi];
+        const Vec3 wall_n = ws.pose.dir_to_world({0.0f, 0.0f, 1.0f});
+        // Skip the urinal bank's own rear mounting wall (same facing normal)
+        if (dot(wall_n, div_fwd) > 0.85f) continue;
+        // Transform all 4 XZ corners of divider AABB into wall local frame
+        for (float wx : {dmin.x, dmax.x}) {
+            for (float wz : {dmin.z, dmax.z}) {
+                const Vec3 lp = ws.pose.to_local({wx, 0.0f, wz});
+                if (std::fabs(lp.x) <= ws.half_len + 0.04f && lp.z < 0.035f && lp.z > -0.45f) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    // 3. Must stay clear of solid fixtures/stalls/piano (skip freestanding center island mount wall)
+    for (uint8_t oi = 0; oi < fp.obstacle_count; ++oi) {
+        const auto& ob = fp.obstacles[oi];
+        if (ob.is_island) continue;
+        if (aabb_overlap_3d(dmin, dmax,
+                            {ob.min_x, 0.0f, ob.min_z},
+                            {ob.max_x, ob.y_max, ob.max_z}, 0.025f)) {
+            return false;
+        }
+    }
+
+    // 4. Must stay clear of Wall Hygiene Board & Hand Dryer
+    Vec3 bmin{}, bmax{};
+    pose_box_world_aabb(fp.board_pose, {-0.45f, 1.08f, 0.0f}, {0.45f, 2.04f, 0.12f}, bmin, bmax);
+    if (aabb_overlap_3d(dmin, dmax, bmin, bmax, 0.025f)) return false;
+
+    Vec3 hmin{}, hmax{};
+    pose_box_world_aabb(fp.dryer_pose, {-0.18f, 1.02f, 0.0f}, {0.18f, 1.52f, 0.22f}, hmin, hmax);
+    if (aabb_overlap_3d(dmin, dmax, hmin, hmax, 0.025f)) return false;
+
+    return true;
+}
+
+// Populate privacy divider specs AFTER urinal styles & sizes are known, strictly clamping broken tilts inside bay envelope!
 inline void populate_floor_plan_dividers(
     FloorPlanSpec& fp,
     const UrinalStyle* slot_styles,
     uint8_t slot_count,
-    Pcg32& rng) noexcept
+    Pcg32& rng,
+    const PorcelainSizeVariant* slot_sizes = nullptr) noexcept
 {
     fp.divider_count = 0u;
     if (fp.divider_state == DividerState::None || fp.ultra_dense_urinals || slot_count == 0u) {
@@ -887,8 +1022,33 @@ inline void populate_floor_plan_dividers(
                 ds.pose.yaw = fp.urinal_poses[i].yaw;
                 if (fp.divider_state == DividerState::Broken && (rng.next_bool(0.65f) || !made_any_broken)) {
                     ds.broken = true;
-                    ds.tilt_z = (rng.next_bool(0.5f) ? 1.0f : -1.0f) * rng.next_range_f(0.24f, 0.38f);
-                    ds.drop_y = rng.next_range_f(-0.14f, -0.06f);
+                    const float sign = rng.next_bool(0.5f) ? 1.0f : -1.0f;
+                    const float target_tilt = sign * rng.next_range_f(0.11f, 0.19f);
+                    ds.drop_y = rng.next_range_f(-0.09f, -0.04f);
+
+                    // Compute strict lateral bay clearance to both adjacent urinals around lower pivot y = 0.68 m!
+                    const float sp = length(fp.urinal_poses[i + 1u].pos - fp.urinal_poses[i].pos);
+                    const PorcelainSizeVariant sz_l = slot_sizes ? slot_sizes[i] : PorcelainSizeVariant::Oversized;
+                    const PorcelainSizeVariant sz_r = slot_sizes ? slot_sizes[i + 1u] : PorcelainSizeVariant::Oversized;
+                    const float hw_l = urinal_slot_half_width(slot_styles[i], sz_l);
+                    const float hw_r = urinal_slot_half_width(slot_styles[i + 1u], sz_r);
+                    // Positive tilt_z leans top (dy = +0.90) toward -X (slot i); negative leans top toward +X (slot i+1)
+                    const float top_gap = (sign > 0.0f)
+                        ? std::fmax(0.0f, 0.5f * sp - hw_l - 0.055f)
+                        : std::fmax(0.0f, 0.5f * sp - hw_r - 0.055f);
+                    const float max_sin = clamp_val(top_gap / 0.91f, 0.0f, 0.24f);
+                    const float max_tilt = std::asin(max_sin);
+                    ds.tilt_z = sign * std::fmin(std::fabs(target_tilt), max_tilt);
+
+                    // Final full-room AABB verification (shrinks tilt smoothly if any side wall/board/stall is close)
+                    for (int iter = 0; iter < 8; ++iter) {
+                        if (divider_clears_room(fp, ds, slot_styles, slot_sizes, n)) break;
+                        ds.tilt_z *= 0.65f;
+                    }
+                    if (!divider_clears_room(fp, ds, slot_styles, slot_sizes, n)) {
+                        ds.tilt_z = 0.0f;
+                        ds.drop_y = -0.05f;
+                    }
                     made_any_broken = true;
                 }
                 fp.dividers[fp.divider_count++] = ds;

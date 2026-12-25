@@ -77,7 +77,9 @@ enum class OneShotKind : uint8_t {
     PianoMiss,
     PickupDrink,
     PickupExtension,
-    BunnyGirlChime
+    BunnyGirlChime,
+    HandDryerBlast,
+    LockerCreak
 };
 
 class ProceduralAudioEngine {
@@ -188,6 +190,8 @@ public:
         if (cues.pickup_drink)             trigger(OneShotKind::PickupDrink);
         if (cues.pickup_extension)         trigger(OneShotKind::PickupExtension);
         if (cues.bunny_girl_chime)         trigger(OneShotKind::BunnyGirlChime);
+        if (cues.hand_dryer_blast)         trigger(OneShotKind::HandDryerBlast);
+        if (cues.locker_creak)             trigger(OneShotKind::LockerCreak);
         if (cues.piano_note_midi >= static_cast<uint8_t>(kPianoMidiMin) &&
             cues.piano_note_midi <= static_cast<uint8_t>(kPianoMidiMax)) {
             trigger_piano_note(cues.piano_note_midi, cues.piano_note_velocity > 0u ? cues.piano_note_velocity : 110u);
@@ -315,6 +319,8 @@ private:
                     case OneShotKind::PickupDrink:     v.duration = 0.34f; break;
                     case OneShotKind::PickupExtension: v.duration = 0.38f; break;
                     case OneShotKind::BunnyGirlChime:  v.duration = 0.36f; break;
+                    case OneShotKind::HandDryerBlast:  v.duration = 0.95f; break;
+                    case OneShotKind::LockerCreak:     v.duration = 0.28f; break;
                     default:                           v.duration = 0.24f; break;
                 }
             }
@@ -633,6 +639,20 @@ private:
                         // Playful cocktail-glass clink + sparkle bell (A5 -> E6)
                         const float f = (v.time < 0.12f) ? 880.00f : 1318.51f;
                         sample = (std::sin(v.time * f * kTwoPi) * 0.22f + 0.14f * std::sin(v.time * f * 2.5f * kTwoPi)) * env;
+                        break;
+                    }
+                    case OneShotKind::HandDryerBlast: {
+                        // High-velocity warm restroom hand-dryer turbine whoosh!
+                        const float ramp = (v.time < 0.10f) ? (v.time / 0.10f) : 1.0f;
+                        const float whine = std::sin(v.time * (340.0f + 180.0f * ramp) * kTwoPi) * 0.12f;
+                        sample = (lp_mask_ * 0.45f + hp_hiss * 0.38f + whine) * ramp * env;
+                        break;
+                    }
+                    case OneShotKind::LockerCreak: {
+                        // Retro steel locker latch click + metallic hinge swing!
+                        const float clank = (v.time < 0.035f) ? (n * 0.32f + std::sin(v.time * 420.0f * kTwoPi) * 0.24f) : 0.0f;
+                        const float creak = std::sin(v.time * (290.0f + v.time * 480.0f) * kTwoPi) * 0.14f * env;
+                        sample = (clank + creak) * env;
                         break;
                     }
                     default:

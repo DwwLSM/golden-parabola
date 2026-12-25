@@ -554,14 +554,20 @@ void main() {
         vec3 warm_face = mix(face_tex, face_tex * vec3(0.98, 0.84, 0.82), clamp((1.0 - fcel) * 0.22 + edge_sh * 0.16, 0.0, 0.30));
 
         // Soft scalloped bangs cast shadow across upper forehead so 3D Bezier bangs & 2D face share one lighting world!
-        float bang_wave = 0.59 + 0.028 * cos((fuv.x - 0.50) * 28.0) - 0.035 * abs(fuv.x - 0.50);
-        float bangs_shadow = smoothstep(bang_wave - 0.045, bang_wave + 0.040, fuv.y) * is_porcelain_anime;
-        warm_face = mix(warm_face, warm_face * vec3(0.87, 0.84, 0.90), bangs_shadow * 0.65);
+        float bang_wave = 0.625 + 0.032 * cos((fuv.x - 0.50) * 26.0) - 0.035 * abs(fuv.x - 0.50);
+        float bangs_shadow = smoothstep(bang_wave - 0.042, bang_wave + 0.038, fuv.y) * is_porcelain_anime;
+        warm_face = mix(warm_face, warm_face * vec3(0.88, 0.85, 0.91), bangs_shadow * 0.58);
 
-        vec3 face_light = uAmbientColor * 0.72 + uLightColor * (mix(0.84, 1.00, fcel) * 0.50)
-                        + vec3(0.22, 0.19, 0.20) * (max(dot(Nf, L3), 0.0) * 0.24);
-        final_rgb = warm_face * clamp(face_light, vec3(0.66), vec3(0.98))
-                  + vec3(0.98, 0.80, 0.86) * (fresnel * 0.04);
+        // Luminous porcelain anime face lighting (restored v0.1.13 brightness + gentle top highlight shoulder only!)
+        vec3 raw_face_light = uAmbientColor * 0.78 + uLightColor * (mix(0.84, 1.00, fcel) * 0.54)
+                            + vec3(0.22, 0.20, 0.22) * (max(dot(Nf, L3), 0.0) * 0.28);
+        float face_luma = dot(raw_face_light, vec3(0.34, 0.44, 0.22));
+        vec3 warm_face_light = mix(raw_face_light, vec3(face_luma) * vec3(1.03, 0.99, 0.93), 0.30);
+        vec3 face_over = max(warm_face_light - vec3(0.95), vec3(0.0));
+        vec3 face_light = clamp(warm_face_light - face_over + face_over / (vec3(1.0) + face_over * 2.0),
+                                vec3(0.68), vec3(1.06));
+        final_rgb = warm_face * face_light
+                  + vec3(0.98, 0.80, 0.88) * (fresnel * 0.045);
     } else if (vUv.x > 2.5) {
         // =====================================================================
         // CHANNEL B (uv.x > 2.5): PHYSICAL PATENT-LEATHER BODYSUIT SHELL (+2.8 mm)
@@ -633,35 +639,33 @@ void main() {
         float bot_front_w = smoothstep(0.54, 0.46, u_ang);
         float y_bot = mix(y_bot_back, y_bot_front, bot_front_w) + 0.012;
 
-        // Warm Matte-Velvet Luminous Porcelain Skin (Soft-Knee Non-Clipping -> ZERO Chalky White Chest Blowout!)
+        // Warm Matte-Velvet Luminous Porcelain Skin (Restored v0.1.13 brightness + single-stage highlight shoulder!)
         vec3 skin_albedo = vColor.rgb;
         float wrap_skin = clamp(dot(N, L1) * 0.42 + 0.58, 0.0, 1.0);
         float skin_cel = mix(0.76, 1.00, smoothstep(0.18, 0.78, wrap_skin));
         float shadow_t = 1.0 - smoothstep(0.14, 0.66, wrap_skin);
-        vec3 skin_tint = mix(skin_albedo, skin_albedo * vec3(0.95, 0.82, 0.80), shadow_t * 0.30);
+        vec3 skin_tint = mix(skin_albedo, skin_albedo * vec3(0.95, 0.83, 0.81), shadow_t * 0.28);
 
-        // Subtle warm peach-rose ambient occlusion inside the separated central sternum cleavage valley
-        float valley_y = smoothstep(1.115, 1.155, y) * (1.0 - smoothstep(1.245, 1.290, y));
-        float valley_x = 1.0 - smoothstep(0.008, 0.036, abs(lx));
-        float valley_z = smoothstep(0.025, 0.068, lz);
-        float inward_n = clamp(abs(N.x) * 0.75 + (1.0 - max(N.z, 0.0)) * 0.35, 0.0, 1.0);
-        float cleavage_ao = valley_y * valley_x * valley_z * (0.45 + 0.55 * inward_n) * (1.0 - arm_excl);
-        skin_tint = mix(skin_tint, skin_tint * vec3(0.90, 0.71, 0.68), cleavage_ao * 0.55);
+        // Delicate warm peach-rose contact crease AO hugging the close-together central cleavage meeting line
+        float valley_y = smoothstep(1.125, 1.160, y) * (1.0 - smoothstep(1.240, 1.280, y));
+        float valley_x = 1.0 - smoothstep(0.004, 0.022, abs(lx));
+        float valley_z = smoothstep(0.045, 0.095, lz);
+        float inward_n = clamp(abs(N.x) * 0.80 + (1.0 - max(N.z, 0.0)) * 0.30, 0.0, 1.0);
+        float cleavage_ao = valley_y * valley_x * valley_z * (0.40 + 0.60 * inward_n) * (1.0 - arm_excl);
+        skin_tint = mix(skin_tint, skin_tint * vec3(0.92, 0.73, 0.70), cleavage_ao * 0.48);
 
-        vec3 raw_skin_light = uAmbientColor * 0.54 + uLightColor * (skin_cel * 0.46)
-                            + vec3(0.12, 0.10, 0.14) * (ndl2 * 0.14)
-                            + vec3(0.22, 0.17, 0.15) * (ndl3 * 0.22);
-        // Warm chroma balance keeps cool Nightclub cyan-blue lighting from bleaching porcelain chest skin white
-        float skin_luma = dot(raw_skin_light, vec3(0.36, 0.44, 0.20));
-        vec3 warm_skin_light = mix(raw_skin_light, vec3(skin_luma) * vec3(1.03, 0.98, 0.92), 0.42);
-        // Smooth soft-knee highlight compression clamped <= 0.94 -> ZERO white blowout on upward chest!
-        vec3 skin_excess = max(warm_skin_light - vec3(0.74), vec3(0.0));
-        vec3 skin_light = warm_skin_light - skin_excess + skin_excess / (vec3(1.0) + skin_excess * 2.4);
-        skin_light = clamp(skin_light, vec3(0.54), vec3(0.94));
+        vec3 raw_skin_light = uAmbientColor * 0.74 + uLightColor * (skin_cel * 0.56)
+                            + vec3(0.14, 0.12, 0.18) * (ndl2 * 0.22)
+                            + vec3(0.24, 0.20, 0.19) * (ndl3 * 0.26);
+        // Subtle warm chroma balance keeps cool Nightclub light radiant porcelain peach-white without dimming midtones
+        float skin_luma = dot(raw_skin_light, vec3(0.34, 0.44, 0.22));
+        vec3 warm_skin_light = mix(raw_skin_light, vec3(skin_luma) * vec3(1.03, 0.99, 0.93), 0.30);
+        // Single gentle top highlight shoulder (>= 0.95) prevents chalky white blowout while keeping full radiant brightness!
+        vec3 skin_over = max(warm_skin_light - vec3(0.95), vec3(0.0));
+        vec3 skin_light = warm_skin_light - skin_over + skin_over / (vec3(1.0) + skin_over * 2.2);
+        skin_light = clamp(skin_light, vec3(0.60), vec3(1.04));
         vec3 skin_rgb = skin_tint * skin_light
-                      + vec3(0.98, 0.76, 0.82) * (fresnel * 0.035);
-        vec3 rgb_over = max(skin_rgb - vec3(0.84), vec3(0.0));
-        skin_rgb = min(skin_rgb - rgb_over + rgb_over / (vec3(1.0) + rgb_over * 2.8), vec3(0.95, 0.87, 0.81));
+                      + vec3(0.98, 0.78, 0.84) * (fresnel * 0.045);
 
         // Sheer Black Fishnet Stockings (Fresnel skin translucency + fwidth anti-aliased diamond weave!)
         float t_leg = clamp((y - 0.082) / (0.835 - 0.082), 0.0, 1.0);

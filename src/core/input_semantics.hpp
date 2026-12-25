@@ -253,10 +253,16 @@ struct LobbyPointerTapFilter {
         if (!is_tap) {
             return {false, false};
         }
+        // Desktop unlocked cursor (!touch_mode): clicking the 3D canvas ALWAYS locks
+        // the pointer first and NEVER fires an immediate interaction on that click,
+        // even when the crosshair happens to rest over a urinal/door/pickup/locker/NPC.
+        if (!touch_mode) {
+            return {false, true};
+        }
         if (had_target || has_target_now) {
             return {true, false};
         }
-        return {false, !touch_mode};
+        return {false, false};
     }
 
     void on_finger_down(int64_t id, float x_px, float y_px, bool has_target) noexcept {

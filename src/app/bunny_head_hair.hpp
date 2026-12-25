@@ -128,76 +128,75 @@ struct BunnyCharacterRecipe {
         const float sx = u - 0.50f;
         const float ax = std::fabs(sx);
 
-        // --- A. Soft Warm Anime Cheek Blush + Subtle Highlight Dot ---
+        // --- A. Soft Warm Anime Cheek Blush directly beneath outer-lower eye corners ---
         {
-            const float bx = (ax - 0.205f) / 0.094f;
-            const float by = (v - 0.336f) / 0.048f;
+            const float bx = (ax - 0.228f) / 0.088f;
+            const float by = (v - 0.365f) / 0.042f;
             const float br2 = bx * bx + by * by;
             if (br2 < 2.6f) {
-                const float blush_a = 0.52f * std::exp(-br2 * 1.32f);
+                const float blush_a = 0.48f * std::exp(-br2 * 1.35f);
                 col = mix3(col, recipe.blush_color, blush_a);
             }
-            // Delicate diagonal anime blush strokes + tiny glossy figurine cheek highlight
-            if (ax > 0.158f && ax < 0.258f && v > 0.304f && v < 0.368f) {
+            if (ax > 0.184f && ax < 0.274f && v > 0.336f && v < 0.394f) {
                 for (int hi = -1; hi <= 1; ++hi) {
-                    const float hc = 0.205f + static_cast<float>(hi) * 0.020f;
-                    const float dy = v - 0.336f;
+                    const float hc = 0.228f + static_cast<float>(hi) * 0.019f;
+                    const float dy = v - 0.365f;
                     const float dx = (ax - hc) - dy * 0.45f;
-                    const float stroke = (1.0f - sstep(0.0024f, 0.0048f, std::fabs(dx)))
-                                       * (1.0f - sstep(0.012f, 0.019f, std::fabs(dy)));
-                    col = mix3(col, {0.95f, 0.38f, 0.50f}, stroke * 0.36f);
+                    const float stroke = (1.0f - sstep(0.0022f, 0.0044f, std::fabs(dx)))
+                                       * (1.0f - sstep(0.010f, 0.017f, std::fabs(dy)));
+                    col = mix3(col, {0.95f, 0.38f, 0.50f}, stroke * 0.32f);
                 }
             }
         }
 
-        // --- B. Figurine-Proportioned Expressive Anime Eyes (Lowered to v = 0.432, +23% Scale!) ---
+        // --- B. True Figurine-Proportioned Anime Eyes (Centered at Mid-Face v = 0.475, ~1 Eye-Width Apart!) ---
         {
-            const float ec_x = 0.148f;
-            const float ec_y = 0.432f;
+            const float ec_x = 0.180f; // Inner corner at 0.088 -> inter-eye gap 0.176 ~ 0.96x eye width (0.184)!
+            const float ec_y = 0.475f; // True vertical mid-face (~48-50% from chin to crown)!
             // Local eye coords: ex > 0 toward outer temple, ex < 0 toward nose bridge!
             const float ex = ax - ec_x;
             const float ey = v - ec_y;
 
-            if (std::fabs(ex) < 0.165f && std::fabs(ey) < 0.165f) {
-                // Graceful almond upper/lower lid curves (outer corner sweeps slightly higher)
-                const float xn = clamp_val(ex / 0.118f, -1.28f, 1.28f);
-                const float arch_top = 0.088f * (1.0f - 0.72f * xn * xn) + 0.011f * xn - 0.006f * std::fmax(0.0f, -xn);
-                const float arch_bot = -0.072f * (1.0f - 0.80f * xn * xn) + 0.008f * xn;
+            if (std::fabs(ex) < 0.140f && std::fabs(ey) < 0.140f) {
+                // Sleek gently lifted almond upper lid + softened flattened lower lid (ZERO deep saucer bowl!)
+                const float xn = clamp_val(ex / 0.092f, -1.28f, 1.28f);
+                const float arch_top = 0.068f * (1.0f - 0.68f * xn * xn) + 0.012f * xn - 0.005f * std::fmax(0.0f, -xn);
+                const float arch_bot = -0.042f * (1.0f - 0.72f * xn * xn) + 0.010f * xn;
 
-                // Soft warm eyelid ambient shadow + crisp double-eyelid crease line above upper lash
+                // Soft warm eyelid ambient shadow + delicate double-eyelid crease line above upper lash
                 if (std::fabs(xn) < 1.08f) {
-                    const float lid_d = ey - (arch_top + 0.012f);
-                    if (lid_d > -0.006f && lid_d < 0.026f) {
-                        const float sh = (1.0f - sstep(0.002f, 0.024f, std::fabs(lid_d)))
+                    const float lid_d = ey - (arch_top + 0.010f);
+                    if (lid_d > -0.005f && lid_d < 0.022f) {
+                        const float sh = (1.0f - sstep(0.002f, 0.020f, std::fabs(lid_d)))
                                        * (1.0f - sstep(0.76f, 1.04f, std::fabs(xn)));
-                        col = mix3(col, {0.88f, 0.72f, 0.68f}, sh * 0.26f);
+                        col = mix3(col, {0.88f, 0.72f, 0.68f}, sh * 0.24f);
                     }
-                    const float crease_y = arch_top + 0.033f + 0.005f * (1.0f - xn * xn);
+                    const float crease_y = arch_top + 0.029f + 0.004f * (1.0f - xn * xn);
                     const float cr_d = std::fabs(ey - crease_y);
-                    const float cr_m = (1.0f - sstep(0.0018f, 0.0040f, cr_d))
+                    const float cr_m = (1.0f - sstep(0.0016f, 0.0036f, cr_d))
                                      * (1.0f - sstep(0.68f, 0.96f, std::fabs(xn)));
-                    col = mix3(col, crease_col, cr_m * 0.70f);
+                    col = mix3(col, crease_col, cr_m * 0.66f);
                 }
 
-                // Inside almond sclera mask
-                const float in_x = 1.0f - sstep(0.111f, 0.120f, std::fabs(ex));
-                const float in_top = 1.0f - sstep(arch_top - 0.003f, arch_top + 0.003f, ey);
-                const float in_bot = sstep(arch_bot - 0.003f, arch_bot + 0.003f, ey);
+                // Inside sleek anime eye sclera mask (trimmed excess white sclera!)
+                const float in_x = 1.0f - sstep(0.086f, 0.094f, std::fabs(ex));
+                const float in_top = 1.0f - sstep(arch_top - 0.0028f, arch_top + 0.0028f, ey);
+                const float in_bot = sstep(arch_bot - 0.0028f, arch_bot + 0.0028f, ey);
                 const float sclera_mask = in_x * in_top * in_bot;
 
                 if (sclera_mask > 0.001f) {
-                    // Bright sclera with soft cool cast shadow directly under upper lashes
-                    const float top_shadow = 1.0f - sstep(arch_top - 0.036f, arch_top - 0.004f, ey);
+                    // Clean sclera with soft cool cast shadow directly under upper lashes
+                    const float top_shadow = 1.0f - sstep(arch_top - 0.028f, arch_top - 0.004f, ey);
                     Vec3 eye_rgb = mix3(sclera_shade, sclera_col, top_shadow);
 
-                    // Tall Luminous Gradient Anime Iris filling ~78% of eye height!
-                    const float ix = (ex + 0.002f) / 0.075f;
-                    const float iy = (ey + 0.002f) / 0.086f;
+                    // Taller Sleek Vertical-Oval Luminous Iris meeting upper lash & nearly touching lower lid!
+                    const float ix = (ex + 0.003f) / 0.056f;
+                    const float iy = (ey - 0.005f) / 0.064f;
                     const float ir = std::sqrt(ix * ix + iy * iy);
                     const float iris_mask = 1.0f - sstep(0.93f, 1.02f, ir);
 
                     if (iris_mask > 0.001f) {
-                        const float v_grad = clamp_val(0.5f - iy * 0.54f, 0.0f, 1.0f);
+                        const float v_grad = clamp_val(0.5f - iy * 0.56f, 0.0f, 1.0f);
                         Vec3 iris_rgb = mix3(recipe.iris_top, recipe.iris_mid, sstep(0.10f, 0.58f, v_grad));
                         // Luminous lower crescent glow (signature anime figurine eye depth!)
                         const float crescent = sstep(0.42f, 0.90f, v_grad) * (1.0f - sstep(0.46f, 0.92f, std::fabs(ix)));
@@ -213,97 +212,96 @@ struct BunnyCharacterRecipe {
                         iris_rgb = mix3(iris_rgb, limbal_col, limbal * 0.86f);
 
                         // Crisp deep vertical-oval pupil
-                        const float px_n = (ex + 0.002f) / 0.031f;
-                        const float py_n = (ey + 0.002f) / 0.040f;
+                        const float px_n = (ex + 0.003f) / 0.024f;
+                        const float py_n = (ey - 0.004f) / 0.032f;
                         const float pr = std::sqrt(px_n * px_n + py_n * py_n);
                         const float pupil_m = 1.0f - sstep(0.82f, 1.04f, pr);
                         iris_rgb = mix3(iris_rgb, pupil_col, pupil_m * 0.96f);
 
                         // Soft deep upper iris shadow under upper lashes
-                        const float upper_iris_sh = sstep(0.24f, 0.72f, iy);
+                        const float upper_iris_sh = sstep(0.22f, 0.70f, iy);
                         iris_rgb = mix3(iris_rgb, recipe.iris_top * 0.62f, upper_iris_sh * 0.58f);
 
                         eye_rgb = mix3(eye_rgb, iris_rgb, iris_mask);
                     }
 
                     // Crisp Primary + Secondary + Micro-Sparkle White Catchlights (matched left/right light direction!)
-                    const float hl1_x = (sx >= 0.0f) ? (ex - 0.028f) : (ex + 0.028f);
-                    const float hl1_d = std::sqrt((hl1_x / 0.023f) * (hl1_x / 0.023f) + ((ey - 0.034f) / 0.021f) * ((ey - 0.034f) / 0.021f));
+                    const float hl1_x = (sx >= 0.0f) ? (ex - 0.022f) : (ex + 0.022f);
+                    const float hl1_d = std::sqrt((hl1_x / 0.018f) * (hl1_x / 0.018f) + ((ey - 0.028f) / 0.017f) * ((ey - 0.028f) / 0.017f));
                     const float hl1 = 1.0f - sstep(0.72f, 1.04f, hl1_d);
 
-                    const float hl2_x = (sx >= 0.0f) ? (ex + 0.026f) : (ex - 0.026f);
-                    const float hl2_d = std::sqrt((hl2_x / 0.013f) * (hl2_x / 0.013f) + ((ey + 0.032f) / 0.012f) * ((ey + 0.032f) / 0.012f));
+                    const float hl2_x = (sx >= 0.0f) ? (ex + 0.020f) : (ex - 0.020f);
+                    const float hl2_d = std::sqrt((hl2_x / 0.011f) * (hl2_x / 0.011f) + ((ey + 0.020f) / 0.010f) * ((ey + 0.020f) / 0.010f));
                     const float hl2 = 1.0f - sstep(0.70f, 1.04f, hl2_d);
 
-                    const float hl3_d = std::sqrt((hl2_x / 0.0072f) * (hl2_x / 0.0072f) + ((ey - 0.034f) / 0.0072f) * ((ey - 0.034f) / 0.0072f));
+                    const float hl3_d = std::sqrt((hl2_x / 0.0062f) * (hl2_x / 0.0062f) + ((ey - 0.026f) / 0.0062f) * ((ey - 0.026f) / 0.0062f));
                     const float hl3 = 1.0f - sstep(0.65f, 1.04f, hl3_d);
 
                     eye_rgb = mix3(eye_rgb, {1.0f, 1.0f, 1.0f}, clamp_val(hl1 * 0.99f + hl2 * 0.92f + hl3 * 0.78f, 0.0f, 1.0f));
                     col = mix3(col, eye_rgb, sclera_mask);
                 }
 
-                // Thick Sweeping Dark Upper Eyelash + Graceful Upturned Outer Wing Flick!
+                // Sleek Sweeping Dark Upper Eyelash + Graceful Gently Lifted Outer Wing Flick!
                 {
-                    const float lash_thick = lerp_f(0.0125f, 0.0225f, sstep(-0.72f, 0.86f, xn));
-                    const float wing_lift = 0.021f * sstep(0.70f, 1.24f, xn);
-                    const float lash_y = arch_top + 0.005f + wing_lift;
+                    const float lash_thick = lerp_f(0.0105f, 0.0190f, sstep(-0.72f, 0.86f, xn));
+                    const float wing_lift = 0.020f * sstep(0.68f, 1.24f, xn);
+                    const float lash_y = arch_top + 0.0045f + wing_lift;
                     const float lash_d = std::fabs(ey - lash_y);
-                    const float lash_len = (1.0f - sstep(0.96f, 1.24f, xn)) * sstep(-1.08f, -0.84f, xn);
-                    const float lash_m = (1.0f - sstep(lash_thick - 0.0028f, lash_thick + 0.0028f, lash_d)) * lash_len;
+                    const float lash_len = (1.0f - sstep(0.96f, 1.24f, xn)) * sstep(-1.06f, -0.84f, xn);
+                    const float lash_m = (1.0f - sstep(lash_thick - 0.0024f, lash_thick + 0.0024f, lash_d)) * lash_len;
                     col = mix3(col, lash_col, lash_m * 0.99f);
                 }
 
                 // Whisper-Thin Minimal Lower Lash Accent strictly along outer corner (NO heavy dark lower outline!)
                 {
-                    const float lo_d = std::fabs(ey - (arch_bot - 0.0014f));
-                    const float lo_len = sstep(0.18f, 0.52f, xn) * (1.0f - sstep(0.84f, 1.04f, xn));
-                    const float lo_m = (1.0f - sstep(0.0015f, 0.0032f, lo_d)) * lo_len;
-                    col = mix3(col, {0.34f, 0.26f, 0.34f}, lo_m * 0.42f);
+                    const float lo_d = std::fabs(ey - (arch_bot - 0.0012f));
+                    const float lo_len = sstep(0.22f, 0.56f, xn) * (1.0f - sstep(0.84f, 1.04f, xn));
+                    const float lo_m = (1.0f - sstep(0.0014f, 0.0030f, lo_d)) * lo_len;
+                    col = mix3(col, {0.34f, 0.26f, 0.34f}, lo_m * 0.38f);
                 }
             }
         }
 
-        // --- C. Clearer Graceful Silver-Lavender Eyebrows ---
+        // --- C. Graceful Silver-Lavender Eyebrows (Aligned over wider-spaced eyes!) ---
         {
-            const float bx = (ax - 0.148f) / 0.098f;
+            const float bx = (ax - 0.180f) / 0.084f;
             if (std::fabs(bx) < 1.15f) {
-                const float brow_y = 0.592f + 0.017f * (1.0f - bx * bx) - 0.006f * bx;
+                const float brow_y = 0.606f + 0.015f * (1.0f - bx * bx) - 0.007f * bx;
                 const float bd = std::fabs(v - brow_y);
-                const float thick = lerp_f(0.0086f, 0.0038f, std::fabs(bx));
-                const float bm = (1.0f - sstep(thick - 0.0018f, thick + 0.0020f, bd))
+                const float thick = lerp_f(0.0076f, 0.0034f, std::fabs(bx));
+                const float bm = (1.0f - sstep(thick - 0.0016f, thick + 0.0018f, bd))
                                * (1.0f - sstep(0.86f, 1.10f, std::fabs(bx)));
                 col = mix3(col, recipe.brow_color * 0.88f, bm * 0.96f);
             }
         }
 
-        // --- D. Delicate Anime Nose Shadow Accent & Pinpoint Highlight ---
+        // --- D. Delicate Anime Nose Tip Shadow & Pinpoint Highlight (Cleanly below lower eye rim at v = 0.365!) ---
         {
-            const float nx = (sx - 0.005f) / 0.012f;
-            const float ny = (v - 0.348f) / 0.016f;
+            const float nx = (sx - 0.004f) / 0.010f;
+            const float ny = (v - 0.365f) / 0.014f;
             const float nr = std::sqrt(nx * nx + ny * ny);
             const float ns = 1.0f - sstep(0.42f, 1.05f, nr);
-            col = mix3(col, nose_shade, ns * 0.62f);
+            col = mix3(col, nose_shade, ns * 0.58f);
 
-            const float hx_n = (sx + 0.004f) / 0.008f;
-            const float hy_n = (v - 0.354f) / 0.010f;
+            const float hx_n = (sx + 0.003f) / 0.007f;
+            const float hy_n = (v - 0.371f) / 0.009f;
             const float nh = 1.0f - sstep(0.35f, 1.00f, std::sqrt(hx_n * hx_n + hy_n * hy_n));
             col = mix3(col, {1.0f, 0.97f, 0.95f}, nh * 0.42f);
         }
 
-        // --- E. Cute Raised Upturned Anime Smile + Soft Rosy Lower Lip (v = 0.282, crisp at gameplay distance!) ---
+        // --- E. Cute Anime Smile Cleanly Midway Between Nose (0.365) and Chin (0.065) -> v = 0.220 (~17% compact chin!) ---
         {
-            const float mx = sx / 0.064f;
+            const float mx = sx / 0.058f;
             if (std::fabs(mx) < 1.24f) {
-                const float mouth_y = 0.282f + 0.015f * (mx * mx) - 0.003f * (1.0f - mx * mx);
+                const float mouth_y = 0.220f + 0.014f * (mx * mx) - 0.003f * (1.0f - mx * mx);
                 const float md = std::fabs(v - mouth_y);
                 const float m_len = 1.0f - sstep(0.76f, 1.06f, std::fabs(mx));
-                const float m_thick = lerp_f(0.0115f, 0.0056f, std::fabs(mx));
-                const float m_line = (1.0f - sstep(m_thick - 0.0028f, m_thick + 0.0032f, md)) * m_len;
-                // Soft coral-rose lower lip sheen + playful tiny center open-smile warmth
-                const float lx_n = sx / 0.046f;
-                const float ly_n = (v - (mouth_y - 0.012f)) / 0.016f;
+                const float m_thick = lerp_f(0.0102f, 0.0050f, std::fabs(mx));
+                const float m_line = (1.0f - sstep(m_thick - 0.0024f, m_thick + 0.0028f, md)) * m_len;
+                const float lx_n = sx / 0.042f;
+                const float ly_n = (v - (mouth_y - 0.011f)) / 0.015f;
                 const float lip_g = (1.0f - sstep(0.30f, 1.05f, std::sqrt(lx_n * lx_n + ly_n * ly_n)));
-                col = mix3(col, lip_blush, lip_g * 0.64f);
+                col = mix3(col, lip_blush, lip_g * 0.60f);
                 col = mix3(col, recipe.lip_color, m_line * 0.96f);
             }
         }
@@ -674,35 +672,35 @@ inline void append_sculpted_anime_head(MeshData& m, Vec3 head_c, const BunnyHead
         const float st = std::sin(theta);
         const float ct = std::cos(theta);
 
-        // Base refined cute figurine anime cranium proportions (slightly shorter lower chin span!)
-        float rx = 0.098f;
-        float ry = 0.109f;
-        float rz = 0.099f;
+        // Refined sleek figurine anime cranium & tapered V-jawline (compact lower chin, ZERO wide round jaw!)
+        float rx = 0.095f;
+        float ry = 0.104f;
+        float rz = 0.097f;
 
-        // Graceful softly tapered anime chin & V-jawline below mid-face (cute balanced figurine chin!)
+        // Graceful tapered anime V-jawline & compact lifted chin below mid-face!
         const float lower_t = bunny_sdf::smoothstep_f(-0.16f, -0.92f, sp);
-        rx *= (1.0f - 0.24f * lower_t);
-        rz *= (1.0f - 0.13f * lower_t);
-        const float chin_lift = 0.0045f * bunny_sdf::smoothstep_f(-0.55f, -0.98f, sp);
+        rx *= (1.0f - 0.37f * lower_t);
+        rz *= (1.0f - 0.17f * lower_t);
+        const float chin_lift = 0.0085f * bunny_sdf::smoothstep_f(-0.50f, -0.98f, sp);
 
-        // Soft gentle anime cheek fullness at |theta| ~ 42 deg, sp ~ -0.28
-        const float cheek_ang = std::exp(-std::pow((std::fabs(theta) - 0.74f) / 0.42f, 2.0f));
-        const float cheek_y   = std::exp(-std::pow((sp + 0.28f) / 0.30f, 2.0f));
-        const float cheek_puff = 0.0062f * cheek_ang * cheek_y;
+        // Soft delicate anime cheek fullness at |theta| ~ 42 deg, sp ~ -0.22
+        const float cheek_ang = std::exp(-std::pow((std::fabs(theta) - 0.72f) / 0.40f, 2.0f));
+        const float cheek_y   = std::exp(-std::pow((sp + 0.22f) / 0.28f, 2.0f));
+        const float cheek_puff = 0.0046f * cheek_ang * cheek_y;
 
-        // Subtle forward chin point (authentic anime side-profile jawline, NOT an egg!)
-        const float chin_fwd = 0.010f * bunny_sdf::smoothstep_f(-0.44f, -0.95f, sp) * std::fmax(0.0f, ct);
+        // Subtle forward chin point (authentic sleek anime side-profile jawline!)
+        const float chin_fwd = 0.0085f * bunny_sdf::smoothstep_f(-0.46f, -0.95f, sp) * std::fmax(0.0f, ct);
 
-        // Delicate tiny anime nose ridge at front centerline (theta ~ 0, sp ~ -0.28)
-        const float nose_x = std::exp(-std::pow(theta / 0.14f, 2.0f));
-        const float nose_y = std::exp(-std::pow((sp + 0.28f) / 0.13f, 2.0f));
-        const float nose_bump = 0.0046f * nose_x * nose_y * bunny_sdf::smoothstep_f(0.5f, 0.9f, ct);
+        // Delicate tiny anime nose ridge at front centerline (theta ~ 0, sp ~ -0.25)
+        const float nose_x = std::exp(-std::pow(theta / 0.13f, 2.0f));
+        const float nose_y = std::exp(-std::pow((sp + 0.25f) / 0.12f, 2.0f));
+        const float nose_bump = 0.0042f * nose_x * nose_y * bunny_sdf::smoothstep_f(0.5f, 0.9f, ct);
 
-        // Gentle flattening across eye plane so 2D procedural anime eyes read crisp & undistorted
-        const float eye_plane = std::exp(-std::pow((std::fabs(theta) - 0.34f) / 0.28f, 2.0f))
-                              * std::exp(-std::pow((sp + 0.13f) / 0.24f, 2.0f))
+        // Gentle flattening across wider-spaced mid-face eye plane so 2D procedural anime eyes read crisp & undistorted
+        const float eye_plane = std::exp(-std::pow((std::fabs(theta) - 0.41f) / 0.26f, 2.0f))
+                              * std::exp(-std::pow((sp + 0.06f) / 0.22f, 2.0f))
                               * bunny_sdf::smoothstep_f(0.4f, 0.9f, ct);
-        const float eye_recess = -0.0020f * eye_plane;
+        const float eye_recess = -0.0018f * eye_plane;
 
         const float x = (rx + cheek_puff) * cp * st;
         const float y = ry * sp + chin_lift;
@@ -775,12 +773,12 @@ inline void append_sculpted_anime_head(MeshData& m, Vec3 head_c, const BunnyHead
             for (int i = 0; i <= kLashSegs; ++i) {
                 const float u_seg = static_cast<float>(i) / static_cast<float>(kLashSegs);
                 const float xn = lerp_f(-0.92f, 1.18f, u_seg);
-                const float ex = xn * 0.118f;
-                const float ax = 0.148f + ex;
+                const float ex = xn * 0.092f;
+                const float ax = 0.180f + ex;
                 const float face_u = 0.50f + sx * ax;
-                const float arch_top = 0.088f * (1.0f - 0.72f * xn * xn) + 0.011f * xn - 0.006f * std::fmax(0.0f, -xn);
-                const float wing_lift = 0.021f * bunny_sdf::smoothstep_f(0.70f, 1.24f, xn);
-                const float face_v = 0.432f + arch_top + 0.006f + wing_lift;
+                const float arch_top = 0.068f * (1.0f - 0.68f * xn * xn) + 0.012f * xn - 0.005f * std::fmax(0.0f, -xn);
+                const float wing_lift = 0.020f * bunny_sdf::smoothstep_f(0.68f, 1.24f, xn);
+                const float face_v = 0.475f + arch_top + 0.005f + wing_lift;
 
                 const float theta = (face_u - 0.50f) * (2.0f * kFaceSpanRad);
                 const float sp = clamp_val((face_v - 0.50f) / 0.54f - 0.02f, -0.95f, 0.95f);
@@ -872,8 +870,9 @@ inline void append_anime_head_hair_and_ears(MeshData& m, const BunnyHeadRecipe& 
         }
     }
 
-    // 3. Layered Curved Flat Bezier Front Bangs (9 silky ribbons cleanly framing the anime eyes!)
-    //    Carefully curved over the forehead so they NEVER poke into or occlude the glowing blue-violet irises!
+    // 3. Organic Varied Layered Bezier Front Bangs (11 varied-width, varied-length wisps!)
+    //    Eliminates uniform horizontal fence: delicate center wisps taper softly down between the
+    //    brows/inner eye bridge while staggered forehead locks frame the eyes cleanly without occluding irises!
     {
         struct BangSpec {
             float x0, y0, z0;
@@ -882,21 +881,24 @@ inline void append_anime_head_hair_and_ears(MeshData& m, const BunnyHeadRecipe& 
             float x3, y3, z3;
             float w_root, w_mid, w_tip, thick;
         };
-        const BangSpec bangs[9] = {
-            // Center wispy part lock dipping softly between the eyebrows (clears eyes cleanly!)
-            { 0.004f, 1.662f, 0.036f,  0.006f, 1.648f, 0.096f,  0.004f, 1.608f, 0.114f, -0.002f, 1.564f, 0.111f, 0.016f, 0.015f, 0.002f, 0.0052f},
-            // Inner-left & inner-right layered bangs grazing gracefully right above eyebrows
-            {-0.018f, 1.660f, 0.034f, -0.026f, 1.644f, 0.095f, -0.022f, 1.606f, 0.112f, -0.016f, 1.570f, 0.109f, 0.018f, 0.017f, 0.002f, 0.0052f},
-            { 0.022f, 1.660f, 0.034f,  0.030f, 1.644f, 0.095f,  0.026f, 1.606f, 0.112f,  0.020f, 1.570f, 0.109f, 0.018f, 0.017f, 0.002f, 0.0052f},
-            // Mid-left & mid-right parted sweep framing the outer eyebrows
-            {-0.042f, 1.654f, 0.026f, -0.062f, 1.634f, 0.088f, -0.064f, 1.594f, 0.103f, -0.058f, 1.558f, 0.100f, 0.020f, 0.019f, 0.003f, 0.0058f},
-            { 0.044f, 1.654f, 0.026f,  0.064f, 1.634f, 0.088f,  0.066f, 1.594f, 0.103f,  0.060f, 1.558f, 0.100f, 0.020f, 0.019f, 0.003f, 0.0058f},
-            // Outer temple curved bangs curving softly past outer eye corners
-            {-0.066f, 1.642f, 0.018f, -0.090f, 1.616f, 0.072f, -0.096f, 1.568f, 0.088f, -0.086f, 1.522f, 0.086f, 0.022f, 0.020f, 0.003f, 0.0058f},
-            { 0.066f, 1.642f, 0.018f,  0.090f, 1.616f, 0.072f,  0.096f, 1.568f, 0.088f,  0.086f, 1.522f, 0.086f, 0.022f, 0.020f, 0.003f, 0.0058f},
-            // Upper crown airy wispy over-strands for layered depth
-            {-0.030f, 1.668f, 0.020f, -0.046f, 1.652f, 0.090f, -0.044f, 1.616f, 0.111f, -0.036f, 1.582f, 0.110f, 0.014f, 0.013f, 0.002f, 0.0045f},
-            { 0.032f, 1.668f, 0.020f,  0.048f, 1.652f, 0.090f,  0.046f, 1.616f, 0.111f,  0.038f, 1.582f, 0.110f, 0.014f, 0.013f, 0.002f, 0.0045f}
+        const BangSpec bangs[11] = {
+            // Delicate narrow center-bridge wisp tapering softly down between the eyes (never touches irises!)
+            { 0.005f, 1.662f, 0.036f,  0.008f, 1.646f, 0.098f,  0.005f, 1.592f, 0.116f, -0.004f, 1.524f, 0.110f, 0.0105f, 0.0095f, 0.0012f, 0.0044f},
+            // Asymmetric companion center-left & center-right slender wisps at staggered heights
+            {-0.014f, 1.661f, 0.035f, -0.020f, 1.644f, 0.097f, -0.017f, 1.596f, 0.115f, -0.011f, 1.542f, 0.111f, 0.0125f, 0.0110f, 0.0014f, 0.0046f},
+            { 0.020f, 1.661f, 0.035f,  0.027f, 1.644f, 0.097f,  0.023f, 1.599f, 0.115f,  0.015f, 1.552f, 0.111f, 0.0120f, 0.0108f, 0.0014f, 0.0046f},
+            // Staggered inner forehead locks (varied widths & tips above the brow arches)
+            {-0.032f, 1.658f, 0.032f, -0.046f, 1.640f, 0.093f, -0.046f, 1.602f, 0.110f, -0.038f, 1.568f, 0.108f, 0.0175f, 0.0160f, 0.0022f, 0.0054f},
+            { 0.034f, 1.658f, 0.032f,  0.048f, 1.640f, 0.093f,  0.050f, 1.596f, 0.110f,  0.044f, 1.558f, 0.107f, 0.0185f, 0.0170f, 0.0022f, 0.0054f},
+            // Mid-parted curved locks framing outer eyebrows asymmetrically
+            {-0.052f, 1.652f, 0.025f, -0.072f, 1.630f, 0.084f, -0.074f, 1.584f, 0.100f, -0.066f, 1.544f, 0.097f, 0.0205f, 0.0188f, 0.0026f, 0.0058f},
+            { 0.054f, 1.652f, 0.025f,  0.074f, 1.630f, 0.084f,  0.078f, 1.590f, 0.100f,  0.072f, 1.554f, 0.097f, 0.0195f, 0.0178f, 0.0025f, 0.0056f},
+            // Outer temple cascading locks curving past outer eye wings toward upper cheeks
+            {-0.070f, 1.640f, 0.016f, -0.094f, 1.610f, 0.070f, -0.098f, 1.556f, 0.086f, -0.088f, 1.504f, 0.084f, 0.0215f, 0.0192f, 0.0028f, 0.0058f},
+            { 0.070f, 1.640f, 0.016f,  0.094f, 1.610f, 0.070f,  0.098f, 1.560f, 0.086f,  0.088f, 1.512f, 0.084f, 0.0215f, 0.0192f, 0.0028f, 0.0058f},
+            // Airy upper-crown layered over-wisps breaking up the silhouette into authentic figurine depth
+            {-0.024f, 1.668f, 0.020f, -0.036f, 1.652f, 0.092f, -0.034f, 1.614f, 0.114f, -0.026f, 1.576f, 0.113f, 0.0130f, 0.0115f, 0.0016f, 0.0042f},
+            { 0.028f, 1.668f, 0.020f,  0.042f, 1.652f, 0.092f,  0.040f, 1.612f, 0.114f,  0.032f, 1.568f, 0.112f, 0.0135f, 0.0118f, 0.0016f, 0.0042f}
         };
         for (const auto& b : bangs) {
             const Vec3 out_h = normalize_safe({b.x2 * 1.4f, 0.25f, 1.0f}, {0.0f, 0.0f, 1.0f});
@@ -905,7 +907,7 @@ inline void append_anime_head_hair_and_ears(MeshData& m, const BunnyHeadRecipe& 
                 {hx + b.x1, b.y1, hz + b.z1},
                 {hx + b.x2, b.y2, hz + b.z2},
                 {hx + b.x3, b.y3, hz + b.z3},
-                out_h, b.w_root, b.w_mid, b.w_tip, b.thick, 9, recipe.hair_root, recipe.hair_tip);
+                out_h, b.w_root, b.w_mid, b.w_tip, b.thick, 10, recipe.hair_root, recipe.hair_tip);
         }
     }
 

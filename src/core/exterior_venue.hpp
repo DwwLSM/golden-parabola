@@ -76,6 +76,36 @@ enum class SchoolNpcRole : uint8_t {
     NappingClassmate
 };
 
+enum class SchoolLockerContent : uint8_t {
+    Empty = 0,
+    Jammed,
+    SpareTissue,
+    HoldItItem,
+    ZeroPointExam,
+    ConfiscatedManga,
+    SmellyGymShoe
+};
+
+[[nodiscard]] constexpr const char* school_locker_content_id(SchoolLockerContent c) noexcept {
+    switch (c) {
+        case SchoolLockerContent::Jammed:           return "jammed";
+        case SchoolLockerContent::SpareTissue:      return "spare_tissue";
+        case SchoolLockerContent::HoldItItem:       return "hold_it_item";
+        case SchoolLockerContent::ZeroPointExam:    return "zero_point_exam";
+        case SchoolLockerContent::ConfiscatedManga: return "confiscated_manga";
+        case SchoolLockerContent::SmellyGymShoe:    return "smelly_gym_shoe";
+        case SchoolLockerContent::Empty:
+        default:                                    return "empty";
+    }
+}
+
+struct SchoolLockerSpec {
+    SchoolLockerContent content{SchoolLockerContent::Empty};
+    bool is_open{false};
+    bool looted{false};
+    bool jammed{false};
+};
+
 enum class BunnyFaceStyle : uint8_t {
     ProceduralAnime = 0, // 90% — sculpted anime head + 256x256 procedural 2D face texture
     LegacyClassic        // 10% — earlier 3D-primitive doll face
@@ -211,6 +241,15 @@ struct ExteriorVenueSpec {
     static constexpr std::size_t kMaxObstacles = 20;
     static constexpr std::size_t kMaxWallBoxes = 28;
     static constexpr std::size_t kMaxPickups = 10;
+    static constexpr std::size_t kSchoolLockerCount = 7;
+
+    [[nodiscard]] static constexpr float school_locker_center_x(uint8_t idx) noexcept {
+        return -4.80f + static_cast<float>(idx) * 0.50f;
+    }
+
+    [[nodiscard]] static constexpr Vec3 school_locker_hinge_local(uint8_t idx) noexcept {
+        return {school_locker_center_x(idx) - 0.228f, 0.0f, 0.542f};
+    }
 
     ExteriorVenueKind kind{ExteriorVenueKind::Office};
     float ceiling_y{3.0f};
@@ -265,6 +304,9 @@ struct ExteriorVenueSpec {
     uint8_t school_classmate_desk{0}; // 0..5 desk index
     Vec3 school_classmate_local_pos{-2.53f, 0.0f, 4.02f};
     float school_classmate_default_yaw{-kHalfPi}; // Seated facing -X chalkboard
+
+    // v0.1.14.1 90s School 7 Openable Interactive Hallway Lockers (x in [-5.05, -1.55])
+    std::array<SchoolLockerSpec, kSchoolLockerCount> school_lockers{};
 
     void add_zone(float min_x, float max_x, float min_z, float max_z) noexcept {
         if (zone_count >= kMaxZones) return;

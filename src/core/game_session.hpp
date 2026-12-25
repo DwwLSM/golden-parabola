@@ -83,7 +83,9 @@ enum class LobbyTarget : uint8_t {
     CleaningAuntie,
     ExteriorPickup,
     BunnyGirlNpc,
-    SchoolNpc
+    SchoolNpc,
+    HandDryer,
+    SchoolLocker
 };
 
 enum class CringeEndingType : uint8_t {
@@ -142,6 +144,8 @@ struct AudioCueEvents {
     bool pickup_drink{false};
     bool pickup_extension{false};
     bool bunny_girl_chime{false};
+    bool hand_dryer_blast{false};
+    bool locker_creak{false};
 };
 
 struct SessionSnapshot {
@@ -346,6 +350,16 @@ struct SessionSnapshot {
     float school_npc_reply_timer{0.0f};
     SchoolNpcRole school_npc_reply_role{SchoolNpcRole::TuckShopKeeper};
 
+    // v0.1.14.1 90s School 7 Openable Interactive Hallway Lockers + Hand Dryer
+    int8_t hovered_school_locker{-1}; // 0..6 when hovering a school hallway locker
+    std::array<bool, ExteriorVenueSpec::kSchoolLockerCount> school_locker_open{};
+    std::array<bool, ExteriorVenueSpec::kSchoolLockerCount> school_locker_jammed{};
+    std::array<bool, ExteriorVenueSpec::kSchoolLockerCount> school_locker_looted{};
+    std::array<uint8_t, ExteriorVenueSpec::kSchoolLockerCount> school_locker_content{};
+    float school_locker_jam_wiggle{0.0f};
+    int8_t school_locker_jam_idx{-1};
+    float hand_dryer_blast_timer{0.0f};
+
     // v0.1.12 Lobby / Exterior Hold-Shift Crouch State
     bool player_crouching{false};
     float player_eye_height{1.62f};
@@ -483,6 +497,8 @@ public:
         pending_pickup_drink_cue_ = false;
         pending_pickup_ext_cue_ = false;
         pending_bunny_chime_cue_ = false;
+        pending_hand_dryer_cue_ = false;
+        pending_locker_creak_cue_ = false;
         effective_drink_ = current_drink();
 
         placed_tissues_ = {};
@@ -1166,6 +1182,138 @@ public:
         }
     }
 
+    // Interactive Flush Hand Dryer air-blast gag (works in Lobby!)
+    bool interact_hand_dryer(AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby) return false;
+        snap_.hand_dryer_blast_timer = 1.15f;
+        if (out_cues) out_cues->hand_dryer_blast = true;
+        else pending_hand_dryer_cue_ = true;
+        if (snap_.hold_it_stage == HoldItStage::WetPants) {
+            emit_banter("banter.hand_dryer.wet_pants", true);
+        } else if (snap_.hands_washed) {
+            score_float_ += 40.0;
+            snap_.score = static_cast<int64_t>(score_float_);
+            emit_banter("banter.hand_dryer.washed", true);
+        } else {
+            emit_banter("banter.hand_dryer.blast", true);
+        }
+        return true;
+    }
+
+    // 90s School 7 Openable Interactive Hallway Lockers (x in [-5.05, -1.55])
+    bool interact_school_locker(uint8_t idx, AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby) return false;
+        if (round_.exterior_venue.kind != ExteriorVenueKind::School90s) return false;
+        if (idx >= ExteriorVenueSpec::kSchoolLockerCount) return false;
+
+        auto& lk = round_.exterior_venue.school_lockers[idx];
+        if (lk.jammed || lk.content == SchoolLockerContent::Jammed) {
+            snap_.school_locker_jam_wiggle = 1.0f;
+            snap_.school_locker_jam_idx = static_cast<int8_t>(idx);
+            if (out_cues) out_cues->door_jammed = true;
+            else pending_door_jammed_cue_ = true;
+            emit_banter("banter.school_locker.jammed", true);
+            return false;
+        }
+
+        lk.is_open = !lk.is_open;
+        snap_.school_locker_open[idx] = lk.is_open;
+        if (out_cues) out_cues->locker_creak = true;
+        else pending_locker_creak_cue_ = true;
+
+        if (!lk.is_open) {
+            return true;
+        }
+
+        // Opening the locker reveals its deterministic 90s-school content!
+        const bool first_open = !lk.looted;
+        switch (lk.content) {
+            case SchoolLockerContent::SpareTissue: {
+                if (first_open) {
+                    lk.looted = true;
+                    snap_.school_locker_looted[idx] = true;
+                    if (snap_.held_tissue == HeldTissueState::None) {
+                        snap_.held_tissue = HeldTissueState::Dry;
+                    } else {
+                        save_.dignity_coins += 10;
+                        if (snap_.hold_it_stage == HoldItStage::Climbing) {
+                            snap_.hold_it_tension = std::fmax(0.0f, snap_.hold_it_tension - 0.12f);
+                        }
+                    }
+                    ++snap_.ext_hold_items_count;
+                    if (out_cues) out_cues->pickup_extension = true;
+                    else pending_pickup_ext_cue_ = true;
+                    emit_banter("banter.school_locker.tissue", true);
+                } else {
+                    emit_banter("banter.school_locker.already_empty", true);
+                }
+                break;
+            }
+            case SchoolLockerContent::HoldItItem: {
+                if (first_open) {
+                    lk.looted = true;
+                    snap_.school_locker_looted[idx] = true;
+                    ++snap_.ext_hold_items_count;
+                    if (snap_.hold_it_stage == HoldItStage::Trembling) {
+                        snap_.hold_it_stage = HoldItStage::Climbing;
+                        snap_.hold_it_tension = 0.78f;
+                        snap_.tremble_remaining_sec = 0.0f;
+                    } else if (snap_.hold_it_stage == HoldItStage::Climbing) {
+                        snap_.hold_it_tension = std::fmax(0.0f, snap_.hold_it_tension - 0.22f);
+                    }
+                    if (out_cues) out_cues->pickup_extension = true;
+                    else pending_pickup_ext_cue_ = true;
+                    emit_banter("banter.school_locker.hold_item", true);
+                } else {
+                    emit_banter("banter.school_locker.already_empty", true);
+                }
+                break;
+            }
+            case SchoolLockerContent::ZeroPointExam: {
+                if (first_open) {
+                    lk.looted = true;
+                    snap_.school_locker_looted[idx] = true;
+                    score_float_ += 80.0;
+                    snap_.score = static_cast<int64_t>(score_float_);
+                }
+                emit_banter("banter.school_locker.exam", true);
+                break;
+            }
+            case SchoolLockerContent::ConfiscatedManga: {
+                if (first_open) {
+                    lk.looted = true;
+                    snap_.school_locker_looted[idx] = true;
+                    score_float_ += 80.0;
+                    snap_.score = static_cast<int64_t>(score_float_);
+                    if (!snap_.post_aim_phase && snap_.hold_it_stage != HoldItStage::WetPants) {
+                        snap_.hold_it_pause_remaining = std::fmax(snap_.hold_it_pause_remaining, 3.5f);
+                    }
+                }
+                emit_banter("banter.school_locker.manga", true);
+                break;
+            }
+            case SchoolLockerContent::SmellyGymShoe: {
+                if (first_open) {
+                    lk.looted = true;
+                    snap_.school_locker_looted[idx] = true;
+                    score_float_ += 100.0;
+                    snap_.score = static_cast<int64_t>(score_float_);
+                    snap_.embarrassment = clamp_val(snap_.embarrassment + 4.0f, 0.0f, 90.0f);
+                }
+                emit_banter("banter.school_locker.shoe", true);
+                break;
+            }
+            case SchoolLockerContent::Empty:
+            default: {
+                lk.looted = true;
+                snap_.school_locker_looted[idx] = true;
+                emit_banter("banter.school_locker.empty", true);
+                break;
+            }
+        }
+        return true;
+    }
+
     // Direct Click on any of the 88 individual white/black piano keys: plays exact pitch in Lobby free-play mode!
     bool strike_piano_key(int key_idx, AudioCueEvents* out_cues = nullptr) {
         if (round_.piano_style == PianoStyle::None || key_idx < 0 || key_idx >= kPianoKeyCount) return false;
@@ -1432,6 +1580,12 @@ private:
         if (snap_.lobby_door_jam_wiggle > 0.0f) {
             snap_.lobby_door_jam_wiggle = std::fmax(0.0f, snap_.lobby_door_jam_wiggle - dt * 2.2f);
         }
+        if (snap_.school_locker_jam_wiggle > 0.0f) {
+            snap_.school_locker_jam_wiggle = std::fmax(0.0f, snap_.school_locker_jam_wiggle - dt * 2.6f);
+        }
+        if (snap_.hand_dryer_blast_timer > 0.0f) {
+            snap_.hand_dryer_blast_timer = std::fmax(0.0f, snap_.hand_dryer_blast_timer - dt);
+        }
         if (snap_.sink_wetting_flash > 0.0f) {
             snap_.sink_wetting_flash = std::fmax(0.0f, snap_.sink_wetting_flash - dt);
         }
@@ -1485,6 +1639,14 @@ private:
         if (pending_bunny_chime_cue_) {
             cues.bunny_girl_chime = true;
             pending_bunny_chime_cue_ = false;
+        }
+        if (pending_hand_dryer_cue_) {
+            cues.hand_dryer_blast = true;
+            pending_hand_dryer_cue_ = false;
+        }
+        if (pending_locker_creak_cue_) {
+            cues.locker_creak = true;
+            pending_locker_creak_cue_ = false;
         }
 
         switch (snap_.beat) {
@@ -1788,6 +1950,7 @@ private:
         int8_t best_piano_key = -1;
         int8_t best_pickup = -1;
         int8_t best_school_npc = -1;
+        int8_t best_locker = -1;
         const auto& fp = round_.floor_plan;
         const auto& ev = round_.exterior_venue;
 
@@ -1882,6 +2045,7 @@ private:
         test_box_oriented(fp.sink_pose,    {-0.42f, 0.70f, -0.02f}, {0.42f, 1.12f, 0.64f}, LobbyTarget::Sink, -1);
         test_box_oriented(fp.sink_pose,    { 0.44f, 0.86f,  0.08f}, {0.90f, 1.12f, 0.52f}, LobbyTarget::TissueDispenser, -1);
         test_box_oriented(fp.board_pose,   {-0.46f, 1.05f, -0.02f}, {0.46f, 2.08f, 0.28f}, LobbyTarget::HygieneBoard, -1);
+        test_box_oriented(fp.dryer_pose,   {-0.20f, 1.04f,  0.00f}, {0.20f, 1.54f, 0.24f}, LobbyTarget::HandDryer, -1);
 
         // 3. Interactive Restroom Exit Door (closed or swung open in door_pose frame!)
         {
@@ -1986,6 +2150,27 @@ private:
             test_school_npc(snap_.school_keeper_present, snap_.school_keeper_pos, 1.76f, 4.4f, 0);
             test_school_npc(snap_.school_dean_present, snap_.school_dean_pos, 1.82f, 5.0f, 1);
             test_school_npc(snap_.school_classmate_present, snap_.school_classmate_pos, 1.38f, 4.2f, 2);
+
+            // 9b. v0.1.14.1 7 Openable Interactive 90s School Hallway Lockers (within 3.8m reach)
+            const Vec3 elo = fp.door_pose.to_local(snap_.player_pos);
+            const Vec3 eld = fp.door_pose.dir_to_local(dir);
+            for (uint8_t li = 0; li < ExteriorVenueSpec::kSchoolLockerCount; ++li) {
+                const float lx = ExteriorVenueSpec::school_locker_center_x(li);
+                float lt = 0.0f;
+                if (ray_hits_aabb(elo, eld,
+                                  {lx - 0.24f, 0.04f, 0.10f},
+                                  {lx + 0.24f, 1.90f, 0.60f}, lt) &&
+                    lt < best_t && lt <= 3.8f) {
+                    best_t = lt;
+                    best = LobbyTarget::SchoolLocker;
+                    best_urinal = -1;
+                    best_stall = -1;
+                    best_piano_key = -1;
+                    best_pickup = -1;
+                    best_school_npc = -1;
+                    best_locker = static_cast<int8_t>(li);
+                }
+            }
         }
 
         snap_.hovered_target = best;
@@ -1994,6 +2179,7 @@ private:
         snap_.hovered_piano_key = best_piano_key;
         snap_.hovered_pickup_index = best_pickup;
         snap_.hovered_school_npc = best_school_npc;
+        snap_.hovered_school_locker = best_locker;
     }
 
     void advance_hold_it_tension(float dt, float rate, AudioCueEvents& cues) noexcept {
@@ -2350,6 +2536,14 @@ private:
 
             if (snap_.hovered_target == LobbyTarget::SchoolNpc && snap_.hovered_school_npc >= 0) {
                 (void)interact_school_npc(static_cast<SchoolNpcRole>(snap_.hovered_school_npc), &cues);
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::SchoolLocker && snap_.hovered_school_locker >= 0) {
+                (void)interact_school_locker(static_cast<uint8_t>(snap_.hovered_school_locker), &cues);
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::HandDryer) {
+                (void)interact_hand_dryer(&cues);
                 return;
             }
             if (snap_.hovered_target == LobbyTarget::BunnyGirlNpc) {
@@ -3627,6 +3821,16 @@ private:
         snap_.school_npc_reply_timer = 0.0f;
         school_npc_replied_this_round_ = false;
         school_pa_banter_done_ = false;
+        snap_.hovered_school_locker = -1;
+        snap_.school_locker_jam_wiggle = 0.0f;
+        snap_.school_locker_jam_idx = -1;
+        for (std::size_t li = 0; li < ExteriorVenueSpec::kSchoolLockerCount; ++li) {
+            const auto& lk = ev.school_lockers[li];
+            snap_.school_locker_open[li] = lk.is_open;
+            snap_.school_locker_jammed[li] = lk.jammed;
+            snap_.school_locker_looted[li] = lk.looted;
+            snap_.school_locker_content[li] = static_cast<uint8_t>(lk.content);
+        }
     }
 
     void apply_wild_drink_effects(
@@ -3782,6 +3986,8 @@ private:
     bool pending_pickup_drink_cue_{false};
     bool pending_pickup_ext_cue_{false};
     bool pending_bunny_chime_cue_{false};
+    bool pending_hand_dryer_cue_{false};
+    bool pending_locker_creak_cue_{false};
     bool school_npc_replied_this_round_{false};
     bool school_pa_banter_done_{false};
     InputMode last_input_mode_{InputMode::Desktop};

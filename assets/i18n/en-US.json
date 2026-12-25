@@ -351,6 +351,8 @@
     "banter.pickup.ext_tight_belt": "Cinched the belt one notch tighter! Lobby Hold-It climb slowed by 32%!",
     "banter.pickup.ext_breath_poster": "Practiced zen hallway breathing! Lobby Hold-It climb slowed by 30%!",
     "banter.bunny.drink_gift": "Bunny Girl: \"First round's on the lounge, VIP! Here's my House Special (+42% duration & +0.38x score) — don't forget the restroom!\"",
+    "banter.bunny_classic.drink_gift": "Bunny Server: \"Hey, the club dress code says bunny suit, it never specified gender. House Special's on me (+42% duration & +0.38x score)!\"",
+    "banter.bunny_classic.chat.0": "Bunny Server: \"What? The tips in this bunny suit pay twice as much as bartending. Mind your Hold-It meter, pal.\"",
     "banter.bunny.trembling": "Bunny Girl: \"Whoa, love the leg choreography — wait, you're NOT dancing?! The men's room is right behind you!\"",
     "banter.bunny.wet_pants": "Bunny Girl: \"Bold new wet-denim trend! Quick, dash back to the sink and call it spilled champagne.\"",
     "banter.bunny.wet_tissue": "Bunny Girl: \"Bringing wet restroom tissues to the VIP bar? Avant-garde, I respect the commitment.\"",

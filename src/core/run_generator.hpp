@@ -267,6 +267,21 @@ inline void populate_round_environment(
     const ThemeEnvironmentWeights w = th ? th->env_weights : ThemeEnvironmentWeights{};
     round.theme_id = th ? th->id : std::string("institutional_office_v1");
     round.exterior_venue = build_exterior_venue_spec(round.theme_id);
+    {
+        // Deterministic 50/50 Nightclub Bunny Server variant & 50/50 second-ear pose per round seed
+        const uint64_t bseed = splitmix64(
+            round.seed ^
+            (static_cast<uint64_t>(round.round_index) * 0x9E3779B97F4A7C15ULL) ^
+            (static_cast<uint64_t>(round.rule_version) << 44U) ^
+            0xB0441E55A11CE001ULL);
+        Pcg32 bunny_rng(bseed, 0x5EEDB044ULL);
+        round.exterior_venue.bunny_variant = bunny_rng.next_bool(0.50f)
+            ? BunnyServerVariant::AnimeBunnyGirl
+            : BunnyServerVariant::ClassicDeadpan;
+        round.exterior_venue.bunny_ear_pose = bunny_rng.next_bool(0.50f)
+            ? BunnyEarPose::Drooped
+            : BunnyEarPose::Upright;
+    }
 
     const auto& fp = round.floor_plan;
     round.stall_count = fp.stall_count;

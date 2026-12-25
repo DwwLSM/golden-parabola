@@ -136,6 +136,17 @@
       border-radius: 10px; padding: 8px 13px; backdrop-filter: blur(6px);
       pointer-events: auto; display: flex; align-items: center; gap: 10px;
     }
+    #hud-left { flex: 0 1 auto; line-height: 1.35; }
+    #hud-right-pill { flex-shrink: 0; white-space: nowrap; }
+    #dev-channel-badge {
+      position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: 14px;
+      padding: 4px 10px; border-radius: 99px; font-size: 11px; font-weight: 800;
+      letter-spacing: 1.4px; color: #0e1915;
+      background: linear-gradient(90deg, #52e5f5 0%, #f5c838 100%);
+      border: 1px solid rgba(255, 255, 255, 0.55);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+      display: none; z-index: 45; pointer-events: none;
+    }
     #style-badge {
       display: inline-flex; align-items: center; justify-content: center;
       min-width: 38px; height: 28px; padding: 0 8px; border-radius: 7px;
@@ -302,11 +313,14 @@
   <!-- In-Viewport Top HUD Pills -->
   <div id="hud-top" style="display:none;">
     <div class="pill" id="hud-left">R1 · 常温矿泉水 · 分数 0</div>
-    <div class="pill">
+    <div class="pill" id="hud-right-pill">
       <span id="style-badge">D</span>
       <span id="hud-right">28 dB</span>
     </div>
   </div>
+
+  <!-- Subtle DEV Channel Indicator (visible ONLY when served under /dev/) -->
+  <div id="dev-channel-badge">DEV PREVIEW</div>
 
   <!-- Dedicated Unobstructed Hold-It Tension Gauge (Cleanly positioned below #hud-top!) -->
   <div id="hud-hold-wrap">
@@ -517,6 +531,13 @@
     window.addEventListener('touchend', resumeWebAudioOnGesture, { passive: true });
     window.addEventListener('pointerup', resumeWebAudioOnGesture, { passive: true });
 
+    const IS_DEV_CHANNEL = /(?:^|\/)dev(?:\/|$)/.test(window.location.pathname);
+    window.__gpIsDevChannel = IS_DEV_CHANNEL;
+    if (IS_DEV_CHANNEL) {
+      const devBadge = document.getElementById('dev-channel-badge');
+      if (devBadge) devBadge.style.display = 'inline-block';
+    }
+
     let engineReady = false;
     let hudLoopStarted = false;
     let cardRenderedRound = -1;
@@ -529,8 +550,47 @@
     let lastCodexSignature = '';
     let lastVendingSignature = '';
     let lastThemeSignature = '';
+    let lastReportedTopInset = -1;
     let toastTimer = null;
     let banterTimer = null;
+
+    // Wrap-safe & HiDPI-safe dynamic vertical anchoring for HTML + WebGL 2D HUD elements
+    function syncHudClearance(showHoldGauge) {
+      const topEl = document.getElementById('hud-top');
+      if (!topEl || topEl.style.display === 'none') return;
+      const leftRect = document.getElementById('hud-left').getBoundingClientRect();
+      const rightEl = document.getElementById('hud-right-pill');
+      const rightRect = rightEl ? rightEl.getBoundingClientRect() : leftRect;
+      const topBottom = Math.max(leftRect.bottom, rightRect.bottom);
+      if (topBottom < 10) return;
+
+      const barTopCss = Math.max(64, topBottom + 10);
+      const holdWrap = document.getElementById('hud-hold-wrap');
+      const buffBar = document.getElementById('hud-buff-bar');
+      const banner = document.getElementById('hud-banner');
+      const banter = document.getElementById('banter-toast');
+      const gestureMeta = document.getElementById('hud-gesture-meta');
+
+      holdWrap.style.top = Math.round(leftRect.bottom + 8) + 'px';
+      if (showHoldGauge) {
+        const holdRect = holdWrap.getBoundingClientRect();
+        const holdBottom = (holdRect.height > 4) ? holdRect.bottom : (leftRect.bottom + 56);
+        buffBar.style.top = Math.round(holdBottom + 8) + 'px';
+      } else {
+        // Aiming/FinalDrop: WebGL tau + breath bars sit at barTopCss .. barTopCss + 27px
+        buffBar.style.top = Math.round(barTopCss + 34) + 'px';
+      }
+      if (banner) banner.style.top = Math.round(topBottom + 10) + 'px';
+      if (banter) banter.style.top = Math.round(barTopCss + 38) + 'px';
+      if (gestureMeta) gestureMeta.style.top = Math.round(barTopCss + 84) + 'px';
+
+      if (engineReady && window.Module && Module._gp_web_set_hud_top_inset &&
+          Math.abs(topBottom - lastReportedTopInset) >= 0.5) {
+        lastReportedTopInset = topBottom;
+        Module._gp_web_set_hud_top_inset(topBottom);
+      }
+    }
+    window.addEventListener('resize', () => { lastReportedTopInset = -1; });
 
     function showToast(msg) {
       const el = document.getElementById('toast');
@@ -1002,7 +1062,7 @@
             holdWrap.style.display = 'none';
           }
 
-          // Compact Unobstructed Exterior Buff Badges (positioned cleanly below Hold-It bar!)
+          // Compact Unobstructed Exterior Buff Badges (dynamically anchored below Hold-It / WebGL bars!)
           const buffBar = document.getElementById('hud-buff-bar');
           const showBuffs = doorOpen && (data.beat === 0 || data.beat === 4 || data.beat === 5) &&
             ((data.ext_wild_drinks || 0) > 0 || (data.hold_it_pause || 0) > 0.05 || (data.hold_it_rate_scale || 1.0) < 0.99);
@@ -1025,6 +1085,7 @@
           } else {
             buffBar.style.display = 'none';
           }
+          syncHudClearance(showHoldGauge);
 
           // Held Dry / Wet Tissue HUD Pill (Lobby)
           const tisPill = document.getElementById('hud-tissue-pill');
@@ -1094,8 +1155,8 @@
           }
           else if (data.beat === 0 && data.post_aim_phase) {
             msg = data.hands_washed
-              ? (data.locale === 'en-US' ? 'Sparkling clean hands! Walk to the exit door!' : '双手洁净如新！请步行至出口大门结算')
-              : (data.locale === 'en-US' ? 'Free-walk: Wash up at the sink (+250) or sneak straight out!' : '自由走动：去洗手台领卫生奖励，或不洗手直接溜出门！');
+              ? (data.locale === 'en-US' ? 'Sparkling clean hands! Walk straight out the exit door to finish!' : (data.locale === 'zh-TW' ? '雙手潔淨如新！直接走出出口大門即可結算！' : '双手洁净如新！直接走出出口大门即可结算！'))
+              : (data.locale === 'en-US' ? 'Done! Wash up at the sink (+250) or walk straight out the door!' : (data.locale === 'zh-TW' ? '自由走動：去洗手台領衛生獎勵，或直接走出大門結算！' : '自由走动：去洗手台领卫生奖励，或直接走出大门结算！'));
           }
           else if (data.beat === 7) msg = data.locale === 'en-US' ? 'Sensor Faucet: Wave with Space!' : '傲娇感应水龙头：按 Space 晃手骗水！';
           else if (data.beat === 8) msg = data.locale === 'en-US' ? 'Phantom Handwash: Press Space while unobserved!' : '虚空洗手潜行：趁路人移开视线沾水！';
@@ -1301,6 +1362,7 @@
 
     var Module = {
       canvas: document.getElementById('canvas'),
+      locateFile: function(path, prefix) { return (prefix || '') + path; },
       printErr: function(text) { console.error('[Wasm stderr]', text); },
       onAbort: function(what) { showFatalError('Wasm aborted: ' + what); },
       onRuntimeInitialized: function() {

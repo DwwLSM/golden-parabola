@@ -1,76 +1,60 @@
-# `plan.md` — 《黄金抛物线》（Golden Parabola）动态工程计划（`v0.1.9` Explorable Exterior Venues, Hold-It Extension Pickups & Wild Drink Buffs）
+# `plan.md` — 《黄金抛物线》（Golden Parabola）动态工程计划（`v0.1.10` Bounce-Free Mouse Look, Automatic Walk-Out Round Exit, HiDPI-Safe HUD, Isolated `dev` Pages Preview & 50/50 Stylized Bunny Server Variants）
 
 > [!IMPORTANT]
 > **动态工作假设与严苛熔断治理声明**
-> 本文件是面向 `PROPOSAL.md`、`v0.1.1`～`v0.1.8` 与 **`PROPOSAL v0.1.9 — Explorable Exterior Venues (Full School, Nightclub w/ Bunny Girl NPC & Office), Hold-It Extension Pickups & Wild Drink Buffs`** 的动态工作计划，**不是 100% 机械履约的刚性合同**。
-> **熔断红线（Raised Bar）**：仅允许内部网格批处理、碰撞分区与渲染实现优化，**严禁以熔断为由将室外场景退化为不可行走的小走廊、省略 90 年代校园多区探索（走廊+可进教室+小卖部+阳台楼梯间）、省略三大主题任一室外场馆、省略延憋道具或野饮料实战数值增益（延长 `tau` 游玩时长+倍率/词条）、省略夜店可交互兔女郎服务员 NPC、破坏 9 种拓扑大门对齐或往 `#hud-actions` 回塞设施快捷按钮**。
+> 本文件面向 `PROPOSAL.md`、`v0.1.1`～`v0.1.9` 与 **`PROPOSAL v0.1.10`** 的动态工作计划，**不是 100% 机械履约的刚性合同**。
+> **熔断红线（Raised Bar）**：允许优化内部实现细节（如双路径 Pages 工件保活方式、尖峰过滤阈值、相机站台过渡标记与程序化网格拆分），**严禁以熔断为由**：
+> - 保留 `Lobby` 自由视角对 `cam_target_smooth` 的 `lerp_v3` 滞后，或省略 Pointer Lock 2 帧预热与尖峰过滤；
+> - 在 `post_aim_phase` 走过已打开大门时仍强制要求点击门扇才能结算；
+> - 让 WebGL 2D HUD 进度条在 1.25x–2.0x HiDPI 下未缩放或与 `#hud-top` 重叠；
+> - 允许 `dev` 部署覆盖或破坏稳定的根路径 `/` 线上版本；
+> - 省略 50% `ClassicDeadpan` 保留、50% 精细化 `AnimeBunnyGirl` 升级或 50/50 第二只兔耳姿态随机（`upright` vs `drooped`）。
 
 ---
 
-## 1. `v0.1.9` 目标架构与核心不变量
+## 1. `v0.1.10` 目标架构与五大核心支柱
 
-### 1.1 P0 — 门控室外穿行 & 基于 `door_pose` 的拓扑无关挂载（[src/core/exterior_venue.hpp](src/core/exterior_venue.hpp)）
-- **规范外向局部坐标系**：所有室外场馆几何、可行走多 AABB 区域、内部门洞桥、静态碰撞障碍、可拾取物与室外 NPC 全部定义在 `FloorPlanSpec::door_pose` 局部空间（`z = 0` 为男厕门框，`+Z` 朝室外延伸，室外墙起始于 `z = 0.06` 杜绝与内墙 Z-fighting）。
-- **9 种拓扑 100% 自动对齐**：包括 90° 旋转的 `side_door_right_urinals`、镜像 `mirrored_classic`、双翼盲角 `l_shaped`、`narrow_corridor`、`center_island`、`compact_mixed`、`grand_hall`、`open_scenic` 与 `classic`，全部通过 `door_pose.to_local / to_world` 零偏差衔接。
-- **门控通行与无缝返回**：`lobby_door_open == false` 时大门严格阻挡穿行；`Click / E` 打开大门后，穿过门洞桥（`|dl.x| <= 0.36, dl.z in [-0.55, +0.55]`）自由进出室外；从室外触发 Rush 或回厕瞄准均先经门洞回室不穿墙。
+### 1.1 P0 — 零回弹鼠标视角与 Pointer Lock 卫生（`src/core/input_semantics.hpp` + `src/app/main.cpp` + `src/core/game_session.hpp`）
+- **纯无头 `MouseLookFilter`**：
+  - **2 帧 Pointer Lock 过渡预热**：每次获取或释放 Pointer Lock（无论经 SDL 相对鼠标模式还是浏览器 `pointerlockchange`）均丢弃随后 2 个渲染帧内的相对鼠标增量，彻底杜绝 Chromium/SDL3 光标回中跳变；
+  - **非物理尖峰过滤**：丢弃单事件 `|dx| > 160` 或 `|dy| > 160`（以及非有限值）的异常跳变，同时保留快速有意甩动；
+  - **洁净拖拽/锁指针交接**：`Lobby` 未锁状态下点击画布请求 Pointer Lock 时，抑制当次按住期间的未锁拖拽增量直至松键，避免未锁拖拽与异步锁指针回中叠加；
+  - **统一灵敏度**：在 `GameSession::step_lobby()` 中将 `save_.settings.mouse_sensitivity` 同步应用到 `Lobby` 自由视角，与 `Aiming` 手感一致。
+- **零延迟 `Lobby` 自由视角相机**：
+  - 正常 `Lobby` 漫游（含室内与三大室外场馆）直接由 `player_yaw` / `player_pitch` 计算 `cam_eye_smooth` 与 `cam_target_smooth`，零 `lerp_v3` 滞后；
+  - 仅在进入/退出各交互站点（售货机、镜子设置、评比表、钢琴音游、洗手台、出口大门、Approach）时保留平滑指数过渡。
 
-### 1.2 P0 — 三大主题完整可探索室外场馆
-1. **90 年代校园（`retro_school_90s_v1`）**：
-   - 主教学走廊（绿白墙裙、走廊储物柜、黑板报、饮水机、外墙大窗）；
-   - **可进入教室**（1.40m 敞开门洞、黑板、讲台、课桌椅与宽敞过道、窗外校园树影）；
-   - **小卖部窗口**（条纹遮阳篷、柜台罐装零食、可抓取饮料与道具）；
-   - **楼梯间 & 走廊阳台眺望台**（下行楼梯护栏、外眺操场跑道/篮球场/教学楼远景）。
-2. **赛博夜店（`cyber_nightclub_v1`）**：
-   - 霓虹门厅、发光吧台与酒架、吧凳、紫色/洋红卡座沙发与发光玻璃桌、DJ 均衡器背景墙、室外低沉夜店节拍混响；
-   - **可交互兔女郎服务员 NPC（PG-13 轻喜剧风）**：兔耳发箍、红领结、低领马甲/紧身礼服轮廓、淡定俏皮像素表情与发光托盘特调；`Click / E` 转身面对玩家，首次对话赠予托盘特调（每轮一次），对 Stage 2 发抖 / Stage 3 尿裤子 / 湿纸巾有专属台词，并提供非阻塞 `[Space]` 互动回复（不误触 Rush）。
-3. **写字楼（`institutional_office_v1`）**：
-   - 日光灯办公走廊、总经理办公室门牌与盆栽、开放式茶水间（饮水机、咖啡台、室外售货机、圆桌）与开放工位隔断区（电脑显示器、办公桌与“老板的枸杞保温杯”）。
+### 1.2 P0 — 尿完迈出门自动触发结算（`src/core/game_session.hpp`）
+- 在 `step_lobby()` 中完成 `resolve_combined_walk()` 后：当 `snap_.post_aim_phase && snap_.lobby_door_open && fp.door_pose.to_local(snap_.player_pos).z > 0.65f` 时，自动调用 `enter_exit_door()` 进入推/拉门结算并通往 `ExhibitionSummary`。
+- 完整保留两种卫生分支：未洗手迈出门稳定记录 `unwashed_escape == true`，洗手后再迈出门稳定记录 `clean_wash_exit == true`；9 种旋转/镜像拓扑统一基于 `door_pose.to_local()` 零偏差触发；尿前（`post_aim_phase == false`）自由探索室外零回归。
 
-### 1.3 P1 — 主题野饮料实战增益 & 延憋道具（全量有界、每轮重置）
-- **12 种主题野饮料（每场馆 4 种，0 体面币）**：
-  - 校园：玻璃瓶橘子汽水、冰袋酸梅汤、小卖部冲泡奶茶、课桌神秘保温杯（免费赌博）；
-  - 夜店：扎啤大杯、霓虹特调鸡尾酒、卡座半罐能量饮料（免费赌博）、兔女郎特调赠饮（托盘领取）；
-  - 写字楼：冰美式外带杯、气泡水易拉罐、茶水间免费速溶、老板的枸杞保温杯（免费赌博）。
-  - **实战机制**：显著提升 `duration_scale`（实测延长 `Aiming` 的 `tau` 持续时间，上限 `+1.20`）+ 提升分数/节奏倍率或咖啡因微抖或炫彩水色或短时分叉奇效，同时带来即时的憋意张力抬升（激励限时冲刺回厕！）。
-- **延憋道具（3 类机制）**：
-  - 即时降压（冰敷袋 / 冰凉湿毛巾 / 强效薄荷糖盒）：直接降低 `hold_it_tension`（发抖初期还可拉回 Stage 1）；
-  - 分心暂停（课桌漫画书 / 数学小测卷 / 夜店演出传单）：暂停憋意攀升数秒并点亮暂停指示；
-  - 耐力慢攀（勒紧皮带 / 深呼吸海报）：降低本轮大厅剩余时间憋意攀升速率（下限 `0.45x`）。
-- **室外尿裤子喜剧**：在室外触发 Stage 3 尿裤子时播放场馆专属社死台词并附加适度尴尬惩罚（`< 95` 永不软锁），仍可跑回室内洗手盆假装洗手溅湿善后。
+### 1.3 P0 — HiDPI 安全顶部 HUD 与动态防遮挡布局（`src/app/hud_renderer.hpp` + `src/app/main.cpp` + `web/index.html`）
+- **DPI 缩放 WebGL 2D HUD**：由 `pix_w / css_w`（实际 framebuffer/CSS 比值）计算 `dpi_scale`，缩放 `HudRenderer` 中所有进度条坐标、边距、字轨高度、准星与圆环，并接收 Web 端实时测量的 `#hud-top` 底边 `top_inset_css`，确保 1.0x–2.0x 屏幕下左上（`tau`+屏息）与右上（尴尬+Style）条始终位于 `#hud-top` 胶囊下方零重叠。
+- **换行安全的 HTML 布局**：在 `web/index.html` 中动态根据 `#hud-left` / `#hud-right-pill` 实时渲染底边定位 `#hud-hold-wrap`、`#hud-buff-bar`、`#hud-banner` 与 `#banter-toast`，彻底杜绝窄屏折行遮挡。
 
-### 1.4 P2 — 纯净场景化交互、HUD 增益徽章与三语全覆盖
-- `web/index.html` `#hud-actions` 严格保持 4 键（`#btn-rush`、`#btn-vending`、`#btn-mirror`、`#btn-board`），**零室外设施快捷按钮**；
-- 顶部憋意条下方紧贴渲染精简非遮挡增益胶囊（时长加成 / 倍率 / 暂停倒计时 / 减速倍率），不遮挡顶栏与憋意条；
-- 完整补齐 `zh-CN` / `zh-TW` / `en-US` 本地化词条，重建 `assets/fonts/gp_ui_subset.ttf` 并确保 `0` 缺失字形。
+### 1.4 P1 — 隔离 `dev` 分支与非破坏性双路径 GitHub Pages（`/` 稳定 + `/dev/` 预览）
+- **分支与发布工作流**：
+  1. **日常开发在 `dev` 分支推进**（`git checkout dev` → 提交推送），自动触发 4 端 CI（`.github/workflows/ci.yml`）与 `/dev/` 预览部署（`.github/workflows/pages.yml`）；
+  2. **非破坏性双路径 Pages 机制**：
+     - 推送 `dev` 时：构建并运行 Playwright 冒烟测试（含 `/dev/` 子路径校验）→ 拉取当前线上稳定 `/` 文件并严格校验完整性（拉取失败则中止部署，绝不覆盖线上 `/`）→ 将新构建放入 `site/dev/` 合并发布；
+     - 推送 `main` 时：构建并冒烟测试稳定版放入 `site/` 根目录 → 尽量保留现有线上 `/dev/` 预览目录 → 发布至 `/`；
+  3. **验收合入与打标**：在 `https://dwwlsm.github.io/golden-parabola/dev/` 实机验证通过后，快进/合并 `dev` 至 `main`，等待 `main` CI 与根路径 `/` Pages 全绿后推送 `vX.Y.Z` 标签触发 `.github/workflows/release.yml` 自动产出三端便携包；
+  4. **相对路径与通道标识**：全部 Web 资源保持相对路径；仅在路径匹配 `/dev/` 时于左下角显示不遮挡 HUD 的精简 `DEV` 徽章，根路径 `/` 隐藏。
+
+### 1.5 P1 — 夜店 50/50 双版兔女郎服务员与 50/50 兔耳姿态（`src/core/exterior_venue.hpp` + `src/core/run_generator.hpp` + `src/app/mesh_builder.hpp` + `src/app/exterior_mesh_builder.hpp`）
+- **确定性 50/50 双版本**：
+  - 50% `ClassicDeadpan`：完整保留 `v0.1.9` 平胸淡定“兔男郎”模型（并配专属冷幽默着装台词）；
+  - 50% `AnimeBunnyGirl`：使用平滑椭球体、锥形四肢与椭圆截台原语构建高完成度银白发二次元兔女郎模型——光泽纯黑抹胸兔女郎装配绯红心形领边与露背下沿滚边、清晰立体的女性胸腰臀曲线、高马尾绯红发圈与垂至腰后的多段银白长马尾、纯白蓬松兔尾、透黑丝袜与大腿袜带、红底细高跟鞋、白袖口与绯红臂环、蓝紫高光二次元大眼、银色托盘配天蓝马提尼与加柠檬片的绯红冰饮。
+- **确定性 50/50 第二只兔耳姿态**：一只兔耳始终挺立微外倾，另一只兔耳每轮按种子 50/50 在 `upright`（双耳挺立）与 `drooped`（中段折耳俏皮前垂）之间切换。
 
 ---
 
 ## 2. 迭代阶段清单
 
-- [x] **v0.1.0 ~ v0.1.8 历史里程碑**：全部验收发布。
-- [x] **v0.1.9 Stage 1 — `ExteriorVenueSpec` 与数据模型核心**（`exterior_venue.hpp`、`data_models.hpp`）。
-- [x] **v0.1.9 Stage 2 — 门控穿行、室外碰撞/射线、野饮料/延憋道具增益与兔女郎 NPC 状态机**（`game_session.hpp`、`fluid_sim.hpp`、`run_generator.hpp`）。
-- [x] **v0.1.9 Stage 3 — 三大主题室外场馆 3D 建筑、拾取物与兔女郎 NPC 网格构建**（`exterior_mesh_builder.hpp`、`mesh_builder.hpp`）。
-- [x] **v0.1.9 Stage 4 — 室外渲染、增益 HUD 徽章、夜店/室外环境音效与 Web C ABI 整合**（`main.cpp`、`hud_renderer.hpp`、`ui_overlay.hpp`、`audio_engine.hpp`、`web/index.html`、`CMakeLists.txt`、`release.yml`）。
-- [x] **v0.1.9 Stage 5 — 三语本地化词条补全与 `gp_ui_subset.ttf` 子集字库重建**（`assets/i18n/*.json`、`gp_ui_subset.ttf` `1,528` 字形 `722.3 KB` `0` 缺失）。
-- [x] **v0.1.9 Stage 6 — C++23 无头全拓扑/全主题/道具/兔女郎单元测试（`-Wall -Wextra -Werror`）**（`tests/test_core.cpp`：`30 / 30` 用例、`21,746 / 21,746` 断言全绿、`0` 警告）。
-- [x] **v0.1.9 Stage 7 — Web E2E 全流程扩展、四端 CI 实机渲染帧采集与双轮视觉审计修缮**（`tools/web_smoke_test.mjs`、`48d29ec` → `d92c7cb`）。
-- [x] **v0.1.9 Stage 8 — `Post-Run Review` 更新、Pages / Release 绿灯验收与 `v0.1.9` 发布**。
-
----
-
-## 3. `v0.1.9` 实机视觉帧双轮审计与根因修复记录
-
-通过 Playwright 无头 Chromium（WebGL 2）采集并逐帧肉眼审计了两轮共 **14 张 `v0.1.9` 实机渲染帧**：
-- **首轮审计（`48d29ec`）当场发现并根治的 4 项视觉缺陷（`d92c7cb`）**：
-  1. **圆柱体缺少顶/底封盖**：`MeshData::add_cylinder_y()` 原仅绘制侧壁导致圆桌、兔女郎银色托盘、吧凳坐垫与饮水机桶顶呈现中空环状；已为 `add_cylinder_y()` 增加精确法线与绕序的顶/底封盖圆盘，二轮实机帧全部呈现饱满实体质感；
-  2. **校园外景天空穹顶缺侧壁 & 法线反向**：原外景仅铺设远端单一蓝天平面且法线背向走廊，导致窗外斜视角与阳台边角漏出深棕清屏底色；已升级为内向法线三面环绕+顶盖蓝天穹顶并提亮小卖部内壁，二轮实机帧窗外全角度均为晴朗校园蓝天与操场绿树；
-  3. **教室首帧采样坐标擦碰课桌 `obs_pad`**：原测试脚本坐标 `(-0.35, 4.55)` 紧贴课桌 `1A` 的碰撞边距触发回退；已移至教室中央宽敞十字过道 `(-1.78, 5.10)`，二轮帧清晰呈现黑板、标语横幅、讲台神秘保温杯、课桌漫画书与窗外树影；
-  4. **夜店酒架发光酒瓶可读性 & 办公室茶水间构图**：加粗夜店吧台后墙三层发光酒瓶轮廓并微调茶水间俯角，二轮帧中气泡水易拉罐高亮与悬停提示、水机、咖啡台与自动售货机层次分明。
-
----
-
-## 4. `Post-Run Review`（`v0.1.9` 总结与取舍说明）
-
-1. **零熔断降级承诺兑现**：`PROPOSAL v0.1.9` 全部 P0/P1/P2 玩家可见需求 100% 落地——基于 `door_pose` 的 9 拓扑无缝门控室外穿行、完整多区可进 90 年代校园（走廊+可进入教室+小卖部+阳台楼梯间）、赛博夜店（霓虹门厅+发光吧台+VIP 卡座+可交互 PG-13 兔女郎服务员 NPC 赠饮与情境台词）、写字楼（走廊+茶水间+开放工位）、12 种主题野饮料实战延长 `tau` 时长与倍率增益、8 种延憋道具（即时降压/分心暂停/耐力降速）、室外尿裤子喜剧，以及严格保持 4 键纯净的 `#hud-actions`。
-2. **跨平台工程纪律**：纯无头确定性核心零堆分配、`-fno-exceptions`、`-Wall -Wextra -Werror` 零警告、`30 / 30` C++23 单元测试（`21,746` 断言）、`1,528` 字形 `0` 缺失子集字库，与四端 CI / Pages / `v0.1.9` Release 流水线全链路绿灯。
+- [x] **v0.1.10 Stage 1 — 源码审计与 `plan.md` 架构设计**
+- [ ] **v0.1.10 Stage 2 — `MouseLookFilter` 防回弹输入、零滞后 `Lobby` 相机与尿完迈出门自动结算**
+- [ ] **v0.1.10 Stage 3 — HiDPI WebGL 2D HUD 缩放与 HTML 换行安全动态锚定**
+- [ ] **v0.1.10 Stage 4 — 50/50 双版夜店兔女郎模型（含 50/50 兔耳姿态）、三语台词与子集字库重建**
+- [ ] **v0.1.10 Stage 5 — `dev` 分支建立、双路径非破坏性 Pages & CI 扩展与 `DEV` 通道徽章**
+- [ ] **v0.1.10 Stage 6 — C++23 无头单测、1x/2x HiDPI & `/dev/` 子路径 Web E2E 与实机视觉帧审计**
+- [ ] **v0.1.10 Stage 7 — `dev` 预览验证、合入 `main`、四端 CI/双路径 Pages 绿灯与 `v0.1.10` 发布**

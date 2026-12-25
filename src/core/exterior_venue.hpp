@@ -44,6 +44,24 @@ enum class ExteriorVenueKind : uint8_t {
     Nightclub
 };
 
+enum class BunnyServerVariant : uint8_t {
+    ClassicDeadpan = 0, // 50% — original v0.1.9 flat-chested deadpan male bunny server gag
+    AnimeBunnyGirl      // 50% — sculpted silver-haired stylized anime bunny girl
+};
+
+enum class BunnyEarPose : uint8_t {
+    Upright = 0, // 50% — both bunny ears standing tall upright
+    Drooped      // 50% — second ear playfully bent/drooped forward from mid-ear hinge
+};
+
+[[nodiscard]] constexpr const char* bunny_server_variant_id(BunnyServerVariant v) noexcept {
+    return (v == BunnyServerVariant::AnimeBunnyGirl) ? "anime_bunny_girl" : "classic_deadpan";
+}
+
+[[nodiscard]] constexpr const char* bunny_ear_pose_id(BunnyEarPose p) noexcept {
+    return (p == BunnyEarPose::Drooped) ? "drooped" : "upright";
+}
+
 [[nodiscard]] constexpr const char* exterior_venue_id(ExteriorVenueKind k) noexcept {
     switch (k) {
         case ExteriorVenueKind::School90s: return "school_90s";
@@ -148,6 +166,8 @@ struct ExteriorVenueSpec {
 
     // Interactive Nightclub Bunny Girl Server NPC (in door_pose local space)
     bool has_bunny_girl{false};
+    BunnyServerVariant bunny_variant{BunnyServerVariant::ClassicDeadpan};
+    BunnyEarPose bunny_ear_pose{BunnyEarPose::Upright};
     Vec3 bunny_girl_local_pos{1.10f, 0.0f, 3.65f};
     float bunny_girl_default_yaw{kPi}; // Faces -Z toward arriving foyer player!
 

@@ -2,6 +2,7 @@
 #include <doctest.h>
 
 #include "app/exterior_mesh_builder.hpp"
+#include "app/hud_renderer.hpp"
 #include "app/mesh_builder.hpp"
 #include "app/particle_system.hpp"
 #include "core/acoustics.hpp"
@@ -19,6 +20,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <set>
 #include <string>
 
@@ -2671,7 +2673,11 @@ TEST_CASE("v0.1.9 P0/P2 Nightclub Bunny Girl Server NPC: Raycast, Tray Drink (On
     CHECK(sess.snapshot().bunny_girl_reply_active);
     CHECK(sess.snapshot().ext_duration_bonus >= 0.40f);
     CHECK(sess.snapshot().ext_score_mult_bonus >= 0.35f);
-    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.bunny.drink_gift");
+    const std::string expected_gift_key =
+        (sess.snapshot().bunny_server_variant == gp::BunnyServerVariant::ClassicDeadpan)
+            ? "banter.bunny_classic.drink_gift"
+            : "banter.bunny.drink_gift";
+    CHECK(std::string(sess.snapshot().banter_loc_key) == expected_gift_key);
 
     // 3. Pressing Space triggers quick-reply (stays cleanly in Lobby, NEVER triggers Rush!, awards +10 Coins once!)
     const int32_t coins0 = sess.save_data().dignity_coins;
@@ -2731,4 +2737,234 @@ TEST_CASE("v0.1.9 P0/P2 Nightclub Bunny Girl Server NPC: Raycast, Tray Drink (On
             CHECK(lr.value().get(k) != k);
         }
     }
+}
+
+TEST_CASE("v0.1.10 P0 Bounce-Free MouseLookFilter (2-Frame Warmup, Spike Rejection, Drag Handoff) & Lobby Sensitivity") {
+    // 1. Pointer Lock transition 2-frame warmup (async acquire & release)
+    gp::MouseLookFilter f{};
+    float ox = 0.0f, oy = 0.0f;
+    f.on_lock_transition(true, false); // Async lock acquired between frames
+    // Frame 1: discarded during warmup
+    f.begin_frame(true);
+    CHECK(!f.filter_motion(24.0f, -12.0f, true, false, ox, oy));
+    f.end_frame();
+    // Frame 2: discarded during warmup
+    f.begin_frame(true);
+    CHECK(!f.filter_motion(-18.0f, 9.0f, true, false, ox, oy));
+    f.end_frame();
+    // Frame 3: accepted cleanly!
+    f.begin_frame(true);
+    CHECK(f.filter_motion(32.0f, -14.0f, true, false, ox, oy));
+    CHECK(ox == doctest::Approx(32.0f));
+    CHECK(oy == doctest::Approx(-14.0f));
+    // Unphysical spike (> 160 px) rejected, while fast intentional flick (120 px) accepted!
+    CHECK(!f.filter_motion(240.0f, 5.0f, true, false, ox, oy));
+    CHECK(!f.filter_motion(10.0f, -195.0f, true, false, ox, oy));
+    CHECK(!f.filter_motion(std::numeric_limits<float>::quiet_NaN(), 0.0f, true, false, ox, oy));
+    CHECK(f.filter_motion(120.0f, -95.0f, true, false, ox, oy));
+    CHECK(ox == doctest::Approx(120.0f));
+    CHECK(oy == doctest::Approx(-95.0f));
+    f.end_frame();
+
+    // Pointer Lock release also triggers 2-frame warmup!
+    f.on_lock_transition(false, false);
+    for (int i = 0; i < 2; ++i) {
+        f.begin_frame(false);
+        CHECK(!f.filter_motion(14.0f, 8.0f, false, true, ox, oy));
+        f.end_frame();
+    }
+    f.begin_frame(false);
+    CHECK(f.filter_motion(14.0f, 8.0f, false, true, ox, oy));
+    f.end_frame();
+
+    // 2. Clean LMB-to-lock handoff suppresses unlocked drag deltas until button up
+    f.reset(false);
+    f.begin_frame(false);
+    f.on_mouse_button_down(true); // Requesting async pointer lock
+    CHECK(!f.filter_motion(12.0f, 4.0f, false, true, ox, oy));
+    f.end_frame();
+    // Still holding LMB before async lock arrives -> still suppressed (zero drag-jump!)
+    for (int i = 0; i < 3; ++i) {
+        f.begin_frame(false);
+        CHECK(!f.filter_motion(12.0f, 4.0f, false, true, ox, oy));
+        f.end_frame();
+    }
+    f.on_mouse_button_up();
+    f.begin_frame(false);
+    CHECK(f.filter_motion(12.0f, 4.0f, false, true, ox, oy));
+    f.end_frame();
+
+    // 3. Lobby free-look strictly applies saved mouse_sensitivity consistently with Aiming!
+    const gp::GameConfig cfg = gp::make_default_config();
+    gp::GameSession s_low, s_high;
+    gp::SaveData sv_low{}, sv_high{};
+    sv_low.settings.mouse_sensitivity = 0.50f;
+    sv_high.settings.mouse_sensitivity = 2.00f;
+    s_low.init(cfg, sv_low);
+    s_high.init(cfg, sv_high);
+    const float yaw0_l = s_low.snapshot().player_yaw;
+    const float yaw0_h = s_high.snapshot().player_yaw;
+    gp::SemanticInputFrame look{};
+    look.mode = gp::InputMode::Desktop;
+    look.look_delta_x = 40.0f;
+    (void)s_low.update(1.0f / 60.0f, look);
+    (void)s_high.update(1.0f / 60.0f, look);
+    const float dy_low = s_low.snapshot().player_yaw - yaw0_l;
+    const float dy_high = s_high.snapshot().player_yaw - yaw0_h;
+    CHECK(dy_low == doctest::Approx(40.0f * 0.0025f * 0.50f).epsilon(0.001f));
+    CHECK(dy_high == doctest::Approx(40.0f * 0.0025f * 2.00f).epsilon(0.001f));
+    CHECK(dy_high / dy_low == doctest::Approx(4.0f).epsilon(0.01f));
+}
+
+TEST_CASE("v0.1.10 P0 Automatic Walk-Out Round Exit (Washed & Unwashed, Rotated Topology, Pre-Aiming Intact)") {
+    const gp::GameConfig cfg = gp::make_default_config();
+
+    auto run_to_post_aim = [&](gp::GameSession& sess, int plan_kind, uint64_t seed) {
+        sess.init(cfg, gp::SaveData{});
+        sess.select_theme("retro_school_90s_v1");
+        sess.start_new_run(seed, 1u, false, 1u, plan_kind);
+        // Open entrance door BEFORE urinating!
+        if (!sess.snapshot().lobby_door_open) {
+            CHECK(sess.interact_lobby_door());
+        }
+        REQUIRE(sess.snapshot().lobby_door_open);
+
+        // Pre-aiming walk-out across open doorway MUST enter exterior venue freely without triggering ExitDoor!
+        sess.debug_move_in_door_frame(0.0f, -0.35f, 0.0f, 0.0f, true);
+        for (int i = 0; i < 60; ++i) {
+            gp::SemanticInputFrame walk{};
+            walk.move_forward = 1.0f;
+            (void)sess.update(1.0f / 60.0f, walk);
+        }
+        CHECK(sess.snapshot().beat == gp::GameBeat::Lobby);
+        CHECK(sess.snapshot().player_outside_restroom);
+        CHECK(sess.floor_plan().door_pose.to_local(sess.snapshot().player_pos).z > 0.80f);
+
+        // Rush back in and finish Aiming + FinalDrop into post_aim_phase!
+        REQUIRE(sess.trigger_approach_urinal(sess.current_round().safe_urinal_index, true));
+        for (int i = 0; i < 3600 && !sess.snapshot().post_aim_phase; ++i) {
+            gp::SemanticInputFrame f{};
+            if (sess.snapshot().beat == gp::GameBeat::Aiming) {
+                f.aim_delta_yaw = (0.24f - sess.snapshot().aim_yaw) * 0.4f;
+                f.aim_delta_pitch = (0.04f - sess.snapshot().aim_pitch) * 0.4f;
+                f.pressure_throttle = 1.25f;
+                if (sess.snapshot().boss_qte_active || sess.snapshot().sound_light_dark) f.pulse_pressed = true;
+            } else if (sess.snapshot().beat == gp::GameBeat::FinalDrop &&
+                       sess.snapshot().final_drop_verdict == gp::FinalDropVerdict::Pending &&
+                       sess.snapshot().final_drop_ring_phase >= 0.94f) {
+                f.pulse_pressed = true;
+            }
+            (void)sess.update(1.0f / 60.0f, f);
+        }
+        REQUIRE(sess.snapshot().beat == gp::GameBeat::Lobby);
+        REQUIRE(sess.snapshot().post_aim_phase);
+        REQUIRE(sess.snapshot().lobby_door_open);
+    };
+
+    // 1. Unwashed walk-out across open door on 90-degree rotated SideDoorRightUrinals -> ExitDoor -> ExhibitionSummary!
+    {
+        gp::GameSession sess;
+        run_to_post_aim(sess, static_cast<int>(gp::FloorPlanKind::SideDoorRightUrinals), 101ULL);
+        sess.debug_move_in_door_frame(0.0f, -0.35f, 0.0f, 0.0f, true);
+        for (int i = 0; i < 60 && sess.snapshot().beat == gp::GameBeat::Lobby; ++i) {
+            gp::SemanticInputFrame walk{};
+            walk.move_forward = 1.0f;
+            (void)sess.update(1.0f / 60.0f, walk);
+        }
+        REQUIRE(sess.snapshot().beat == gp::GameBeat::ExitDoor);
+        gp::SemanticInputFrame door_ok{};
+        if (sess.snapshot().door_is_push) door_ok.pulse_pressed = true;
+        else door_ok.secondary_pressed = true;
+        (void)sess.update(1.0f / 60.0f, door_ok);
+        CHECK(sess.snapshot().beat == gp::GameBeat::ExhibitionSummary);
+        CHECK(sess.snapshot().unwashed_escape);
+        CHECK(!sess.snapshot().clean_wash_exit);
+    }
+
+    // 2. Washed walk-out across open door on rotated SideDoorRightUrinals -> ExitDoor -> ExhibitionSummary!
+    {
+        gp::GameSession sess;
+        run_to_post_aim(sess, static_cast<int>(gp::FloorPlanKind::SideDoorRightUrinals), 101ULL);
+        sess.interact_sink();
+        REQUIRE(sess.snapshot().beat == gp::GameBeat::ExitFaucet);
+        for (int i = 0; i < 200 && sess.snapshot().beat != gp::GameBeat::Lobby; ++i) {
+            gp::SemanticInputFrame wave{};
+            wave.pulse_pressed = (i % 12 == 0);
+            (void)sess.update(1.0f / 60.0f, wave);
+        }
+        REQUIRE(sess.snapshot().beat == gp::GameBeat::Lobby);
+        REQUIRE(sess.snapshot().hands_washed);
+
+        sess.debug_move_in_door_frame(0.0f, -0.35f, 0.0f, 0.0f, true);
+        for (int i = 0; i < 60 && sess.snapshot().beat == gp::GameBeat::Lobby; ++i) {
+            gp::SemanticInputFrame walk{};
+            walk.move_forward = 1.0f;
+            (void)sess.update(1.0f / 60.0f, walk);
+        }
+        REQUIRE(sess.snapshot().beat == gp::GameBeat::ExitDoor);
+        gp::SemanticInputFrame door_ok{};
+        if (sess.snapshot().door_is_push) door_ok.pulse_pressed = true;
+        else door_ok.secondary_pressed = true;
+        (void)sess.update(1.0f / 60.0f, door_ok);
+        CHECK(sess.snapshot().beat == gp::GameBeat::ExhibitionSummary);
+        CHECK(sess.snapshot().clean_wash_exit);
+        CHECK(!sess.snapshot().unwashed_escape);
+    }
+}
+
+TEST_CASE("v0.1.10 P1 50/50 Nightclub Bunny Server Variants & 50/50 Ear Pose + Sculpted Anime Mesh & HiDPI Inset") {
+    const gp::GameConfig cfg = gp::make_default_config();
+
+    int classic_cnt = 0, anime_cnt = 0;
+    int upright_cnt = 0, drooped_cnt = 0;
+    for (uint32_t i = 0; i < 400u; ++i) {
+        const auto r = gp::generate_round(cfg, 90000ULL + i * 2657ULL, 1u, false, 1u, "cyber_nightclub_v1");
+        REQUIRE(r.exterior_venue.has_bunny_girl);
+        if (r.exterior_venue.bunny_variant == gp::BunnyServerVariant::AnimeBunnyGirl) ++anime_cnt;
+        else ++classic_cnt;
+        if (r.exterior_venue.bunny_ear_pose == gp::BunnyEarPose::Drooped) ++drooped_cnt;
+        else ++upright_cnt;
+    }
+    // Statistical 50/50 distribution across 400 Nightclub seeds
+    CHECK(classic_cnt >= 160);
+    CHECK(anime_cnt >= 160);
+    CHECK(upright_cnt >= 160);
+    CHECK(drooped_cnt >= 160);
+
+    // Bit-exact deterministic repeatability for identical seed
+    const auto r_a = gp::generate_round(cfg, 424242ULL, 1u, false, 1u, "cyber_nightclub_v1");
+    const auto r_b = gp::generate_round(cfg, 424242ULL, 1u, false, 1u, "cyber_nightclub_v1");
+    CHECK(r_a.exterior_venue.bunny_variant == r_b.exterior_venue.bunny_variant);
+    CHECK(r_a.exterior_venue.bunny_ear_pose == r_b.exterior_venue.bunny_ear_pose);
+
+    // Verify both ClassicDeadpan and AnimeBunnyGirl (Upright + Drooped, Tray + Empty) procedural meshes build cleanly
+    const auto m_classic = gp::app::build_bunny_girl_npc_mesh(true);
+    const auto m_up_tray = gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Upright);
+    const auto m_up_emp  = gp::app::build_anime_bunny_girl_npc_mesh(false, gp::BunnyEarPose::Upright);
+    const auto m_dr_tray = gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Drooped);
+    const auto m_dr_emp  = gp::app::build_anime_bunny_girl_npc_mesh(false, gp::BunnyEarPose::Drooped);
+    CHECK(m_classic.indices.size() > 300u);
+    CHECK(m_up_tray.indices.size() > 6000u);
+    CHECK(m_up_tray.indices.size() > m_up_emp.indices.size());
+    CHECK(m_dr_tray.indices.size() > m_dr_emp.indices.size());
+    CHECK(m_dr_tray.indices.size() != m_up_tray.indices.size());
+
+    // ClassicDeadpan variant emits cheeky outfit-acknowledging banter & all 3 locales resolve cleanly
+    gp::GameSession sess;
+    sess.init(cfg, gp::SaveData{});
+    sess.select_theme("cyber_nightclub_v1");
+    sess.debug_set_bunny_variant(gp::BunnyServerVariant::ClassicDeadpan, gp::BunnyEarPose::Upright);
+    CHECK(sess.interact_bunny_girl());
+    CHECK(std::string(sess.snapshot().banter_loc_key) == "banter.bunny_classic.drink_gift");
+
+    for (const char* loc_id : {"zh-CN", "zh-TW", "en-US"}) {
+        auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
+        REQUIRE(lr.has_value());
+        CHECK(lr.value().get("banter.bunny_classic.drink_gift") != "banter.bunny_classic.drink_gift");
+        CHECK(lr.value().get("banter.bunny_classic.chat.0") != "banter.bunny_classic.chat.0");
+    }
+
+    // Verify HiDPI Web bar top-inset helper always stays strictly below wrapped #hud-top
+    CHECK(gp::app::HudRenderer::compute_web_bar_top_css(48.0f) >= 64.0f);
+    CHECK(gp::app::HudRenderer::compute_web_bar_top_css(86.0f) == doctest::Approx(96.0f));
 }

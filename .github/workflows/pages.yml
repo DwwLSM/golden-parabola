@@ -2,7 +2,7 @@ name: Deploy WebAssembly to GitHub Pages
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, dev ]
   workflow_dispatch:
 
 permissions:
@@ -48,22 +48,74 @@ jobs:
             -DGP_ENABLE_IMGUI=OFF
           cmake --build build-web --parallel
 
-      - name: Stage GitHub Pages Site & Font Charset Audit
+      - name: Stage Fresh WebAssembly Bundle & Font Charset Audit
         run: |
-          mkdir -p site
-          cp build-web/index.html site/index.html
-          cp build-web/robots.txt site/robots.txt
-          cp build-web/gp_ui_subset.ttf site/gp_ui_subset.ttf
-          cp build-web/golden_parabola.js site/golden_parabola.js
-          cp build-web/golden_parabola.wasm site/golden_parabola.wasm
-          cp build-web/golden_parabola.data site/golden_parabola.data
-          python3 tools/subset_fonts.py --i18n-dir assets/i18n --data-dir assets/data --verify-font assets/fonts/gp_ui_subset.ttf --out-chars site/glyph_charset.txt
-          ls -lh site/
+          mkdir -p fresh-bundle
+          cp build-web/index.html fresh-bundle/index.html
+          cp build-web/robots.txt fresh-bundle/robots.txt
+          cp build-web/gp_ui_subset.ttf fresh-bundle/gp_ui_subset.ttf
+          cp build-web/golden_parabola.js fresh-bundle/golden_parabola.js
+          cp build-web/golden_parabola.wasm fresh-bundle/golden_parabola.wasm
+          cp build-web/golden_parabola.data fresh-bundle/golden_parabola.data
+          python3 tools/subset_fonts.py --i18n-dir assets/i18n --data-dir assets/data --verify-font assets/fonts/gp_ui_subset.ttf --out-chars fresh-bundle/glyph_charset.txt
+          ls -lh fresh-bundle/
 
       - name: Run Headless Browser Smoke Test Before Deploying Pages
         run: |
           npm install --no-save --prefix /tmp/gp-smoke playwright-core
-          PW_CORE_PATH=/tmp/gp-smoke/node_modules/playwright-core node tools/web_smoke_test.mjs site
+          PW_CORE_PATH=/tmp/gp-smoke/node_modules/playwright-core node tools/web_smoke_test.mjs fresh-bundle
+
+      - name: Assemble Non-Destructive Dual-Path Pages Site (/ Stable + /dev/ Preview)
+        env:
+          TARGET_REF: ${{ github.ref }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          PAGES_BASE="https://dwwlsm.github.io/golden-parabola"
+          CORE_FILES="index.html gp_ui_subset.ttf golden_parabola.js golden_parabola.wasm golden_parabola.data"
+          OPT_FILES="robots.txt glyph_charset.txt"
+          rm -rf site tmp-dev
+          mkdir -p site
+
+          if [ "$TARGET_REF" = "refs/heads/dev" ]; then
+            echo "[pages] Deploying DEV preview to /dev/ while strictly preserving stable root / ..."
+            for f in $CORE_FILES; do
+              echo "  Preserving stable /$f"
+              curl -fsSL --retry 3 --retry-delay 2 "${PAGES_BASE}/${f}?cb=${RUN_ID}" -o "site/${f}"
+              test -s "site/${f}"
+            done
+            grep -q "golden_parabola.js" site/index.html
+            for f in $OPT_FILES; do
+              curl -fsSL --retry 2 --retry-delay 1 "${PAGES_BASE}/${f}?cb=${RUN_ID}" -o "site/${f}" || cp "fresh-bundle/${f}" "site/${f}"
+            done
+            mkdir -p site/dev
+            cp fresh-bundle/* site/dev/
+            echo "[pages] Dual-path site ready: stable / preserved + fresh /dev/ staged."
+          else
+            echo "[pages] Deploying STABLE build to root / while preserving existing /dev/ (if live) ..."
+            cp fresh-bundle/* site/
+            mkdir -p tmp-dev
+            dev_ok=1
+            for f in $CORE_FILES; do
+              if ! curl -fsSL --retry 2 --retry-delay 1 "${PAGES_BASE}/dev/${f}?cb=${RUN_ID}" -o "tmp-dev/${f}" || [ ! -s "tmp-dev/${f}" ]; then
+                dev_ok=0
+                break
+              fi
+            done
+            if [ "$dev_ok" = "1" ] && grep -q "golden_parabola.js" tmp-dev/index.html; then
+              for f in $OPT_FILES; do
+                curl -fsSL --retry 1 "${PAGES_BASE}/dev/${f}?cb=${RUN_ID}" -o "tmp-dev/${f}" || true
+              done
+              mkdir -p site/dev
+              cp tmp-dev/* site/dev/
+              echo "[pages] Existing /dev/ preview preserved alongside fresh stable /."
+            else
+              echo "[pages] No live /dev/ preview detected yet; publishing stable root / cleanly."
+            fi
+          fi
+
+          ls -lh site/
+          if [ -d site/dev ]; then ls -lh site/dev/; fi
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

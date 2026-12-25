@@ -77,6 +77,10 @@ struct AppState {
     gp::rhi::MeshHandle mesh_exterior_venue{};
     gp::rhi::MeshHandle mesh_bunny_girl_tray{};
     gp::rhi::MeshHandle mesh_bunny_girl_empty{};
+    gp::rhi::MeshHandle mesh_bunny_anime_upright_tray{};
+    gp::rhi::MeshHandle mesh_bunny_anime_upright_empty{};
+    gp::rhi::MeshHandle mesh_bunny_anime_drooped_tray{};
+    gp::rhi::MeshHandle mesh_bunny_anime_drooped_empty{};
     std::array<gp::rhi::MeshHandle, gp::ExteriorVenueSpec::kMaxPickups> mesh_ext_pickups{};
     gp::rhi::MeshHandle mesh_stall_enclosure{};
     gp::rhi::MeshHandle mesh_stall_door{};
@@ -153,6 +157,10 @@ struct AppState {
     gp::Vec3 cam_eye_smooth{0.0f, 1.62f, 2.35f};
     gp::Vec3 cam_target_smooth{0.0f, 1.60f, 1.35f};
     float fov_deg_smooth{66.0f};
+    float station_return_timer{0.0f};
+    float hud_top_inset_css{54.0f};
+    float last_dpi_scale{1.0f};
+    gp::MouseLookFilter mouse_filter{};
     float hitstop_timer{0.0f};
     float perfect_flash{0.0f};
     float particle_emit_accum{0.0f};
@@ -217,6 +225,17 @@ bool is_modal_or_pause_beat(gp::GameBeat b) noexcept {
            b == gp::GameBeat::PausedPointerLost;
 }
 
+bool is_station_camera_beat(gp::GameBeat b) noexcept {
+    return b == gp::GameBeat::VendingMachine ||
+           b == gp::GameBeat::MirrorSettings ||
+           b == gp::GameBeat::HygieneBoard ||
+           b == gp::GameBeat::PianoRhythm ||
+           b == gp::GameBeat::ExitFaucet ||
+           b == gp::GameBeat::ExitStealthWash ||
+           b == gp::GameBeat::ExitDoor ||
+           b == gp::GameBeat::Approach;
+}
+
 bool is_pointer_locked_authoritative(const AppState& app) noexcept {
     if (!app.window) return false;
 #if defined(__EMSCRIPTEN__)
@@ -243,6 +262,9 @@ void set_pointer_lock(AppState& app, bool lock) {
         }
         app.web_pointer_locked = false;
         app.pointer_locked = SDL_GetWindowRelativeMouseMode(app.window);
+        if (any_locked) {
+            app.mouse_filter.on_lock_transition(false, true);
+        }
 #if defined(__EMSCRIPTEN__)
         EM_ASM({
             if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
@@ -257,6 +279,10 @@ void set_pointer_lock(AppState& app, bool lock) {
         SDL_SetWindowRelativeMouseMode(app.window, true);
     }
     app.pointer_locked = is_pointer_locked_authoritative(app);
+    if (!any_locked || app.pointer_locked) {
+        app.mouse_filter.trigger_warmup(true);
+        app.mouse_filter.on_lock_transition(app.pointer_locked, true);
+    }
 }
 
 void toggle_fullscreen(AppState& app) {
@@ -371,6 +397,7 @@ void poll_events(AppState& app) {
     if (app.window) {
         app.pointer_locked = is_pointer_locked_authoritative(app);
     }
+    app.mouse_filter.begin_frame(app.pointer_locked);
 
     const auto& feel = app.session.active_feel();
     const float sens = feel.aim_sensitivity * app.session.save_data().settings.mouse_sensitivity;
@@ -500,13 +527,18 @@ void poll_events(AppState& app) {
 
                 const auto cur_beat = app.session.snapshot().beat;
                 const bool rel_locked = is_pointer_locked_authoritative(app);
+                const bool lmb_held = (ev.motion.state & SDL_BUTTON_LMASK) != 0;
                 app.pointer_locked = rel_locked;
+                float fdx = 0.0f, fdy = 0.0f;
                 if (!is_modal_or_pause_beat(cur_beat) &&
-                    (rel_locked || (ev.motion.state & SDL_BUTTON_LMASK))) {
-                    app.frame_input.look_delta_x += ev.motion.xrel;
-                    app.frame_input.look_delta_y -= ev.motion.yrel;
-                    app.frame_input.aim_delta_yaw += ev.motion.xrel * sens;
-                    app.frame_input.aim_delta_pitch -= ev.motion.yrel * sens;
+                    app.mouse_filter.filter_motion(ev.motion.xrel, ev.motion.yrel, rel_locked, lmb_held, fdx, fdy)) {
+                    app.frame_input.look_delta_x += fdx;
+                    app.frame_input.look_delta_y -= fdy;
+                    app.frame_input.aim_delta_yaw += fdx * sens;
+                    app.frame_input.aim_delta_pitch -= fdy * sens;
+                    if (cur_beat == gp::GameBeat::Lobby) {
+                        app.station_return_timer = 0.0f;
+                    }
                 }
                 break;
             }
@@ -526,6 +558,7 @@ void poll_events(AppState& app) {
                     if (is_modal_or_pause_beat(cur_beat)) {
                         // Click handled by DesktopUiOverlay interactive panels!
                     } else if (cur_beat == gp::GameBeat::Aiming && !is_pointer_locked_authoritative(app)) {
+                        app.mouse_filter.on_mouse_button_down(true);
                         set_pointer_lock(app, true);
                     } else if (cur_beat == gp::GameBeat::Lobby) {
                         const auto& sn = app.session.snapshot();
@@ -533,6 +566,7 @@ void poll_events(AppState& app) {
                             sn.held_tissue != gp::HeldTissueState::None) {
                             app.frame_input.primary_click_pressed = true;
                         } else if (!is_pointer_locked_authoritative(app)) {
+                            app.mouse_filter.on_mouse_button_down(true);
                             set_pointer_lock(app, true);
                         }
                     }
@@ -545,6 +579,7 @@ void poll_events(AppState& app) {
             case SDL_EVENT_MOUSE_BUTTON_UP:
                 if (ev.button.button == SDL_BUTTON_LEFT) {
                     app.ui_ptr.mouse_down = false;
+                    app.mouse_filter.on_mouse_button_up();
                 }
                 break;
 
@@ -881,9 +916,15 @@ void render_scene(AppState& app, int w, int h, float dt) {
         }
     }
 
-    const bool direct_aim = (sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::FinalDrop);
-    if (!app.cam_initialized || direct_aim) {
-        // Zero-lag aiming camera during active Aiming & FinalDrop; retain smooth Bullet Time FOV easing
+    if (app.station_return_timer > 0.0f) {
+        app.station_return_timer = std::fmax(0.0f, app.station_return_timer - dt);
+    }
+    const bool direct_cam =
+        (sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::FinalDrop ||
+         (sn.beat == gp::GameBeat::Lobby && app.station_return_timer <= 0.0f));
+    if (!app.cam_initialized || direct_cam) {
+        // Zero-lag 1:1 direct camera orientation during Aiming, FinalDrop, and free-look Lobby roaming;
+        // preserve smooth FOV transitions (Bullet Time / Rush) and station-only easing!
         app.cam_eye_smooth = target_eye;
         app.cam_target_smooth = target_look;
         if (!app.cam_initialized) {
@@ -894,7 +935,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
             app.fov_deg_smooth = gp::lerp_f(app.fov_deg_smooth, target_fov, ease_fov);
         }
     } else {
-        const float ease_speed = (sn.beat == gp::GameBeat::Lobby) ? 18.0f : 9.0f;
+        const float ease_speed = (sn.beat == gp::GameBeat::Lobby) ? 14.0f : 9.0f;
         const float ease_pos = 1.0f - std::exp(-dt * ease_speed);
         const float ease_fov = 1.0f - std::exp(-dt * 10.0f);
         app.cam_eye_smooth = gp::lerp_v3(app.cam_eye_smooth, target_eye, ease_pos);
@@ -973,17 +1014,25 @@ void render_scene(AppState& app, int w, int h, float dt) {
         }
         u.highlight_boost = 0.0f;
 
-        // Render Interactive Nightclub Bunny Girl Server NPC (faces player when talking, updates tray on gift!)
+        // Render Interactive Nightclub Bunny Server NPC (50% ClassicDeadpan / 50% AnimeBunnyGirl + 50/50 ear pose!)
         if (sn.bunny_girl_present && sn.beat != gp::GameBeat::WeddingEnding) {
             const bool bhov = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::BunnyGirlNpc);
+            const bool is_anime = (sn.bunny_server_variant == gp::BunnyServerVariant::AnimeBunnyGirl);
             const float idle_sway = sn.bunny_girl_talking ? 0.0f : (0.06f * std::sin(app.time_sec * 2.4f));
-            const float idle_bob  = 0.012f * std::sin(app.time_sec * 3.8f);
-            u.glossiness = 0.38f;
-            u.highlight_boost = bhov ? (pulse_hl * 0.60f) : 0.10f;
+            const float idle_bob  = 0.010f * std::sin(app.time_sec * 3.8f);
+            u.glossiness = is_anime ? 0.56f : 0.38f;
+            u.highlight_boost = bhov ? (pulse_hl * 0.55f) : 0.10f;
             u.model = gp::Mat4::translate({sn.bunny_girl_pos.x, sn.bunny_girl_pos.y + idle_bob, sn.bunny_girl_pos.z}) *
                       gp::Mat4::rotate_y(sn.bunny_girl_yaw + idle_sway);
-            app.rhi.draw_scene_mesh(
-                sn.bunny_girl_drink_claimed ? app.mesh_bunny_girl_empty : app.mesh_bunny_girl_tray, u);
+            gp::rhi::MeshHandle bmesh = sn.bunny_girl_drink_claimed ? app.mesh_bunny_girl_empty : app.mesh_bunny_girl_tray;
+            if (is_anime) {
+                if (sn.bunny_ear_pose == gp::BunnyEarPose::Drooped) {
+                    bmesh = sn.bunny_girl_drink_claimed ? app.mesh_bunny_anime_drooped_empty : app.mesh_bunny_anime_drooped_tray;
+                } else {
+                    bmesh = sn.bunny_girl_drink_claimed ? app.mesh_bunny_anime_upright_empty : app.mesh_bunny_anime_upright_tray;
+                }
+            }
+            app.rhi.draw_scene_mesh(bmesh, u);
         }
 
         u.ambient_color = saved_amb;
@@ -1571,8 +1620,10 @@ void render_scene(AppState& app, int w, int h, float dt) {
         app.rhi.draw_particle_mesh(app.mesh_particles, u);
     }
 
-    // 6. Minimalist 2D Geometric HUD (Reticle, dB Arc, Gauges, Golden Flash, 9:16 Safe-Frame)
-    app.hud.build_and_draw(app.rhi, sn, w, h, app.portrait_preview, app.time_sec, app.perfect_flash);
+    // 6. Minimalist 2D Geometric HUD (DPI-scaled Reticle, dB Arc, Gauges, Golden Flash, 9:16 Safe-Frame)
+    app.hud.build_and_draw(
+        app.rhi, sn, w, h, app.portrait_preview, app.time_sec, app.perfect_flash,
+        app.last_dpi_scale, app.hud_top_inset_css);
 
     // 7. Flagship Desktop In-Viewport Typography, Menus, Exhibition Card & Cringe UI
 #if !defined(__EMSCRIPTEN__)
@@ -1701,12 +1752,28 @@ void tick_one_frame(void* arg) {
             app.prev_beat != sn.beat) {
             gp::app::save_progress_platform(app.session.save_data());
         }
+        if (sn.beat == gp::GameBeat::Lobby && is_station_camera_beat(app.prev_beat)) {
+            app.station_return_timer = 0.28f;
+        }
         app.prev_beat = sn.beat;
     }
 
-    int w = 1280, h = 720;
+    int win_w = 1280, win_h = 720, w = 1280, h = 720;
+    SDL_GetWindowSize(app.window, &win_w, &win_h);
     SDL_GetWindowSizeInPixels(app.window, &w, &h);
+    float dpi_scale = (win_w > 0) ? (static_cast<float>(w) / static_cast<float>(win_w)) : 1.0f;
+#if defined(__EMSCRIPTEN__)
+    const float css_w = static_cast<float>(EM_ASM_DOUBLE({
+        var c = document.getElementById('canvas');
+        return (c && c.clientWidth > 0) ? c.clientWidth : (window.innerWidth || 1280);
+    }));
+    if (css_w > 1.0f) {
+        dpi_scale = static_cast<float>(w) / css_w;
+    }
+#endif
+    app.last_dpi_scale = gp::clamp_val(dpi_scale, 0.75f, 4.0f);
     render_scene(app, w, h, raw_dt);
+    app.mouse_filter.end_frame();
 
 #if defined(__EMSCRIPTEN__)
     if (!app.running) emscripten_cancel_main_loop();
@@ -1752,12 +1819,14 @@ EMSCRIPTEN_KEEPALIVE void gp_web_on_pointer_lock_changed(int locked) {
                 SDL_SetWindowRelativeMouseMode(g_app->window, true);
             }
             g_app->pointer_locked = true;
+            g_app->mouse_filter.on_lock_transition(true, false);
         }
         return;
     }
 
     g_app->web_pointer_locked = false;
     g_app->pointer_locked = false;
+    g_app->mouse_filter.on_lock_transition(false, false);
     if (g_app->window && SDL_GetWindowRelativeMouseMode(g_app->window)) {
         SDL_SetWindowRelativeMouseMode(g_app->window, false);
     }
@@ -1934,6 +2003,20 @@ EMSCRIPTEN_KEEPALIVE int gp_web_reply_bunny_girl() {
     if (!g_app) return 0;
     g_app->audio.resume_from_user_gesture();
     return g_app->session.reply_to_bunny_girl() ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_set_hud_top_inset(float css_bottom_px) {
+    if (!g_app) return;
+    if (std::isfinite(css_bottom_px)) {
+        g_app->hud_top_inset_css = gp::clamp_val(css_bottom_px, 24.0f, 220.0f);
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_force_bunny_variant(int variant, int ear_pose) {
+    if (!g_app) return;
+    const auto v = (variant == 1) ? gp::BunnyServerVariant::AnimeBunnyGirl : gp::BunnyServerVariant::ClassicDeadpan;
+    const auto p = (ear_pose == 1) ? gp::BunnyEarPose::Drooped : gp::BunnyEarPose::Upright;
+    g_app->session.debug_set_bunny_variant(v, p);
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_web_select_drink(const char* drink_id) {
@@ -2288,9 +2371,14 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"hold_it_pause", sn.hold_it_pause_remaining},
         {"hold_it_rate_scale", sn.hold_it_rate_scale},
         {"bunny_present", sn.bunny_girl_present},
+        {"bunny_variant", gp::bunny_server_variant_id(sn.bunny_server_variant)},
+        {"bunny_ear_pose", gp::bunny_ear_pose_id(sn.bunny_ear_pose)},
         {"bunny_talking", sn.bunny_girl_talking},
         {"bunny_reply", sn.bunny_girl_reply_active},
         {"bunny_drink_claimed", sn.bunny_girl_drink_claimed},
+        {"dpi_scale", g_app->last_dpi_scale},
+        {"hud_top_inset_css", g_app->hud_top_inset_css},
+        {"hud_bar_top_css", gp::app::HudRenderer::compute_web_bar_top_css(g_app->hud_top_inset_css)},
         {"pickups", pickups_arr},
         {"drinks", drinks_arr},
         {"anomalies", anom_arr}
@@ -2420,6 +2508,10 @@ int main(int argc, char* argv[]) {
     app.mesh_exterior_venue = upload(gp::app::build_exterior_venue_mesh(init_rnd.exterior_venue));
     app.mesh_bunny_girl_tray = upload(gp::app::build_bunny_girl_npc_mesh(true));
     app.mesh_bunny_girl_empty = upload(gp::app::build_bunny_girl_npc_mesh(false));
+    app.mesh_bunny_anime_upright_tray = upload(gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Upright));
+    app.mesh_bunny_anime_upright_empty = upload(gp::app::build_anime_bunny_girl_npc_mesh(false, gp::BunnyEarPose::Upright));
+    app.mesh_bunny_anime_drooped_tray = upload(gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Drooped));
+    app.mesh_bunny_anime_drooped_empty = upload(gp::app::build_anime_bunny_girl_npc_mesh(false, gp::BunnyEarPose::Drooped));
     for (uint8_t pi = 0; pi < gp::ExteriorVenueSpec::kMaxPickups; ++pi) {
         if (pi < init_rnd.exterior_venue.pickup_count) {
             const auto& pk = init_rnd.exterior_venue.pickups[pi];

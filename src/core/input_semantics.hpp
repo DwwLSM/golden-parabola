@@ -23,6 +23,7 @@
 #include "compat.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 namespace gp {
@@ -30,6 +31,109 @@ namespace gp {
 enum class InputMode : uint8_t {
     Desktop = 0,
     Touch
+};
+
+// Pure headless bounce-free mouse look filter (zero SDL/DOM dependencies):
+//   - Discards relative motion deltas for 2 rendered frames after any Pointer Lock
+//     acquisition or release to absorb browser/OS cursor-recentering glitches.
+//   - Rejects unphysical single-event spikes (|dx| or |dy| > 160 px) while keeping
+//     fast intentional flicks responsive.
+//   - Prevents a single LMB press requesting Pointer Lock from simultaneously
+//     feeding unlocked drag deltas during async lock handoff.
+struct MouseLookFilter {
+    static constexpr float kDefaultSpikeThresholdPx = 160.0f;
+    static constexpr uint8_t kDefaultWarmupFrames = 2u;
+
+    bool last_locked{false};
+    uint8_t warmup_frames_left{0u};
+    bool skip_decrement_this_frame{false};
+    bool drag_suppressed_until_up{false};
+
+    void reset(bool locked = false) noexcept {
+        last_locked = locked;
+        warmup_frames_left = 0u;
+        skip_decrement_this_frame = false;
+        drag_suppressed_until_up = false;
+    }
+
+    void on_lock_transition(bool now_locked, bool during_frame = false,
+                            uint8_t warmup_frames = kDefaultWarmupFrames) noexcept {
+        if (now_locked != last_locked) {
+            last_locked = now_locked;
+            warmup_frames_left = warmup_frames;
+            if (during_frame) skip_decrement_this_frame = true;
+            if (now_locked) drag_suppressed_until_up = false;
+        }
+    }
+
+    void trigger_warmup(bool during_frame = false,
+                        uint8_t warmup_frames = kDefaultWarmupFrames) noexcept {
+        if (warmup_frames > warmup_frames_left) warmup_frames_left = warmup_frames;
+        if (during_frame) skip_decrement_this_frame = true;
+    }
+
+    void on_mouse_button_down(bool requesting_lock) noexcept {
+        if (requesting_lock) {
+            drag_suppressed_until_up = true;
+            trigger_warmup(true, kDefaultWarmupFrames);
+        }
+    }
+
+    void on_mouse_button_up() noexcept {
+        drag_suppressed_until_up = false;
+    }
+
+    void begin_frame(bool authoritative_locked) noexcept {
+        skip_decrement_this_frame = false;
+        if (authoritative_locked != last_locked) {
+            last_locked = authoritative_locked;
+            warmup_frames_left = kDefaultWarmupFrames;
+            if (authoritative_locked) drag_suppressed_until_up = false;
+        }
+    }
+
+    void end_frame() noexcept {
+        if (skip_decrement_this_frame) {
+            skip_decrement_this_frame = false;
+            return;
+        }
+        if (warmup_frames_left > 0u) {
+            --warmup_frames_left;
+        }
+    }
+
+    [[nodiscard]] bool filter_motion(
+        float dx,
+        float dy,
+        bool authoritative_locked,
+        bool lmb_held,
+        float& out_dx,
+        float& out_dy,
+        float spike_threshold_px = kDefaultSpikeThresholdPx) noexcept
+    {
+        out_dx = 0.0f;
+        out_dy = 0.0f;
+        if (authoritative_locked != last_locked) {
+            last_locked = authoritative_locked;
+            warmup_frames_left = kDefaultWarmupFrames;
+            skip_decrement_this_frame = true;
+            if (authoritative_locked) drag_suppressed_until_up = false;
+            return false;
+        }
+        if (!authoritative_locked) {
+            if (!lmb_held || drag_suppressed_until_up) return false;
+        }
+        if (warmup_frames_left > 0u) {
+            return false;
+        }
+        if (!std::isfinite(dx) || !std::isfinite(dy) ||
+            std::fabs(dx) > spike_threshold_px || std::fabs(dy) > spike_threshold_px) {
+            return false;
+        }
+        out_dx = dx;
+        out_dy = dy;
+        return true;
+    }
 };
 
 struct SemanticInputFrame {

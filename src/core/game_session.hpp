@@ -311,6 +311,8 @@ struct SessionSnapshot {
     const char* last_pickup_name_key{""};
 
     bool bunny_girl_present{false};
+    BunnyServerVariant bunny_server_variant{BunnyServerVariant::ClassicDeadpan};
+    BunnyEarPose bunny_ear_pose{BunnyEarPose::Upright};
     Vec3 bunny_girl_pos{0.0f, 0.0f, 0.0f};
     float bunny_girl_yaw{0.0f};
     bool bunny_girl_talking{false};
@@ -863,7 +865,8 @@ public:
             snap_.bunny_girl_yaw = std::atan2(to_p.x, to_p.z);
         }
 
-        const char* line_key = "banter.bunny.chat.0";
+        const bool is_classic = (snap_.bunny_server_variant == BunnyServerVariant::ClassicDeadpan);
+        const char* line_key = is_classic ? "banter.bunny_classic.chat.0" : "banter.bunny.chat.0";
         if (snap_.hold_it_stage == HoldItStage::WetPants || snap_.wet_pants) {
             line_key = "banter.bunny.wet_pants";
         } else if (snap_.hold_it_stage == HoldItStage::Trembling) {
@@ -875,10 +878,13 @@ public:
             snap_.last_pickup_name_key = "pickup.club_bunny_special.name";
             apply_wild_drink_effects(
                 0.42f, 0.38f, 0.0f, 0.015f, 1.35f, 0.10f,
-                true, {1.00f, 0.54f, 0.78f, 0.94f}, false, "banter.bunny.drink_gift", out_cues);
+                true, {1.00f, 0.54f, 0.78f, 0.94f}, false,
+                is_classic ? "banter.bunny_classic.drink_gift" : "banter.bunny.drink_gift", out_cues);
             line_key = nullptr; // Already emitted gift banter!
         } else {
-            line_key = ((bunny_talk_count_ & 1u) == 0u) ? "banter.bunny.chat.0" : "banter.bunny.chat.1";
+            line_key = ((bunny_talk_count_ & 1u) == 0u)
+                ? (is_classic ? "banter.bunny_classic.chat.0" : "banter.bunny.chat.0")
+                : "banter.bunny.chat.1";
         }
 
         // Also allow claiming the complimentary tray drink on a follow-up talk if player wasn't WetPants
@@ -935,6 +941,14 @@ public:
         snap_.player_pitch = clamp_val(pitch, -1.15f, 1.25f);
         snap_.player_outside_restroom = (lz > 0.06f);
         update_lobby_raycast();
+    }
+
+    // Deterministic helper for tests & visual inspection of Bunny Server variants & ear poses
+    void debug_set_bunny_variant(BunnyServerVariant variant, BunnyEarPose ear_pose) noexcept {
+        round_.exterior_venue.bunny_variant = variant;
+        round_.exterior_venue.bunny_ear_pose = ear_pose;
+        snap_.bunny_server_variant = variant;
+        snap_.bunny_ear_pose = ear_pose;
     }
 
     // Interactive Sink:
@@ -1939,9 +1953,13 @@ private:
         }
 
         // Apply per-frame relative mouse/touch look delta exactly once per rendered frame
+        // (respecting saved mouse_sensitivity for Desktop free-look consistently with Aiming!)
         if (first_substep) {
-            snap_.player_yaw += in.look_delta_x * 0.0025f;
-            snap_.player_pitch = clamp_val(snap_.player_pitch + in.look_delta_y * 0.0025f, -1.15f, 1.25f);
+            const float look_sens = (in.mode == InputMode::Desktop)
+                ? clamp_val(save_.settings.mouse_sensitivity, 0.25f, 2.50f)
+                : 1.0f;
+            snap_.player_yaw += in.look_delta_x * 0.0025f * look_sens;
+            snap_.player_pitch = clamp_val(snap_.player_pitch + in.look_delta_y * 0.0025f * look_sens, -1.15f, 1.25f);
         }
 
         if (out_of_order_cooldown_ > 0.0f) {
@@ -1982,7 +2000,15 @@ private:
         const Vec3 desired_pos = snap_.player_pos + (fwd * in.move_forward + right * in.move_strafe) * (walk_speed * dt);
         snap_.player_pos = round_.exterior_venue.resolve_combined_walk(
             fp, snap_.lobby_door_open, snap_.player_pos, desired_pos);
-        snap_.player_outside_restroom = (fp.door_pose.to_local(snap_.player_pos).z > 0.06f);
+        const Vec3 door_local = fp.door_pose.to_local(snap_.player_pos);
+        snap_.player_outside_restroom = (door_local.z > 0.06f);
+
+        // Automatic post-aiming exit when walking straight out through the open entrance door
+        // (works across all 9 topologies for both washed & unwashed branches; never fires pre-aiming!)
+        if (snap_.post_aim_phase && snap_.lobby_door_open && door_local.z > 0.65f) {
+            enter_exit_door();
+            return;
+        }
 
         // Update contextual diegetic raycast hover target
         update_lobby_raycast();
@@ -3314,6 +3340,8 @@ private:
         snap_.hold_it_rate_scale = 1.0f;
         snap_.last_pickup_name_key = "";
         snap_.bunny_girl_present = ev.has_bunny_girl;
+        snap_.bunny_server_variant = ev.bunny_variant;
+        snap_.bunny_ear_pose = ev.bunny_ear_pose;
         snap_.bunny_girl_pos = ev.has_bunny_girl ? fp.door_pose.to_world(ev.bunny_girl_local_pos) : Vec3{};
         snap_.bunny_girl_yaw = fp.door_pose.yaw + ev.bunny_girl_default_yaw;
         snap_.bunny_girl_talking = false;

@@ -130,6 +130,177 @@ struct MeshData {
     void add_cylinder_y_pose(Pose2D pose, Vec3 base_center, float r_bottom, float r_top, float height, int segs, Vec4 col) {
         add_cylinder_y(pose.to_world(base_center), r_bottom, r_top, height, segs, col);
     }
+
+    // Smooth rotated UV ellipsoid with exact analytical outward normals (zero flat boxy slabs!)
+    void add_ellipsoid(
+        Vec3 center,
+        Vec3 radii,
+        int stacks,
+        int slices,
+        Vec4 col,
+        float rot_x = 0.0f,
+        float rot_y = 0.0f,
+        float rot_z = 0.0f)
+    {
+        if (stacks < 3 || slices < 4) return;
+        const float cx = std::cos(rot_x), sx = std::sin(rot_x);
+        const float cy = std::cos(rot_y), sy = std::sin(rot_y);
+        const float cz = std::cos(rot_z), sz = std::sin(rot_z);
+        auto rot = [&](Vec3 v) noexcept -> Vec3 {
+            // Rz * Ry * Rx
+            const Vec3 v1{v.x, v.y * cx - v.z * sx, v.y * sx + v.z * cx};
+            const Vec3 v2{v1.x * cy + v1.z * sy, v1.y, -v1.x * sy + v1.z * cy};
+            return {v2.x * cz - v2.y * sz, v2.x * sz + v2.y * cz, v2.z};
+        };
+
+        const uint32_t base = static_cast<uint32_t>(vertices.size());
+        const float irx = (radii.x > 1e-5f) ? (1.0f / radii.x) : 1.0f;
+        const float iry = (radii.y > 1e-5f) ? (1.0f / radii.y) : 1.0f;
+        const float irz = (radii.z > 1e-5f) ? (1.0f / radii.z) : 1.0f;
+
+        for (int i = 0; i <= stacks; ++i) {
+            const float phi = -0.5f * kPi + kPi * (static_cast<float>(i) / static_cast<float>(stacks));
+            const float cp = std::cos(phi);
+            const float sp = std::sin(phi);
+            for (int j = 0; j <= slices; ++j) {
+                const float th = kTwoPi * (static_cast<float>(j) / static_cast<float>(slices));
+                const float ct = std::cos(th);
+                const float st = std::sin(th);
+                const Vec3 unit{cp * ct, sp, cp * st};
+                const Vec3 local{unit.x * radii.x, unit.y * radii.y, unit.z * radii.z};
+                const Vec3 n_loc = normalize_safe({unit.x * irx, unit.y * iry, unit.z * irz}, {0.0f, 1.0f, 0.0f});
+                vertices.push_back({center + rot(local), normalize_safe(rot(n_loc), {0.0f, 1.0f, 0.0f}), col, {}});
+            }
+        }
+        const uint32_t stride = static_cast<uint32_t>(slices + 1);
+        for (int i = 0; i < stacks; ++i) {
+            for (int j = 0; j < slices; ++j) {
+                const uint32_t a = base + static_cast<uint32_t>(i) * stride + static_cast<uint32_t>(j);
+                const uint32_t b = a + stride;
+                const uint32_t c = b + 1u;
+                const uint32_t d = a + 1u;
+                indices.push_back(a); indices.push_back(b); indices.push_back(c);
+                indices.push_back(a); indices.push_back(c); indices.push_back(d);
+            }
+        }
+    }
+
+    // Smooth tapered cylinder/limb between any two 3D points with outward CCW winding & optional end caps
+    void add_tapered_limb(Vec3 p0, Vec3 p1, float r0, float r1, int segs, Vec4 col, bool capped = true) {
+        const Vec3 delta = p1 - p0;
+        const float len = length(delta);
+        if (len < 1e-5f || segs < 3) return;
+        const Vec3 axis = delta * (1.0f / len);
+        const Vec3 ref = (std::fabs(axis.y) < 0.90f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+        const Vec3 u = normalize_safe(cross(ref, axis), {1.0f, 0.0f, 0.0f});
+        const Vec3 v = normalize_safe(cross(axis, u), {0.0f, 0.0f, 1.0f});
+        const float dr = (r0 - r1) / len;
+
+        const uint32_t start = static_cast<uint32_t>(vertices.size());
+        for (int i = 0; i <= segs; ++i) {
+            const float a = (static_cast<float>(i) / static_cast<float>(segs)) * kTwoPi;
+            const Vec3 radial = u * std::cos(a) + v * std::sin(a);
+            const Vec3 n = normalize_safe(radial + axis * dr, radial);
+            vertices.push_back({p0 + radial * r0, n, col, {}});
+            vertices.push_back({p1 + radial * r1, n, col, {}});
+        }
+        for (int i = 0; i < segs; ++i) {
+            const uint32_t b = start + static_cast<uint32_t>(i * 2);
+            indices.push_back(b + 0); indices.push_back(b + 2); indices.push_back(b + 3);
+            indices.push_back(b + 0); indices.push_back(b + 3); indices.push_back(b + 1);
+        }
+        if (capped) {
+            if (r1 > 1e-4f) {
+                const uint32_t tc = static_cast<uint32_t>(vertices.size());
+                vertices.push_back({p1, axis, col, {}});
+                for (int i = 0; i <= segs; ++i) {
+                    const float a = (static_cast<float>(i) / static_cast<float>(segs)) * kTwoPi;
+                    const Vec3 radial = u * std::cos(a) + v * std::sin(a);
+                    vertices.push_back({p1 + radial * r1, axis, col, {}});
+                }
+                for (int i = 0; i < segs; ++i) {
+                    indices.push_back(tc);
+                    indices.push_back(tc + 1u + static_cast<uint32_t>(i));
+                    indices.push_back(tc + 1u + static_cast<uint32_t>(i + 1));
+                }
+            }
+            if (r0 > 1e-4f) {
+                const uint32_t bc = static_cast<uint32_t>(vertices.size());
+                const Vec3 neg_ax = axis * -1.0f;
+                vertices.push_back({p0, neg_ax, col, {}});
+                for (int i = 0; i <= segs; ++i) {
+                    const float a = (static_cast<float>(i) / static_cast<float>(segs)) * kTwoPi;
+                    const Vec3 radial = u * std::cos(a) + v * std::sin(a);
+                    vertices.push_back({p0 + radial * r0, neg_ax, col, {}});
+                }
+                for (int i = 0; i < segs; ++i) {
+                    indices.push_back(bc);
+                    indices.push_back(bc + 1u + static_cast<uint32_t>(i + 1));
+                    indices.push_back(bc + 1u + static_cast<uint32_t>(i));
+                }
+            }
+        }
+    }
+
+    // Smooth vertical elliptic cross-section loft (ideal for hourglass waist, hips, ribcage & skirt curves!)
+    void add_elliptic_frustum(
+        Vec3 p0,
+        Vec2 r0_xz,
+        Vec3 p1,
+        Vec2 r1_xz,
+        int segs,
+        Vec4 col,
+        bool cap_bottom = true,
+        bool cap_top = true)
+    {
+        if (segs < 4) return;
+        const float dy = p1.y - p0.y;
+        const uint32_t start = static_cast<uint32_t>(vertices.size());
+        for (int i = 0; i <= segs; ++i) {
+            const float a = (static_cast<float>(i) / static_cast<float>(segs)) * kTwoPi;
+            const float ca = std::cos(a), sa = std::sin(a);
+            const Vec3 v0{p0.x + ca * r0_xz.x, p0.y, p0.z + sa * r0_xz.y};
+            const Vec3 v1{p1.x + ca * r1_xz.x, p1.y, p1.z + sa * r1_xz.y};
+            const float avg_rx = std::fmax(0.01f, 0.5f * (r0_xz.x + r1_xz.x));
+            const float avg_rz = std::fmax(0.01f, 0.5f * (r0_xz.y + r1_xz.y));
+            const float dr_avg = 0.5f * ((r0_xz.x - r1_xz.x) + (r0_xz.y - r1_xz.y));
+            const float slope_y = (std::fabs(dy) > 1e-4f) ? (dr_avg / dy) : 0.0f;
+            const Vec3 n = normalize_safe({ca / avg_rx, slope_y * 0.35f, sa / avg_rz}, {ca, 0.0f, sa});
+            vertices.push_back({v0, n, col, {}});
+            vertices.push_back({v1, n, col, {}});
+        }
+        for (int i = 0; i < segs; ++i) {
+            const uint32_t b = start + static_cast<uint32_t>(i * 2);
+            indices.push_back(b + 0); indices.push_back(b + 1); indices.push_back(b + 3);
+            indices.push_back(b + 0); indices.push_back(b + 3); indices.push_back(b + 2);
+        }
+        if (cap_top && r1_xz.x > 1e-4f && r1_xz.y > 1e-4f) {
+            const uint32_t tc = static_cast<uint32_t>(vertices.size());
+            vertices.push_back({p1, {0.0f, 1.0f, 0.0f}, col, {}});
+            for (int i = 0; i <= segs; ++i) {
+                const float a = (static_cast<float>(i) / static_cast<float>(segs)) * kTwoPi;
+                vertices.push_back({{p1.x + std::cos(a) * r1_xz.x, p1.y, p1.z + std::sin(a) * r1_xz.y}, {0.0f, 1.0f, 0.0f}, col, {}});
+            }
+            for (int i = 0; i < segs; ++i) {
+                indices.push_back(tc);
+                indices.push_back(tc + 1u + static_cast<uint32_t>(i + 1));
+                indices.push_back(tc + 1u + static_cast<uint32_t>(i));
+            }
+        }
+        if (cap_bottom && r0_xz.x > 1e-4f && r0_xz.y > 1e-4f) {
+            const uint32_t bc = static_cast<uint32_t>(vertices.size());
+            vertices.push_back({p0, {0.0f, -1.0f, 0.0f}, col, {}});
+            for (int i = 0; i <= segs; ++i) {
+                const float a = (static_cast<float>(i) / static_cast<float>(segs)) * kTwoPi;
+                vertices.push_back({{p0.x + std::cos(a) * r0_xz.x, p0.y, p0.z + std::sin(a) * r0_xz.y}, {0.0f, -1.0f, 0.0f}, col, {}});
+            }
+            for (int i = 0; i < segs; ++i) {
+                indices.push_back(bc);
+                indices.push_back(bc + 1u + static_cast<uint32_t>(i));
+                indices.push_back(bc + 1u + static_cast<uint32_t>(i + 1));
+            }
+        }
+    }
 };
 
 // Transform-Driven Multi-Topology Restroom Architecture Builder (renders ALL 9 FloorPlanSpec topologies!)

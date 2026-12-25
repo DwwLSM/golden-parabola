@@ -66,7 +66,14 @@ function startServer(rootDir) {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       const urlPath = (req.url || '/').split('?')[0];
-      const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+      // Support both root `/` and `/dev/` subpath mounting of the exact same bundle!
+      let stripped = urlPath;
+      if (stripped === '/dev' || stripped === '/dev/') {
+        stripped = '/';
+      } else if (stripped.startsWith('/dev/')) {
+        stripped = stripped.slice(4);
+      }
+      const rel = stripped === '/' ? 'index.html' : stripped.replace(/^\/+/, '');
       const fullPath = path.join(rootDir, rel);
       if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
         res.writeHead(404, { 'Content-Type': 'text/plain' });
@@ -817,11 +824,244 @@ try {
   await page.waitForFunction(() => window.__gpLastHud?.beat === 0, { timeout: 5000 });
   console.log('[smoke] 8. Interactive Door, Wet Tissue, Wet Splats, CringeEnding & WeddingEnding unlock PASSED');
 
+  // =========================================================================
+  // 9. v0.1.10 Mandatory Gates:
+  //    (a) 50/50 AnimeBunnyGirl Front & Back/3/4 Visual Craft (Drooped & Upright ears) + ClassicDeadpan
+  //    (b) Automatic Post-Aiming Walk-Out Exit through Open Door (Unwashed & Washed, Rotated Topology!)
+  //    (c) HiDPI 1.0x & 2.0x Zero-Overlap Top HUD & WebGL Gauge Clearance Audit
+  //    (d) Subpath `/dev/` Serving & Visible DEV Indicator Badge (Hidden on `/`)
+  // =========================================================================
+
+  // 9a. Verify root `/` hides DEV indicator badge
+  const rootDevHidden = await page.evaluate(() => {
+    const el = document.getElementById('dev-channel-badge');
+    return el !== null && getComputedStyle(el).display === 'none' && window.__gpIsDevChannel === false;
+  });
+  if (!rootDevHidden) throw new Error('Expected #dev-channel-badge hidden on root /');
+
+  // 9b. Verify 50/50 Nightclub Bunny Server variants & ear poses + capture Front & Back/3/4 craft frames!
+  await forcePlan(page, 0, 202, 'cyber_nightclub_v1', 'classic');
+  await page.evaluate(() => document.getElementById('banter-toast')?.classList.remove('show'));
+
+  // AnimeBunnyGirl + Drooped second ear: Front close-up & Back/3/4 view
+  await page.evaluate(() => window.Module._gp_web_force_bunny_variant(1, 1));
+  await waitFrames(page, 2);
+  const animeDroopHud = await page.evaluate(() => ({
+    variant: window.__gpLastHud?.bunny_variant,
+    ear: window.__gpLastHud?.bunny_ear_pose,
+  }));
+  if (animeDroopHud.variant !== 'anime_bunny_girl' || animeDroopHud.ear !== 'drooped') {
+    throw new Error('Expected anime_bunny_girl + drooped, got ' + JSON.stringify(animeDroopHud));
+  }
+  // Front close-up (Bunny stands at door-local (1.10, 0, 3.65) facing -Z; viewer at (1.10, 1.62, 1.78) looking +Z!)
+  await moveDoorFrame(1.10, 1.82, 0.00, -0.26);
+  await maybeCapture(page, '01_v0110_anime_bunny_front_drooped.png');
+
+  // Back / 3/4 view (viewer at (0.05, 1.62, 5.10) looking toward (1.10, 1.05, 3.65) -> shows ponytail, open bare back, bunny tail, crimson trim & drooped ear!)
+  await moveDoorFrame(0.05, 5.10, -2.51, -0.25);
+  await maybeCapture(page, '02_v0110_anime_bunny_back_drooped.png');
+
+  // AnimeBunnyGirl + Upright both ears: Front close-up
+  await page.evaluate(() => window.Module._gp_web_force_bunny_variant(1, 0));
+  await waitFrames(page, 2);
+  const animeUpHud = await page.evaluate(() => ({
+    variant: window.__gpLastHud?.bunny_variant,
+    ear: window.__gpLastHud?.bunny_ear_pose,
+  }));
+  if (animeUpHud.variant !== 'anime_bunny_girl' || animeUpHud.ear !== 'upright') {
+    throw new Error('Expected anime_bunny_girl + upright, got ' + JSON.stringify(animeUpHud));
+  }
+  await moveDoorFrame(1.10, 1.82, 0.00, -0.26);
+  await maybeCapture(page, '03_v0110_anime_bunny_front_upright.png');
+
+  // ClassicDeadpan preserved at 50% (front view)
+  await page.evaluate(() => window.Module._gp_web_force_bunny_variant(0, 0));
+  await waitFrames(page, 2);
+  await moveDoorFrame(1.10, 1.82, 0.00, -0.24);
+  await maybeCapture(page, '04_v0110_classic_bunny_deadpan.png');
+  console.log('[smoke] 9a. 50/50 AnimeBunnyGirl (Front/Back, Drooped/Upright) & ClassicDeadpan verified & captured PASSED');
+
+  // 9c. Automatic Post-Aiming Walk-Out Exit through Open Door on Rotated Topology (Unwashed & Washed!)
+  async function runWalkOutExitTest(washFirst) {
+    await forcePlan(page, 1, 101, 'retro_school_90s_v1', 'side_door_right_urinals');
+    // Open door before aiming
+    await page.evaluate(() => {
+      if (!window.__gpLastHud?.lobby_door_open) window.Module._gp_web_interact_door();
+    });
+    await page.waitForFunction(() => window.__gpLastHud?.lobby_door_open === true, null, { timeout: 4000 });
+    await page.click('#btn-rush');
+    await page.waitForFunction(() => window.__gpLastHud?.beat === 5, null, { timeout: 10000 });
+    await page.waitForTimeout(120);
+    for (let i = 0; i < 6; ++i) await page.mouse.wheel(0, -120);
+
+    const t0 = Date.now();
+    while (Date.now() - t0 < 50000) {
+      const h = await page.evaluate(() => ({
+        beat: window.__gpLastHud?.beat ?? -1,
+        tau: window.__gpLastHud?.tau ?? 1,
+        dark: window.__gpLastHud?.dark ?? false,
+        boss_qte: window.__gpLastHud?.boss_qte ?? false,
+        fd_phase: window.__gpLastHud?.final_drop_ring_phase ?? 0,
+        fd_verdict: window.__gpLastHud?.final_drop_verdict ?? 0,
+        post_aim: window.__gpLastHud?.post_aim_phase ?? false,
+      }));
+      if (h.beat === 5) {
+        if (h.dark || h.boss_qte) await page.keyboard.press('Space');
+        await steerAimTo(page, 0.25, 0.04 + (1.0 - h.tau) * 0.25, 2);
+        await page.waitForTimeout(120);
+      } else if (h.beat === 6) {
+        if (h.fd_verdict === 0 && h.fd_phase >= 0.90) {
+          await page.keyboard.press('Space');
+        }
+        await page.waitForTimeout(80);
+      } else if (h.beat === 0 && h.post_aim) {
+        break;
+      } else {
+        await page.waitForTimeout(100);
+      }
+    }
+    await page.waitForFunction(() => window.__gpLastHud?.beat === 0 && window.__gpLastHud?.post_aim_phase === true, null, { timeout: 6000 });
+
+    if (washFirst) {
+      await page.evaluate(() => window.Module._gp_web_interact_sink());
+      await page.waitForFunction(() => window.__gpLastHud?.beat === 7, null, { timeout: 4000 });
+      for (let i = 0; i < 6; ++i) {
+        const b = await page.evaluate(() => window.__gpLastHud?.beat ?? -1);
+        if (b === 0) break;
+        await page.keyboard.press('Space');
+        await page.waitForTimeout(150);
+      }
+      await page.waitForFunction(() => window.__gpLastHud?.beat === 0 && window.__gpLastHud?.hands_washed === true, null, { timeout: 6000 });
+    }
+
+    // Position player right inside the open doorway facing outward & WALK STRAIGHT OUT via KeyW (NO door click!)
+    await moveDoorFrame(0.0, -0.35, 0.0, 0.0);
+    await page.keyboard.down('KeyW');
+    await page.waitForFunction(() => window.__gpLastHud?.beat === 9, null, { timeout: 6000 });
+    await page.keyboard.up('KeyW');
+
+    // Complete Push/Pull check -> ExhibitionSummary with pointer lock cleanly released!
+    const isPush = await page.evaluate(() => Boolean(window.__gpLastHud?.door_push));
+    if (isPush) await page.keyboard.press('Space');
+    else await page.mouse.click(640, 360, { button: 'right' });
+
+    await page.waitForFunction(
+      (expectClean) => window.__gpLastHud?.beat === 10 &&
+                       Boolean(window.__gpLastHud?.clean_wash_exit) === expectClean &&
+                       Boolean(window.__gpLastHud?.unwashed_escape) === !expectClean &&
+                       getComputedStyle(document.getElementById('modal-card')).display === 'flex',
+      washFirst,
+      { timeout: 6000 }
+    );
+    await assertPointerUnlocked(page, washFirst ? 'WalkOut-Washed' : 'WalkOut-Unwashed');
+    await page.click('#btn-card-next');
+    await page.waitForFunction(() => window.__gpLastHud?.beat === 0, null, { timeout: 5000 });
+  }
+
+  await runWalkOutExitTest(false);
+  await runWalkOutExitTest(true);
+  console.log('[smoke] 9b. Automatic Post-Aiming Walk-Out Round Exit (Unwashed & Washed on rotated topology) PASSED');
+
+  // 9d. HiDPI 1.0x Top HUD & WebGL Gauge Clearance Audit (Aiming capture)
+  async function auditHudClearance(targetPage, dprLabel) {
+    const res = await targetPage.evaluate(() => {
+      const leftR = document.getElementById('hud-left').getBoundingClientRect();
+      const rightR = document.getElementById('hud-right-pill').getBoundingClientRect();
+      const holdEl = document.getElementById('hud-hold-wrap');
+      const holdVis = getComputedStyle(holdEl).display !== 'none';
+      const holdR = holdEl.getBoundingClientRect();
+      const hud = window.__gpLastHud || {};
+      const barTopCss = hud.hud_bar_top_css || 0;
+      return {
+        dpr: window.devicePixelRatio || 1,
+        cppDpiScale: hud.dpi_scale || 1,
+        beat: hud.beat,
+        leftBottom: leftR.bottom,
+        rightBottom: rightR.bottom,
+        topBottom: Math.max(leftR.bottom, rightR.bottom),
+        barTopCss,
+        holdVis,
+        holdTop: holdR.top,
+      };
+    });
+    if (res.barTopCss < res.topBottom + 4) {
+      throw new Error(`[${dprLabel}] WebGL top gauge overlaps #hud-top! ${JSON.stringify(res)}`);
+    }
+    if (res.holdVis && res.holdTop < res.leftBottom + 2) {
+      throw new Error(`[${dprLabel}] #hud-hold-wrap overlaps #hud-left! ${JSON.stringify(res)}`);
+    }
+    return res;
+  }
+
+  await forcePlan(page, 0, 7, 'institutional_office_v1', 'classic');
+  const h1Lobby = await auditHudClearance(page, '1x-Lobby');
+  await page.click('#btn-rush');
+  await page.waitForFunction(() => window.__gpLastHud?.beat === 5, null, { timeout: 10000 });
+  await waitFrames(page, 4);
+  const h1Aim = await auditHudClearance(page, '1x-Aiming');
+  await maybeCapture(page, '05_v0110_hud_1x_aiming.png');
+  console.log('[smoke] 9c. 1.0x HiDPI HUD clearance PASSED:', JSON.stringify({ lobby: h1Lobby.barTopCss, aim: h1Aim.barTopCss, dpr: h1Aim.cppDpiScale }));
+
+  // 9e. HiDPI 2.0x Context: Verify DPI-scaled WebGL 2D HUD + Wrap-Safe HTML Gauges in BOTH Lobby & Aiming!
+  const ctx2x = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 });
+  const page2x = await ctx2x.newPage();
+  page2x.on('pageerror', (err) => pageErrors.push('[2x] ' + (err.stack || err.message || String(err))));
+  page2x.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push('[2x] ' + msg.text()); });
+  page2x.on('response', (resp) => { if (resp.status() >= 400) badResponses.push(`[2x] ${resp.status()} ${resp.url()}`); });
+
+  await page2x.goto(testUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page2x.waitForFunction(() => window.__gpReady === true, { timeout: 25000 });
+  await page2x.click('#btn-push-door');
+  await page2x.waitForTimeout(350);
+  await waitFrames(page2x, 3);
+  const h2Lobby = await auditHudClearance(page2x, '2x-Lobby');
+  if (h2Lobby.cppDpiScale < 1.8) {
+    throw new Error(`Expected 2.0x dpi_scale >= 1.8, got ${JSON.stringify(h2Lobby)}`);
+  }
+  await maybeCapture(page2x, '06_v0110_hud_2x_lobby.png');
+
+  await page2x.click('#btn-rush');
+  await page2x.waitForFunction(() => window.__gpLastHud?.beat === 5, null, { timeout: 10000 });
+  await waitFrames(page2x, 4);
+  const h2Aim = await auditHudClearance(page2x, '2x-Aiming');
+  await maybeCapture(page2x, '07_v0110_hud_2x_aiming.png');
+  await ctx2x.close();
+  console.log('[smoke] 9d. 2.0x HiDPI HUD clearance PASSED:', JSON.stringify({ dpr: h2Aim.cppDpiScale, topBottom: h2Aim.topBottom, barTopCss: h2Aim.barTopCss }));
+
+  // 9f. Subpath `/dev/` Mounting & Visible DEV Channel Indicator Verification (local server only)
+  if (!isRemoteUrl) {
+    const devUrl = baseUrl + 'dev/?v=1&seed=7&drink=tap_water';
+    const devCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const devPage = await devCtx.newPage();
+    devPage.on('pageerror', (err) => pageErrors.push('[dev] ' + (err.stack || err.message || String(err))));
+    devPage.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push('[dev] ' + msg.text()); });
+    devPage.on('response', (resp) => { if (resp.status() >= 400) badResponses.push(`[dev] ${resp.status()} ${resp.url()}`); });
+
+    await devPage.goto(devUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await devPage.waitForFunction(() => window.__gpReady === true, { timeout: 25000 });
+    await devPage.click('#btn-push-door');
+    await devPage.waitForTimeout(300);
+    const devInfo = await devPage.evaluate(() => {
+      const badge = document.getElementById('dev-channel-badge');
+      return {
+        isDev: window.__gpIsDevChannel === true,
+        badgeVis: badge !== null && getComputedStyle(badge).display !== 'none',
+        badgeText: badge ? badge.textContent : '',
+        beat: window.__gpLastHud?.beat ?? -1,
+      };
+    });
+    if (!devInfo.isDev || !devInfo.badgeVis || devInfo.beat !== 0) {
+      throw new Error('Expected /dev/ subpath to load cleanly with visible DEV badge: ' + JSON.stringify(devInfo));
+    }
+    await devCtx.close();
+    console.log('[smoke] 9e. Subpath /dev/ serving & visible DEV badge PASSED:', JSON.stringify(devInfo));
+  }
+
   if (badResponses.length > 0) throw new Error('HTTP errors detected: ' + badResponses.join('; '));
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s): ' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s): ' + consoleErrors.join('\n'));
 
-  console.log('[smoke] ALL v0.1.9 EXTERIOR VENUES, WILD DRINKS, HOLD-IT EXTENSIONS, BUNNY GIRL NPC & CLEAN HUD CHECKS PASSED WITH 0 ERRORS!');
+  console.log('[smoke] ALL v0.1.10 BOUNCE-FREE INPUT, WALK-OUT EXIT, HIDPI 1x/2x HUD, /dev/ SUBPATH & 50/50 BUNNY VARIANT CHECKS PASSED WITH 0 ERRORS!');
 } finally {
   if (browser) await browser.close();
   if (server) server.close();

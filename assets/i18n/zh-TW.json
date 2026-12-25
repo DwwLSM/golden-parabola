@@ -351,6 +351,8 @@
     "banter.pickup.ext_tight_belt": "皮帶咬牙勒緊一格！本輪大廳憋意攀升速率降低 32%！",
     "banter.pickup.ext_breath_poster": "照著走廊海報深呼吸冥想！本輪大廳憋意攀升速率降低 30%！",
     "banter.bunny.drink_gift": "兔女郎：「VIP 貴賓晚上好呀！托盤這杯特調算我請你的（時長 +42%、分數 +0.38x），喝完記得回男廁喔～」",
+    "banter.bunny_classic.drink_gift": "兔男郎：「看啥呢？店規只寫了穿兔女郎裝，又沒限性別！托盤這杯特調算我請你的（時長 +42%、分數 +0.38x）！」",
+    "banter.bunny_classic.chat.0": "兔男郎：「別笑，穿這套兔耳裝小費比調酒高兩倍呢。悠著點，別憋過頭了兄弟。」",
     "banter.bunny.trembling": "兔女郎：「哎呀這抖腿舞步挺潮啊……等等你不是在跳舞？！男廁就在身後快衝呀！」",
     "banter.bunny.wet_pants": "兔女郎：「哇喔，今夜最新潮的濕褲風？快回男廁洗手盆假裝打翻了香檳吧！」",
     "banter.bunny.wet_tissue": "兔女郎：「舉著男廁濕紙巾來逛夜店吧台？這行為藝術我給滿分！」",

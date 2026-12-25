@@ -1332,12 +1332,15 @@ try {
   );
 
   // Test 10d: v0.1.14 Touch & Unlocked-Pointer Drag-to-Look vs Interact Disambiguation!
-  //   1. Face directly at the closed Exit Door (hovered_target === 7 -> ExitDoor)
+  //   1. Face directly at the closed Exit Door (hovered_target === 5 -> ExitDoor)
   //   2. Drag finger across the canvas -> camera yaw MUST rotate & door MUST NOT open!
   //   3. Drag unlocked mouse across canvas while staring at closed door -> yaw rotates & door MUST NOT open!
   //   4. Short stationary tap on canvas (or Touch Interact button) opens the door cleanly!
   await mobPage.evaluate(() => {
     window.Module._gp_web_debug_move_door_frame(0.0, -1.25, 0.0, 0.0);
+  });
+  await waitFrames(mobPage, 2);
+  await mobPage.evaluate(() => {
     if (window.__gpLastHud?.lobby_door_open) window.Module._gp_web_interact_door();
   });
   await waitFrames(mobPage, 3);
@@ -1384,6 +1387,10 @@ try {
   await mobPage.evaluate(() => {
     window.Module._gp_web_debug_move_door_frame(0.0, -1.25, 0.0, 0.0);
   });
+  await waitFrames(mobPage, 2);
+  await mobPage.evaluate(() => {
+    if (window.__gpLastHud?.lobby_door_open) window.Module._gp_web_interact_door();
+  });
   await waitFrames(mobPage, 3);
   await mobPage.evaluate(() => {
     const cv = document.getElementById('canvas');
@@ -1410,9 +1417,12 @@ try {
     { timeout: 5000 }
   );
 
-  // Also verify unlocked desktop mouse drag while staring directly at a urinal rotates yaw & does NOT trigger Approach!
+  // Also verify unlocked desktop mouse drag while staring directly at the closed Exit Door rotates yaw & does NOT open it!
   await page.evaluate(() => {
     window.Module._gp_web_debug_move_door_frame(0.0, -1.25, 0.0, 0.0);
+  });
+  await waitFrames(page, 2);
+  await page.evaluate(() => {
     if (window.__gpLastHud?.lobby_door_open) window.Module._gp_web_interact_door();
   });
   await waitFrames(page, 3);

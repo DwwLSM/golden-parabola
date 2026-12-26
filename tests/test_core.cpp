@@ -3775,3 +3775,164 @@ TEST_CASE("v0.1.14.1 P0/P1 Unlocked-Mouse Pointer Lock, Figurine Face Proportion
         }
     }
 }
+
+TEST_CASE("v0.1.14.2 P0 NPR 128x128 SDF Face Shadow Map, Flattened Anime Profile, Watertight Local Chest Subdivision & Outward CCW Winding") {
+    // 1. Procedural 128x128 2D SDF Face Shadow Map (zero NaN/OOB, valid [0,255] range, clean left-to-right progression)
+    {
+        const auto sdf_img = gp::app::bunny_head::generate_anime_face_sdf_shadow_map();
+        REQUIRE(sdf_img.width == 128u);
+        REQUIRE(sdf_img.height == 128u);
+        REQUIRE(sdf_img.pixels.size() == 128u * 128u * 4u);
+
+        uint8_t min_v = 255u, max_v = 0u;
+        double left_sum = 0.0, right_sum = 0.0;
+        int left_cnt = 0, right_cnt = 0;
+        for (uint32_t y = 0; y < 128u; ++y) {
+            for (uint32_t x = 0; x < 128u; ++x) {
+                const std::size_t idx = (static_cast<std::size_t>(y) * 128u + static_cast<std::size_t>(x)) * 4u;
+                const uint8_t r = sdf_img.pixels[idx + 0u];
+                const uint8_t g = sdf_img.pixels[idx + 1u];
+                const uint8_t b = sdf_img.pixels[idx + 2u];
+                const uint8_t a = sdf_img.pixels[idx + 3u];
+                CHECK(r == g);
+                CHECK(r == b);
+                CHECK(a == 255u);
+                min_v = std::min(min_v, r);
+                max_v = std::max(max_v, r);
+                if (x < 16u) { left_sum += r; ++left_cnt; }
+                if (x >= 112u) { right_sum += r; ++right_cnt; }
+            }
+        }
+        CHECK(min_v >= 5u);
+        CHECK(max_v <= 250u);
+        CHECK((right_sum / right_cnt) - (left_sum / left_cnt) >= 150.0);
+
+        // Verify eye bridge (v ~ 0.50) holds a higher lit threshold than lower cheek/nose cusp at mid-face u ~ 0.46
+        const uint32_t cx = 59u; // u ~ 0.465
+        const uint8_t eye_val  = sdf_img.pixels[(64u * 128u + cx) * 4u]; // v ~ 0.50
+        const uint8_t nose_val = sdf_img.pixels[(49u * 128u + cx) * 4u]; // v ~ 0.382
+        CHECK(eye_val > nose_val + 15u);
+    }
+
+    // 2. Watertight Local 1-to-4 Chest/Cleavage Subdivision + Newton SDF Re-Projection (ZERO cracks/T-junctions!)
+    {
+        gp::app::bunny_sdf::BakeStats stats{};
+        const auto body = gp::app::bunny_sdf::bake_body_surface_nets(&stats);
+        REQUIRE(stats.torso_vertex_count > 0u);
+        REQUIRE(stats.torso_triangle_count > 0u);
+        CHECK(stats.chest_subdiv_verts >= 800u);
+        // Bounded vertex/startup budget (faster 11.5 mm base torso + strictly local chest refinement!)
+        CHECK(stats.torso_vertex_count <= 22000u);
+
+        // Every vertex position & normal must be finite and unit-length
+        for (const auto& v : body.vertices) {
+            CHECK(std::isfinite(v.pos.x));
+            CHECK(std::isfinite(v.pos.y));
+            CHECK(std::isfinite(v.pos.z));
+            CHECK(std::isfinite(v.normal.x));
+            CHECK(std::isfinite(v.normal.y));
+            CHECK(std::isfinite(v.normal.z));
+            const float nl = gp::length(v.normal);
+            CHECK(nl >= 0.98f);
+            CHECK(nl <= 1.02f);
+        }
+
+        // Strict manifold edge check over the entire subdivided torso mesh (indices[0 .. torso_triangle_count * 3]):
+        // Every undirected edge touching y in [1.02, 1.40] MUST have EXACTLY 2 incident triangles (0 open edges / T-junctions!)
+        std::unordered_map<uint64_t, uint32_t> edge_counts;
+        edge_counts.reserve(stats.torso_triangle_count * 2u);
+        auto add_edge = [&](uint32_t u, uint32_t v) {
+            const uint32_t lo = (u < v) ? u : v;
+            const uint32_t hi = (u < v) ? v : u;
+            const uint64_t key = (static_cast<uint64_t>(lo) << 32) | static_cast<uint64_t>(hi);
+            ++edge_counts[key];
+        };
+
+        double cleavage_edge_sum = 0.0;
+        int cleavage_edge_cnt = 0;
+        const std::size_t torso_ic = static_cast<std::size_t>(stats.torso_triangle_count) * 3u;
+        REQUIRE(torso_ic <= body.indices.size());
+        for (std::size_t k = 0; k + 2u < torso_ic; k += 3u) {
+            const uint32_t i0 = body.indices[k + 0u];
+            const uint32_t i1 = body.indices[k + 1u];
+            const uint32_t i2 = body.indices[k + 2u];
+            REQUIRE(i0 < stats.torso_vertex_count);
+            REQUIRE(i1 < stats.torso_vertex_count);
+            REQUIRE(i2 < stats.torso_vertex_count);
+            add_edge(i0, i1);
+            add_edge(i1, i2);
+            add_edge(i2, i0);
+
+            const gp::Vec3 cent = (body.vertices[i0].pos + body.vertices[i1].pos + body.vertices[i2].pos) * (1.0f / 3.0f);
+            const float lx = std::fabs(cent.x - gp::app::bunny_sdf::spine_x(cent.y));
+            const float lz = cent.z - gp::app::bunny_sdf::spine_z(cent.y);
+            if (cent.y >= 1.14f && cent.y <= 1.26f && lx < 0.045f && lz > 0.055f) {
+                cleavage_edge_sum += gp::length(body.vertices[i0].pos - body.vertices[i1].pos);
+                cleavage_edge_sum += gp::length(body.vertices[i1].pos - body.vertices[i2].pos);
+                cleavage_edge_sum += gp::length(body.vertices[i2].pos - body.vertices[i0].pos);
+                cleavage_edge_cnt += 3;
+            }
+        }
+
+        uint32_t open_chest_edges = 0u;
+        uint32_t non_manifold_chest_edges = 0u;
+        for (const auto& [key, cnt] : edge_counts) {
+            const uint32_t u = static_cast<uint32_t>(key >> 32);
+            const uint32_t v = static_cast<uint32_t>(key & 0xFFFFFFFFu);
+            const float ym = 0.5f * (body.vertices[u].pos.y + body.vertices[v].pos.y);
+            if (ym >= 1.02f && ym <= 1.40f) {
+                if (cnt == 1u) ++open_chest_edges;
+                else if (cnt != 2u) ++non_manifold_chest_edges;
+            }
+        }
+        CHECK(open_chest_edges == 0u);
+        CHECK(non_manifold_chest_edges == 0u);
+        REQUIRE(cleavage_edge_cnt >= 60);
+        // 2 rounds of 1-to-4 subdivision cut 11.5 mm edges well below 5.0 mm right inside the cleavage crease!
+        CHECK((cleavage_edge_sum / static_cast<double>(cleavage_edge_cnt)) <= 0.0052);
+    }
+
+    // 3. Flattened Anime Facial Plane, Defined Side-Profile Silhouette & 100% Outward CCW Winding
+    {
+        gp::app::bunny_head::BunnyCharacterRecipe recipe{};
+        recipe.body.cut = gp::app::bunny_sdf::BunnyOutfitCut::StraightDrop;
+        recipe.head.face_style = gp::BunnyFaceStyle::ProceduralAnime;
+        recipe.head.ear_pose = gp::BunnyEarPose::Drooped;
+        const auto ch = gp::app::bunny_head::assemble_stylized_bunny_character(recipe);
+        REQUIRE(!ch.vertices.empty());
+        REQUIRE(!ch.indices.empty());
+
+        // Inspect centerline facial profile vertices (CHANNEL A: uv.x < -0.5, |u - 0.5| < 0.04)
+        float nose_z = -10.0f;
+        float philtrum_z = 10.0f;
+        float lip_z = -10.0f;
+        for (const auto& v : ch.vertices) {
+            if (v.uv.x >= -0.5f) continue;
+            const float fu = -(v.uv.x + 1.0f);
+            const float fv = v.uv.y;
+            if (std::fabs(fu - 0.50f) < 0.04f) {
+                if (fv >= 0.34f && fv <= 0.39f) nose_z = std::fmax(nose_z, v.pos.z);
+                if (fv >= 0.27f && fv <= 0.32f) philtrum_z = std::fmin(philtrum_z, v.pos.z);
+                if (fv >= 0.20f && fv <= 0.24f) lip_z = std::fmax(lip_z, v.pos.z);
+            }
+        }
+        CHECK(nose_z > -1.0f);
+        CHECK(philtrum_z < 1.0f);
+        CHECK(lip_z > -1.0f);
+        CHECK((nose_z - philtrum_z) >= 0.009f); // Crisp small anime nose tip proud of recessed philtrum!
+        CHECK(lip_z > philtrum_z);              // Subtle lip ridge below recessed philtrum!
+
+        // Verify 100% outward CCW triangle winding (guarantees clean GL_FRONT-culled Inverted-Hull outline!)
+        uint32_t flipped_tris = 0u;
+        for (std::size_t k = 0; k + 2u < ch.indices.size(); k += 3u) {
+            const auto& v0 = ch.vertices[ch.indices[k + 0u]];
+            const auto& v1 = ch.vertices[ch.indices[k + 1u]];
+            const auto& v2 = ch.vertices[ch.indices[k + 2u]];
+            const gp::Vec3 fn = gp::cross(v1.pos - v0.pos, v2.pos - v0.pos);
+            if (gp::length_sq(fn) < 1e-12f) continue;
+            const gp::Vec3 avg_n = v0.normal + v1.normal + v2.normal;
+            if (gp::dot(fn, avg_n) < -1e-7f) ++flipped_tris;
+        }
+        CHECK(flipped_tris == 0u);
+    }
+}

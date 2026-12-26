@@ -51,6 +51,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 namespace gp::app {
@@ -281,10 +282,12 @@ struct BunnyBodyRecipe {
     return std::fmin(dl, dr);
 }
 
-// Natural Close-Together Asymmetric Teardrop Bust SDF (v0.1.14.1):
-//   - Restores lush close-together v0.1.13 proportions (|x| = 0.071 m, rx = 0.0755 m)
-//     so left & right curves meet naturally at center with ZERO wide flat gap!
-//   - Hard min(left, right) between left & right bust lobes -> crisp contact cleavage crease!
+// Natural Close-Together Asymmetric Teardrop Bust SDF (Exact v0.1.13 Baseline!):
+//   - Exact v0.1.13 proportions: top_anchor |x| = 0.058 m, lobe_c |x| = 0.071 m,
+//     ellipsoid radii {0.076, 0.074, 0.084} -> lush curves meet naturally at center
+//     with ZERO wide flat gap!
+//   - Hard min(left, right) + local 2-round chest subdivision (~2.9 mm edges) resolves
+//     a razor-crisp contact cleavage crease without pulling the bust apart!
 [[nodiscard]] inline float sd_teardrop_bust(Vec3 p) noexcept {
     const float cx = spine_x(1.20f);
     const float cz = spine_z(1.20f);
@@ -297,7 +300,7 @@ struct BunnyBodyRecipe {
         const float d_slope = sd_round_cone(p, top_anchor, low_full, 0.043f, 0.071f);
 
         const Vec3 lobe_c{cx + s * 0.071f, 1.188f, cz + 0.094f};
-        const float d_lobe = sd_ellipsoid_rot(p, lobe_c, {0.0755f, 0.074f, 0.084f}, 0.16f, s * 0.14f);
+        const float d_lobe = sd_ellipsoid_rot(p, lobe_c, {0.076f, 0.074f, 0.084f}, 0.16f, s * 0.14f);
 
         const float d_one = smin_poly(d_slope, d_lobe, 0.020f);
         if (s < 0.0f) d_left = d_one;
@@ -864,21 +867,195 @@ inline void append_bodysuit_shell_and_trim(
 struct BakeStats {
     uint32_t vertex_count{0};
     uint32_t triangle_count{0};
+    uint32_t torso_vertex_count{0};
+    uint32_t torso_triangle_count{0};
+    uint32_t chest_subdiv_verts{0};
     uint32_t sdf_evals{0};
     uint32_t skipped_blocks{0};
     uint32_t total_blocks{0};
 };
 
 // =============================================================================
-// Bake Fine Torso SDF (1.15 cm + 3-Pass Volume-Preserving Taubin Smoothing +
-// Newton Re-Projection) + Attach Seamless 24-Segment Smooth Parametric Limbs!
+// Crack-Free Local 1-to-4 Chest/Cleavage Subdivision + Newton SDF Re-Projection
+//   - Strictly refines triangles inside the front chest/cleavage region
+//     (y in [1.10, 1.32], |x - spine_x(y)| < 0.16, z - spine_z(y) > 0.02).
+//   - Boundary transition ring uses exact 1-to-2 and 1-to-3 edge-matched splits
+//     so EVERY shared edge stays matched -> ZERO cracks, ZERO T-junctions!
+//   - Every newly inserted midpoint is Newton-projected directly onto
+//     evaluate_body_sdf(p) = 0 with exact analytic gradient normals.
+// =============================================================================
+inline uint32_t subdivide_chest_patch_watertight(MeshData& m, int rounds, float base_h) {
+    static constexpr Vec4 kBodyBaseSkin{0.975f, 0.855f, 0.780f, 1.0f};
+    const std::size_t orig_vcount = m.vertices.size();
+
+    auto in_chest_patch = [](Vec3 p, int round) noexcept -> bool {
+        if (round == 0) {
+            // Round 1 (11.5 mm -> 5.75 mm): entire front chest & bust patch
+            if (p.y < 1.10f || p.y > 1.32f) return false;
+            const float lx = p.x - spine_x(p.y);
+            const float lz = p.z - spine_z(p.y);
+            return (std::fabs(lx) < 0.16f) && (lz > 0.02f);
+        }
+        // Round 2 (5.75 mm -> 2.88 mm): razor-crisp focus on inner bust curves & central cleavage crease!
+        if (p.y < 1.125f || p.y > 1.280f) return false;
+        const float lx = p.x - spine_x(p.y);
+        const float lz = p.z - spine_z(p.y);
+        return (std::fabs(lx) < 0.056f) && (lz > 0.048f);
+    };
+    auto edge_key = [](uint32_t u, uint32_t v) noexcept -> uint64_t {
+        const uint32_t lo = (u < v) ? u : v;
+        const uint32_t hi = (u < v) ? v : u;
+        return (static_cast<uint64_t>(lo) << 32) | static_cast<uint64_t>(hi);
+    };
+
+    for (int r = 0; r < rounds; ++r) {
+        const float step_h = base_h * std::pow(0.5f, static_cast<float>(r));
+        const std::size_t ic = m.indices.size();
+        const std::size_t tri_cnt = ic / 3u;
+
+        std::unordered_map<uint64_t, uint32_t> edge_mid;
+        edge_mid.reserve(tri_cnt / 3u + 64u);
+
+        auto get_or_create_mid = [&](uint32_t u, uint32_t v) -> uint32_t {
+            const uint64_t key = edge_key(u, v);
+            if (auto it = edge_mid.find(key); it != edge_mid.end()) {
+                return it->second;
+            }
+            const auto& vu = m.vertices[u];
+            const auto& vv = m.vertices[v];
+            Vec3 pos = (vu.pos + vv.pos) * 0.5f;
+            for (int it = 0; it < 4; ++it) {
+                const float f = evaluate_body_sdf(pos);
+                const Vec3 g = evaluate_body_grad(pos);
+                const float g2 = dot(g, g);
+                if (g2 > 1e-8f) {
+                    pos = pos - g * clamp_val(f / g2, -0.45f * step_h, 0.45f * step_h);
+                }
+            }
+            const Vec3 fallback_n = normalize_safe(vu.normal + vv.normal, {0.0f, 0.0f, 1.0f});
+            const Vec3 nrm = normalize_safe(evaluate_body_grad(pos), fallback_n);
+            const float arm_m = evaluate_arm_mask(pos);
+            const uint32_t mid_id = static_cast<uint32_t>(m.vertices.size());
+            m.vertices.push_back({pos, nrm, kBodyBaseSkin, {1.0f, arm_m}});
+            edge_mid.emplace(key, mid_id);
+            return mid_id;
+        };
+
+        // Pass 1: mark front-chest triangles & create SDF-projected edge midpoints
+        for (std::size_t k = 0; k + 2u < ic; k += 3u) {
+            const uint32_t i0 = m.indices[k + 0u];
+            const uint32_t i1 = m.indices[k + 1u];
+            const uint32_t i2 = m.indices[k + 2u];
+            const Vec3 cent = (m.vertices[i0].pos + m.vertices[i1].pos + m.vertices[i2].pos) * (1.0f / 3.0f);
+            if (in_chest_patch(cent, r)) {
+                (void)get_or_create_mid(i0, i1);
+                (void)get_or_create_mid(i1, i2);
+                (void)get_or_create_mid(i2, i0);
+            }
+        }
+        if (edge_mid.empty()) break;
+
+        // Pass 2: rebuild EVERY triangle in the torso mesh with matched boundary transitions (0 T-junctions!)
+        std::vector<uint32_t> new_indices;
+        new_indices.reserve(ic + edge_mid.size() * 9u);
+
+        auto find_mid = [&](uint32_t u, uint32_t v, uint32_t& out_m) noexcept -> bool {
+            const auto it = edge_mid.find(edge_key(u, v));
+            if (it == edge_mid.end()) return false;
+            out_m = it->second;
+            return true;
+        };
+        auto emit_tri = [&](uint32_t a, uint32_t b, uint32_t c) {
+            new_indices.push_back(a);
+            new_indices.push_back(b);
+            new_indices.push_back(c);
+        };
+
+        for (std::size_t k = 0; k + 2u < ic; k += 3u) {
+            const uint32_t v[3] = {m.indices[k + 0u], m.indices[k + 1u], m.indices[k + 2u]};
+            uint32_t mid[3] = {0u, 0u, 0u};
+            const bool has[3] = {
+                find_mid(v[0], v[1], mid[0]),
+                find_mid(v[1], v[2], mid[1]),
+                find_mid(v[2], v[0], mid[2])
+            };
+            const int split_cnt = (has[0] ? 1 : 0) + (has[1] ? 1 : 0) + (has[2] ? 1 : 0);
+
+            if (split_cnt == 0) {
+                emit_tri(v[0], v[1], v[2]);
+            } else if (split_cnt == 3) {
+                // Red 1-to-4 congruent subdivision
+                emit_tri(v[0], mid[0], mid[2]);
+                emit_tri(mid[0], v[1], mid[1]);
+                emit_tri(mid[2], mid[1], v[2]);
+                emit_tri(mid[0], mid[1], mid[2]);
+            } else if (split_cnt == 1) {
+                // Green 1-to-2 boundary transition
+                const int e = has[0] ? 0 : (has[1] ? 1 : 2);
+                const uint32_t a = v[e];
+                const uint32_t b = v[(e + 1) % 3];
+                const uint32_t c = v[(e + 2) % 3];
+                const uint32_t m_ab = mid[e];
+                emit_tri(a, m_ab, c);
+                emit_tri(m_ab, b, c);
+            } else {
+                // 1-to-3 boundary transition: find the single UNSPLIT edge (e_un)
+                const int e_un = !has[0] ? 0 : (!has[1] ? 1 : 2);
+                // Put the vertex opposite the unsplit edge as a = v[(e_un + 2) % 3]
+                const int ia = (e_un + 2) % 3;
+                const int ib = e_un;
+                const int ic_v = (e_un + 1) % 3;
+                const uint32_t a = v[ia];
+                const uint32_t b = v[ib];
+                const uint32_t c = v[ic_v];
+                const uint32_t m_ab = mid[ia];   // edge (a, b)
+                const uint32_t m_ca = mid[ic_v]; // edge (c, a)
+                emit_tri(a, m_ab, m_ca);
+                // Split remaining quad (m_ab, b, c, m_ca) along shorter diagonal
+                const float d1 = length_sq(m.vertices[m_ab].pos - m.vertices[c].pos);
+                const float d2 = length_sq(m.vertices[m_ca].pos - m.vertices[b].pos);
+                if (d1 <= d2) {
+                    emit_tri(m_ab, b, c);
+                    emit_tri(m_ab, c, m_ca);
+                } else {
+                    emit_tri(m_ab, b, m_ca);
+                    emit_tri(m_ca, b, c);
+                }
+            }
+        }
+        m.indices = std::move(new_indices);
+    }
+
+    // Final crisp Newton re-projection on all chest-patch vertices so old & new vertices sit flush on f(p) = 0
+    for (auto& vert : m.vertices) {
+        if (!in_chest_patch(vert.pos, 0)) continue;
+        Vec3 pos = vert.pos;
+        for (int it = 0; it < 2; ++it) {
+            const float f = evaluate_body_sdf(pos);
+            const Vec3 g = evaluate_body_grad(pos);
+            const float g2 = dot(g, g);
+            if (g2 > 1e-8f) {
+                pos = pos - g * clamp_val(f / g2, -0.0025f, 0.0025f);
+            }
+        }
+        vert.pos = pos;
+        vert.normal = normalize_safe(evaluate_body_grad(pos), vert.normal);
+        vert.uv.y = evaluate_arm_mask(pos);
+    }
+
+    return static_cast<uint32_t>(m.vertices.size() - orig_vcount);
+}
+
+// =============================================================================
+// Bake Fast Torso SDF (1.15 cm + 3-Pass Volume-Preserving Taubin Smoothing +
+// Crack-Free 2-Round Local Chest Subdivision to ~2.9 mm + Newton Re-Projection)
+// + Attach Seamless 24-Segment Smooth Parametric Limbs!
 // =============================================================================
 [[nodiscard]] inline MeshData bake_body_surface_nets(BakeStats* out_stats = nullptr) {
-    // Tight torso/pelvis/shoulders/upper-bicep/upper-thigh bounding box -> fine 8.5 mm pitch
-    // resolves the separated central sternum cleavage valley with razor-clean contour fidelity!
+    // Fast 11.5 mm torso Surface Nets grid + 2-round local chest subdivision (~2.9 mm cleavage crease!)
     static constexpr Vec3 kMin{-0.215f, 0.655f, -0.185f};
     static constexpr Vec3 kMax{ 0.215f, 1.460f,  0.195f};
-    static constexpr float kH = 0.0085f;
+    static constexpr float kH = 0.0115f;
 
     const int nx = static_cast<int>(std::ceil((kMax.x - kMin.x) / kH));
     const int ny = static_cast<int>(std::ceil((kMax.y - kMin.y) / kH));
@@ -1147,17 +1324,25 @@ struct BakeStats {
             m.vertices[v].normal = normalize_safe(evaluate_body_grad(pos), m.vertices[v].normal);
             m.vertices[v].uv.y = evaluate_arm_mask(pos);
         }
+    }
 
+    // 2-round crack-free local 1-to-4 subdivision strictly on front chest/cleavage patch
+    // (11.5 mm -> 5.75 mm -> ~2.9 mm edges) + Newton SDF re-projection!
+    const uint32_t chest_subdiv_verts = subdivide_chest_patch_watertight(m, 2, kH);
+    const std::size_t torso_vcount = m.vertices.size();
+    const std::size_t torso_tcount = m.indices.size() / 3u;
+
+    if (torso_vcount > 0u) {
         // 2-pass targeted normal smoothing strictly across the front upper chest/décolletage
-        // (y in [1.25, 1.39], front z > 0.005, strictly excluding the central cleavage valley!)
+        // (y in [1.255, 1.39], front z > 0.005, strictly excluding the central cleavage valley!)
         for (int npass = 0; npass < 2; ++npass) {
-            std::vector<Vec3> n_acc(sdf_vcount, Vec3{0.0f, 0.0f, 0.0f});
-            std::vector<uint32_t> n_deg(sdf_vcount, 0u);
+            std::vector<Vec3> n_acc(torso_vcount, Vec3{0.0f, 0.0f, 0.0f});
+            std::vector<uint32_t> n_deg(torso_vcount, 0u);
             for (std::size_t k = 0; k + 2u < m.indices.size(); k += 3u) {
                 const uint32_t i0 = m.indices[k + 0u];
                 const uint32_t i1 = m.indices[k + 1u];
                 const uint32_t i2 = m.indices[k + 2u];
-                if (i0 >= sdf_vcount || i1 >= sdf_vcount || i2 >= sdf_vcount) continue;
+                if (i0 >= torso_vcount || i1 >= torso_vcount || i2 >= torso_vcount) continue;
                 const Vec3 n0 = m.vertices[i0].normal;
                 const Vec3 n1 = m.vertices[i1].normal;
                 const Vec3 n2 = m.vertices[i2].normal;
@@ -1165,20 +1350,20 @@ struct BakeStats {
                 n_acc[i1] = n_acc[i1] + n0 + n2; n_deg[i1] += 2u;
                 n_acc[i2] = n_acc[i2] + n0 + n1; n_deg[i2] += 2u;
             }
-            for (std::size_t v = 0; v < sdf_vcount; ++v) {
+            for (std::size_t v = 0; v < torso_vcount; ++v) {
                 if (n_deg[v] == 0u) continue;
                 const Vec3& p = m.vertices[v].pos;
                 const float lx = std::fabs(p.x - spine_x(p.y));
                 const float lz = p.z - spine_z(p.y);
-                const float chest_w = smoothstep_f(1.250f, 1.285f, p.y) *
+                const float chest_w = smoothstep_f(1.255f, 1.290f, p.y) *
                                       (1.0f - smoothstep_f(1.365f, 1.400f, p.y)) *
                                       smoothstep_f(0.005f, 0.032f, lz) *
-                                      smoothstep_f(0.012f, 0.024f, lx) *
+                                      smoothstep_f(0.015f, 0.026f, lx) *
                                       (1.0f - smoothstep_f(0.20f, 0.45f, m.vertices[v].uv.y));
                 if (chest_w > 0.01f) {
                     const Vec3 avg_n = normalize_safe(n_acc[v], m.vertices[v].normal);
                     m.vertices[v].normal = normalize_safe(
-                        lerp_v3(m.vertices[v].normal, avg_n, 0.62f * chest_w),
+                        lerp_v3(m.vertices[v].normal, avg_n, 0.58f * chest_w),
                         m.vertices[v].normal);
                 }
             }
@@ -1192,6 +1377,9 @@ struct BakeStats {
     if (out_stats) {
         out_stats->vertex_count = static_cast<uint32_t>(m.vertices.size());
         out_stats->triangle_count = static_cast<uint32_t>(m.indices.size() / 3u);
+        out_stats->torso_vertex_count = static_cast<uint32_t>(torso_vcount);
+        out_stats->torso_triangle_count = static_cast<uint32_t>(torso_tcount);
+        out_stats->chest_subdiv_verts = chest_subdiv_verts;
         out_stats->sdf_evals = eval_count;
         out_stats->skipped_blocks = skipped_blocks;
         out_stats->total_blocks = total_blocks;

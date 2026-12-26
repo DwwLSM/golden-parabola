@@ -439,11 +439,12 @@ void main() {
 )GLSL";
 
 // -----------------------------------------------------------------------------
-// 4c. Stylized Anime Bunny Character Shader (GLSL 330 Core / 300 ES Common Subset)
+// 4c. Genshin-Style NPR Anime Bunny Character Shader (GLSL 330 Core / 300 ES Common Subset)
 //     - GPU Idle Breathing Micro-Motion (zero CPU rebuild, heels stay planted!)
-//     - Pixel-Sharp Twin-Triangle (^ ^) Bodysuit + Deep Open Back + Crimson Trim
-//     - Glossy Patent-Leather Specular + Princess Seams
-//     - Fresnel Sheer Black Fishnet Stockings with Anti-Aliased Diamond Micro-Weave
+//     - 2D SDF Face Shadow Map (zero spherical 3D vertex-normal cheek/chin muddiness!)
+//     - Warm 2-Tone Cel Ramp preserving exact v0.1.13 radiant porcelain brightness
+//     - Glossy Patent-Leather Specular + Fresnel Sheer Black Fishnet Stockings
+//     - Tinted Inverted-Hull Cartoon Outline Pass (zero pure black, zero face smudge!)
 // -----------------------------------------------------------------------------
 inline constexpr const char* kBunnyVertBody = R"GLSL(
 layout(location = 0) in vec3 aPos;
@@ -459,6 +460,7 @@ out vec3 vLocalPos;
 out vec3 vWorldPos;
 out vec3 vNormal;
 out vec3 vHeadFwd;
+out vec3 vHeadRight;
 out vec4 vColor;
 out vec2 vUv;
 
@@ -482,7 +484,8 @@ void main() {
     vec4 wp = uModel * vec4(anim_pos, 1.0);
     vWorldPos = wp.xyz;
     vNormal = normalize(mat3(uModel) * aNormal);
-    vHeadFwd = normalize(mat3(uModel) * vec3(0.0, 0.06, 1.0));
+    vHeadFwd = normalize(mat3(uModel) * vec3(0.0, 0.0, 1.0));
+    vHeadRight = normalize(mat3(uModel) * vec3(1.0, 0.0, 0.0));
     vColor = aColor;
     vUv = aUv;
     gl_Position = uViewProj * wp;
@@ -494,10 +497,12 @@ in vec3 vLocalPos;
 in vec3 vWorldPos;
 in vec3 vNormal;
 in vec3 vHeadFwd;
+in vec3 vHeadRight;
 in vec4 vColor;
 in vec2 vUv;
 
 uniform sampler2D uFaceTex;
+uniform sampler2D uFaceSdfTex;
 uniform vec3 uCamPos;
 uniform vec3 uLightDir;
 uniform vec3 uLightColor;
@@ -512,8 +517,9 @@ void main() {
     if (!gl_FrontFacing) N = -N;
     vec3 V = normalize(uCamPos - vWorldPos);
     vec3 L1 = normalize(uLightDir);
-    vec3 L2 = normalize(vec3(-0.55, 0.52, -0.65)); // Nightclub cool-neon back/rim fill light
-    vec3 L3 = normalize(vec3( 0.48, 0.35,  0.80)); // Soft warm front beauty fill
+    // Character-aligned cool-neon back rim (L2) and warm front beauty fill (L3)
+    vec3 L2 = normalize(vec3(-L1.x, 0.52, -L1.z));
+    vec3 L3 = normalize(vec3(L1.x * 0.55 + vHeadFwd.x * 0.52, 0.36, L1.z * 0.55 + vHeadFwd.z * 0.52));
 
     float ndl2 = max(dot(N, L2), 0.0);
     float ndl3 = max(dot(N, L3), 0.0);
@@ -524,9 +530,9 @@ void main() {
     vec3 H2 = normalize(L2 + V);
     vec3 H3 = normalize(L3 + V);
 
-    // Balanced warm anime beauty lighting (prevents grayish skin patches while keeping crisp sculptural relief!)
+    // Crisp warm 2-tone cel ramp for general materials & accessories
     float wrap_l = clamp(dot(N, L1) * 0.54 + 0.46, 0.0, 1.0);
-    float soft_cel = mix(0.56, 1.00, smoothstep(0.10, 0.80, wrap_l));
+    float soft_cel = mix(0.58, 1.00, smoothstep(0.36, 0.52, wrap_l));
     vec3 diffuse_light = uAmbientColor * 0.68 + uLightColor * (soft_cel * 0.56)
                        + vec3(0.15, 0.13, 0.23) * (ndl2 * 0.32)
                        + vec3(0.22, 0.19, 0.18) * (ndl3 * 0.28);
@@ -535,42 +541,50 @@ void main() {
 
     if (vUv.x < -0.5) {
         // =====================================================================
-        // CHANNEL A (uv.x < -0.5): FIGURINE-GRADE 3D ANIME FACE (NORMAL TRANSFER
-        //   + CLEAN 2-TONE CEL RAMP + SOFT BANGS FOREHEAD CAST SHADOW!)
+        // CHANNEL A (uv.x < -0.5): GENSHIN-STYLE 2D SDF FACE SHADOW MAP
+        //   ZERO spherical 3D vertex-normal shading! Horizontal light angle
+        //   against head world forward/right vectors drives clean 2D anime cel!
         // =====================================================================
         vec2 fuv = clamp(vec2(-(vUv.x + 1.0), vUv.y), vec2(0.004), vec2(0.996));
         vec3 face_tex = texture(uFaceTex, fuv).rgb;
         float is_porcelain_anime = smoothstep(0.93, 0.96, vColor.r);
 
-        // Anime Face Normal Transfer: flatten spherical head normals strongly toward forward face plane
-        // so cheeks & chin stay luminous with ZERO muddy 3D ball darkness!
-        vec3 Nf = normalize(mix(N, normalize(vHeadFwd), mix(0.48, 0.78, is_porcelain_anime)));
-        float fn_l = clamp(dot(Nf, L1) * 0.50 + 0.50, 0.0, 1.0);
-        float fcel = smoothstep(0.28, 0.56, fn_l);
-        // Subtle warm edge shadow only at grazing temples/jaw
-        float side_edge = 1.0 - clamp(dot(N, normalize(vHeadFwd)), 0.0, 1.0);
-        float edge_sh = smoothstep(0.32, 0.85, side_edge) * (1.0 - fcel * 0.55);
+        vec2 head_f = normalize(vec2(vHeadFwd.x, vHeadFwd.z) + vec2(1e-5, 0.0));
+        vec2 head_r = normalize(vec2(vHeadRight.x, vHeadRight.z) + vec2(1e-5, 0.0));
+        vec2 light_xz = normalize(vec2(L1.x, L1.z) + vec2(1e-5, 0.0));
+        float l_dot_f = clamp(dot(head_f, light_xz), -1.0, 1.0);
+        float l_dot_r = dot(head_r, light_xz);
 
-        vec3 warm_face = mix(face_tex, face_tex * vec3(0.98, 0.84, 0.82), clamp((1.0 - fcel) * 0.22 + edge_sh * 0.16, 0.0, 0.30));
+        // Flip SDF shadow map U horizontally for left vs. right light incidence
+        vec2 sdf_uv = vec2((l_dot_r >= 0.0) ? fuv.x : (1.0 - fuv.x), fuv.y);
+        float sdf_thresh = texture(uFaceSdfTex, sdf_uv).r;
+        float light_ang = acos(l_dot_f) / 3.14159265;
+        float sdf_feather = mix(0.055, 0.026, is_porcelain_anime);
+        float fcel = smoothstep(light_ang - sdf_feather, light_ang + sdf_feather, sdf_thresh);
 
-        // Soft scalloped bangs cast shadow across upper forehead so 3D Bezier bangs & 2D face share one lighting world!
+        // Clean 2-tone warm peachy-rose cel ramp (zero muddy gray spherical shadow!)
+        vec3 warm_face = mix(face_tex * vec3(0.95, 0.80, 0.78), face_tex, mix(0.24, 1.00, fcel));
+
+        // Soft scalloped bangs cast shadow across upper forehead so 3D Bezier bangs & 2D face share one world
         float bang_wave = 0.625 + 0.032 * cos((fuv.x - 0.50) * 26.0) - 0.035 * abs(fuv.x - 0.50);
         float bangs_shadow = smoothstep(bang_wave - 0.042, bang_wave + 0.038, fuv.y) * is_porcelain_anime;
-        warm_face = mix(warm_face, warm_face * vec3(0.88, 0.85, 0.91), bangs_shadow * 0.58);
+        warm_face = mix(warm_face, warm_face * vec3(0.91, 0.84, 0.89), bangs_shadow * 0.48);
 
-        // Luminous porcelain anime face lighting (restored v0.1.13 brightness + gentle top highlight shoulder only!)
-        vec3 raw_face_light = uAmbientColor * 0.78 + uLightColor * (mix(0.84, 1.00, fcel) * 0.54)
-                            + vec3(0.22, 0.20, 0.22) * (max(dot(Nf, L3), 0.0) * 0.28);
+        // Exact v0.1.13 luminous porcelain anime face brightness weights (zero darkening!)
+        float face_fill = max(dot(normalize(vHeadFwd), L3), 0.0);
+        vec3 raw_face_light = uAmbientColor * 0.78
+                            + uLightColor * (mix(0.84, 1.00, fcel) * 0.54)
+                            + vec3(0.22, 0.20, 0.22) * (face_fill * 0.28);
         float face_luma = dot(raw_face_light, vec3(0.34, 0.44, 0.22));
         vec3 warm_face_light = mix(raw_face_light, vec3(face_luma) * vec3(1.03, 0.99, 0.93), 0.30);
         vec3 face_over = max(warm_face_light - vec3(0.95), vec3(0.0));
         vec3 face_light = clamp(warm_face_light - face_over + face_over / (vec3(1.0) + face_over * 2.0),
                                 vec3(0.68), vec3(1.06));
         final_rgb = warm_face * face_light
-                  + vec3(0.98, 0.80, 0.88) * (fresnel * 0.045);
+                  + vec3(0.98, 0.80, 0.88) * (fresnel * 0.042);
     } else if (vUv.x > 2.5) {
         // =====================================================================
-        // CHANNEL B (uv.x > 2.5): PHYSICAL PATENT-LEATHER BODYSUIT SHELL (+2.8 mm)
+        // CHANNEL B (uv.x > 2.5): PHYSICAL PATENT-LEATHER BODYSUIT SHELL (+3.4 mm)
         // =====================================================================
         float y = vLocalPos.y;
         float dy_hip = (y - 0.85) / 0.14;
@@ -595,7 +609,8 @@ void main() {
                   + vec3(0.76, 0.82, 1.00) * (fresnel * 0.46);
     } else if (vUv.x > 1.5) {
         // =====================================================================
-        // CHANNEL C (uv.x in (1.5, 2.5]): SILKY BEZIER HAIR RIBBONS + ANIME HALO
+        // CHANNEL C (uv.x in (1.5, 2.5]): SILKY BEZIER HAIR RIBBONS + 2-TONE CEL
+        //   Cool soft lavender-blue cel shadow + angelic anime hair halo!
         // =====================================================================
         float strand_t = clamp(vUv.y, 0.0, 1.0);
         float halo_band = exp(-pow((strand_t - 0.30) / 0.16, 2.0)) * 0.55
@@ -603,14 +618,15 @@ void main() {
         float hair_spec = pow(max(dot(N, H1), 0.0), 36.0) * (0.28 + 0.42 * halo_band)
                         + pow(max(dot(N, H3), 0.0), 24.0) * 0.16;
         float hair_rim  = pow(max(dot(N, H2), 0.0), 22.0) * 0.26;
-        vec3 hair_sh = mix(vColor.rgb, vColor.rgb * vec3(0.84, 0.86, 0.98), (1.0 - soft_cel) * 0.45);
-        final_rgb = hair_sh * (diffuse_light * 0.96)
+        float hair_cel = smoothstep(0.36, 0.52, wrap_l);
+        vec3 hair_sh = mix(vColor.rgb * vec3(0.84, 0.86, 0.98), vColor.rgb, mix(0.22, 1.00, hair_cel));
+        final_rgb = hair_sh * (diffuse_light * 0.98)
                   + vec3(0.98, 0.99, 1.00) * hair_spec
                   + vec3(0.72, 0.84, 1.00) * (hair_rim + fresnel * 0.22);
     } else if (vUv.x > 0.5) {
         // =====================================================================
-        // CHANNEL D (uv.x in (0.5, 1.5]): SCULPTED PORCELAIN SKIN + SHEER FISHNETS
-        // (Physical bodysuit shell sits +2.8 mm OUTSIDE this surface!)
+        // CHANNEL D (uv.x in (0.5, 1.5]): PORCELAIN SKIN (2-TONE CEL) + FISHNETS
+        // (Physical bodysuit shell sits +3.4 mm OUTSIDE this surface!)
         // =====================================================================
         float y = vLocalPos.y;
         float dy_hip = (y - 0.85) / 0.14;
@@ -629,8 +645,6 @@ void main() {
         float arm_mask = clamp(vUv.y, 0.0, 1.0);
         float arm_excl = smoothstep(0.30, 0.56, arm_mask);
 
-        // Tuck stocking waist line ~10 mm INSIDE the physical bodysuit's high-cut leg arch
-        // so legs emerge cleanly in sheer black fishnets from beneath the 3D crimson leg trim!
         float u_ang = abs(atan(lx, lz + 1e-6)) / 3.14159265;
         float ft = clamp(u_ang / 0.50, 0.0, 1.0);
         float y_bot_front = 0.744 + 0.210 * pow(ft, 1.32);
@@ -639,28 +653,29 @@ void main() {
         float bot_front_w = smoothstep(0.54, 0.46, u_ang);
         float y_bot = mix(y_bot_back, y_bot_front, bot_front_w) + 0.012;
 
-        // Warm Matte-Velvet Luminous Porcelain Skin (Restored v0.1.13 brightness + single-stage highlight shoulder!)
+        // Crisp Warm 2-Tone Cel Ramp + Exact v0.1.13 Luminous Porcelain Brightness Baseline!
         vec3 skin_albedo = vColor.rgb;
         float wrap_skin = clamp(dot(N, L1) * 0.42 + 0.58, 0.0, 1.0);
-        float skin_cel = mix(0.76, 1.00, smoothstep(0.18, 0.78, wrap_skin));
-        float shadow_t = 1.0 - smoothstep(0.14, 0.66, wrap_skin);
-        vec3 skin_tint = mix(skin_albedo, skin_albedo * vec3(0.95, 0.83, 0.81), shadow_t * 0.28);
+        float skin_cel_step = smoothstep(0.40, 0.54, wrap_skin);
+        float skin_cel = mix(0.76, 1.00, skin_cel_step);
+        float shadow_t = 1.0 - skin_cel_step;
+        vec3 skin_tint = mix(skin_albedo, skin_albedo * vec3(0.95, 0.80, 0.78), shadow_t * 0.42);
 
-        // Delicate warm peach-rose contact crease AO hugging the close-together central cleavage meeting line
-        float valley_y = smoothstep(1.125, 1.160, y) * (1.0 - smoothstep(1.240, 1.280, y));
-        float valley_x = 1.0 - smoothstep(0.004, 0.022, abs(lx));
+        // Delicate warm peach-rose contact crease AO hugging the locally subdivided central cleavage line
+        float valley_y = smoothstep(1.120, 1.155, y) * (1.0 - smoothstep(1.242, 1.280, y));
+        float valley_x = 1.0 - smoothstep(0.003, 0.019, abs(lx));
         float valley_z = smoothstep(0.045, 0.095, lz);
-        float inward_n = clamp(abs(N.x) * 0.80 + (1.0 - max(N.z, 0.0)) * 0.30, 0.0, 1.0);
-        float cleavage_ao = valley_y * valley_x * valley_z * (0.40 + 0.60 * inward_n) * (1.0 - arm_excl);
+        float inward_n = clamp(abs(N.x) * 0.85 + (1.0 - max(dot(N, vHeadFwd), 0.0)) * 0.25, 0.0, 1.0);
+        float cleavage_ao = valley_y * valley_x * valley_z * (0.38 + 0.62 * inward_n) * (1.0 - arm_excl);
         skin_tint = mix(skin_tint, skin_tint * vec3(0.92, 0.73, 0.70), cleavage_ao * 0.48);
 
+        // Exact v0.1.13 weights: uAmbientColor * 0.74, uLightColor * 0.56, ndl2 * 0.22, ndl3 * 0.26
         vec3 raw_skin_light = uAmbientColor * 0.74 + uLightColor * (skin_cel * 0.56)
                             + vec3(0.14, 0.12, 0.18) * (ndl2 * 0.22)
                             + vec3(0.24, 0.20, 0.19) * (ndl3 * 0.26);
-        // Subtle warm chroma balance keeps cool Nightclub light radiant porcelain peach-white without dimming midtones
         float skin_luma = dot(raw_skin_light, vec3(0.34, 0.44, 0.22));
         vec3 warm_skin_light = mix(raw_skin_light, vec3(skin_luma) * vec3(1.03, 0.99, 0.93), 0.30);
-        // Single gentle top highlight shoulder (>= 0.95) prevents chalky white blowout while keeping full radiant brightness!
+        // Single gentle top highlight shoulder (>= 0.95, cap 1.04, floor 0.60)
         vec3 skin_over = max(warm_skin_light - vec3(0.95), vec3(0.0));
         vec3 skin_light = warm_skin_light - skin_over + skin_over / (vec3(1.0) + skin_over * 2.2);
         skin_light = clamp(skin_light, vec3(0.60), vec3(1.04));
@@ -694,7 +709,7 @@ void main() {
     } else {
         // =====================================================================
         // CHANNEL E (uv.x in [-0.5, 0.5]): ACCESSORIES, 3D CRIMSON PIPING,
-        // HANDS, SHOES, CHOKER, TAIL, TRAY, LEGACY FACE & SMOOTH EARS
+        // HANDS, SHOES, CHOKER, TAIL, TRAY, 3D LASHES, LEGACY FACE & EARS
         // =====================================================================
         float gloss = clamp(vUv.y, 0.0, 1.0);
         float is_patent = smoothstep(0.75, 0.92, gloss);
@@ -707,9 +722,19 @@ void main() {
 
         vec3 base_lit = vColor.rgb * diffuse_light;
         if (gloss > 0.12 && gloss < 0.22 && vColor.r > 0.90 && vColor.g > 0.80) {
-            float shadow_t = 1.0 - smoothstep(0.08, 0.58, wrap_l);
-            vec3 skin_tint = mix(vColor.rgb, vec3(0.94, 0.74, 0.68), shadow_t * 0.30);
-            base_lit = skin_tint * diffuse_light;
+            float wrap_h = clamp(dot(N, L1) * 0.42 + 0.58, 0.0, 1.0);
+            float h_step = smoothstep(0.40, 0.54, wrap_h);
+            vec3 skin_tint = mix(vColor.rgb, vColor.rgb * vec3(0.95, 0.80, 0.78), (1.0 - h_step) * 0.42);
+            vec3 raw_hl = uAmbientColor * 0.74 + uLightColor * (mix(0.76, 1.00, h_step) * 0.56)
+                        + vec3(0.14, 0.12, 0.18) * (ndl2 * 0.22)
+                        + vec3(0.24, 0.20, 0.19) * (ndl3 * 0.26);
+            float hl_luma = dot(raw_hl, vec3(0.34, 0.44, 0.22));
+            vec3 warm_hl = mix(raw_hl, vec3(hl_luma) * vec3(1.03, 0.99, 0.93), 0.30);
+            vec3 hl_over = max(warm_hl - vec3(0.95), vec3(0.0));
+            vec3 h_light = clamp(warm_hl - hl_over + hl_over / (vec3(1.0) + hl_over * 2.2),
+                                 vec3(0.60), vec3(1.04));
+            base_lit = skin_tint * h_light;
+            spec *= 0.15;
         }
         final_rgb = base_lit
                   + vec3(0.96, 0.97, 1.00) * spec
@@ -720,6 +745,141 @@ void main() {
     final_rgb *= clamp(uLightLevel, 0.25, 1.0);
     final_rgb += vec3(0.98, 0.84, 0.26) * (uHighlightBoost * 0.24);
     FragColor = vec4(final_rgb, vColor.a);
+}
+)GLSL";
+
+// -----------------------------------------------------------------------------
+// 4c-2. Tinted Inverted-Hull Cartoon Outline Pass (AnimeBunnyGirl Only!)
+//       - Rendered with GL_CULL_FACE + GL_FRONT so only back-facing hull edges show
+//       - Distance-scaled 1.6 mm normal extrusion matching GPU breathing motion 1:1
+//       - Zero extrusion across front face UV window, 3D lashes & inner bang tips
+//       - Harmoniously surface-tinted (warm brown-rose / slate-violet / deep crimson;
+//         NEVER pure #000000 black!)
+// -----------------------------------------------------------------------------
+inline constexpr const char* kBunnyOutlineVertBody = R"GLSL(
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 aColor;
+layout(location = 3) in vec2 aUv;
+
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform vec3 uCamPos;
+uniform float uTime;
+
+out vec3 vLocalPos;
+out vec4 vColor;
+out vec2 vUv;
+out float vOutlineW;
+
+void main() {
+    vLocalPos = aPos;
+    vColor = aColor;
+    vUv = aUv;
+
+    // Exact same GPU breathing motion as kBunnyVertBody so outline locks 1:1!
+    float br = sin(uTime * 2.2);
+    float sway = sin(uTime * 1.05);
+    float upper_lift = smoothstep(1.04, 1.38, aPos.y);
+    float chest_band = smoothstep(1.02, 1.22, aPos.y) * (1.0 - 0.72 * smoothstep(1.34, 1.48, aPos.y));
+    float front_chest = smoothstep(0.00, 0.11, aPos.z);
+
+    vec3 anim_pos = aPos;
+    anim_pos.y += 0.0030 * br * upper_lift;
+    anim_pos.z += 0.0036 * br * chest_band * front_chest;
+    anim_pos.x += 0.0022 * sway * smoothstep(0.42, 1.32, aPos.y);
+
+    // Compute per-feature outline weight (STRICTLY 0.0 on front facial features!)
+    float w = 1.0;
+    if (aUv.x < -0.5) {
+        vec2 fuv = clamp(vec2(-(aUv.x + 1.0), aUv.y), vec2(0.0), vec2(1.0));
+        // Zero out extrusion inside the front facial feature window (eyes, brows, nose, mouth)
+        float out_x = smoothstep(0.34, 0.43, abs(fuv.x - 0.50));
+        float out_y = max(smoothstep(0.16, 0.08, fuv.y), smoothstep(0.74, 0.84, fuv.y));
+        w = clamp(max(out_x, out_y), 0.0, 1.0) * 0.82;
+    } else if (aUv.x > 1.5 && aUv.x <= 2.5) {
+        // Silky hair ribbons: crisp outer contour, zero smudging on inner bang tips over eyes/brows!
+        float is_inner_bang = smoothstep(0.052, 0.078, aPos.z)
+                            * smoothstep(1.47, 1.52, aPos.y)
+                            * (1.0 - smoothstep(1.60, 1.65, aPos.y))
+                            * (1.0 - smoothstep(0.068, 0.095, abs(aPos.x)));
+        float tip_taper = 1.0 - smoothstep(0.45, 0.85, clamp(aUv.y, 0.0, 1.0)) * is_inner_bang;
+        w = 0.82 * (1.0 - is_inner_bang * 0.88) * tip_taper;
+    } else if (aUv.x >= -0.5 && aUv.x <= 0.5) {
+        // Zero outline on 3D upper eyelashes (uv.y ~ 0.11) so eyes stay razor-clean!
+        if (aUv.y > 0.08 && aUv.y < 0.135 && aPos.y > 1.44 && aPos.z > 0.03) {
+            w = 0.0;
+        } else if (aUv.y > 0.14 && aUv.y < 0.18 && aPos.y < 1.32) {
+            // Slender hands/fingers get slightly finer hairline contour
+            w = 0.62;
+        } else if (aUv.y > 0.74 && aUv.y < 0.82) {
+            // Flat metallic tray rim
+            w = 0.55;
+        }
+    }
+
+    vec4 wp = uModel * vec4(anim_pos, 1.0);
+    vec3 wn = normalize(mat3(uModel) * aNormal);
+
+    // Distance-aware 1.6 mm base thickness: stays delicate close up, readable at mid-range!
+    float dist = length(uCamPos - wp.xyz);
+    float dist_scale = clamp(dist / 1.15, 0.65, 1.85);
+    float extrude = 0.0016 * dist_scale * w;
+
+    wp.xyz += wn * extrude;
+    vOutlineW = w;
+    gl_Position = uViewProj * wp;
+}
+)GLSL";
+
+inline constexpr const char* kBunnyOutlineFragBody = R"GLSL(
+in vec3 vLocalPos;
+in vec4 vColor;
+in vec2 vUv;
+in float vOutlineW;
+
+uniform float uLightLevel;
+uniform float uHighlightBoost;
+
+out vec4 FragColor;
+
+void main() {
+    if (vOutlineW < 0.05) discard;
+
+    vec3 out_col = vec3(0.24, 0.19, 0.28);
+    if (vUv.x < -0.5) {
+        // Face silhouette: deep warm brown-rose (never harsh black!)
+        out_col = vec3(0.42, 0.22, 0.21);
+    } else if (vUv.x > 2.5) {
+        // Patent-leather bodysuit: deep cool charcoal-violet
+        out_col = vec3(0.09, 0.08, 0.14);
+    } else if (vUv.x > 1.5) {
+        // Silver-white hair: deep cool slate-violet
+        out_col = vec3(0.28, 0.30, 0.44);
+    } else if (vUv.x > 0.5) {
+        // Body porcelain skin vs sheer fishnet legs
+        float y = vLocalPos.y;
+        float arm_excl = smoothstep(0.30, 0.56, clamp(vUv.y, 0.0, 1.0));
+        float is_stocking = (1.0 - smoothstep(0.78, 0.90, y)) * (1.0 - arm_excl);
+        vec3 skin_line = vec3(0.42, 0.22, 0.21);
+        vec3 leg_line  = vec3(0.11, 0.09, 0.16);
+        out_col = mix(skin_line, leg_line, is_stocking);
+    } else {
+        // Accessories: crimson trim, white cuffs/tail, dark ears, hands
+        if (vColor.r > 0.65 && vColor.g < 0.25 && vColor.b < 0.35) {
+            out_col = vec3(0.36, 0.05, 0.09); // Deep crimson-burgundy
+        } else if (vUv.y > 0.12 && vUv.y < 0.22 && vColor.r > 0.90 && vColor.g > 0.80) {
+            out_col = vec3(0.42, 0.22, 0.21); // Warm brown-rose for hands/ears
+        } else if (vColor.r > 0.85 && vColor.g > 0.85 && vColor.b > 0.85) {
+            out_col = vec3(0.30, 0.31, 0.42); // Soft cool slate for white cuffs/tail
+        } else {
+            out_col = max(vColor.rgb * vec3(0.36, 0.34, 0.44), vec3(0.09, 0.08, 0.14));
+        }
+    }
+
+    out_col *= clamp(uLightLevel, 0.35, 1.0);
+    out_col += vec3(0.98, 0.84, 0.26) * (uHighlightBoost * 0.18);
+    FragColor = vec4(out_col, 1.0);
 }
 )GLSL";
 

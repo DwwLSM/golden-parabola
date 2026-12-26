@@ -100,7 +100,9 @@ public:
     virtual void draw_particle_mesh(MeshHandle handle, const SceneUniforms& u) noexcept = 0;
     virtual void draw_splat_mesh(MeshHandle handle, const SceneUniforms& u) noexcept = 0;
     virtual void draw_wet_tissue_mesh(MeshHandle handle, const SceneUniforms& u) noexcept = 0;
-    virtual void draw_bunny_mesh(MeshHandle handle, TextureHandle face_tex, const SceneUniforms& u) noexcept = 0;
+    virtual void draw_bunny_mesh(
+        MeshHandle handle, TextureHandle face_tex, TextureHandle face_sdf_tex,
+        const SceneUniforms& u, bool draw_outline = true) noexcept = 0;
     virtual void draw_textured_3d_mesh(MeshHandle handle, TextureHandle tex, const SceneUniforms& u, bool transparent = false) noexcept = 0;
 
     // 2D HUD / Safe-Frame & Textured Overlay (Font Atlas / Exhibition Art Card) passes

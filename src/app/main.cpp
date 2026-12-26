@@ -83,6 +83,7 @@ struct AppState {
     gp::rhi::MeshHandle mesh_bunny_anime{};
     gp::rhi::MeshHandle mesh_bunny_retro{};
     gp::rhi::TextureHandle tex_bunny_face{};
+    gp::rhi::TextureHandle tex_bunny_face_sdf{};
     gp::rhi::TextureHandle tex_uncle_face{};
     gp::rhi::TextureHandle tex_school_atlas{};
     gp::rhi::MeshHandle mesh_school_panels{};
@@ -1175,7 +1176,9 @@ void render_scene(AppState& app, int w, int h, float dt) {
         const float saved_lvl = u.light_level;
         const auto& ev = rnd.exterior_venue;
         if (ev.kind == gp::ExteriorVenueKind::Nightclub) {
-            // Vivid neon ambiance so bar, velvet VIP booths & Bunny Server NPC pop cleanly!
+            // Vivid neon ambiance + 45-deg front-side key light in door_pose frame so Genshin-style
+            // 2D SDF face shadow & warm 2-tone cel ramp read cleanly across all 9 restroom topologies!
+            u.light_dir = fp.door_pose.dir_to_world(gp::normalize_safe({-0.52f, 0.68f, -0.52f}, {0.0f, 1.0f, 0.0f}));
             u.ambient_color = {0.42f, 0.34f, 0.56f};
             u.light_color = {0.86f, 0.88f, 1.00f};
             u.light_level = 1.0f;
@@ -1361,10 +1364,10 @@ void render_scene(AppState& app, int w, int h, float dt) {
                     app.cached_anime_drink = hold_drink;
                     app.cached_anime_built = true;
                 }
-                app.rhi.draw_bunny_mesh(app.mesh_bunny_anime, app.tex_bunny_face, u);
+                app.rhi.draw_bunny_mesh(app.mesh_bunny_anime, app.tex_bunny_face, app.tex_bunny_face_sdf, u, true);
             } else if (is_uncle) {
                 const gp::rhi::MeshHandle umesh = hold_drink ? app.mesh_bunny_uncle_tray : app.mesh_bunny_uncle_empty;
-                app.rhi.draw_bunny_mesh(umesh, app.tex_uncle_face, u);
+                app.rhi.draw_bunny_mesh(umesh, app.tex_uncle_face, app.tex_bunny_face_sdf, u, false);
             } else if (is_retro) {
                 if (!app.cached_retro_built ||
                     app.cached_retro_ear != sn.bunny_ear_pose ||
@@ -3005,10 +3008,13 @@ int main(int argc, char* argv[]) {
     app.mesh_school_dean = upload(gp::app::build_school_npc_mesh(gp::SchoolNpcRole::PeekingDean, gp::SchoolKeeperVariant::WarmAuntie));
     app.mesh_school_classmate = upload(gp::app::build_school_npc_mesh(gp::SchoolNpcRole::NappingClassmate, gp::SchoolKeeperVariant::WarmAuntie));
     {
-        // Generate procedural 512x512 RGBA figurine anime face + 256x256 Greasy Uncle face once in C++ memory!
+        // Generate procedural 512x512 RGBA figurine anime face, 128x128 2D SDF face shadow map & 256x256 Uncle face once!
         const auto face_img = gp::app::bunny_head::generate_anime_face_texture();
         app.tex_bunny_face = app.rhi.create_texture_rgba8(
             face_img.width, face_img.height, face_img.pixels.data(), true);
+        const auto face_sdf_img = gp::app::bunny_head::generate_anime_face_sdf_shadow_map();
+        app.tex_bunny_face_sdf = app.rhi.create_texture_rgba8(
+            face_sdf_img.width, face_sdf_img.height, face_sdf_img.pixels.data(), true);
         const auto uncle_img = gp::app::bunny_head::generate_greasy_uncle_face_texture();
         app.tex_uncle_face = app.rhi.create_texture_rgba8(
             uncle_img.width, uncle_img.height, uncle_img.pixels.data(), true);

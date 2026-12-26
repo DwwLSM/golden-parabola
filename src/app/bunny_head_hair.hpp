@@ -334,6 +334,60 @@ struct BunnyCharacterRecipe {
 }
 
 // =============================================================================
+// 1a. Procedural 128x128 2D SDF Face Shadow Threshold Map (Genshin-Style NPR!)
+//     Authored for light incidence from +X (u = 1) sweeping shadow from -X (u = 0).
+//     Shader flips sample U horizontally when light comes from -X side.
+//     Encodes brow/eye luminous bridge, nose-bridge/tip shadow cusp, graceful
+//     cheekbone S-curve, and compact V-chin sweep — ZERO external image files!
+// =============================================================================
+[[nodiscard]] inline ProceduralFaceImage generate_anime_face_sdf_shadow_map() {
+    ProceduralFaceImage img{};
+    img.width = 128u;
+    img.height = 128u;
+    img.pixels.resize(static_cast<std::size_t>(img.width) * static_cast<std::size_t>(img.height) * 4u, 255u);
+
+    auto sstep = [](float e0, float e1, float x) noexcept -> float {
+        const float t = clamp_val((x - e0) / (e1 - e0), 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    };
+
+    for (uint32_t py = 0; py < img.height; ++py) {
+        const float v = (static_cast<float>(py) + 0.5f) / static_cast<float>(img.height);
+
+        // Vertical anime face shadow contour shaping
+        const float temple_wrap = -0.055f * sstep(0.60f, 0.92f, v);
+        const float eye_bridge  =  0.048f * std::exp(-std::pow((v - 0.500f) / 0.115f, 2.0f));
+        const float nose_v      =  std::exp(-std::pow((v - 0.382f) / 0.068f, 2.0f));
+        const float cheek_v     =  std::exp(-std::pow((v - 0.245f) / 0.125f, 2.0f));
+        const float chin_taper  = -0.058f * sstep(0.18f, 0.03f, v);
+
+        for (uint32_t px = 0; px < img.width; ++px) {
+            const float u = (static_cast<float>(px) + 0.5f) / static_cast<float>(img.width);
+
+            // Base horizontal sweep [0.06 .. 0.94] guarantees 0-deg full lit and 180-deg full cel shadow
+            const float base_t = 0.06f + 0.88f * u;
+            // Nose-ridge shadow cusp (crisp anime nose shadow triangle on side lighting)
+            const float nose_cusp = -0.082f * nose_v * std::exp(-std::pow((u - 0.465f) / 0.095f, 2.0f));
+            // Graceful anime cheek-to-jaw cel shadow sweep on the far cheek
+            const float cheek_curve = -0.044f * cheek_v * (1.0f - sstep(0.32f, 0.68f, u));
+
+            const float thresh = clamp_val(
+                base_t + temple_wrap + eye_bridge + nose_cusp + cheek_curve + chin_taper,
+                0.04f, 0.96f);
+            const uint8_t byte_val = static_cast<uint8_t>(clamp_val(thresh * 255.0f + 0.5f, 0.0f, 255.0f));
+
+            const std::size_t idx = (static_cast<std::size_t>(py) * static_cast<std::size_t>(img.width) +
+                                     static_cast<std::size_t>(px)) * 4u;
+            img.pixels[idx + 0u] = byte_val;
+            img.pixels[idx + 1u] = byte_val;
+            img.pixels[idx + 2u] = byte_val;
+            img.pixels[idx + 3u] = 255u;
+        }
+    }
+    return img;
+}
+
+// =============================================================================
 // 1b. Procedural 256x256 RGBA8 Greasy Mustachioed Uncle Bunny Face Texture (v0.1.13!)
 //     Thick dark handlebar mustache, cheek/jaw stubble, half-lidded smug/winking
 //     confident eyes, crow's-feet smile creases & lopsided greasy-bro grin!
@@ -656,11 +710,13 @@ inline void add_bunny_ear_blade(
 }
 
 // =============================================================================
-// 4. Sculpted Anime Head (Tapered Chin, Gentle Cheeks, Subtle Nose Ridge & Face UV)
+// 4. Sculpted Anime Head (Flattened Front Facial Plane, Defined Side-Profile
+//    Silhouette: Brow -> Petite Nose Tip -> Philtrum -> Lip Ridge -> V-Chin,
+//    Recessed Irises Relative to Upper Eyelid & 3D Curved Upper Eyelashes!)
 // =============================================================================
 inline void append_sculpted_anime_head(MeshData& m, Vec3 head_c, const BunnyHeadRecipe& recipe) {
-    static constexpr int kLat = 26;
-    static constexpr int kLon = 36;
+    static constexpr int kLat = 34;
+    static constexpr int kLon = 48;
     static constexpr float kFaceSpanRad = 1.15f; // +-66 deg front face UV window
 
     auto eval_head_surface = [&](float lat_t, float lon_t) noexcept -> Vec3 {
@@ -671,40 +727,90 @@ inline void append_sculpted_anime_head(MeshData& m, Vec3 head_c, const BunnyHead
         const float sp = std::sin(phi);
         const float st = std::sin(theta);
         const float ct = std::cos(theta);
+        const float abs_th = std::fabs(theta);
 
         // Refined sleek figurine anime cranium & tapered V-jawline (compact lower chin, ZERO wide round jaw!)
-        float rx = 0.095f;
+        float rx = 0.094f;
         float ry = 0.104f;
         float rz = 0.097f;
 
-        // Graceful tapered anime V-jawline & compact lifted chin below mid-face!
-        const float lower_t = bunny_sdf::smoothstep_f(-0.16f, -0.92f, sp);
-        rx *= (1.0f - 0.37f * lower_t);
-        rz *= (1.0f - 0.17f * lower_t);
+        // Graceful tapered anime V-jawline & compact lifted chin below mid-face
+        const float lower_t = bunny_sdf::smoothstep_f(-0.14f, -0.92f, sp);
+        rx *= (1.0f - 0.39f * lower_t);
+        rz *= (1.0f - 0.16f * lower_t);
         const float chin_lift = 0.0085f * bunny_sdf::smoothstep_f(-0.50f, -0.98f, sp);
 
-        // Soft delicate anime cheek fullness at |theta| ~ 42 deg, sp ~ -0.22
-        const float cheek_ang = std::exp(-std::pow((std::fabs(theta) - 0.72f) / 0.40f, 2.0f));
-        const float cheek_y   = std::exp(-std::pow((sp + 0.22f) / 0.28f, 2.0f));
-        const float cheek_puff = 0.0046f * cheek_ang * cheek_y;
+        // Flatten the front facial plane (|theta| < 0.65 rad) so 3D perspective never bloats cheeks or warps eyes!
+        const float front_plane_mask =
+            (1.0f - bunny_sdf::smoothstep_f(0.30f, 0.70f, abs_th))
+          * bunny_sdf::smoothstep_f(-0.88f, -0.52f, sp)
+          * (1.0f - bunny_sdf::smoothstep_f(0.28f, 0.66f, sp))
+          * bunny_sdf::smoothstep_f(0.35f, 0.78f, ct);
+        const float ct_flat = lerp_f(ct, 0.865f + 0.070f * ct, 0.70f * front_plane_mask);
 
-        // Subtle forward chin point (authentic sleek anime side-profile jawline!)
-        const float chin_fwd = 0.0085f * bunny_sdf::smoothstep_f(-0.46f, -0.95f, sp) * std::fmax(0.0f, ct);
+        // Subtle anime cheek wrap strictly outside the flattened front facial plane (|theta| ~ 48 deg)
+        const float cheek_ang = std::exp(-std::pow((abs_th - 0.80f) / 0.34f, 2.0f));
+        const float cheek_y   = std::exp(-std::pow((sp + 0.24f) / 0.26f, 2.0f));
+        const float cheek_puff = 0.0036f * cheek_ang * cheek_y;
 
-        // Delicate tiny anime nose ridge at front centerline (theta ~ 0, sp ~ -0.25)
-        const float nose_x = std::exp(-std::pow(theta / 0.13f, 2.0f));
-        const float nose_y = std::exp(-std::pow((sp + 0.25f) / 0.12f, 2.0f));
-        const float nose_bump = 0.0042f * nose_x * nose_y * bunny_sdf::smoothstep_f(0.5f, 0.9f, ct);
+        // --- Defined Anime Side-Profile Silhouette (Visible & Crisp in 3/4 & 90-deg Profile!) ---
+        const float front_half = bunny_sdf::smoothstep_f(0.45f, 0.88f, ct);
+        const float center_wide = std::exp(-std::pow(theta / 0.28f, 2.0f)) * front_half;
 
-        // Gentle flattening across wider-spaced mid-face eye plane so 2D procedural anime eyes read crisp & undistorted
-        const float eye_plane = std::exp(-std::pow((std::fabs(theta) - 0.41f) / 0.26f, 2.0f))
-                              * std::exp(-std::pow((sp + 0.06f) / 0.22f, 2.0f))
-                              * bunny_sdf::smoothstep_f(0.4f, 0.9f, ct);
-        const float eye_recess = -0.0018f * eye_plane;
+        // 1. Gentle brow ridge above upper eyelid (sp ~ +0.18)
+        const float brow_ridge = 0.0040f
+            * std::exp(-std::pow((sp - 0.18f) / 0.15f, 2.0f))
+            * std::exp(-std::pow(theta / 0.56f, 2.0f))
+            * front_half;
+
+        // 2. Crisp small anime nose bridge & upturned petite nose tip (sp ~ -0.27 -> face_v ~ 0.365)
+        const float nose_bridge = 0.0046f
+            * std::exp(-std::pow((sp + 0.16f) / 0.13f, 2.0f))
+            * std::exp(-std::pow(theta / 0.115f, 2.0f))
+            * bunny_sdf::smoothstep_f(0.55f, 0.90f, ct);
+        const float nose_dy = sp + 0.270f;
+        const float nose_sigma = (nose_dy >= 0.0f) ? 0.082f : 0.046f; // Crisp tuck beneath nose tip!
+        const float nose_tip = 0.0112f
+            * std::exp(-std::pow(nose_dy / nose_sigma, 2.0f))
+            * std::exp(-std::pow(theta / 0.105f, 2.0f))
+            * bunny_sdf::smoothstep_f(0.60f, 0.92f, ct);
+
+        // 3. Recessed philtrum directly under nose tip & above upper lip (sp ~ -0.405)
+        const float philtrum_dip = -0.0040f
+            * std::exp(-std::pow((sp + 0.405f) / 0.070f, 2.0f))
+            * center_wide;
+
+        // 4. Subtle anime lip ridge aligned with smile (sp ~ -0.535 -> face_v ~ 0.220)
+        const float lip_ridge = 0.0044f
+            * std::exp(-std::pow((sp + 0.535f) / 0.068f, 2.0f))
+            * std::exp(-std::pow(theta / 0.23f, 2.0f))
+            * bunny_sdf::smoothstep_f(0.55f, 0.90f, ct);
+
+        // 5. Delicate sub-lip mentolabial hollow (sp ~ -0.655)
+        const float sublip_dip = -0.0030f
+            * std::exp(-std::pow((sp + 0.655f) / 0.066f, 2.0f))
+            * center_wide;
+
+        // 6. Compact forward V-tapered chin point (sp ~ -0.80)
+        const float chin_fwd = 0.0096f
+            * bunny_sdf::smoothstep_f(-0.54f, -0.88f, sp)
+            * std::exp(-std::pow(theta / 0.44f, 2.0f))
+            * std::fmax(0.0f, ct);
+
+        // 7. Slightly recessed irises/eye sockets relative to upper eyelid hood + 3D curved eyelashes!
+        const float eye_socket = std::exp(-std::pow((abs_th - 0.414f) / 0.21f, 2.0f))
+                               * std::exp(-std::pow((sp + 0.072f) / 0.16f, 2.0f))
+                               * bunny_sdf::smoothstep_f(0.45f, 0.88f, ct);
+        const float upper_lid_hood = std::exp(-std::pow((abs_th - 0.414f) / 0.23f, 2.0f))
+                                   * std::exp(-std::pow((sp - 0.072f) / 0.075f, 2.0f))
+                                   * bunny_sdf::smoothstep_f(0.45f, 0.88f, ct);
+        const float eye_depth = -0.0044f * eye_socket + 0.0022f * upper_lid_hood;
 
         const float x = (rx + cheek_puff) * cp * st;
         const float y = ry * sp + chin_lift;
-        const float z = (rz + cheek_puff * 0.5f) * cp * ct + chin_fwd + nose_bump + eye_recess;
+        const float z = (rz + cheek_puff * 0.4f) * cp * ct_flat
+                      + brow_ridge + nose_bridge + nose_tip
+                      + philtrum_dip + lip_ridge + sublip_dip + chin_fwd + eye_depth;
         return head_c + Vec3{x, y, z};
     };
 
@@ -797,11 +903,11 @@ inline void append_sculpted_anime_head(MeshData& m, Vec3 head_c, const BunnyHead
                 const Vec3 p_base = p_surf + n_out * 0.0005f;
                 const Vec3 p_tip  = p_surf + n_out * depth_out + up_v * (0.0010f * wing_boost);
 
-                // 4-vertex solid dark lash ribbon cross-section (inner-bot, outer-tip, inner-top, back-skin)
-                m.vertices.push_back({p_base - up_v * half_h, normalize_safe(n_out - up_v * 0.5f, n_out), lash_3d_col, {0.0f, 0.16f}});
-                m.vertices.push_back({p_tip,                  n_out,                                      lash_3d_col, {0.0f, 0.18f}});
-                m.vertices.push_back({p_base + up_v * half_h, normalize_safe(n_out + up_v * 0.5f, n_out), lash_3d_col, {0.0f, 0.16f}});
-                m.vertices.push_back({p_surf - n_out * 0.0005f, n_out * -1.0f,                            lash_3d_col, {0.0f, 0.14f}});
+                // 4-vertex solid dark lash ribbon cross-section (uv.y = 0.11 -> zero outline extrusion!)
+                m.vertices.push_back({p_base - up_v * half_h, normalize_safe(n_out - up_v * 0.5f, n_out), lash_3d_col, {0.0f, 0.11f}});
+                m.vertices.push_back({p_tip,                  n_out,                                      lash_3d_col, {0.0f, 0.11f}});
+                m.vertices.push_back({p_base + up_v * half_h, normalize_safe(n_out + up_v * 0.5f, n_out), lash_3d_col, {0.0f, 0.11f}});
+                m.vertices.push_back({p_surf - n_out * 0.0005f, n_out * -1.0f,                            lash_3d_col, {0.0f, 0.11f}});
             }
             for (int i = 0; i < kLashSegs; ++i) {
                 const uint32_t r0 = lb + static_cast<uint32_t>(i * 4);
@@ -882,8 +988,8 @@ inline void append_anime_head_hair_and_ears(MeshData& m, const BunnyHeadRecipe& 
             float w_root, w_mid, w_tip, thick;
         };
         const BangSpec bangs[11] = {
-            // Delicate narrow center-bridge wisp tapering softly down between the eyes (never touches irises!)
-            { 0.005f, 1.662f, 0.036f,  0.008f, 1.646f, 0.098f,  0.005f, 1.592f, 0.116f, -0.004f, 1.524f, 0.110f, 0.0105f, 0.0095f, 0.0012f, 0.0044f},
+            // Delicate narrow center-bridge wisp tapering softly between the eyes (clear of petite nose tip!)
+            { 0.005f, 1.662f, 0.036f,  0.008f, 1.646f, 0.098f,  0.005f, 1.594f, 0.116f, -0.004f, 1.532f, 0.114f, 0.0105f, 0.0095f, 0.0012f, 0.0044f},
             // Asymmetric companion center-left & center-right slender wisps at staggered heights
             {-0.014f, 1.661f, 0.035f, -0.020f, 1.644f, 0.097f, -0.017f, 1.596f, 0.115f, -0.011f, 1.542f, 0.111f, 0.0125f, 0.0110f, 0.0014f, 0.0046f},
             { 0.020f, 1.661f, 0.035f,  0.027f, 1.644f, 0.097f,  0.023f, 1.599f, 0.115f,  0.015f, 1.552f, 0.111f, 0.0120f, 0.0108f, 0.0014f, 0.0046f},
@@ -1055,6 +1161,27 @@ inline void append_anime_head_hair_and_ears(MeshData& m, const BunnyHeadRecipe& 
     }
 }
 
+// Guarantee 100% outward CCW triangle winding across every sub-mesh so the
+// GL_FRONT-culled Inverted-Hull cartoon outline pass NEVER covers front-facing geometry!
+inline void ensure_outward_ccw_winding(MeshData& m) noexcept {
+    const std::size_t ic = m.indices.size();
+    const std::size_t vc = m.vertices.size();
+    for (std::size_t k = 0; k + 2u < ic; k += 3u) {
+        const uint32_t i0 = m.indices[k + 0u];
+        const uint32_t i1 = m.indices[k + 1u];
+        const uint32_t i2 = m.indices[k + 2u];
+        if (i0 >= vc || i1 >= vc || i2 >= vc) continue;
+        const auto& v0 = m.vertices[i0];
+        const auto& v1 = m.vertices[i1];
+        const auto& v2 = m.vertices[i2];
+        const Vec3 fn = cross(v1.pos - v0.pos, v2.pos - v0.pos);
+        const Vec3 avg_n = v0.normal + v1.normal + v2.normal;
+        if (dot(fn, avg_n) < 0.0f) {
+            std::swap(m.indices[k + 1u], m.indices[k + 2u]);
+        }
+    }
+}
+
 // =============================================================================
 // 6. Complete Modular Character Assembly (Caches Fine SDF + Smooth Limbs ONCE!)
 // =============================================================================
@@ -1065,6 +1192,7 @@ inline void append_anime_head_hair_and_ears(MeshData& m, const BunnyHeadRecipe& 
     bunny_sdf::append_bodysuit_shell_and_trim(m, kCachedBaseBody, recipe.body);
     bunny_sdf::append_hands_and_body_accessories(m, recipe.body);
     append_anime_head_hair_and_ears(m, recipe.head);
+    ensure_outward_ccw_winding(m);
     return m;
 }
 

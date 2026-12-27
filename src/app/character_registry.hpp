@@ -99,7 +99,15 @@ struct CharacterSpec {
     bunny_sdf::CharacterGeomParams default_geom{};
     rhi::CharacterShaderParams default_shader{};
     BuildCharacterMeshFn build_mesh{nullptr};
+    uint8_t face_variant{0}; // 0 = shared porcelain-blue anime face, 1 = alternate warm-amber face texture
 };
+
+} // namespace gp::app
+
+// Character builder headers are included AFTER CharacterBuildContext is defined above
+#include "app/characters/linglong_azure.hpp"
+
+namespace gp::app {
 
 // =============================================================================
 // Built-in Character Mesh Builders (All emit identical flat POD `MeshData`)
@@ -150,7 +158,7 @@ namespace detail {
 // Central Data-Driven Character Registry Table
 // (Append upcoming Comic-Con Cosers, School NPCs, or GlbAsset characters here!)
 // =============================================================================
-inline constexpr std::array<CharacterSpec, 5> kCharacterRegistry = {{
+inline constexpr std::array<CharacterSpec, 6> kCharacterRegistry = {{
     {
         "anime_straight_drop",
         "Anime Bunny — StraightDrop",
@@ -235,6 +243,24 @@ inline constexpr std::array<CharacterSpec, 5> kCharacterRegistry = {{
         bunny_sdf::CharacterGeomParams{},
         rhi::CharacterShaderParams{},
         &detail::build_char_greasy_uncle
+    },
+    {
+        "linglong_azure",
+        "Linglong — Azure Tassel",
+        "Showcase",
+        "showcase",
+        "Cobalt Halter Qipao · Gold Filigree · Chin-Length Bob & Tassels",
+        CharacterMeshSource::Procedural,
+        "",
+        5,
+        false,
+        true,
+        false,
+        CharacterRenderPath::StylizedAnimeNPR,
+        bunny_sdf::CharacterGeomParams{},
+        rhi::CharacterShaderParams{},
+        &linglong::build_linglong_azure,
+        1
     }
 }};
 
@@ -260,6 +286,7 @@ struct CharacterRegistry {
         if (id_or_alias == "ClassicDeadpan" || id_or_alias == "2") return &kCharacterRegistry[2];
         if (id_or_alias == "RetroEllipsoid" || id_or_alias == "RetroV0110" || id_or_alias == "3") return &kCharacterRegistry[3];
         if (id_or_alias == "GreasyUncle" || id_or_alias == "4") return &kCharacterRegistry[4];
+        if (id_or_alias == "Linglong" || id_or_alias == "AzureTassel" || id_or_alias == "5") return &kCharacterRegistry[5];
         return nullptr;
     }
 

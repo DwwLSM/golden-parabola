@@ -382,7 +382,8 @@ public:
         rhi::TextureHandle tex_face_sdf,
         rhi::TextureHandle tex_uncle_face,
         int vp_w, int vp_h,
-        float time_sec) noexcept
+        float time_sec,
+        rhi::TextureHandle tex_alt_face = {}) noexcept
     {
         if (vp_w <= 0) vp_w = 1;
         if (vp_h <= 0) vp_h = 1;
@@ -449,7 +450,9 @@ public:
                  rp == CharacterRenderPath::StylizedUncleNPR);
             if (uses_bunny_shader) {
                 const bool is_uncle = (rp == CharacterRenderPath::StylizedUncleNPR);
-                const rhi::TextureHandle ftex = is_uncle ? tex_uncle_face : tex_anime_face;
+                const bool use_alt_face = (active_entry_->face_variant == 1u) && tex_alt_face.valid();
+                const rhi::TextureHandle ftex = is_uncle ? tex_uncle_face
+                                                         : (use_alt_face ? tex_alt_face : tex_anime_face);
                 rhi.draw_bunny_mesh(mesh_char_, ftex, tex_face_sdf, u, !is_uncle);
             } else {
                 rhi.draw_scene_mesh(mesh_char_, u, false);

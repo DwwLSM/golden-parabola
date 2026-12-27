@@ -4075,8 +4075,8 @@ TEST_CASE("v0.1.14.4 Tuned Character Baseline, PCHIP Torso Spline, Smooth Cleava
         CHECK(gp::dot(nl_smooth, nr_smooth) > gp::dot(nl_hard, nr_hard) + 0.35f);
     }
 
-    // 2. Roster & Controller Headless Verification (all 5 variants + camera preservation + wireframe edges)
-    REQUIRE(kStudioCharacterRoster.size() == 5u);
+    // 2. Roster & Controller Headless Verification (all 6 variants + camera preservation + wireframe edges)
+    REQUIRE(kStudioCharacterRoster.size() == 6u);
     CharacterStudioController ctrl;
     ctrl.rebuild_headless(true);
     const uint32_t v0 = ctrl.vertex_count();
@@ -4131,7 +4131,7 @@ TEST_CASE("v0.1.14.4 Tuned Character Baseline, PCHIP Torso Spline, Smooth Cleava
     // Roster & stats JSON serialize cleanly and parse back (including cleavage_u_smin)
     const auto rj = nlohmann::json::parse(ctrl.roster_json(), nullptr, false);
     REQUIRE(!rj.is_discarded());
-    CHECK(rj.size() == 5u);
+    CHECK(rj.size() == 6u);
     const auto sj = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
     REQUIRE(!sj.is_discarded());
     CHECK(sj["geom"]["lobe_rx"].get<float>() == doctest::Approx(0.092f));
@@ -4326,4 +4326,92 @@ TEST_CASE("v0.1.14.5 sd_round_cone C0/C1 Smoothness (r1 > r2 & r1 < r2), Front-C
             }
         }
     }
+}
+
+TEST_CASE("v0.1.14.5 New Showcase Character: Linglong Azure Tassel (character_registry.hpp extension)") {
+    using namespace gp::app;
+
+    // 1. Registered by id/alias and enumerated in the dynamic roster JSON
+    const CharacterSpec* spec = CharacterRegistry::find("linglong_azure");
+    REQUIRE(spec != nullptr);
+    CHECK(CharacterRegistry::find("Linglong") == spec);
+    CHECK(CharacterRegistry::find("5") == spec);
+    CHECK(std::string(spec->category) == "Showcase");
+    CHECK(spec->source_kind == CharacterMeshSource::Procedural);
+    CHECK(spec->render_path == CharacterRenderPath::StylizedAnimeNPR);
+    CHECK(spec->supports_npr_shader);
+    CHECK(!spec->supports_geom_sliders);
+
+    const auto parsed = nlohmann::json::parse(CharacterRegistry::to_roster_json(), nullptr, false);
+    REQUIRE(!parsed.is_discarded());
+    bool found_in_json = false;
+    for (const auto& entry : parsed) {
+        if (entry.value("id", std::string{}) == "linglong_azure") {
+            found_in_json = true;
+            CHECK(entry.value("category", std::string{}) == "Showcase");
+            CHECK(entry.value("theme_tag", std::string{}) == "showcase");
+            CHECK(entry.value("source_kind", std::string{}) == "procedural");
+        }
+    }
+    CHECK(found_in_json);
+
+    // 2. Builder emits a non-empty, finite, unit-normal flat POD MeshData grounded at y ~ 0
+    const MeshData md = CharacterRegistry::build_mesh(*spec);
+    REQUIRE(md.vertices.size() > 20000u);
+    REQUIRE(md.indices.size() > 60000u);
+    CHECK((md.indices.size() % 3u) == 0u);
+
+    float y_min = 1e9f, y_max = -1e9f, z_min = 1e9f, z_max = -1e9f;
+    uint32_t face_v = 0u, hair_v = 0u, outfit_v = 0u, skin_v = 0u, acc_v = 0u;
+    for (const auto& v : md.vertices) {
+        CHECK(std::isfinite(v.pos.x));
+        CHECK(std::isfinite(v.pos.y));
+        CHECK(std::isfinite(v.pos.z));
+        CHECK(std::isfinite(v.normal.x));
+        CHECK(std::isfinite(v.normal.y));
+        CHECK(std::isfinite(v.normal.z));
+        const float nl = gp::length(v.normal);
+        CHECK(nl >= 0.95f);
+        CHECK(nl <= 1.05f);
+        y_min = std::fmin(y_min, v.pos.y);
+        y_max = std::fmax(y_max, v.pos.y);
+        z_min = std::fmin(z_min, v.pos.z);
+        z_max = std::fmax(z_max, v.pos.z);
+        if (v.uv.x < -0.5f) ++face_v;
+        else if (v.uv.x > 2.5f) ++outfit_v;
+        else if (v.uv.x > 1.5f) ++hair_v;
+        else if (v.uv.x > 0.5f) ++skin_v;
+        else ++acc_v;
+    }
+    for (uint32_t vi : md.indices) {
+        CHECK(vi < md.vertices.size());
+    }
+
+    // Grounded cleanly on the studio floor and within the 1.60-1.72 m stage height band
+    CHECK(y_min >= -0.01f);
+    CHECK(y_min <= 0.02f);
+    CHECK(y_max >= 1.60f);
+    CHECK(y_max <= 1.72f);
+    CHECK((y_max - y_min) >= 1.60f);
+    CHECK((y_max - y_min) <= 1.73f);
+    // Faces +Z (bust / face sit clearly in front of the back)
+    CHECK(z_max > 0.15f);
+    CHECK(z_min < -0.10f);
+
+    // Every material channel carries real geometry: face texture, skin, hair bob, satin outfit, accessories
+    CHECK(face_v > 500u);
+    CHECK(skin_v > 5000u);
+    CHECK(hair_v > 2000u);
+    CHECK(outfit_v > 20000u);
+    CHECK(acc_v > 5000u);
+
+    // 3. Studio controller can switch to the new entry headlessly without touching defaults
+    CharacterStudioController ctrl;
+    ctrl.select_character("linglong_azure", nullptr);
+    CHECK(std::string(ctrl.active_entry().id) == "linglong_azure");
+    CHECK(ctrl.vertex_count() == md.vertices.size());
+    CHECK(ctrl.triangle_count() == md.indices.size() / 3u);
+    CHECK(ctrl.geom_params() == bunny_sdf::CharacterGeomParams{});
+    ctrl.select_character("anime_straight_drop", nullptr);
+    CHECK(std::string(ctrl.active_entry().id) == "anime_straight_drop");
 }

@@ -168,6 +168,14 @@ public:
         if (!p8) return Result<void>::err(p8.error());
         prog_bunny_ = p8.value();
 
+        auto p8b = build_program("BunnyOutline", shaders::kBunnyOutlineVertBody, shaders::kBunnyOutlineFragBody);
+        if (!p8b) return Result<void>::err(p8b.error());
+        prog_bunny_outline_ = p8b.value();
+
+        auto p8w = build_program("Wireframe", shaders::kWireframeVertBody, shaders::kWireframeFragBody);
+        if (!p8w) return Result<void>::err(p8w.error());
+        prog_wireframe_ = p8w.value();
+
         auto p9 = build_program("TexturedScene3D", shaders::kSceneVertBody, shaders::kTex3DFragBody);
         if (!p9) return Result<void>::err(p9.error());
         prog_tex3d_ = p9.value();
@@ -181,6 +189,7 @@ public:
         u_scene_llvl_ = get_loc(prog_scene_, "uLightLevel");
         u_scene_gloss_ = get_loc(prog_scene_, "uGlossiness");
         u_scene_hl_ = get_loc(prog_scene_, "uHighlightBoost");
+        u_scene_dbg_ = get_loc(prog_scene_, "uDebugView");
 
         u_fluid_vp_ = get_loc(prog_fluid_, "uViewProj");
         u_fluid_model_ = get_loc(prog_fluid_, "uModel");
@@ -218,6 +227,34 @@ public:
         u_bunny_llvl_ = get_loc(prog_bunny_, "uLightLevel");
         u_bunny_hl_ = get_loc(prog_bunny_, "uHighlightBoost");
         u_bunny_face_tex_ = get_loc(prog_bunny_, "uFaceTex");
+        u_bunny_face_sdf_tex_ = get_loc(prog_bunny_, "uFaceSdfTex");
+        u_bunny_dbg_ = get_loc(prog_bunny_, "uDebugView");
+        u_bunny_cel_lo_ = get_loc(prog_bunny_, "uSkinCelLo");
+        u_bunny_cel_hi_ = get_loc(prog_bunny_, "uSkinCelHi");
+        u_bunny_cel_dark_ = get_loc(prog_bunny_, "uSkinCelDark");
+        u_bunny_cl_ylo0_ = get_loc(prog_bunny_, "uCleavageYLo0");
+        u_bunny_cl_ylo1_ = get_loc(prog_bunny_, "uCleavageYLo1");
+        u_bunny_cl_yhi0_ = get_loc(prog_bunny_, "uCleavageYHi0");
+        u_bunny_cl_yhi1_ = get_loc(prog_bunny_, "uCleavageYHi1");
+        u_bunny_cl_xin_ = get_loc(prog_bunny_, "uCleavageXInner");
+        u_bunny_cl_xout_ = get_loc(prog_bunny_, "uCleavageXOuter");
+        u_bunny_cl_ao_ = get_loc(prog_bunny_, "uCleavageAoStrength");
+        u_bunny_uc_nblend_ = get_loc(prog_bunny_, "uUpperChestNormalBlend");
+
+        u_bout_vp_ = get_loc(prog_bunny_outline_, "uViewProj");
+        u_bout_model_ = get_loc(prog_bunny_outline_, "uModel");
+        u_bout_cam_ = get_loc(prog_bunny_outline_, "uCamPos");
+        u_bout_time_ = get_loc(prog_bunny_outline_, "uTime");
+        u_bout_llvl_ = get_loc(prog_bunny_outline_, "uLightLevel");
+        u_bout_hl_ = get_loc(prog_bunny_outline_, "uHighlightBoost");
+        u_bout_width_ = get_loc(prog_bunny_outline_, "uOutlineWidthM");
+        u_bout_mask_fc_ = get_loc(prog_bunny_outline_, "uOutlineMaskFrontChest");
+
+        u_wire_vp_ = get_loc(prog_wireframe_, "uViewProj");
+        u_wire_model_ = get_loc(prog_wireframe_, "uModel");
+        u_wire_time_ = get_loc(prog_wireframe_, "uTime");
+        u_wire_anim_ = get_loc(prog_wireframe_, "uAnimateBreathing");
+        u_wire_col_ = get_loc(prog_wireframe_, "uWireColor");
 
         u_tex3d_vp_ = get_loc(prog_tex3d_, "uViewProj");
         u_tex3d_model_ = get_loc(prog_tex3d_, "uModel");
@@ -283,6 +320,8 @@ public:
         if (prog_splat_) { gl_del_prog(prog_splat_); prog_splat_ = 0; }
         if (prog_wet_tissue_) { gl_del_prog(prog_wet_tissue_); prog_wet_tissue_ = 0; }
         if (prog_bunny_) { gl_del_prog(prog_bunny_); prog_bunny_ = 0; }
+        if (prog_bunny_outline_) { gl_del_prog(prog_bunny_outline_); prog_bunny_outline_ = 0; }
+        if (prog_wireframe_) { gl_del_prog(prog_wireframe_); prog_wireframe_ = 0; }
         if (prog_tex3d_) { gl_del_prog(prog_tex3d_); prog_tex3d_ = 0; }
         if (prog_hud_) { gl_del_prog(prog_hud_); prog_hud_ = 0; }
         if (prog_tex2d_) { gl_del_prog(prog_tex2d_); prog_tex2d_ = 0; }
@@ -427,10 +466,18 @@ public:
         gl_uni_1f(u_scene_llvl_, u.light_level);
         gl_uni_1f(u_scene_gloss_, u.glossiness);
         gl_uni_1f(u_scene_hl_, u.highlight_boost);
+        gl_uni_1i(u_scene_dbg_, u.debug_view);
 
+        if (u.debug_view == 3) {
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(1.0f, 1.0f);
+        }
         gl_bind_vao(gm.vao);
         glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
         gl_bind_vao(0);
+        if (u.debug_view == 3) {
+            glDisable(GL_POLYGON_OFFSET_FILL);
+        }
 
         if (transparent) {
             glDepthMask(GL_TRUE);
@@ -545,7 +592,10 @@ public:
         glDisable(GL_BLEND);
     }
 
-    void draw_bunny_mesh(MeshHandle handle, TextureHandle face_tex, const SceneUniforms& u) noexcept override {
+    void draw_bunny_mesh(
+        MeshHandle handle, TextureHandle face_tex, TextureHandle face_sdf_tex,
+        const SceneUniforms& u, bool draw_outline = true) noexcept override
+    {
         if (!handle.valid() || handle.id > meshes_.size()) return;
         const auto& gm = meshes_[handle.id - 1u];
         if (gm.index_count <= 0) return;
@@ -564,19 +614,97 @@ public:
         gl_uni_3f(u_bunny_amb_, u.ambient_color.x, u.ambient_color.y, u.ambient_color.z);
         gl_uni_1f(u_bunny_llvl_, u.light_level);
         gl_uni_1f(u_bunny_hl_, u.highlight_boost);
+        gl_uni_1i(u_bunny_dbg_, u.debug_view);
+        gl_uni_1f(u_bunny_cel_lo_, u.char_shader.skin_cel_lo);
+        gl_uni_1f(u_bunny_cel_hi_, u.char_shader.skin_cel_hi);
+        gl_uni_1f(u_bunny_cel_dark_, u.char_shader.skin_cel_dark);
+        gl_uni_1f(u_bunny_cl_ylo0_, u.char_shader.cleavage_y_lo0);
+        gl_uni_1f(u_bunny_cl_ylo1_, u.char_shader.cleavage_y_lo1);
+        gl_uni_1f(u_bunny_cl_yhi0_, u.char_shader.cleavage_y_hi0);
+        gl_uni_1f(u_bunny_cl_yhi1_, u.char_shader.cleavage_y_hi1);
+        gl_uni_1f(u_bunny_cl_xin_, u.char_shader.cleavage_x_inner);
+        gl_uni_1f(u_bunny_cl_xout_, u.char_shader.cleavage_x_outer);
+        gl_uni_1f(u_bunny_cl_ao_, u.char_shader.cleavage_ao_strength);
+        gl_uni_1f(u_bunny_uc_nblend_, u.char_shader.upper_chest_normal_blend);
 
         if (face_tex.valid() && face_tex.id <= textures_.size()) {
             gl_active_tex(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, textures_[face_tex.id - 1u].gl_id);
             gl_uni_1i(u_bunny_face_tex_, 0);
         }
+        if (face_sdf_tex.valid() && face_sdf_tex.id <= textures_.size()) {
+            gl_active_tex(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, textures_[face_sdf_tex.id - 1u].gl_id);
+            gl_uni_1i(u_bunny_face_sdf_tex_, 1);
+        }
 
+        if (u.debug_view == 3) {
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(1.0f, 1.0f);
+        }
         gl_bind_vao(gm.vao);
         glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
+        if (u.debug_view == 3) {
+            glDisable(GL_POLYGON_OFFSET_FILL);
+        }
+
+        // Pass 2: Lightweight Tinted Inverted-Hull Cartoon Outline (GL_FRONT culled, Final NPR only!)
+        if (draw_outline && u.debug_view == 0 && u.char_shader.outline_width_mm > 0.001f && prog_bunny_outline_) {
+            glEnable(GL_CULL_FACE);
+            glCullFace(GL_FRONT);
+            glDepthFunc(GL_LEQUAL);
+            gl_use_prog(prog_bunny_outline_);
+            gl_uni_mat4(u_bout_vp_, u.view_proj.m);
+            gl_uni_mat4(u_bout_model_, u.model.m);
+            gl_uni_3f(u_bout_cam_, u.cam_pos.x, u.cam_pos.y, u.cam_pos.z);
+            gl_uni_1f(u_bout_time_, u.time_sec);
+            gl_uni_1f(u_bout_llvl_, u.light_level);
+            gl_uni_1f(u_bout_hl_, u.highlight_boost);
+            gl_uni_1f(u_bout_width_, u.char_shader.outline_width_mm * 0.001f);
+            gl_uni_1f(u_bout_mask_fc_, u.char_shader.outline_mask_front_chest ? 1.0f : 0.0f);
+            glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
+            glDepthFunc(GL_LESS);
+            glCullFace(GL_BACK);
+            glDisable(GL_CULL_FACE);
+        }
+
         gl_bind_vao(0);
-        if (face_tex.valid() && face_tex.id <= textures_.size()) {
+        if (face_sdf_tex.valid() && face_sdf_tex.id <= textures_.size()) {
+            gl_active_tex(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, 0);
         }
+        if (face_tex.valid() && face_tex.id <= textures_.size()) {
+            gl_active_tex(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+    }
+
+    void draw_wireframe_lines(
+        MeshHandle handle, const SceneUniforms& u, Vec4 line_color, bool animate_breathing = false) noexcept override
+    {
+        if (!handle.valid() || handle.id > meshes_.size() || !prog_wireframe_) return;
+        const auto& gm = meshes_[handle.id - 1u];
+        if (gm.index_count <= 0) return;
+
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        glDepthFunc(GL_LEQUAL);
+
+        gl_use_prog(prog_wireframe_);
+        gl_uni_mat4(u_wire_vp_, u.view_proj.m);
+        gl_uni_mat4(u_wire_model_, u.model.m);
+        gl_uni_1f(u_wire_time_, u.time_sec);
+        gl_uni_1f(u_wire_anim_, animate_breathing ? 1.0f : 0.0f);
+        gl_uni_4f(u_wire_col_, line_color.x, line_color.y, line_color.z, line_color.w);
+
+        gl_bind_vao(gm.vao);
+        glDrawElements(GL_LINES, gm.index_count, GL_UNSIGNED_INT, nullptr);
+        gl_bind_vao(0);
+
+        glDepthFunc(GL_LESS);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
     }
 
     void draw_textured_3d_mesh(MeshHandle handle, TextureHandle tex, const SceneUniforms& u, bool transparent = false) noexcept override {
@@ -837,6 +965,8 @@ private:
     GLuint prog_splat_{0};
     GLuint prog_wet_tissue_{0};
     GLuint prog_bunny_{0};
+    GLuint prog_bunny_outline_{0};
+    GLuint prog_wireframe_{0};
     GLuint prog_tex3d_{0};
     GLuint prog_hud_{0};
     GLuint prog_tex2d_{0};
@@ -844,14 +974,21 @@ private:
     GLuint tex2d_vao_{0}, tex2d_vbo_{0};
 
     GLint u_scene_vp_{-1}, u_scene_model_{-1}, u_scene_ldir_{-1}, u_scene_lcol_{-1};
-    GLint u_scene_amb_{-1}, u_scene_emg_{-1}, u_scene_llvl_{-1}, u_scene_gloss_{-1}, u_scene_hl_{-1};
+    GLint u_scene_amb_{-1}, u_scene_emg_{-1}, u_scene_llvl_{-1}, u_scene_gloss_{-1}, u_scene_hl_{-1}, u_scene_dbg_{-1};
     GLint u_fluid_vp_{-1}, u_fluid_model_{-1}, u_fluid_cam_{-1}, u_fluid_ldir_{-1};
     GLint u_fluid_tint_{-1}, u_fluid_time_{-1}, u_fluid_llvl_{-1}, u_fluid_bt_{-1}, u_fluid_style_{-1};
     GLint u_part_vp_{-1}, u_part_model_{-1}, u_part_llvl_{-1};
     GLint u_splat_vp_{-1}, u_splat_model_{-1}, u_splat_cam_{-1}, u_splat_ldir_{-1}, u_splat_llvl_{-1};
     GLint u_wtis_vp_{-1}, u_wtis_model_{-1}, u_wtis_cam_{-1}, u_wtis_ldir_{-1}, u_wtis_llvl_{-1};
     GLint u_bunny_vp_{-1}, u_bunny_model_{-1}, u_bunny_time_{-1}, u_bunny_cam_{-1};
-    GLint u_bunny_ldir_{-1}, u_bunny_lcol_{-1}, u_bunny_amb_{-1}, u_bunny_llvl_{-1}, u_bunny_hl_{-1}, u_bunny_face_tex_{-1};
+    GLint u_bunny_ldir_{-1}, u_bunny_lcol_{-1}, u_bunny_amb_{-1}, u_bunny_llvl_{-1}, u_bunny_hl_{-1};
+    GLint u_bunny_face_tex_{-1}, u_bunny_face_sdf_tex_{-1}, u_bunny_dbg_{-1};
+    GLint u_bunny_cel_lo_{-1}, u_bunny_cel_hi_{-1}, u_bunny_cel_dark_{-1};
+    GLint u_bunny_cl_ylo0_{-1}, u_bunny_cl_ylo1_{-1}, u_bunny_cl_yhi0_{-1}, u_bunny_cl_yhi1_{-1};
+    GLint u_bunny_cl_xin_{-1}, u_bunny_cl_xout_{-1}, u_bunny_cl_ao_{-1}, u_bunny_uc_nblend_{-1};
+    GLint u_bout_vp_{-1}, u_bout_model_{-1}, u_bout_cam_{-1}, u_bout_time_{-1}, u_bout_llvl_{-1}, u_bout_hl_{-1};
+    GLint u_bout_width_{-1}, u_bout_mask_fc_{-1};
+    GLint u_wire_vp_{-1}, u_wire_model_{-1}, u_wire_time_{-1}, u_wire_anim_{-1}, u_wire_col_{-1};
     GLint u_tex3d_vp_{-1}, u_tex3d_model_{-1}, u_tex3d_ldir_{-1}, u_tex3d_lcol_{-1}, u_tex3d_amb_{-1}, u_tex3d_llvl_{-1}, u_tex3d_hl_{-1}, u_tex3d_tex_{-1};
     GLint u_hud_vp_{-1}, u_tex2d_vp_{-1}, u_tex2d_tex_{-1};
 

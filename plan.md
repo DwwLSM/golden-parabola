@@ -1,60 +1,32 @@
-# `plan.md` — 《黄金抛物线》（Golden Parabola）动态工程计划（`v0.1.14.1` dev 预览热修：未锁鼠标先锁指针、亮透瓷白肤色、自然贴合乳沟、手办级二次元脸型比例、90 年代可开储物柜 & 男厕防穿模/贴墙烘手机）
+# `plan.md` — 《黄金抛物线》（Golden Parabola）动态工程计划（`v0.1.14.5` dev 预览：修复 `sd_round_cone` 断崖、固化 `lobe_rx = 0.083f` 基线与零成本中央角色注册表）
 
 > [!IMPORTANT]
 > **动态工作假设、严苛熔断治理与 `dev`-Only 发布红线**
-> 本文件面向 `PROPOSAL v0.1.14.1` 的动态工程计划。
-> - **熔断红线（Raised Bar）**：允许调整内部参数曲线（如单段肤色高光滚降点、乳沟接触 AO 衰减、储物柜内容权重、烘手机风声合成），**严禁以熔断为由**：
->   - 允许桌面端未锁指针自由光标点击画布时在锁定指针前误触交互；
->   - 遗留兔女郎肤色/脸部整体偏暗发灰（未恢复 `v0.1.13` 级亮透瓷白二次元质感）；
->   - 遗留左右胸瓣被硬拉出宽平间隙（必须恢复 `|x|≈0.071, rx≈0.0755` 自然贴合饱满轮廓 + 清晰接触缝）；
->   - 遗留五官堆挤、下巴过长、眼距偏窄或齐刘海水平栅栏；
->   - 遗留卫生评比表顶部 Z-Fighting、断裂隔板穿模或悬空方块烘手机；
->   - 遗留 90 年代校园 7 个走廊储物柜不可交互。
-> - **分支发布红线（STRICT `dev` ONLY）**：本轮所有提交、CI 与预览部署仅限 `dev` 分支与 `/dev/` 页面，**严禁合入 `main`、严禁推送 `main`、严禁打任何 Release Tag**，待用户人工验收 `/dev/` 后再决定下一步。
+> 本文件面向 `PROPOSAL v0.1.14.5` 的动态工程计划（基于 `dev@09ddfa7`）。
+> - **熔断红线（Raised Bar）**：严禁省略、降级或桩实现以下任意要求：完整合入 `sd_round_cone` 带符号 Inigo Quilez 公式与 `a2 <= 0` 退化保护；`lobe_rx` 默认值精确更新为 `0.083f`（其余 `v0.1.14.4` 参数零变动）；新增 `src/app/character_registry.hpp` 零成本中央角色注册表并通过 `gp_studio_list_characters_json` 动态驱动 `/dev/character/` 左侧角色列表。
+> - **分支发布红线（STRICT `dev` ONLY）**：版本号升至 `0.1.14.5`，所有提交、CI 与 Pages 部署仅限 `dev` 分支与 `/dev/` + `/dev/character/` 预览路径；**严禁合入 `main`、严禁推送 `main`、严禁创建或推送任何 Release Tag**。
 
 ---
 
-## 1. `v0.1.14.1` 核心修复设计
+## 1. `v0.1.14.5` 核心改动
 
-### 1.1 P0 — 桌面未锁鼠标先锁指针 vs 触控拖拽防误触（`input_semantics.hpp`, `main.cpp`）
-- **桌面未锁自由光标（`!rel_locked && !touch_mode`）**：
-  - 在 `Lobby` 状态下，短点击 3D 画布（位移 `< 8.5 px`）无论准星是否正对便池/门/储物柜/NPC，**一律仅请求锁定指针（`request_pointer_lock = true, fire_interact = false`）**，绝不抢跑触发 `primary_click_pressed`。
-  - 拖拽位移 `>= 8.5 px` 仅平滑转视角且不触发互动；指针锁定后点击或按 `E` 保持即时交互。
-- **触控 / 触屏拖拽（手机与触屏笔记本）**：完整保留 `SDL_TOUCH_MOUSEID` / `0.65s` 触控后鼠标事件抑制与手指 `8.5 px` 轻触/拖拽分离。
+### 1.1 修复 `sd_round_cone` 在 `r1 < r2` 时的 $C^0$/$C^1$ 断崖
+- **`src/app/bunny_sdf_body.hpp`**：在 `sd_round_cone` 中加入 `a2 <= 0.0f` 包裹球退化分支，并将端点球帽判断替换为精确带符号形式（`s_rr`, `s_z`, `s_y` 与 `s_z * a2 * z2 > k` / `s_y * a2 * y2 < k`），彻底根治双胸斜坡（`0.032 < 0.071`）在 `y ≈ 1.237 m` 横穿皮肤与连体衣的笔直虚线以及上胸斜方肌（`0.030 < 0.035`）在 `y ≈ 1.333 m` 处的法线跳变。
 
-### 1.2 P0 — 恢复亮透瓷白肤色与自然贴合丰满胸型（`shaders.hpp`, `bunny_sdf_body.hpp`）
-- **肤色与脸部亮透还原（`shaders.hpp`）**：
-  - 撤销 `v0.1.14` 叠加的四层压暗，在 `CHANNEL D` 与 `CHANNEL A` 恢复 `v0.1.13` 级明亮通透环境光/主光系数（`0.74/0.56` 与 `0.78/0.54`），仅在极高光区（`> 0.95`）加入**单段温和肩部滚降** + 轻度暖色平衡（`0.30`），既零死白过曝又完全不压暗中调，确保脸部与颈胸亮度色温无缝一致。
-- **自然贴合胸型 + 细腻接触乳沟（`bunny_sdf_body.hpp`）**：
-  - 恢复 `v0.1.13` 自然贴合饱满参数（`top_anchor |x|=0.058`, `lobe_c |x|=0.071`, `rx=0.0755, ry=0.074, rz=0.084`），彻底消除宽平缝隙；
-  - 保留 `std::fmin(d_left, d_right)` 与 `8.5 mm` 精细躯干网格，将胸壁 `smin` 衰减与 Taubin/法线保护精准收窄至中央接触缝（`|lx| < 0.018`），配合紧贴缝隙的暖桃色接触阴影 AO；
-  - 将 `kUPeak` 重新校准回 `0.148f`，保证 `+3.4 mm` 实体兔女郎服与 3D 红色 V 领滚边对 `StraightDrop`（34%）与 `HighScoop`（34%）均贴合完美。
+### 1.2 精准固化 `lobe_rx = 0.083f`
+- 同步更新 `CharacterGeomParams::lobe_rx`（`src/app/bunny_sdf_body.hpp`）、`GEOM_DEFAULTS.lobe_rx`（`web/character.html`）以及单元/E2E 断言至精确 `0.083f`，其余全部 `v0.1.14.4` 几何与着色基线保持原值不变。
 
-### 1.3 P0 — 手办级二次元脸型比例与灵动参差刘海（`bunny_head_hair.hpp`）
-- **消除“五官挤中间 + 大长下巴”**：
-  - 收窄并柔顺削尖 3D 下颌与下巴（下脸收窄 `38%` + 下巴微抬），消除圆胖蛋形下颌；
-  - 将双眼上移至垂直中线附近（`ec_y = 0.475`），眼距拉宽至约 1 眼宽（`ec_x = 0.180, eye_hw = 0.092`），压平深碗下眼睑并将虹膜改为修长垂直椭圆（上贴上睫毛、下近下睑，消除过多眼白），同步对齐 3D 上睫毛丝带；
-  - 精巧鼻尖落于眼下（`v = 0.365`），嘴角置于鼻尖与下巴正中（`v = 0.220`），留出紧凑可爱约 17% 脸高的精致下巴。
-- **参差灵动刘海**：将整齐水平栅栏升级为 11 缕宽窄、长短自然错落的贝塞尔刘海丝带，中间数缕纤细碎发自然垂落眉眼间且不遮挡瞳孔。
-
-### 1.4 P1 — 男厕精修：评比表去闪烁、断裂隔板零穿模 & 贴墙细节烘手机（`mesh_builder.hpp`, `floor_plan.hpp`, `game_session.hpp`, `main.cpp`）
-- **卫生评比表零 Z-Fighting**：独立暗金属底框距墙 `+1.6 cm`（`z in [0.016, 0.042]`），底板、顶部绿牌与三色数据条分层错开 Z 深度，彻底消灭一切共面重叠。
-- **9 种户型断裂隔板零穿模**：断裂隔板改绕下固定件（`y_pivot = 0.68 m`）偏斜，并在 `floor_plan.hpp` 按左右便池宽度、墙体、隔间/固定件与评比表包围盒动态钳制最大倾角 `tilt_z` 与下坠 `drop_y`，单测遍历全部 9 种 `FloorPlanKind` 零相交。
-- **贴墙细节烘手机 + 可交互吹风彩蛋**：后背板严格贴墙（`z = 0.000` 零悬空），配底部暗凹出风口、镀铬风嘴沿、金属面板铭牌与红色红外感应灯，支持 `Click / E` 交互触发喷风音效与幽默台词。
-
-### 1.5 P1 — 90 年代校园 7 个可开交互走廊储物柜（`exterior_venue.hpp`, `run_generator.hpp`, `exterior_mesh_builder.hpp`, `game_session.hpp`, `main.cpp`）
-- 将 7 个走廊储物柜改造为内凹柜体 + 铰链可摆动柜门（`0° ↔ 95°`）+ 内部 3D 校园搞笑道具：
-  - 每轮确定性洗牌分配 1–2 个实用道具（备用纸巾 / 憋意缓解冰饮）、3 个搞笑可检视道具（红叉 0 分数学卷、被没收漫画与情书、遗忘单只臭球鞋），以及空柜与锈死锁柜（“锁死了，撬不开”）。
-- 补齐三语词条并重新运行 `tools/subset_fonts.py` 确保 `gp_ui_subset.ttf` 零缺字。
+### 1.3 零成本角色扩展接口与中央注册表（`src/app/character_registry.hpp`）
+- **零热路径抽象开销**：所有角色（含未来 `cgltf.h` `.glb` 漫展角色）在构建/切换阶段生成完全一致的扁平 POD `MeshData`（遵守顶部文档注明的 5 段 UV 材质通道规范）并一次上传至 GPU VBO/IBO；60 FPS 渲染循环零虚函数派发、零格式分支。
+- **数据驱动 `CharacterSpec` 与 `CharacterRegistry`**：集中注册全部 5 个既有角色，暴露 `id` / `display_name` / `category` / `theme_tag` / `source_kind`（`Procedural | GlbAsset`）/ `asset_path` / `supports_geom_sliders` / `default_geom` / `default_shader` / `BuildCharacterMeshFn`。
+- **动态 Studio 名单同步**：新增 Wasm 导出 `_gp_studio_list_characters_json`（保留 `_gp_studio_get_roster_json` 兼容别名），`web/character.html` 启动时完全从 C++ 注册表动态构建左侧角色栏，零硬编码角色 ID。
 
 ---
 
 ## 2. 迭代阶段清单
 
-- [x] **Stage 1 — 切至 `dev` 分支并完成回归与缺项代码审计**
-- [x] **Stage 2 — 桌面未锁鼠标先锁指针 vs 触控拖拽防误触（`input_semantics.hpp` + `main.cpp`）**
-- [x] **Stage 3 — 亮透瓷白肤色 + 自然贴合乳沟 + 手办级二次元脸型与灵动刘海（`shaders.hpp` + `bunny_sdf_body.hpp` + `bunny_head_hair.hpp`）**
-- [x] **Stage 4 — 评比表去闪烁、9 户型断裂隔板零穿模 & 贴墙可交互烘手机（`floor_plan.hpp` + `mesh_builder.hpp` + `game_session.hpp` + `audio_engine.hpp`）**
-- [x] **Stage 5 — 90 年代校园 7 个可开交互走廊储物柜 + 三语本地化 + 子集字体重建**
-- [x] **Stage 6 — 增补 C++23 单测与 Playwright E2E，本地 `-Werror` 全绿验证（38/38 用例、1,874,488 断言全过）**
-- [ ] **Stage 7 — 仅推送 `dev`，等待 CI 与 `/dev/` Pages 全绿并高清复核全部实机渲染帧（严禁合并 `main` / 打 Tag）**
+- [x] **Stage 1 — 修复 `sd_round_cone` 带符号球帽判定与 `a2 <= 0` 保护，并更新 `lobe_rx = 0.083f`**
+- [x] **Stage 2 — 新增 `src/app/character_registry.hpp`，重构 `character_studio.hpp` 并导出 `gp_studio_list_characters_json`**
+- [x] **Stage 3 — 更新 `web/character.html` 动态左栏加载与 `0.1.14.5` 基线，同步 `CMakeLists.txt`**
+- [x] **Stage 4 — 补齐 `sd_round_cone` 连续性 / 前胸法线连续性 / `CharacterRegistry` 单元测试与 Playwright E2E 断言**
+- [ ] **Stage 5 — 本地 C++23 `-Werror` 全套测试 + 仅推送 `dev` + 四端 CI / `/dev/` + `/dev/character/` 部署与高清帧视觉复核**

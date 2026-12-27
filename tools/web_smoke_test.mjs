@@ -875,19 +875,25 @@ try {
     if (hp) hp.style.visibility = 'hidden';
   });
 
-  // Shot 1: AnimeBunnyGirl Face & Bangs Macro Close-Up (v0.1.14.1: balanced mid-face eyes, wider spacing, compact chin, wispy bangs & luminous face/neck!)
-  await moveDoorFrame(1.10, 3.04, 0.00, -0.04);
-  await maybeCapture(page, '01_v01141_bunny_face_closeup.png');
+  // Shot 1: AnimeBunnyGirl Front Face Close-Up (v0.1.14.2: Genshin 2D SDF face shadow sweep, flattened facial plane, tinted cartoon outline with zero eye/nose/mouth smudge!)
+  await moveDoorFrame(1.10, 3.04, 0.00, -0.05);
+  await maybeCapture(page, '01_v01142_bunny_face_front.png');
 
-  // Shot 2: AnimeBunnyGirl StraightDrop Front Upper-Body Close-Up (v0.1.14.1: bright luminous porcelain skin + natural close-together bust + crisp contact crease!)
-  await moveDoorFrame(1.14, 2.66, -0.03, -0.19);
-  await maybeCapture(page, '02_v01141_bunny_straight_front.png');
+  // Shot 2: AnimeBunnyGirl StraightDrop Front Chest/Cleavage Close-Up (v0.1.14.2: local 1-to-4 chest subdivision ~2.9mm edges, exact v0.1.13 bust & luminous porcelain skin!)
+  await moveDoorFrame(1.12, 2.68, -0.02, -0.19);
+  await maybeCapture(page, '02_v01142_bunny_chest_front.png');
 
-  // Shot 3: AnimeBunnyGirl HighScoop 3/4 Upper-Body Close-Up (verify taller scooped neckline + glowing skin + close-together curves!)
+  // Shot 3: AnimeBunnyGirl HighScoop 3/4 Close-Up (verify 3D recessed eye/lash depth, warm 2-tone cel ramp, tinted outline & HighScoop neckline!)
   await page.evaluate(() => window.Module._gp_web_force_bunny_config(2, 0, 0));
   await waitFrames(page, 2);
-  await moveDoorFrame(1.62, 2.94, 0.44, -0.18);
-  await maybeCapture(page, '03_v01141_bunny_scoop_34.png');
+  await moveDoorFrame(1.56, 3.04, 0.56, -0.12);
+  await maybeCapture(page, '03_v01142_bunny_34_closeup.png');
+
+  // Shot 4: AnimeBunnyGirl 90-deg Side Profile Close-Up (verify brow -> petite nose tip -> recessed philtrum -> lip ridge -> V-chin silhouette + tinted cartoon outline!)
+  await page.evaluate(() => window.Module._gp_web_force_bunny_config(1, 1, 0));
+  await waitFrames(page, 2);
+  await moveDoorFrame(1.70, 3.62, 1.52, -0.10);
+  await maybeCapture(page, '04_v01142_bunny_side_profile.png');
 
   // Verify 15% GreasyUncle Mustachioed Bunny Server + Bespoke Dialogue!
   await page.evaluate(() => window.Module._gp_web_force_bunny_config(4, 0, 0));

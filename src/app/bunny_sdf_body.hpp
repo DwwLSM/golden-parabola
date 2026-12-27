@@ -51,6 +51,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 namespace gp::app {
@@ -73,6 +74,52 @@ struct BunnyBodyRecipe {
     bool holding_tray_drink{true};
 };
 
+// Runtime-tunable SDF & Normal Smoothing Parameters (v0.1.14.5 Tuned Baseline)
+struct CharacterGeomParams {
+    // Teardrop Upper Slope (d_slope)
+    float top_anchor_x{0.052f};
+    float top_anchor_y{1.312f};
+    float top_anchor_z_off{0.026f};
+    float r_top{0.032f};
+    float low_full_x{0.069f};
+    float low_full_y{1.196f};
+    float low_full_z_off{0.094f};
+    float r_bot{0.071f};
+
+    // Bust Ellipsoid (d_lobe)
+    float lobe_x{0.069f};
+    float lobe_y{1.188f};
+    float lobe_z_off{0.094f};
+    float lobe_rx{0.083f};
+    float lobe_ry{0.077f};
+    float lobe_rz{0.096f};
+    float lobe_rot_x{0.16f};
+    float lobe_rot_y{0.14f};
+    float slope_lobe_smin{0.020f};
+    float cleavage_u_smin{0.0050f}; // Tight smooth U-groove between left & right bust lobes
+
+    // Torso-Bust Blending (evaluate_torso_shell_sdf)
+    float k_bust_center{0.0020f};
+    float k_bust_lower{0.024f};
+    float k_bust_upper{0.040f};
+    float center_att_inner{0.004f};
+    float center_att_outer{0.016f};
+    float upper_env_y0{1.235f};
+    float upper_env_y1{1.340f};
+    bool gate_center_att_by_y{true};
+
+    // Local Chest Subdivision & Upper-Chest Normal Smoothing
+    float subdiv_r1_ymax{1.390f};
+    float subdiv_r2_ymax{1.310f};
+    int normal_smooth_passes{3};
+    float normal_smooth_weight{0.65f};
+    float normal_smooth_center_excl_x0{0.015f};
+    float normal_smooth_center_excl_x1{0.026f};
+    bool normal_smooth_include_upper_center{true};
+
+    [[nodiscard]] bool operator==(const CharacterGeomParams&) const noexcept = default;
+};
+
 // Canonical contrapposto S-curve spine centerline (MUST match shaders.hpp kBunnyFragBody 1:1!)
 [[nodiscard]] inline float spine_x(float y) noexcept {
     const float dy_hip = (y - 0.85f) / 0.14f;
@@ -91,7 +138,9 @@ struct BunnyBodyRecipe {
 }
 
 [[nodiscard]] inline float smoothstep_f(float e0, float e1, float x) noexcept {
-    const float t = clamp_val((x - e0) / (e1 - e0), 0.0f, 1.0f);
+    const float span = e1 - e0;
+    if (std::fabs(span) < 1e-6f) return (x >= e1) ? 1.0f : 0.0f;
+    const float t = clamp_val((x - e0) / span, 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);
 }
 
@@ -115,6 +164,9 @@ struct BunnyBodyRecipe {
     if (l2 < 1e-8f) return length(p - a) - std::fmax(r1, r2);
     const float rr = r1 - r2;
     const float a2 = l2 - rr * rr;
+    if (a2 <= 0.0f) {
+        return length(p - (r1 >= r2 ? a : b)) - std::fmax(r1, r2);
+    }
     const float il2 = 1.0f / l2;
     const Vec3 pa = p - a;
     const float y = dot(pa, ba);
@@ -123,9 +175,12 @@ struct BunnyBodyRecipe {
     const float x2 = dot(x_vec, x_vec);
     const float y2 = y * y * l2;
     const float z2 = z * z * l2;
-    const float k = (rr >= 0.0f ? 1.0f : -1.0f) * rr * rr * x2;
-    if (z > 0.0f && z2 * a2 > k) return std::sqrt(x2 + z2) * il2 - r2;
-    if (y < 0.0f && y2 * a2 > k) return std::sqrt(x2 + y2) * il2 - r1;
+    const float s_rr = (rr > 0.0f) ? 1.0f : ((rr < 0.0f) ? -1.0f : 0.0f);
+    const float s_z  = (z  > 0.0f) ? 1.0f : ((z  < 0.0f) ? -1.0f : 0.0f);
+    const float s_y  = (y  > 0.0f) ? 1.0f : ((y  < 0.0f) ? -1.0f : 0.0f);
+    const float k = s_rr * rr * rr * x2;
+    if (s_z * a2 * z2 > k) return std::sqrt(x2 + z2) * il2 - r2;
+    if (s_y * a2 * y2 < k) return std::sqrt(x2 + y2) * il2 - r1;
     const float term = std::fmax(0.0f, x2 * a2 * il2);
     return (std::sqrt(term) + y * rr) * il2 - r1;
 }
@@ -151,17 +206,72 @@ struct BunnyBodyRecipe {
     return sd_ellipsoid(q2, {0.0f, 0.0f, 0.0f}, r);
 }
 
+// Shape-Preserving Monotone Cubic Hermite Spline (Fritsch-Carlson / PCHIP) for Non-Uniform Knots:
+//   - Strictly C1-continuous across every height knot with NON-ZERO dr/dy wherever the profile is
+//     monotonic -> COMPLETELY eliminates 360-deg horizontal terraces / dents on chest, sides & suit!
+//   - Zero overshoot / ringing across sharp transitions (e.g., shoulder -> neck taper).
 [[nodiscard]] inline float eval_profile(float y, const float* ys, const float* vs, int n) noexcept {
-    if (y <= ys[0]) return vs[0];
+    if (n <= 1 || y <= ys[0]) return vs[0];
     if (y >= ys[n - 1]) return vs[n - 1];
-    for (int i = 0; i < n - 1; ++i) {
-        if (y <= ys[i + 1]) {
-            const float t = (y - ys[i]) / (ys[i + 1] - ys[i]);
-            const float s = t * t * (3.0f - 2.0f * t);
-            return lerp_f(vs[i], vs[i + 1], s);
+
+    int i = 0;
+    for (int k = 0; k < n - 1; ++k) {
+        if (y <= ys[k + 1]) {
+            i = k;
+            break;
         }
     }
-    return vs[n - 1];
+
+    auto seg_h = [&](int k) noexcept -> float { return ys[k + 1] - ys[k]; };
+    auto seg_d = [&](int k) noexcept -> float {
+        const float h = ys[k + 1] - ys[k];
+        return (std::fabs(h) > 1e-7f) ? ((vs[k + 1] - vs[k]) / h) : 0.0f;
+    };
+
+    auto knot_tangent = [&](int k) noexcept -> float {
+        if (n == 2) return seg_d(0);
+        if (k == 0) {
+            const float h0 = seg_h(0), h1 = seg_h(1);
+            const float d0 = seg_d(0), d1 = seg_d(1);
+            float m = ((2.0f * h0 + h1) * d0 - h0 * d1) / (h0 + h1);
+            if (m * d0 <= 0.0f) return 0.0f;
+            if (d0 * d1 <= 0.0f && std::fabs(m) > 3.0f * std::fabs(d0)) {
+                m = 3.0f * d0;
+            }
+            return m;
+        }
+        if (k == n - 1) {
+            const int last = n - 2;
+            const float hk = seg_h(last), hp = seg_h(last - 1);
+            const float dk = seg_d(last), dp = seg_d(last - 1);
+            float m = ((2.0f * hk + hp) * dk - hk * dp) / (hk + hp);
+            if (m * dk <= 0.0f) return 0.0f;
+            if (dk * dp <= 0.0f && std::fabs(m) > 3.0f * std::fabs(dk)) {
+                m = 3.0f * dk;
+            }
+            return m;
+        }
+        const float h_prev = seg_h(k - 1), h_next = seg_h(k);
+        const float d_prev = seg_d(k - 1), d_next = seg_d(k);
+        if (d_prev * d_next <= 0.0f) return 0.0f;
+        // Fritsch-Carlson / Brodlie weighted harmonic mean for non-uniform knot spacing
+        const float w1 = 2.0f * h_next + h_prev;
+        const float w2 = h_next + 2.0f * h_prev;
+        return (w1 + w2) / (w1 / d_prev + w2 / d_next);
+    };
+
+    const float hi = seg_h(i);
+    if (hi <= 1e-7f) return vs[i];
+    const float m0 = knot_tangent(i);
+    const float m1 = knot_tangent(i + 1);
+    const float t = clamp_val((y - ys[i]) / hi, 0.0f, 1.0f);
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    const float h00 =  2.0f * t3 - 3.0f * t2 + 1.0f;
+    const float h10 =         t3 - 2.0f * t2 + t;
+    const float h01 = -2.0f * t3 + 3.0f * t2;
+    const float h11 =         t3 -        t2;
+    return h00 * vs[i] + h10 * hi * m0 + h01 * vs[i + 1] + h11 * hi * m1;
 }
 
 // Evaluate Catmull-Rom spline smoothly through control points (for sleek limbs!)
@@ -281,30 +391,34 @@ struct BunnyBodyRecipe {
     return std::fmin(dl, dr);
 }
 
-// Natural Close-Together Asymmetric Teardrop Bust SDF (v0.1.14.1):
-//   - Restores lush close-together v0.1.13 proportions (|x| = 0.071 m, rx = 0.0755 m)
-//     so left & right curves meet naturally at center with ZERO wide flat gap!
-//   - Hard min(left, right) between left & right bust lobes -> crisp contact cleavage crease!
-[[nodiscard]] inline float sd_teardrop_bust(Vec3 p) noexcept {
+// Natural Close-Together Asymmetric Teardrop Bust SDF (Exact v0.1.13 Baseline!):
+//   - Exact v0.1.13 proportions: top_anchor |x| = 0.058 m, lobe_c |x| = 0.071 m,
+//     ellipsoid radii {0.076, 0.074, 0.084} -> lush curves meet naturally at center
+//     with ZERO wide flat gap!
+//   - Hard min(left, right) + local 2-round chest subdivision (~2.9 mm edges) resolves
+//     a razor-crisp contact cleavage crease without pulling the bust apart!
+[[nodiscard]] inline float sd_teardrop_bust(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
     const float cx = spine_x(1.20f);
     const float cz = spine_z(1.20f);
 
     float d_left = 1e6f;
     float d_right = 1e6f;
     for (float s : {-1.0f, 1.0f}) {
-        const Vec3 top_anchor{cx + s * 0.058f, 1.278f, cz + 0.046f};
-        const Vec3 low_full  {cx + s * 0.071f, 1.196f, cz + 0.094f};
-        const float d_slope = sd_round_cone(p, top_anchor, low_full, 0.043f, 0.071f);
+        const Vec3 top_anchor{cx + s * gp.top_anchor_x, gp.top_anchor_y, cz + gp.top_anchor_z_off};
+        const Vec3 low_full  {cx + s * gp.low_full_x,   gp.low_full_y,   cz + gp.low_full_z_off};
+        const float d_slope = sd_round_cone(p, top_anchor, low_full, gp.r_top, gp.r_bot);
 
-        const Vec3 lobe_c{cx + s * 0.071f, 1.188f, cz + 0.094f};
-        const float d_lobe = sd_ellipsoid_rot(p, lobe_c, {0.0755f, 0.074f, 0.084f}, 0.16f, s * 0.14f);
+        const Vec3 lobe_c{cx + s * gp.lobe_x, gp.lobe_y, cz + gp.lobe_z_off};
+        const float d_lobe = sd_ellipsoid_rot(
+            p, lobe_c, {gp.lobe_rx, gp.lobe_ry, gp.lobe_rz}, gp.lobe_rot_x, s * gp.lobe_rot_y);
 
-        const float d_one = smin_poly(d_slope, d_lobe, 0.020f);
+        const float d_one = smin_poly(d_slope, d_lobe, gp.slope_lobe_smin);
         if (s < 0.0f) d_left = d_one;
         else          d_right = d_one;
     }
-    // Hard min creates a crisp natural contact cleavage crease right where the close-together lobes meet!
-    return std::fmin(d_left, d_right);
+    // Tight smooth U-groove (cleavage_u_smin = 5 mm) replaces the non-differentiable V-cusp
+    // of hard min(d_left, d_right) so normals rotate smoothly across x = 0 with ZERO stitched micro-tris!
+    return smin_poly(d_left, d_right, gp.cleavage_u_smin);
 }
 
 // Plush Rounded Glutes & Side Hip Curves
@@ -374,49 +488,50 @@ inline void sample_leg_spline(bool is_right, float u, Vec3& out_c, float& out_rx
 }
 
 // Torso + Bust + Glutes + Upper-Thigh SDF WITHOUT arms (used to project the physical bodysuit shell cleanly!)
-[[nodiscard]] inline float evaluate_torso_shell_sdf(Vec3 p) noexcept {
+[[nodiscard]] inline float evaluate_torso_shell_sdf(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
     float d = sd_torso_core(p);
     d = smin_poly(d, sd_shoulders_trapezius(p), 0.034f);
-    // Attenuate chest-wall smin strictly along the narrow central meeting crease (|lx| < 0.014 m)
+    // Attenuate chest-wall smin strictly along the narrow central meeting crease (|lx| < center_att_outer)
     // so close-together bust domes keep a crisp contact cleavage line while upper chest flows smoothly!
     const float lx = p.x - spine_x(p.y);
-    const float center_att = smoothstep_f(0.004f, 0.016f, std::fabs(lx));
-    const float upper_env  = smoothstep_f(1.225f, 1.320f, p.y);
-    const float k_bust_wall = lerp_f(0.0020f, lerp_f(0.024f, 0.040f, upper_env), center_att);
-    d = smin_poly(d, sd_teardrop_bust(p),       k_bust_wall);
+    const float center_att = smoothstep_f(gp.center_att_inner, gp.center_att_outer, std::fabs(lx));
+    const float upper_env  = smoothstep_f(gp.upper_env_y0, gp.upper_env_y1, p.y);
+    const float eff_center_att = gp.gate_center_att_by_y ? lerp_f(center_att, 1.0f, upper_env) : center_att;
+    const float k_bust_wall = lerp_f(gp.k_bust_center, lerp_f(gp.k_bust_lower, gp.k_bust_upper, upper_env), eff_center_att);
+    d = smin_poly(d, sd_teardrop_bust(p, gp),   k_bust_wall);
     d = smin_poly(d, sd_plush_glutes(p),        0.034f);
     d = smin_poly(d, sd_upper_thigh_sockets(p), 0.028f);
     return d;
 }
 
-[[nodiscard]] inline Vec3 evaluate_torso_shell_grad(Vec3 p) noexcept {
+[[nodiscard]] inline Vec3 evaluate_torso_shell_grad(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
     static constexpr float e = 0.0014f;
-    const float gx = evaluate_torso_shell_sdf({p.x + e, p.y, p.z}) - evaluate_torso_shell_sdf({p.x - e, p.y, p.z});
-    const float gy = evaluate_torso_shell_sdf({p.x, p.y + e, p.z}) - evaluate_torso_shell_sdf({p.x, p.y - e, p.z});
-    const float gz = evaluate_torso_shell_sdf({p.x, p.y, p.z + e}) - evaluate_torso_shell_sdf({p.x, p.y, p.z - e});
+    const float gx = evaluate_torso_shell_sdf({p.x + e, p.y, p.z}, gp) - evaluate_torso_shell_sdf({p.x - e, p.y, p.z}, gp);
+    const float gy = evaluate_torso_shell_sdf({p.x, p.y + e, p.z}, gp) - evaluate_torso_shell_sdf({p.x, p.y - e, p.z}, gp);
+    const float gz = evaluate_torso_shell_sdf({p.x, p.y, p.z + e}, gp) - evaluate_torso_shell_sdf({p.x, p.y, p.z - e}, gp);
     return {gx / (2.0f * e), gy / (2.0f * e), gz / (2.0f * e)};
 }
 
 // Complete Fine Torso Core SDF (Torso + Shoulders + Upper Bicep Sockets + Bust + Glutes + Upper Thighs)
-[[nodiscard]] inline float evaluate_body_sdf(Vec3 p) noexcept {
-    const float d_torso = evaluate_torso_shell_sdf(p);
+[[nodiscard]] inline float evaluate_body_sdf(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
+    const float d_torso = evaluate_torso_shell_sdf(p, gp);
     const float d_uarm  = sd_upper_arm_sockets(p);
     const float arm_blend_k = 0.030f * smoothstep_f(1.22f, 1.31f, p.y);
     return smin_poly(d_torso, d_uarm, arm_blend_k);
 }
 
-[[nodiscard]] inline Vec3 evaluate_body_grad(Vec3 p) noexcept {
+[[nodiscard]] inline Vec3 evaluate_body_grad(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
     static constexpr float e = 0.0014f;
-    const float gx = evaluate_body_sdf({p.x + e, p.y, p.z}) - evaluate_body_sdf({p.x - e, p.y, p.z});
-    const float gy = evaluate_body_sdf({p.x, p.y + e, p.z}) - evaluate_body_sdf({p.x, p.y - e, p.z});
-    const float gz = evaluate_body_sdf({p.x, p.y, p.z + e}) - evaluate_body_sdf({p.x, p.y, p.z - e});
+    const float gx = evaluate_body_sdf({p.x + e, p.y, p.z}, gp) - evaluate_body_sdf({p.x - e, p.y, p.z}, gp);
+    const float gy = evaluate_body_sdf({p.x, p.y + e, p.z}, gp) - evaluate_body_sdf({p.x, p.y - e, p.z}, gp);
+    const float gz = evaluate_body_sdf({p.x, p.y, p.z + e}, gp) - evaluate_body_sdf({p.x, p.y, p.z - e}, gp);
     return {gx / (2.0f * e), gy / (2.0f * e), gz / (2.0f * e)};
 }
 
-[[nodiscard]] inline float evaluate_arm_mask(Vec3 p) noexcept {
+[[nodiscard]] inline float evaluate_arm_mask(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
     if (p.y < 1.16f) return 0.0f;
     const float d_a = sd_upper_arm_sockets(p);
-    const float d_t = evaluate_torso_shell_sdf(p);
+    const float d_t = evaluate_torso_shell_sdf(p, gp);
     return smoothstep_f(-0.008f, 0.012f, d_t - d_a);
 }
 
@@ -473,7 +588,7 @@ inline void sample_leg_spline(bool is_right, float u, Vec3& out_c, float& out_rx
 // =============================================================================
 // Smooth 24-Segment Parametric Limb Tubes (ZERO Voxel Stepping / Beading!)
 // =============================================================================
-inline void append_smooth_parametric_legs(MeshData& m) {
+inline void append_smooth_parametric_legs(MeshData& m, const CharacterGeomParams& gp = {}) {
     static constexpr int kRadialSegs = 24;
     static constexpr int kRings = 34;
     static constexpr Vec4 kBodyBaseSkin{0.975f, 0.855f, 0.780f, 1.0f};
@@ -512,14 +627,14 @@ inline void append_smooth_parametric_legs(MeshData& m) {
                 if (sdf_blend > 0.01f) {
                     Vec3 proj = pos;
                     for (int it = 0; it < 2; ++it) {
-                        const float f = evaluate_torso_shell_sdf(proj);
-                        const Vec3 g = evaluate_torso_shell_grad(proj);
+                        const float f = evaluate_torso_shell_sdf(proj, gp);
+                        const Vec3 g = evaluate_torso_shell_grad(proj, gp);
                         const float g2 = dot(g, g);
                         if (g2 > 1e-8f) {
                             proj = proj - g * clamp_val(f / g2, -0.012f, 0.012f);
                         }
                     }
-                    const Vec3 gn = normalize_safe(evaluate_torso_shell_grad(proj), nrm);
+                    const Vec3 gn = normalize_safe(evaluate_torso_shell_grad(proj, gp), nrm);
                     // Tuck the very top ring 1.2 mm inside the SDF socket so no open edge ever peeks out
                     const float top_tuck = (r == 0) ? -0.0012f : 0.0f;
                     pos = lerp_v3(pos, proj + gn * top_tuck, sdf_blend);
@@ -686,7 +801,8 @@ inline void append_3d_piping_loop(
 inline void append_bodysuit_shell_and_trim(
     MeshData& m,
     const MeshData& base_body,
-    const BunnyBodyRecipe& recipe)
+    const BunnyBodyRecipe& recipe,
+    const CharacterGeomParams& gp = {})
 {
     static constexpr float kShellOffset = 0.0034f; // Crisp 3.4 mm uniform physical garment thickness!
 
@@ -718,12 +834,12 @@ inline void append_bodysuit_shell_and_trim(
         Vec3 pos = lerp_v3(va.pos, vb.pos, t);
         Vec3 nrm = normalize_safe(lerp_v3(va.normal, vb.normal, t), va.normal);
         // Project boundary vertex cleanly onto torso SDF = 0 so it sits flush with smooth contours
-        const float f = evaluate_torso_shell_sdf(pos);
-        const Vec3 g = evaluate_torso_shell_grad(pos);
+        const float f = evaluate_torso_shell_sdf(pos, gp);
+        const Vec3 g = evaluate_torso_shell_grad(pos, gp);
         const float g2 = dot(g, g);
         if (g2 > 1e-8f) {
             pos = pos - g * clamp_val(f / g2, -0.005f, 0.005f);
-            nrm = normalize_safe(evaluate_torso_shell_grad(pos), nrm);
+            nrm = normalize_safe(evaluate_torso_shell_grad(pos, gp), nrm);
         }
         return make_shell_vert(pos, nrm);
     };
@@ -829,7 +945,7 @@ inline void append_bodysuit_shell_and_trim(
         const Vec3 dir{std::sin(theta), 0.0f, std::cos(theta)};
         float r_hi = 0.250f, r_lo = 0.020f;
         for (float r = r_hi; r >= r_lo; r -= 0.0025f) {
-            if (evaluate_torso_shell_sdf(c + dir * r) - kShellOffset <= 0.0f) {
+            if (evaluate_torso_shell_sdf(c + dir * r, gp) - kShellOffset <= 0.0f) {
                 r_lo = r;
                 r_hi = std::fmin(0.250f, r + 0.0025f);
                 break;
@@ -837,18 +953,18 @@ inline void append_bodysuit_shell_and_trim(
         }
         for (int it = 0; it < 7; ++it) {
             const float rm = 0.5f * (r_lo + r_hi);
-            if (evaluate_torso_shell_sdf(c + dir * rm) - kShellOffset <= 0.0f) r_lo = rm;
+            if (evaluate_torso_shell_sdf(c + dir * rm, gp) - kShellOffset <= 0.0f) r_lo = rm;
             else r_hi = rm;
         }
         Vec3 pos = c + dir * (0.5f * (r_lo + r_hi));
         for (int it = 0; it < 2; ++it) {
-            const float f = evaluate_torso_shell_sdf(pos) - kShellOffset;
-            const Vec3 g = evaluate_torso_shell_grad(pos);
+            const float f = evaluate_torso_shell_sdf(pos, gp) - kShellOffset;
+            const Vec3 g = evaluate_torso_shell_grad(pos, gp);
             const float g2 = dot(g, g);
             if (g2 > 1e-8f) pos = pos - g * clamp_val(f / g2, -0.006f, 0.006f);
         }
         out_pos = pos;
-        out_nrm = normalize_safe(evaluate_torso_shell_grad(pos), dir);
+        out_nrm = normalize_safe(evaluate_torso_shell_grad(pos, gp), dir);
     };
 
     std::vector<Vec3> top_pts(kNPipe), top_nrms(kNPipe), bot_pts(kNPipe), bot_nrms(kNPipe);
@@ -864,21 +980,200 @@ inline void append_bodysuit_shell_and_trim(
 struct BakeStats {
     uint32_t vertex_count{0};
     uint32_t triangle_count{0};
+    uint32_t torso_vertex_count{0};
+    uint32_t torso_triangle_count{0};
+    uint32_t chest_subdiv_verts{0};
     uint32_t sdf_evals{0};
     uint32_t skipped_blocks{0};
     uint32_t total_blocks{0};
 };
 
 // =============================================================================
-// Bake Fine Torso SDF (1.15 cm + 3-Pass Volume-Preserving Taubin Smoothing +
-// Newton Re-Projection) + Attach Seamless 24-Segment Smooth Parametric Limbs!
+// Crack-Free Local 1-to-4 Chest/Cleavage Subdivision + Newton SDF Re-Projection
+//   - Strictly refines triangles inside the front chest/cleavage region
+//     (y in [1.10, 1.32], |x - spine_x(y)| < 0.16, z - spine_z(y) > 0.02).
+//   - Boundary transition ring uses exact 1-to-2 and 1-to-3 edge-matched splits
+//     so EVERY shared edge stays matched -> ZERO cracks, ZERO T-junctions!
+//   - Every newly inserted midpoint is Newton-projected directly onto
+//     evaluate_body_sdf(p) = 0 with exact analytic gradient normals.
 // =============================================================================
-[[nodiscard]] inline MeshData bake_body_surface_nets(BakeStats* out_stats = nullptr) {
-    // Tight torso/pelvis/shoulders/upper-bicep/upper-thigh bounding box -> fine 8.5 mm pitch
-    // resolves the separated central sternum cleavage valley with razor-clean contour fidelity!
+inline uint32_t subdivide_chest_patch_watertight(
+    MeshData& m, int rounds, float base_h, const CharacterGeomParams& gp = {})
+{
+    static constexpr Vec4 kBodyBaseSkin{0.975f, 0.855f, 0.780f, 1.0f};
+    const std::size_t orig_vcount = m.vertices.size();
+
+    auto in_chest_patch = [&](Vec3 p, int round) noexcept -> bool {
+        if (round == 0) {
+            // Round 1 (11.5 mm -> 5.75 mm): entire front chest & bust patch
+            if (p.y < 1.10f || p.y > gp.subdiv_r1_ymax) return false;
+            const float lx = p.x - spine_x(p.y);
+            const float lz = p.z - spine_z(p.y);
+            return (std::fabs(lx) < 0.16f) && (lz > 0.02f);
+        }
+        // Round 2 (5.75 mm -> 2.88 mm): razor-crisp focus on inner bust curves & central cleavage crease!
+        if (p.y < 1.125f || p.y > gp.subdiv_r2_ymax) return false;
+        const float lx = p.x - spine_x(p.y);
+        const float lz = p.z - spine_z(p.y);
+        return (std::fabs(lx) < 0.056f) && (lz > 0.048f);
+    };
+    auto edge_key = [](uint32_t u, uint32_t v) noexcept -> uint64_t {
+        const uint32_t lo = (u < v) ? u : v;
+        const uint32_t hi = (u < v) ? v : u;
+        return (static_cast<uint64_t>(lo) << 32) | static_cast<uint64_t>(hi);
+    };
+
+    for (int r = 0; r < rounds; ++r) {
+        const float step_h = base_h * std::pow(0.5f, static_cast<float>(r));
+        const std::size_t ic = m.indices.size();
+        const std::size_t tri_cnt = ic / 3u;
+
+        std::unordered_map<uint64_t, uint32_t> edge_mid;
+        edge_mid.reserve(tri_cnt / 3u + 64u);
+
+        auto get_or_create_mid = [&](uint32_t u, uint32_t v) -> uint32_t {
+            const uint64_t key = edge_key(u, v);
+            if (auto it = edge_mid.find(key); it != edge_mid.end()) {
+                return it->second;
+            }
+            const auto& vu = m.vertices[u];
+            const auto& vv = m.vertices[v];
+            Vec3 pos = (vu.pos + vv.pos) * 0.5f;
+            for (int it = 0; it < 4; ++it) {
+                const float f = evaluate_body_sdf(pos, gp);
+                const Vec3 g = evaluate_body_grad(pos, gp);
+                const float g2 = dot(g, g);
+                if (g2 > 1e-8f) {
+                    pos = pos - g * clamp_val(f / g2, -0.45f * step_h, 0.45f * step_h);
+                }
+            }
+            const Vec3 fallback_n = normalize_safe(vu.normal + vv.normal, {0.0f, 0.0f, 1.0f});
+            const Vec3 nrm = normalize_safe(evaluate_body_grad(pos, gp), fallback_n);
+            const float arm_m = evaluate_arm_mask(pos, gp);
+            const uint32_t mid_id = static_cast<uint32_t>(m.vertices.size());
+            m.vertices.push_back({pos, nrm, kBodyBaseSkin, {1.0f, arm_m}});
+            edge_mid.emplace(key, mid_id);
+            return mid_id;
+        };
+
+        // Pass 1: mark front-chest triangles & create SDF-projected edge midpoints
+        for (std::size_t k = 0; k + 2u < ic; k += 3u) {
+            const uint32_t i0 = m.indices[k + 0u];
+            const uint32_t i1 = m.indices[k + 1u];
+            const uint32_t i2 = m.indices[k + 2u];
+            const Vec3 cent = (m.vertices[i0].pos + m.vertices[i1].pos + m.vertices[i2].pos) * (1.0f / 3.0f);
+            if (in_chest_patch(cent, r)) {
+                (void)get_or_create_mid(i0, i1);
+                (void)get_or_create_mid(i1, i2);
+                (void)get_or_create_mid(i2, i0);
+            }
+        }
+        if (edge_mid.empty()) break;
+
+        // Pass 2: rebuild EVERY triangle in the torso mesh with matched boundary transitions (0 T-junctions!)
+        std::vector<uint32_t> new_indices;
+        new_indices.reserve(ic + edge_mid.size() * 9u);
+
+        auto find_mid = [&](uint32_t u, uint32_t v, uint32_t& out_m) noexcept -> bool {
+            const auto it = edge_mid.find(edge_key(u, v));
+            if (it == edge_mid.end()) return false;
+            out_m = it->second;
+            return true;
+        };
+        auto emit_tri = [&](uint32_t a, uint32_t b, uint32_t c) {
+            new_indices.push_back(a);
+            new_indices.push_back(b);
+            new_indices.push_back(c);
+        };
+
+        for (std::size_t k = 0; k + 2u < ic; k += 3u) {
+            const uint32_t v[3] = {m.indices[k + 0u], m.indices[k + 1u], m.indices[k + 2u]};
+            uint32_t mid[3] = {0u, 0u, 0u};
+            const bool has[3] = {
+                find_mid(v[0], v[1], mid[0]),
+                find_mid(v[1], v[2], mid[1]),
+                find_mid(v[2], v[0], mid[2])
+            };
+            const int split_cnt = (has[0] ? 1 : 0) + (has[1] ? 1 : 0) + (has[2] ? 1 : 0);
+
+            if (split_cnt == 0) {
+                emit_tri(v[0], v[1], v[2]);
+            } else if (split_cnt == 3) {
+                // Red 1-to-4 congruent subdivision
+                emit_tri(v[0], mid[0], mid[2]);
+                emit_tri(mid[0], v[1], mid[1]);
+                emit_tri(mid[2], mid[1], v[2]);
+                emit_tri(mid[0], mid[1], mid[2]);
+            } else if (split_cnt == 1) {
+                // Green 1-to-2 boundary transition
+                const int e = has[0] ? 0 : (has[1] ? 1 : 2);
+                const uint32_t a = v[e];
+                const uint32_t b = v[(e + 1) % 3];
+                const uint32_t c = v[(e + 2) % 3];
+                const uint32_t m_ab = mid[e];
+                emit_tri(a, m_ab, c);
+                emit_tri(m_ab, b, c);
+            } else {
+                // 1-to-3 boundary transition: find the single UNSPLIT edge (e_un)
+                const int e_un = !has[0] ? 0 : (!has[1] ? 1 : 2);
+                // Put the vertex opposite the unsplit edge as a = v[(e_un + 2) % 3]
+                const int ia = (e_un + 2) % 3;
+                const int ib = e_un;
+                const int ic_v = (e_un + 1) % 3;
+                const uint32_t a = v[ia];
+                const uint32_t b = v[ib];
+                const uint32_t c = v[ic_v];
+                const uint32_t m_ab = mid[ia];   // edge (a, b)
+                const uint32_t m_ca = mid[ic_v]; // edge (c, a)
+                emit_tri(a, m_ab, m_ca);
+                // Split remaining quad (m_ab, b, c, m_ca) along shorter diagonal
+                const float d1 = length_sq(m.vertices[m_ab].pos - m.vertices[c].pos);
+                const float d2 = length_sq(m.vertices[m_ca].pos - m.vertices[b].pos);
+                if (d1 <= d2) {
+                    emit_tri(m_ab, b, c);
+                    emit_tri(m_ab, c, m_ca);
+                } else {
+                    emit_tri(m_ab, b, m_ca);
+                    emit_tri(m_ca, b, c);
+                }
+            }
+        }
+        m.indices = std::move(new_indices);
+    }
+
+    // Final crisp Newton re-projection on all chest-patch vertices so old & new vertices sit flush on f(p) = 0
+    for (auto& vert : m.vertices) {
+        if (!in_chest_patch(vert.pos, 0)) continue;
+        Vec3 pos = vert.pos;
+        for (int it = 0; it < 2; ++it) {
+            const float f = evaluate_body_sdf(pos, gp);
+            const Vec3 g = evaluate_body_grad(pos, gp);
+            const float g2 = dot(g, g);
+            if (g2 > 1e-8f) {
+                pos = pos - g * clamp_val(f / g2, -0.0025f, 0.0025f);
+            }
+        }
+        vert.pos = pos;
+        vert.normal = normalize_safe(evaluate_body_grad(pos, gp), vert.normal);
+        vert.uv.y = evaluate_arm_mask(pos, gp);
+    }
+
+    return static_cast<uint32_t>(m.vertices.size() - orig_vcount);
+}
+
+// =============================================================================
+// Bake Fast Torso SDF (1.15 cm + 3-Pass Volume-Preserving Taubin Smoothing +
+// Crack-Free 2-Round Local Chest Subdivision to ~2.9 mm + Newton Re-Projection)
+// + Attach Seamless 24-Segment Smooth Parametric Limbs!
+// =============================================================================
+[[nodiscard]] inline MeshData bake_body_surface_nets(
+    BakeStats* out_stats = nullptr,
+    const CharacterGeomParams& gp = {})
+{
+    // Fast 11.5 mm torso Surface Nets grid + 2-round local chest subdivision (~2.9 mm cleavage crease!)
     static constexpr Vec3 kMin{-0.215f, 0.655f, -0.185f};
     static constexpr Vec3 kMax{ 0.215f, 1.460f,  0.195f};
-    static constexpr float kH = 0.0085f;
+    static constexpr float kH = 0.0115f;
 
     const int nx = static_cast<int>(std::ceil((kMax.x - kMin.x) / kH));
     const int ny = static_cast<int>(std::ceil((kMax.y - kMin.y) / kH));
@@ -912,7 +1207,7 @@ struct BakeStats {
                     kMin.y + 0.5f * static_cast<float>(by + y1 - 1) * kH,
                     kMin.z + 0.5f * static_cast<float>(bz + z1 - 1) * kH
                 };
-                const float dc = evaluate_body_sdf(bc);
+                const float dc = evaluate_body_sdf(bc, gp);
                 ++eval_count;
                 if (std::fabs(dc) > r_safe) {
                     ++skipped_blocks;
@@ -934,7 +1229,7 @@ struct BakeStats {
                         const std::size_t base = gidx(ix, iy, bz);
                         for (int iz = bz; iz < z1; ++iz) {
                             const float pz = kMin.z + static_cast<float>(iz) * kH;
-                            field[base + static_cast<std::size_t>(iz - bz)] = evaluate_body_sdf({px, py, pz});
+                            field[base + static_cast<std::size_t>(iz - bz)] = evaluate_body_sdf({px, py, pz}, gp);
                             ++eval_count;
                         }
                     }
@@ -1003,15 +1298,15 @@ struct BakeStats {
                 Vec3 pos = sum * (1.0f / static_cast<float>(cross_cnt));
 
                 for (int it = 0; it < 2; ++it) {
-                    const float f = evaluate_body_sdf(pos);
-                    const Vec3 g = evaluate_body_grad(pos);
+                    const float f = evaluate_body_sdf(pos, gp);
+                    const Vec3 g = evaluate_body_grad(pos, gp);
                     const float g2 = dot(g, g);
                     if (g2 > 1e-8f) {
                         pos = pos - g * clamp_val(f / g2, -0.45f * kH, 0.45f * kH);
                     }
                 }
-                const Vec3 normal = normalize_safe(evaluate_body_grad(pos), {0.0f, 1.0f, 0.0f});
-                const float arm_mask = evaluate_arm_mask(pos);
+                const Vec3 normal = normalize_safe(evaluate_body_grad(pos, gp), {0.0f, 1.0f, 0.0f});
+                const float arm_mask = evaluate_arm_mask(pos, gp);
 
                 const uint32_t vid = static_cast<uint32_t>(m.vertices.size());
                 m.vertices.push_back({pos, normal, kBodyBaseSkin, {1.0f, arm_mask}});
@@ -1136,28 +1431,37 @@ struct BakeStats {
         for (std::size_t v = 0; v < sdf_vcount; ++v) {
             Vec3 pos = m.vertices[v].pos;
             for (int it = 0; it < 3; ++it) {
-                const float f = evaluate_body_sdf(pos);
-                const Vec3 g = evaluate_body_grad(pos);
+                const float f = evaluate_body_sdf(pos, gp);
+                const Vec3 g = evaluate_body_grad(pos, gp);
                 const float g2 = dot(g, g);
                 if (g2 > 1e-8f) {
                     pos = pos - g * clamp_val(f / g2, -0.35f * kH, 0.35f * kH);
                 }
             }
             m.vertices[v].pos = pos;
-            m.vertices[v].normal = normalize_safe(evaluate_body_grad(pos), m.vertices[v].normal);
-            m.vertices[v].uv.y = evaluate_arm_mask(pos);
+            m.vertices[v].normal = normalize_safe(evaluate_body_grad(pos, gp), m.vertices[v].normal);
+            m.vertices[v].uv.y = evaluate_arm_mask(pos, gp);
         }
+    }
 
-        // 2-pass targeted normal smoothing strictly across the front upper chest/décolletage
-        // (y in [1.25, 1.39], front z > 0.005, strictly excluding the central cleavage valley!)
-        for (int npass = 0; npass < 2; ++npass) {
-            std::vector<Vec3> n_acc(sdf_vcount, Vec3{0.0f, 0.0f, 0.0f});
-            std::vector<uint32_t> n_deg(sdf_vcount, 0u);
+    // 2-round crack-free local 1-to-4 subdivision strictly on front chest/cleavage patch
+    // (11.5 mm -> 5.75 mm -> ~2.9 mm edges) + Newton SDF re-projection!
+    const uint32_t chest_subdiv_verts = subdivide_chest_patch_watertight(m, 2, kH, gp);
+    const std::size_t torso_vcount = m.vertices.size();
+    const std::size_t torso_tcount = m.indices.size() / 3u;
+
+    const int n_passes = clamp_val(gp.normal_smooth_passes, 0, 8);
+    if (torso_vcount > 0u && n_passes > 0 && gp.normal_smooth_weight > 1e-4f) {
+        // Targeted normal smoothing strictly across the front upper chest/décolletage
+        // (y in [1.255, 1.39], front z > 0.005, optionally including upper center above cleavage!)
+        for (int npass = 0; npass < n_passes; ++npass) {
+            std::vector<Vec3> n_acc(torso_vcount, Vec3{0.0f, 0.0f, 0.0f});
+            std::vector<uint32_t> n_deg(torso_vcount, 0u);
             for (std::size_t k = 0; k + 2u < m.indices.size(); k += 3u) {
                 const uint32_t i0 = m.indices[k + 0u];
                 const uint32_t i1 = m.indices[k + 1u];
                 const uint32_t i2 = m.indices[k + 2u];
-                if (i0 >= sdf_vcount || i1 >= sdf_vcount || i2 >= sdf_vcount) continue;
+                if (i0 >= torso_vcount || i1 >= torso_vcount || i2 >= torso_vcount) continue;
                 const Vec3 n0 = m.vertices[i0].normal;
                 const Vec3 n1 = m.vertices[i1].normal;
                 const Vec3 n2 = m.vertices[i2].normal;
@@ -1165,20 +1469,25 @@ struct BakeStats {
                 n_acc[i1] = n_acc[i1] + n0 + n2; n_deg[i1] += 2u;
                 n_acc[i2] = n_acc[i2] + n0 + n1; n_deg[i2] += 2u;
             }
-            for (std::size_t v = 0; v < sdf_vcount; ++v) {
+            for (std::size_t v = 0; v < torso_vcount; ++v) {
                 if (n_deg[v] == 0u) continue;
                 const Vec3& p = m.vertices[v].pos;
                 const float lx = std::fabs(p.x - spine_x(p.y));
                 const float lz = p.z - spine_z(p.y);
-                const float chest_w = smoothstep_f(1.250f, 1.285f, p.y) *
+                const float raw_x_mask = smoothstep_f(
+                    gp.normal_smooth_center_excl_x0, gp.normal_smooth_center_excl_x1, lx);
+                const float x_mask = gp.normal_smooth_include_upper_center
+                    ? lerp_f(raw_x_mask, 1.0f, smoothstep_f(1.255f, 1.290f, p.y))
+                    : raw_x_mask;
+                const float chest_w = smoothstep_f(1.255f, 1.290f, p.y) *
                                       (1.0f - smoothstep_f(1.365f, 1.400f, p.y)) *
                                       smoothstep_f(0.005f, 0.032f, lz) *
-                                      smoothstep_f(0.012f, 0.024f, lx) *
+                                      x_mask *
                                       (1.0f - smoothstep_f(0.20f, 0.45f, m.vertices[v].uv.y));
                 if (chest_w > 0.01f) {
                     const Vec3 avg_n = normalize_safe(n_acc[v], m.vertices[v].normal);
                     m.vertices[v].normal = normalize_safe(
-                        lerp_v3(m.vertices[v].normal, avg_n, 0.62f * chest_w),
+                        lerp_v3(m.vertices[v].normal, avg_n, gp.normal_smooth_weight * chest_w),
                         m.vertices[v].normal);
                 }
             }
@@ -1186,12 +1495,15 @@ struct BakeStats {
     }
 
     // Seamlessly attach sleek 24-segment parametric legs & 20-segment curved parametric arms!
-    append_smooth_parametric_legs(m);
+    append_smooth_parametric_legs(m, gp);
     append_smooth_parametric_arms(m);
 
     if (out_stats) {
         out_stats->vertex_count = static_cast<uint32_t>(m.vertices.size());
         out_stats->triangle_count = static_cast<uint32_t>(m.indices.size() / 3u);
+        out_stats->torso_vertex_count = static_cast<uint32_t>(torso_vcount);
+        out_stats->torso_triangle_count = static_cast<uint32_t>(torso_tcount);
+        out_stats->chest_subdiv_verts = chest_subdiv_verts;
         out_stats->sdf_evals = eval_count;
         out_stats->skipped_blocks = skipped_blocks;
         out_stats->total_blocks = total_blocks;

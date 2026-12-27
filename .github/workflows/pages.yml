@@ -50,22 +50,24 @@ jobs:
 
       - name: Stage Fresh WebAssembly Bundle & Font Charset Audit
         run: |
-          mkdir -p fresh-bundle
+          mkdir -p fresh-bundle/character
           cp build-web/index.html fresh-bundle/index.html
+          cp build-web/character/index.html fresh-bundle/character/index.html
           cp build-web/robots.txt fresh-bundle/robots.txt
           cp build-web/gp_ui_subset.ttf fresh-bundle/gp_ui_subset.ttf
           cp build-web/golden_parabola.js fresh-bundle/golden_parabola.js
           cp build-web/golden_parabola.wasm fresh-bundle/golden_parabola.wasm
           cp build-web/golden_parabola.data fresh-bundle/golden_parabola.data
           python3 tools/subset_fonts.py --i18n-dir assets/i18n --data-dir assets/data --verify-font assets/fonts/gp_ui_subset.ttf --out-chars fresh-bundle/glyph_charset.txt
-          ls -lh fresh-bundle/
+          ls -lh fresh-bundle/ fresh-bundle/character/
 
       - name: Run Headless Browser Smoke Test Before Deploying Pages
         run: |
           npm install --no-save --prefix /tmp/gp-smoke playwright-core
           PW_CORE_PATH=/tmp/gp-smoke/node_modules/playwright-core node tools/web_smoke_test.mjs fresh-bundle
+          PW_CORE_PATH=/tmp/gp-smoke/node_modules/playwright-core node tools/character_studio_test.mjs fresh-bundle
 
-      - name: Assemble Non-Destructive Dual-Path Pages Site (/ Stable + /dev/ Preview)
+      - name: Assemble Non-Destructive Dual-Path Pages Site (/ Stable + /dev/ Preview + /dev/character/ Studio)
         env:
           TARGET_REF: ${{ github.ref }}
           RUN_ID: ${{ github.run_id }}
@@ -78,7 +80,7 @@ jobs:
           mkdir -p site
 
           if [ "$TARGET_REF" = "refs/heads/dev" ]; then
-            echo "[pages] Deploying DEV preview to /dev/ while strictly preserving stable root / ..."
+            echo "[pages] Deploying DEV preview to /dev/ and /dev/character/ while strictly preserving stable root / ..."
             for f in $CORE_FILES; do
               echo "  Preserving stable /$f"
               curl -fsSL --retry 3 --retry-delay 2 "${PAGES_BASE}/${f}?cb=${RUN_ID}" -o "site/${f}"
@@ -88,13 +90,20 @@ jobs:
             for f in $OPT_FILES; do
               curl -fsSL --retry 2 --retry-delay 1 "${PAGES_BASE}/${f}?cb=${RUN_ID}" -o "site/${f}" || cp "fresh-bundle/${f}" "site/${f}"
             done
-            mkdir -p site/dev
-            cp fresh-bundle/* site/dev/
-            echo "[pages] Dual-path site ready: stable / preserved + fresh /dev/ staged."
+            mkdir -p site/dev/character
+            for f in $CORE_FILES $OPT_FILES; do
+              cp "fresh-bundle/${f}" "site/dev/${f}"
+            done
+            cp fresh-bundle/character/index.html site/dev/character/index.html
+            test -s site/dev/character/index.html
+            grep -q "GP_CHARACTER_STUDIO" site/dev/character/index.html
+            echo "[pages] Dual-path site ready: stable / preserved + fresh /dev/ & /dev/character/ staged."
           else
-            echo "[pages] Deploying STABLE build to root / while preserving existing /dev/ (if live) ..."
-            cp fresh-bundle/* site/
-            mkdir -p tmp-dev
+            echo "[pages] Deploying STABLE build to root / (without /character/) while preserving existing /dev/ & /dev/character/ (if live) ..."
+            for f in $CORE_FILES $OPT_FILES; do
+              cp "fresh-bundle/${f}" "site/${f}"
+            done
+            mkdir -p tmp-dev/character
             dev_ok=1
             for f in $CORE_FILES; do
               if ! curl -fsSL --retry 2 --retry-delay 1 "${PAGES_BASE}/dev/${f}?cb=${RUN_ID}" -o "tmp-dev/${f}" || [ ! -s "tmp-dev/${f}" ]; then
@@ -107,8 +116,16 @@ jobs:
                 curl -fsSL --retry 1 "${PAGES_BASE}/dev/${f}?cb=${RUN_ID}" -o "tmp-dev/${f}" || true
               done
               mkdir -p site/dev
-              cp tmp-dev/* site/dev/
-              echo "[pages] Existing /dev/ preview preserved alongside fresh stable /."
+              for f in $CORE_FILES $OPT_FILES; do
+                if [ -f "tmp-dev/${f}" ]; then cp "tmp-dev/${f}" "site/dev/${f}"; fi
+              done
+              if curl -fsSL --retry 2 --retry-delay 1 "${PAGES_BASE}/dev/character/index.html?cb=${RUN_ID}" -o "tmp-dev/character/index.html" && [ -s "tmp-dev/character/index.html" ] && grep -q "GP_CHARACTER_STUDIO" tmp-dev/character/index.html; then
+                mkdir -p site/dev/character
+                cp tmp-dev/character/index.html site/dev/character/index.html
+                echo "[pages] Preserved existing /dev/ and /dev/character/ alongside fresh stable /."
+              else
+                echo "[pages] Existing /dev/ preview preserved alongside fresh stable /."
+              fi
             else
               echo "[pages] No live /dev/ preview detected yet; publishing stable root / cleanly."
             fi
@@ -116,6 +133,7 @@ jobs:
 
           ls -lh site/
           if [ -d site/dev ]; then ls -lh site/dev/; fi
+          if [ -d site/dev/character ]; then ls -lh site/dev/character/; fi
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

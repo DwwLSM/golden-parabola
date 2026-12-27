@@ -1,6 +1,7 @@
 #define DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS
 #include <doctest.h>
 
+#include "app/character_studio.hpp"
 #include "app/exterior_mesh_builder.hpp"
 #include "app/hud_renderer.hpp"
 #include "app/mesh_builder.hpp"
@@ -3935,4 +3936,133 @@ TEST_CASE("v0.1.14.2 P0 NPR 128x128 SDF Face Shadow Map, Flattened Anime Profile
         }
         CHECK(flipped_tris == 0u);
     }
+}
+
+TEST_CASE("v0.1.14.3 Character Studio Params, Roster, Wireframe Edges & Live SDF Rebuild") {
+    using namespace gp::app;
+
+    // 1. Mandatory v0.1.14.2 (0e71876) exact defaults on CharacterGeomParams & CharacterShaderParams
+    const bunny_sdf::CharacterGeomParams dg{};
+    CHECK(dg.top_anchor_x == doctest::Approx(0.058f));
+    CHECK(dg.top_anchor_y == doctest::Approx(1.278f));
+    CHECK(dg.top_anchor_z_off == doctest::Approx(0.046f));
+    CHECK(dg.r_top == doctest::Approx(0.043f));
+    CHECK(dg.low_full_x == doctest::Approx(0.071f));
+    CHECK(dg.low_full_y == doctest::Approx(1.196f));
+    CHECK(dg.low_full_z_off == doctest::Approx(0.094f));
+    CHECK(dg.r_bot == doctest::Approx(0.071f));
+    CHECK(dg.lobe_x == doctest::Approx(0.071f));
+    CHECK(dg.lobe_y == doctest::Approx(1.188f));
+    CHECK(dg.lobe_z_off == doctest::Approx(0.094f));
+    CHECK(dg.lobe_rx == doctest::Approx(0.076f));
+    CHECK(dg.lobe_ry == doctest::Approx(0.074f));
+    CHECK(dg.lobe_rz == doctest::Approx(0.084f));
+    CHECK(dg.lobe_rot_x == doctest::Approx(0.16f));
+    CHECK(dg.lobe_rot_y == doctest::Approx(0.14f));
+    CHECK(dg.slope_lobe_smin == doctest::Approx(0.020f));
+    CHECK(dg.k_bust_center == doctest::Approx(0.0020f));
+    CHECK(dg.k_bust_lower == doctest::Approx(0.024f));
+    CHECK(dg.k_bust_upper == doctest::Approx(0.040f));
+    CHECK(dg.center_att_inner == doctest::Approx(0.004f));
+    CHECK(dg.center_att_outer == doctest::Approx(0.016f));
+    CHECK(dg.upper_env_y0 == doctest::Approx(1.225f));
+    CHECK(dg.upper_env_y1 == doctest::Approx(1.320f));
+    CHECK(!dg.gate_center_att_by_y);
+    CHECK(dg.subdiv_r1_ymax == doctest::Approx(1.32f));
+    CHECK(dg.subdiv_r2_ymax == doctest::Approx(1.280f));
+    CHECK(dg.normal_smooth_passes == 2);
+    CHECK(dg.normal_smooth_weight == doctest::Approx(0.58f));
+    CHECK(dg.normal_smooth_center_excl_x0 == doctest::Approx(0.015f));
+    CHECK(dg.normal_smooth_center_excl_x1 == doctest::Approx(0.026f));
+    CHECK(!dg.normal_smooth_include_upper_center);
+
+    const gp::rhi::CharacterShaderParams ds{};
+    CHECK(ds.skin_cel_lo == doctest::Approx(0.40f));
+    CHECK(ds.skin_cel_hi == doctest::Approx(0.54f));
+    CHECK(ds.skin_cel_dark == doctest::Approx(0.76f));
+    CHECK(ds.cleavage_y_lo0 == doctest::Approx(1.120f));
+    CHECK(ds.cleavage_y_lo1 == doctest::Approx(1.155f));
+    CHECK(ds.cleavage_y_hi0 == doctest::Approx(1.242f));
+    CHECK(ds.cleavage_y_hi1 == doctest::Approx(1.280f));
+    CHECK(ds.cleavage_x_inner == doctest::Approx(0.003f));
+    CHECK(ds.cleavage_x_outer == doctest::Approx(0.019f));
+    CHECK(ds.cleavage_ao_strength == doctest::Approx(0.48f));
+    CHECK(ds.upper_chest_normal_blend == doctest::Approx(0.00f));
+    CHECK(ds.outline_width_mm == doctest::Approx(1.6f));
+    CHECK(!ds.outline_mask_front_chest);
+
+    // 2. Roster & Controller Headless Verification (all 5 variants + camera preservation + wireframe edges)
+    REQUIRE(kStudioCharacterRoster.size() == 5u);
+    CharacterStudioController ctrl;
+    ctrl.rebuild_headless(true);
+    const uint32_t v0 = ctrl.vertex_count();
+    const uint32_t t0 = ctrl.triangle_count();
+    const uint32_t e0 = ctrl.edge_count();
+    CHECK(v0 > 10000u);
+    CHECK(t0 > 20000u);
+    CHECK(e0 > 30000u);
+
+    // Switching characters preserves current camera angle & builds valid meshes + wireframe edge lists
+    ctrl.set_camera_preset(1);
+    ctrl.camera().orbit(40.0f, -15.0f);
+    const float saved_yaw = ctrl.camera().yaw;
+    const float saved_dist = ctrl.camera().distance;
+    for (const auto& entry : kStudioCharacterRoster) {
+        ctrl.select_character(entry.id, nullptr);
+        CHECK(std::string(ctrl.active_entry().id) == entry.id);
+        CHECK(ctrl.vertex_count() > 200u);
+        CHECK(ctrl.triangle_count() > 200u);
+        CHECK(ctrl.edge_count() > 300u);
+        CHECK(ctrl.camera().yaw == doctest::Approx(saved_yaw));
+        CHECK(ctrl.camera().distance == doctest::Approx(saved_dist));
+    }
+
+    // 3. Live Geometry Param JSON Rebuild & Watertightness + Safe Invalid-JSON Handling
+    ctrl.select_character("anime_straight_drop", nullptr);
+    const uint32_t rc_before = ctrl.rebuild_count();
+    ctrl.set_geom_params_json("{not valid json!!", nullptr);
+    CHECK(ctrl.rebuild_count() == rc_before); // Malformed JSON safely ignored (no exceptions!)
+
+    ctrl.set_geom_params_json(
+        R"({"lobe_rx": 0.092, "top_anchor_y": 1.298, "gate_center_att_by_y": true, "subdiv_r1_ymax": 1.38, "normal_smooth_include_upper_center": true})",
+        nullptr);
+    CHECK(ctrl.rebuild_count() == rc_before + 1u);
+    CHECK(ctrl.geom_params().lobe_rx == doctest::Approx(0.092f));
+    CHECK(ctrl.geom_params().top_anchor_y == doctest::Approx(1.298f));
+    CHECK(ctrl.geom_params().gate_center_att_by_y);
+    CHECK(ctrl.geom_params().subdiv_r1_ymax == doctest::Approx(1.38f));
+    CHECK(ctrl.geom_params().normal_smooth_include_upper_center);
+    // Larger subdiv_r1_ymax + fuller bust lobe produces more vertices cleanly
+    CHECK(ctrl.vertex_count() != v0);
+
+    // 4. Shader Params JSON Update & Reset Defaults
+    ctrl.set_shader_params_json(
+        R"({"cleavage_ao_strength": 0.88, "upper_chest_normal_blend": 0.45, "outline_width_mm": 2.4, "outline_mask_front_chest": true, "debug_view": 1})");
+    CHECK(ctrl.shader_ctrl().shader.cleavage_ao_strength == doctest::Approx(0.88f));
+    CHECK(ctrl.shader_ctrl().shader.upper_chest_normal_blend == doctest::Approx(0.45f));
+    CHECK(ctrl.shader_ctrl().shader.outline_width_mm == doctest::Approx(2.4f));
+    CHECK(ctrl.shader_ctrl().shader.outline_mask_front_chest);
+    CHECK(ctrl.shader_ctrl().debug_view == 1);
+
+    // Roster & stats JSON serialize cleanly and parse back
+    const auto rj = nlohmann::json::parse(ctrl.roster_json(), nullptr, false);
+    REQUIRE(!rj.is_discarded());
+    CHECK(rj.size() == 5u);
+    const auto sj = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
+    REQUIRE(!sj.is_discarded());
+    CHECK(sj["geom"]["lobe_rx"].get<float>() == doctest::Approx(0.092f));
+    CHECK(sj["shader"]["cleavage_ao_strength"].get<float>() == doctest::Approx(0.88f));
+
+    ctrl.reset_defaults(nullptr);
+    CHECK(ctrl.geom_params() == dg);
+    CHECK(ctrl.shader_ctrl().shader.cleavage_ao_strength == doctest::Approx(0.48f));
+    CHECK(ctrl.shader_ctrl().debug_view == 0);
+    CHECK(ctrl.vertex_count() == v0);
+    CHECK(ctrl.triangle_count() == t0);
+    CHECK(ctrl.edge_count() == e0);
+
+    // 5. Studio stage mesh valid & finite
+    const auto stage = build_studio_stage_mesh();
+    CHECK(stage.vertices.size() > 60u);
+    CHECK(stage.indices.size() > 120u);
 }

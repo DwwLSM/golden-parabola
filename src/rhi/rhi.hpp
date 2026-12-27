@@ -56,6 +56,23 @@ struct TextureHandle {
     [[nodiscard]] constexpr bool valid() const noexcept { return id != 0u; }
 };
 
+// Runtime-tunable NPR Character Shader & Outline Params (Exact v0.1.14.2 / 0e71876 Defaults!)
+struct CharacterShaderParams {
+    float skin_cel_lo{0.40f};
+    float skin_cel_hi{0.54f};
+    float skin_cel_dark{0.76f};
+    float cleavage_y_lo0{1.120f};
+    float cleavage_y_lo1{1.155f};
+    float cleavage_y_hi0{1.242f};
+    float cleavage_y_hi1{1.280f};
+    float cleavage_x_inner{0.003f};
+    float cleavage_x_outer{0.019f};
+    float cleavage_ao_strength{0.48f};
+    float upper_chest_normal_blend{0.00f};
+    float outline_width_mm{1.6f};
+    bool outline_mask_front_chest{false};
+};
+
 struct SceneUniforms {
     Mat4 view_proj{};
     Mat4 model{};
@@ -68,6 +85,8 @@ struct SceneUniforms {
     float glossiness{0.2f};
     float time_sec{0.0f};
     float highlight_boost{0.0f}; // Subtle diegetic hover highlight [0..1]
+    int debug_view{0};           // 0=Final NPR/Toon, 1=Normals RGB, 2=Neutral Clay, 3=Wireframe Overlay
+    CharacterShaderParams char_shader{};
 };
 
 class IRenderBackend {
@@ -103,6 +122,8 @@ public:
     virtual void draw_bunny_mesh(
         MeshHandle handle, TextureHandle face_tex, TextureHandle face_sdf_tex,
         const SceneUniforms& u, bool draw_outline = true) noexcept = 0;
+    virtual void draw_wireframe_lines(
+        MeshHandle handle, const SceneUniforms& u, Vec4 line_color, bool animate_breathing = false) noexcept = 0;
     virtual void draw_textured_3d_mesh(MeshHandle handle, TextureHandle tex, const SceneUniforms& u, bool transparent = false) noexcept = 0;
 
     // 2D HUD / Safe-Frame & Textured Overlay (Font Atlas / Exhibition Art Card) passes

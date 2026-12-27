@@ -1,51 +1,36 @@
-# `plan.md` — 《黄金抛物线》（Golden Parabola）动态工程计划（`v0.1.14.2` dev 预览：原神级 NPR 二次元渲染三件套、扁平动漫面部平面与局部胸沟 1-to-4 细分重投影）
+# `plan.md` — 《黄金抛物线》（Golden Parabola）动态工程计划（`v0.1.14.3` dev 预览：`/dev/character/` 实时角色工坊与参数调试台）
 
 > [!IMPORTANT]
 > **动态工作假设、严苛熔断治理与 `dev`-Only 发布红线**
-> 本文件面向 `PROPOSAL v0.1.14.2` 的动态工程计划（基于 `dev@298d168`，完整保留全部 `v0.1.14.1` 玩法、输入、男厕与 90 年代校园修复）。
-> - **熔断红线（Raised Bar）**：内部工程曲线（如 2D SDF 脸部阴影分布曲线、描边距离缩放公式、局部细分 1–2 轮选择）可按实机表现调优，**严禁以熔断为由**：
->   - 退回使用球面 3D 顶点法线为二次元脸部打光（必须使用 2D SDF 脸部阴影贴图）；
->   - 省去着色反面剔除（Inverted-Hull）卡通描边通道，或让描边发黑/糊住五官与睫毛；
->   - 压暗肤色/脸部亮度低于 `v0.1.13` 基准权重，或把紧贴的 `±0.071f / rx=0.076f` 胸瓣硬拉开成宽缝；
->   - 在局部细分的胸口区域产生网格裂缝或 T-Junction。
-> - **分支发布红线（STRICT `dev` ONLY）**：版本号升至 `0.1.14.2`，所有提交、CI 与预览部署仅限 `dev` 分支与 `/dev/` 页面；**严禁合入 `main`、严禁推送 `main`、严禁创建或推送任何 Release Tag**，待用户人工验收 `/dev/` 后再决定。
+> 本文件面向 `PROPOSAL v0.1.14.3` 的动态工程计划（基于 `dev@0e71876`，完整保留全部 `v0.1.14.2` 原神级 NPR 渲染与玩法基线）。
+> - **熔断红线（Raised Bar）**：严禁使用外部 JS/Three.js 近似渲染替代真实 C++23 SDF + WebGL2 引擎；严禁省略或降级左侧可扩展角色名册、无 Pointer Lock 的轨道/平移/缩放相机、全部 4 种调试视图（含 `Normals RGB` 与 WebGL2 兼容 `GL_LINES` 线框叠层）、实时 SDF 几何重建滑块、实时 60 FPS 着色器/描边 uniform 滑块、以及 `Copy C++ Params` / `Export & Import JSON` / `Reset Defaults`。
+> - **分支发布红线（STRICT `dev` ONLY）**：版本号升至 `0.1.14.3`，所有提交、CI 与 Pages 部署仅限 `dev` 分支与 `/dev/` + `/dev/character/` 预览路径；**严禁合入 `main`、严禁推送 `main`、严禁创建或推送任何 Release Tag**，待用户人工验收 `/dev/character/` 后再决定。
 
 ---
 
-## 1. `v0.1.14.2` 核心工程方案
+## 1. `v0.1.14.3` 核心工程架构（100% 共享 Wasm 引擎 1:1 像素一致）
 
-### 1.1 P0 — 原神级 NPR 二次元渲染三件套（`bunny_head_hair.hpp`, `shaders.hpp`, `rhi.hpp`, `rhi_gl.hpp`, `main.cpp`）
-1. **程序化 `128×128` 2D SDF 脸部阴影贴图（零外部文件）**：
-   - 在 `bunny_head_hair.hpp` 新增 `generate_anime_face_sdf_shadow_map()`，启动时纯内存生成对称平滑的 `128×128` RGBA8 脸部阴影阈值图（刻画额头鬓角、眉眼明区、精巧鼻梁/鼻尖三角影与面颊下颌扫影轮廓）。
-   - `CHANNEL A`（`shaders.hpp`）完全摒弃球面 3D 顶点法线打光：取主光水平方向与头部世界前向/右向夹角 `acos(dot(H_f, L_xz)) / pi`，按左右光照侧翻转采样 `u`（`l_dot_r >= 0 ? fuv.x : 1.0 - fuv.x`），与 `uFaceSdfTex` 平滑阈值比较，呈现干净利落的 2D 动漫扫影。
-   - 在夜店外景按 `fp.door_pose` 局部空间设置柔和 37° 前侧主光，保证全 9 种户型旋转下都能展现自然立体的二次元脸部扫影与高光过渡。
-2. **暖调二阶赛璐璐色阶 + 精确 `v0.1.13` 亮度基准**：
-   - 严格保持 `v0.1.13` 权重零压暗：脸部 `0.78 / 0.54 / fill 0.28`，下限 `0.68`，`0.95` 单段温和肩部（上限 `1.06`）；身体肤色 `0.74 / 0.56 / ndl2 0.22 / ndl3 0.26`，下限 `0.60`，`0.95` 单段温和肩部（上限 `1.04`）。
-   - 肤色暗部统一采用暖桃粉赛璐璐阴影 `vec3(0.95, 0.80, 0.78)`，银白发丝暗部采用清透淡蓝紫赛璐璐阴影 `vec3(0.84, 0.86, 0.98)`，彻底杜绝发灰发脏。
-3. **和谐着色反面剔除（Inverted-Hull）卡通描边通道**：
-   - 在 `rhi_gl.hpp` 新增 `prog_bunny_outline_` 渲染通道，对 `AnimeBunnyGirl` 在主绘制后执行 `glEnable(GL_CULL_FACE); glCullFace(GL_FRONT);` 外扩描边（基准 `1.6 mm` + 距离自适应缩放，同步完全一致的 GPU 呼吸微动）。
-   - 在 `assemble_stylized_bunny_character` 末尾统一校验全网格三角面朝外 CCW 绕序，确保零错面翻转覆盖前景。
-   - 描边按材质着色（肤色暖棕红、银发深灰紫、紧身衣深炭紫、红边深绯红，**绝不使用 `#000000` 纯黑**），并在正面面部五官 UV 窗、3D 上睫毛及眼前内层刘海尖将外扩权重清零（`outline_w = 0.0`），确保五官清透无糊边。
+### 1.1 运行时参数结构体（严格精确匹配 `v0.1.14.2` / `0e71876` 基线默认值）
+- **`CharacterGeomParams`（`src/app/bunny_sdf_body.hpp`）**：完整提取水滴上斜坡、胸瓣椭球、躯干融合权重与 `gate_center_att_by_y`、局部胸口细分 `subdiv_r1_ymax`/`subdiv_r2_ymax`、以及上胸法线平滑（含 `normal_smooth_include_upper_center`）共 32 个运行时参数，默认构造与 `0e71876` 逐比特一致。
+- **`CharacterShaderParams`（`src/rhi/rhi.hpp`, `src/rhi/shaders.hpp`, `src/rhi/rhi_gl.hpp`）**：完整提取肤色二阶赛璐璐阈值、乳沟 AO 区间与强度、`upper_chest_normal_blend`（默认 `0.00`）、描边宽度 `outline_width_mm`（默认 `1.6`）与 `outline_mask_front_chest`（默认 `false`），并新增 `uDebugView`（`0 = Final NPR`, `1 = Vertex Normals RGB`, `2 = Neutral Gray Clay`, `3 = Wireframe / Edge Overlay`）与跨端 `GL_LINES` 去重线框渲染管线 `prog_wireframe_`（同步 GPU 呼吸微动 + `GL_POLYGON_OFFSET_FILL` 零闪烁）。
 
-### 1.2 P0 — 扁平动漫正面面部平面 + 鲜明侧脸轮廓（`bunny_head_hair.hpp`）
-- 升级 `append_sculpted_anime_head`（加密至 `34×48` 网格）：
-  - 在 `|theta| < 0.65 rad` 正面面部区域平滑压平球面鼓胀，消除脸颊膨胀与眼部透视拉伸；
-  - 雕琢清晰的二次元侧脸剪影：轻柔眉弓 → 精巧翘鼻尖 → 微微内凹的人中 → 柔和唇峰 → 紧凑微翘的 V 形下巴；
-  - 虹膜眼窝微内凹并配微微隆起的上睑檐与 3D 弧形上睫毛丝带，3/4 与正侧视角自带真实手办立体景深。
+### 1.2 独立角色工坊模块（`src/app/character_studio.hpp` + `src/app/main.cpp`）
+- **单 Wasm 二进制双入口**：`main.cpp` 在启动前检测 `window.GP_CHARACTER_STUDIO === true`（或 `/character` 路径 / `--character-studio` CLI），进入轻量快速工坊模式（跳过男厕/校园静态资产构建，设置 `SDL_EMSCRIPTEN_KEYBOARD_ELEMENT=#canvas` 释放表单键鼠输入，零 Pointer Lock 劫持）。
+- **可扩展数据驱动名册**：`kStudioCharacterRoster` 统一注册现有 5 个兔女郎变体（`StraightDrop` / `Scooped` / `ClassicDeadpan` / `RetroEllipsoid` / `GreasyUncle`）及类别分组，后续 Comic-Con Coser 角色直接追加表项即可自动呈现。
+- **GPU 缓冲复用防泄漏**：几何重建通过 `replace_static_mesh` 原地替换角色与线框 VAO/VBO/EBO，实测记录精确 `rebuild_ms` 与顶点数/三角面数/边数。
 
-### 1.3 P0 — 水密局部胸口/乳沟 1-to-4 细分 + 牛顿 SDF 重投影（`bunny_sdf_body.hpp`）
-- 保持 `v0.1.13` 紧贴饱满胸型参数（`top_anchor ±0.058`, `lobe_c ±0.071`, 椭球半径 `{0.076, 0.074, 0.084}`, `kUPeak = 0.148`），绝不拉宽成平缝。
-- 躯干其余部位恢复高效 `kH = 0.0115f` Surface Nets 网格；在 3 轮 Taubin 平滑与重投影后，仅对前胸乳沟补丁（`y in [1.10, 1.32]`, `|lx| < 0.16`, `lz > 0.02`）执行 **2 轮水密 Red-Green 局部细分**（1-to-4 内部细分 + 边界环 1-to-2 / 1-to-3 无缝过渡，零裂缝、零 T-Junction），局部边长由 `11.5 mm` 细化至 `~2.9 mm`。
-- 所有新插入顶点直接做 4 步牛顿迭代投影至 `evaluate_body_sdf(p) = 0` 并重算精确解析梯度法线，保留窄中线 `k_bust_wall` 衰减（`|lx| < 0.016 m`）与紧贴接触缝暖桃色 AO。
+### 1.3 三栏工坊前端与双路径部署（`web/character.html` + `pages.yml` + `ci.yml`）
+- **三栏深色工坊 UI**：左栏可扩展名册 + 兔耳/脸型/托盘开关，中栏像素级自适应 WebGL2 视口 + 5 组机位预设 + 4 种调试模式 + 呼吸/底座开关 + 实时网格统计条，右栏 4 组可折叠参数面板（着色器 60 FPS 即时更新、SDF 150 ms 防抖重建）+ `Copy C++ Params` / `Export JSON` / `Import JSON` / `Reset Defaults`。
+- **Pages 非破坏式发布**：`dev` 推送同步发布 `/dev/` 与 `/dev/character/` 并严守稳定根路径 `/`；未来 `main` 推送继续保留 `/dev/` 与 `/dev/character/` 且不在稳定根路径 `/` 暴露 `/character/`。
 
 ---
 
 ## 2. 迭代阶段清单
 
-- [x] **Stage 1 — 审查 `dev@298d168` 着色器、RHI、头部与 SDF 躯干源码**
-- [x] **Stage 2 — 实现 2D SDF 脸部阴影贴图、暖调二阶赛璐璐色阶与着色 Inverted-Hull 描边通道**
-- [x] **Stage 3 — 重塑扁平动漫面部平面、鲜明侧脸轮廓与微内凹眼窝**
-- [x] **Stage 4 — 实现水密局部胸口 1-to-4 细分与牛顿 SDF 重投影（精确 `v0.1.13` 胸型基准）**
-- [x] **Stage 5 — 增补 C++23 单元测试与 Playwright 正面 / 3/4 / 侧脸高清抓取，本地 `-Werror` 全绿验证（39/39 用例、2,563,768 断言全过）**
-- [ ] **Stage 6 — 升版本至 `0.1.14.2`，仅推送 `dev`，等待四端 CI 与 `/dev/` Pages 部署全绿**
-- [ ] **Stage 7 — 高清复核正面、3/4 与侧脸实机 WebGL2 渲染帧并严守 `dev`-Only 停止线**
+- [x] **Stage 1 — 抽离 `CharacterGeomParams` 与 `CharacterShaderParams`（精确 `0e71876` 基线）**
+- [x] **Stage 2 — 实现 `src/app/character_studio.hpp` 与 WebGL2 兼容 `GL_LINES` 线框通道**
+- [x] **Stage 3 — 在 `main.cpp` / `CMakeLists.txt` 接入共享 Wasm 工坊模式与全部 `_gp_studio_*` C ABI**
+- [x] **Stage 4 — 构建三栏 `web/character.html` 交互式角色工坊与参数导出面板**
+- [x] **Stage 5 — 更新 `pages.yml` / `ci.yml`，增补 C++23 单元测试与 Playwright `tools/character_studio_test.mjs`**
+- [x] **Stage 6 — 本地 C++23 `-Werror` 全套测试与 JS 语法检查全绿（40/40 用例、2,563,873 断言全过）**
+- [ ] **Stage 7 — 仅推送 `dev`，等待四端 CI 与 `/dev/` + `/dev/character/` 部署全绿并高清验收渲染帧**

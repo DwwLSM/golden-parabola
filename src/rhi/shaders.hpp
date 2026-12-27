@@ -64,13 +64,25 @@ uniform vec3 uEmergencyGreen;
 uniform float uLightLevel;
 uniform float uGlossiness;
 uniform float uHighlightBoost;
+uniform int uDebugView;
 
 out vec4 FragColor;
 
 void main() {
     vec3 N = normalize(vNormal);
+    if (!gl_FrontFacing) N = -N;
     vec3 L = normalize(uLightDir);
     float ndl = max(dot(N, L), 0.0);
+
+    if (uDebugView == 1) {
+        FragColor = vec4(N * 0.5 + 0.5, 1.0);
+        return;
+    }
+    if (uDebugView == 2 || uDebugView == 3) {
+        float hemi = 0.24 + 0.56 * (dot(N, L) * 0.5 + 0.5) + 0.16 * max(N.y, 0.0);
+        FragColor = vec4(vec3(0.75, 0.77, 0.80) * clamp(hemi, 0.20, 1.02), 1.0);
+        return;
+    }
 
     // 3-step Stanley Parable / Toon cel ramp
     float cel = ndl > 0.72 ? 1.0 : (ndl > 0.28 ? 0.68 : 0.36);
@@ -509,8 +521,25 @@ uniform vec3 uLightColor;
 uniform vec3 uAmbientColor;
 uniform float uLightLevel;
 uniform float uHighlightBoost;
+uniform int uDebugView;
+uniform float uSkinCelLo;
+uniform float uSkinCelHi;
+uniform float uSkinCelDark;
+uniform float uCleavageYLo0;
+uniform float uCleavageYLo1;
+uniform float uCleavageYHi0;
+uniform float uCleavageYHi1;
+uniform float uCleavageXInner;
+uniform float uCleavageXOuter;
+uniform float uCleavageAoStrength;
+uniform float uUpperChestNormalBlend;
 
 out vec4 FragColor;
+
+float safe_smoothstep(float e0, float e1, float x) {
+    float hi = max(e1, e0 + 0.0001);
+    return smoothstep(e0, hi, x);
+}
 
 void main() {
     vec3 N = normalize(vNormal);
@@ -520,6 +549,21 @@ void main() {
     // Character-aligned cool-neon back rim (L2) and warm front beauty fill (L3)
     vec3 L2 = normalize(vec3(-L1.x, 0.52, -L1.z));
     vec3 L3 = normalize(vec3(L1.x * 0.55 + vHeadFwd.x * 0.52, 0.36, L1.z * 0.55 + vHeadFwd.z * 0.52));
+
+    // Character Studio Visual Debug Modes (1 = Vertex Normals RGB, 2/3 = Neutral Gray Clay)
+    if (uDebugView == 1) {
+        FragColor = vec4(N * 0.5 + 0.5, 1.0);
+        return;
+    }
+    if (uDebugView == 2 || uDebugView == 3) {
+        float clay_l1 = max(dot(N, L1), 0.0);
+        float clay_l2 = max(dot(N, L2), 0.0);
+        float clay_l3 = max(dot(N, L3), 0.0);
+        float clay_val = 0.22 + 0.62 * clay_l1 + 0.12 * clay_l2 + 0.14 * clay_l3 + 0.06 * max(N.y, 0.0);
+        vec3 clay_col = vec3(0.76, 0.77, 0.79) * clamp(clay_val, 0.18, 1.04);
+        FragColor = vec4(clay_col, 1.0);
+        return;
+    }
 
     float ndl2 = max(dot(N, L2), 0.0);
     float ndl3 = max(dot(N, L3), 0.0);
@@ -655,24 +699,36 @@ void main() {
 
         // Crisp Warm 2-Tone Cel Ramp + Exact v0.1.13 Luminous Porcelain Brightness Baseline!
         vec3 skin_albedo = vColor.rgb;
-        float wrap_skin = clamp(dot(N, L1) * 0.42 + 0.58, 0.0, 1.0);
-        float skin_cel_step = smoothstep(0.40, 0.54, wrap_skin);
-        float skin_cel = mix(0.76, 1.00, skin_cel_step);
+        vec3 N_skin = N;
+        if (uUpperChestNormalBlend > 0.0001) {
+            float uc_mask = smoothstep(1.225, 1.270, y)
+                          * (1.0 - smoothstep(1.360, 1.400, y))
+                          * smoothstep(0.005, 0.035, lz)
+                          * (1.0 - arm_excl);
+            vec3 N_uc_target = normalize(vHeadFwd + vec3(0.0, 0.25, 0.0));
+            N_skin = normalize(mix(N, N_uc_target, clamp(uUpperChestNormalBlend, 0.0, 0.85) * uc_mask));
+        }
+        float wrap_skin = clamp(dot(N_skin, L1) * 0.42 + 0.58, 0.0, 1.0);
+        float skin_cel_step = safe_smoothstep(uSkinCelLo, uSkinCelHi, wrap_skin);
+        float skin_cel = mix(uSkinCelDark, 1.00, skin_cel_step);
         float shadow_t = 1.0 - skin_cel_step;
         vec3 skin_tint = mix(skin_albedo, skin_albedo * vec3(0.95, 0.80, 0.78), shadow_t * 0.42);
 
         // Delicate warm peach-rose contact crease AO hugging the locally subdivided central cleavage line
-        float valley_y = smoothstep(1.120, 1.155, y) * (1.0 - smoothstep(1.242, 1.280, y));
-        float valley_x = 1.0 - smoothstep(0.003, 0.019, abs(lx));
+        float valley_y = safe_smoothstep(uCleavageYLo0, uCleavageYLo1, y)
+                       * (1.0 - safe_smoothstep(uCleavageYHi0, uCleavageYHi1, y));
+        float valley_x = 1.0 - safe_smoothstep(uCleavageXInner, uCleavageXOuter, abs(lx));
         float valley_z = smoothstep(0.045, 0.095, lz);
         float inward_n = clamp(abs(N.x) * 0.85 + (1.0 - max(dot(N, vHeadFwd), 0.0)) * 0.25, 0.0, 1.0);
         float cleavage_ao = valley_y * valley_x * valley_z * (0.38 + 0.62 * inward_n) * (1.0 - arm_excl);
-        skin_tint = mix(skin_tint, skin_tint * vec3(0.92, 0.73, 0.70), cleavage_ao * 0.48);
+        skin_tint = mix(skin_tint, skin_tint * vec3(0.92, 0.73, 0.70), cleavage_ao * uCleavageAoStrength);
 
         // Exact v0.1.13 weights: uAmbientColor * 0.74, uLightColor * 0.56, ndl2 * 0.22, ndl3 * 0.26
+        float ndl2_s = max(dot(N_skin, L2), 0.0);
+        float ndl3_s = max(dot(N_skin, L3), 0.0);
         vec3 raw_skin_light = uAmbientColor * 0.74 + uLightColor * (skin_cel * 0.56)
-                            + vec3(0.14, 0.12, 0.18) * (ndl2 * 0.22)
-                            + vec3(0.24, 0.20, 0.19) * (ndl3 * 0.26);
+                            + vec3(0.14, 0.12, 0.18) * (ndl2_s * 0.22)
+                            + vec3(0.24, 0.20, 0.19) * (ndl3_s * 0.26);
         float skin_luma = dot(raw_skin_light, vec3(0.34, 0.44, 0.22));
         vec3 warm_skin_light = mix(raw_skin_light, vec3(skin_luma) * vec3(1.03, 0.99, 0.93), 0.30);
         // Single gentle top highlight shoulder (>= 0.95, cap 1.04, floor 0.60)
@@ -723,9 +779,9 @@ void main() {
         vec3 base_lit = vColor.rgb * diffuse_light;
         if (gloss > 0.12 && gloss < 0.22 && vColor.r > 0.90 && vColor.g > 0.80) {
             float wrap_h = clamp(dot(N, L1) * 0.42 + 0.58, 0.0, 1.0);
-            float h_step = smoothstep(0.40, 0.54, wrap_h);
+            float h_step = safe_smoothstep(uSkinCelLo, uSkinCelHi, wrap_h);
             vec3 skin_tint = mix(vColor.rgb, vColor.rgb * vec3(0.95, 0.80, 0.78), (1.0 - h_step) * 0.42);
-            vec3 raw_hl = uAmbientColor * 0.74 + uLightColor * (mix(0.76, 1.00, h_step) * 0.56)
+            vec3 raw_hl = uAmbientColor * 0.74 + uLightColor * (mix(uSkinCelDark, 1.00, h_step) * 0.56)
                         + vec3(0.14, 0.12, 0.18) * (ndl2 * 0.22)
                         + vec3(0.24, 0.20, 0.19) * (ndl3 * 0.26);
             float hl_luma = dot(raw_hl, vec3(0.34, 0.44, 0.22));
@@ -766,6 +822,8 @@ uniform mat4 uViewProj;
 uniform mat4 uModel;
 uniform vec3 uCamPos;
 uniform float uTime;
+uniform float uOutlineWidthM;
+uniform float uOutlineMaskFrontChest;
 
 out vec3 vLocalPos;
 out vec4 vColor;
@@ -805,6 +863,17 @@ void main() {
                             * (1.0 - smoothstep(0.068, 0.095, abs(aPos.x)));
         float tip_taper = 1.0 - smoothstep(0.45, 0.85, clamp(aUv.y, 0.0, 1.0)) * is_inner_bang;
         w = 0.82 * (1.0 - is_inner_bang * 0.88) * tip_taper;
+    } else if (aUv.x > 0.5 && aUv.x <= 1.5) {
+        if (uOutlineMaskFrontChest > 0.5) {
+            // Zero outline extrusion strictly across front upper-chest interior while keeping outer silhouette outlines!
+            float arm_excl = smoothstep(0.30, 0.56, clamp(aUv.y, 0.0, 1.0));
+            float fc_y = smoothstep(1.13, 1.17, aPos.y) * (1.0 - smoothstep(1.36, 1.40, aPos.y));
+            float fc_z = smoothstep(0.020, 0.045, aPos.z);
+            float fc_x = 1.0 - smoothstep(0.115, 0.145, abs(aPos.x));
+            float fc_n = smoothstep(0.28, 0.52, aNormal.z);
+            float front_chest_interior = fc_y * fc_z * fc_x * fc_n * (1.0 - arm_excl);
+            w *= (1.0 - front_chest_interior);
+        }
     } else if (aUv.x >= -0.5 && aUv.x <= 0.5) {
         // Zero outline on 3D upper eyelashes (uv.y ~ 0.11) so eyes stay razor-clean!
         if (aUv.y > 0.08 && aUv.y < 0.135 && aPos.y > 1.44 && aPos.z > 0.03) {
@@ -821,10 +890,10 @@ void main() {
     vec4 wp = uModel * vec4(anim_pos, 1.0);
     vec3 wn = normalize(mat3(uModel) * aNormal);
 
-    // Distance-aware 1.6 mm base thickness: stays delicate close up, readable at mid-range!
+    // Distance-aware tunable base thickness (default 1.6 mm): stays delicate close up, readable at mid-range!
     float dist = length(uCamPos - wp.xyz);
     float dist_scale = clamp(dist / 1.15, 0.65, 1.85);
-    float extrude = 0.0016 * dist_scale * w;
+    float extrude = uOutlineWidthM * dist_scale * w;
 
     wp.xyz += wn * extrude;
     vOutlineW = w;
@@ -880,6 +949,46 @@ void main() {
     out_col *= clamp(uLightLevel, 0.35, 1.0);
     out_col += vec3(0.98, 0.84, 0.26) * (uHighlightBoost * 0.18);
     FragColor = vec4(out_col, 1.0);
+}
+)GLSL";
+
+// -----------------------------------------------------------------------------
+// 4c-3. Character Studio Wireframe Edge Overlay Shader (GL_LINES — WebGL2 & GL 3.3 Safe!)
+// -----------------------------------------------------------------------------
+inline constexpr const char* kWireframeVertBody = R"GLSL(
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 aColor;
+layout(location = 3) in vec2 aUv;
+
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform float uTime;
+uniform float uAnimateBreathing;
+
+void main() {
+    vec3 anim_pos = aPos;
+    if (uAnimateBreathing > 0.5) {
+        float br = sin(uTime * 2.2);
+        float sway = sin(uTime * 1.05);
+        float upper_lift = smoothstep(1.04, 1.38, aPos.y);
+        float chest_band = smoothstep(1.02, 1.22, aPos.y) * (1.0 - 0.72 * smoothstep(1.34, 1.48, aPos.y));
+        float front_chest = smoothstep(0.00, 0.11, aPos.z);
+        anim_pos.y += 0.0030 * br * upper_lift;
+        anim_pos.z += 0.0036 * br * chest_band * front_chest;
+        anim_pos.x += 0.0022 * sway * smoothstep(0.42, 1.32, aPos.y);
+    }
+    vec4 wp = uModel * vec4(anim_pos + aNormal * 0.00035, 1.0);
+    gl_Position = uViewProj * wp;
+}
+)GLSL";
+
+inline constexpr const char* kWireframeFragBody = R"GLSL(
+uniform vec4 uWireColor;
+out vec4 FragColor;
+
+void main() {
+    FragColor = uWireColor;
 }
 )GLSL";
 

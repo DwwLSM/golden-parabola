@@ -1185,15 +1185,31 @@ inline void ensure_outward_ccw_winding(MeshData& m) noexcept {
 // =============================================================================
 // 6. Complete Modular Character Assembly (Caches Fine SDF + Smooth Limbs ONCE!)
 // =============================================================================
-[[nodiscard]] inline MeshData assemble_stylized_bunny_character(const BunnyCharacterRecipe& recipe) {
-    static const MeshData kCachedBaseBody = bunny_sdf::bake_body_surface_nets();
-
-    MeshData m = kCachedBaseBody;
-    bunny_sdf::append_bodysuit_shell_and_trim(m, kCachedBaseBody, recipe.body);
+[[nodiscard]] inline MeshData assemble_stylized_bunny_from_base(
+    const MeshData& base_body,
+    const BunnyCharacterRecipe& recipe,
+    const bunny_sdf::CharacterGeomParams& gp = {})
+{
+    MeshData m = base_body;
+    bunny_sdf::append_bodysuit_shell_and_trim(m, base_body, recipe.body, gp);
     bunny_sdf::append_hands_and_body_accessories(m, recipe.body);
     append_anime_head_hair_and_ears(m, recipe.head);
     ensure_outward_ccw_winding(m);
     return m;
+}
+
+[[nodiscard]] inline MeshData assemble_stylized_bunny_character(const BunnyCharacterRecipe& recipe) {
+    static const MeshData kCachedBaseBody = bunny_sdf::bake_body_surface_nets();
+    return assemble_stylized_bunny_from_base(kCachedBaseBody, recipe);
+}
+
+[[nodiscard]] inline MeshData assemble_stylized_bunny_character_custom(
+    const BunnyCharacterRecipe& recipe,
+    const bunny_sdf::CharacterGeomParams& gp,
+    bunny_sdf::BakeStats* out_stats = nullptr)
+{
+    const MeshData base_body = bunny_sdf::bake_body_surface_nets(out_stats, gp);
+    return assemble_stylized_bunny_from_base(base_body, recipe, gp);
 }
 
 } // namespace bunny_head

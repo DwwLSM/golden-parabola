@@ -1,0 +1,393 @@
+#!/usr/bin/env node
+/**
+ * Golden Parabola — End-to-End Headless Chromium WebGL2 Test for
+ * `/dev/character/` Live Character Studio & Parameter Workbench (v0.1.14.3)
+ *
+ * Verifies:
+ *   1. Zero console.error, zero pageerror, zero HTTP >= 400, zero WebGL errors.
+ *   2. Exact v0.1.14.2 (0e71876) initial baseline slider values & initial mesh stats.
+ *   3. Clean 3-pane layout with zero overlap or clipping between Left Roster,
+ *      Center WebGL2 Viewport, Right Parameter Workbench, and floating bars.
+ *   4. Non-blank & visually distinct frames across Final NPR (Full Body & Upper Chest),
+ *      Vertex Normals (RGB), Neutral Gray Clay, and Wireframe / Edge Overlay.
+ *   5. Roster character switching across all 5 variants preserving camera orientation.
+ *   6. Instant 60 FPS shader slider updates (zero SDF rebuild) + live SDF geometry
+ *      rebuild sliders (incrementing rebuild_count, updating vertex/tri stats, visually
+ *      distinct frame output).
+ *   7. Copy C++ Params + Export/Import JSON round-trip + Reset Defaults restoration.
+ *   8. Pointer-free mouse orbit/pan/zoom on #canvas with ZERO Pointer Lock capture.
+ *
+ * Usage:
+ *   node tools/character_studio_test.mjs <webDirOrUrl> [--capture-dir <outDir>]
+ */
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PW_CORE_PATH || 'playwright-core');
+
+const args = process.argv.slice(2);
+let targetArg = 'build-web';
+let captureDir = '';
+for (let i = 0; i < args.length; ++i) {
+  if (args[i] === '--capture-dir' && args[i + 1]) {
+    captureDir = path.resolve(args[++i]);
+  } else if (!args[i].startsWith('--')) {
+    targetArg = args[i];
+  }
+}
+if (captureDir) fs.mkdirSync(captureDir, { recursive: true });
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.data': 'application/octet-stream',
+  '.txt': 'text/plain; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.ttf': 'font/ttf',
+};
+
+function startServer(rootDir) {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      let urlPath = (req.url || '/').split('?')[0];
+      if (urlPath === '/dev' || urlPath === '/dev/') urlPath = '/';
+      else if (urlPath.startsWith('/dev/')) urlPath = urlPath.slice(4);
+      if (urlPath === '/character' || urlPath === '/character/') urlPath = '/character/index.html';
+
+      const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+      const fullPath = path.join(rootDir, rel);
+      if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('Not found: ' + rel);
+        return;
+      }
+      const ext = path.extname(fullPath).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+      fs.createReadStream(fullPath).pipe(res);
+    });
+    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
+  });
+}
+
+function findChrome() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  ].filter(Boolean);
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return undefined;
+}
+
+async function waitFrames(page, count = 4) {
+  await page.evaluate((n) => new Promise((resolve) => {
+    let left = n;
+    function step() {
+      if (--left <= 0) resolve();
+      else requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }), count);
+}
+
+async function captureViewportPng(page, filename) {
+  const buf = await page.locator('#canvas').screenshot();
+  if (captureDir && filename) {
+    const out = path.join(captureDir, filename);
+    await page.screenshot({ path: out });
+    console.log(`[studio-e2e] Captured full studio frame -> ${out}`);
+  }
+  return buf;
+}
+
+function assertBuffersDistinct(bufA, bufB, label) {
+  if (Buffer.compare(bufA, bufB) === 0) {
+    throw new Error(`[${label}] Rendered WebGL2 viewport frames were byte-identical (expected visual change)!`);
+  }
+}
+
+const isRemoteUrl = /^https?:\/\//i.test(targetArg);
+let server = null;
+let studioUrl = targetArg;
+if (!isRemoteUrl) {
+  const webDir = path.resolve(targetArg);
+  const started = await startServer(webDir);
+  server = started.server;
+  studioUrl = `http://127.0.0.1:${started.port}/character/index.html`;
+  console.log(`[studio-e2e] Serving ${webDir} -> ${studioUrl}`);
+} else {
+  console.log(`[studio-e2e] Testing remote Studio URL -> ${studioUrl}`);
+}
+
+let browser;
+try {
+  const executablePath = findChrome();
+  if (!executablePath) throw new Error('Could not locate Chromium/Chrome executable');
+
+  browser = await chromium.launch({
+    executablePath,
+    headless: true,
+    args: [
+      '--headless=new',
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
+      '--use-gl=angle',
+      '--use-angle=swiftshader',
+      '--enable-webgl',
+      '--enable-unsafe-swiftshader',
+      '--ignore-gpu-blocklist',
+    ],
+  });
+
+  const context = await browser.newContext({ viewport: { width: 1440, height: 860 } });
+  const page = await context.newPage();
+
+  const pageErrors = [];
+  const consoleErrors = [];
+  const badResponses = [];
+  page.on('pageerror', (err) => pageErrors.push(err.stack || err.message || String(err)));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+  page.on('response', (resp) => {
+    if (resp.status() >= 400) badResponses.push(`${resp.status()} ${resp.url()}`);
+  });
+
+  await page.goto(studioUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForFunction(() => window.__gpStudioReady === true, { timeout: 25000 });
+  await waitFrames(page, 6);
+
+  // 1. Verify zero WebGL errors, clean 3-pane non-overlapping layout, and exact v0.1.14.2 defaults
+  const initAudit = await page.evaluate(() => {
+    const c = document.getElementById('canvas');
+    const gl = c.getContext('webgl2');
+    const glErr = gl ? gl.getError() : -1;
+    const rLeft = document.getElementById('pane-roster').getBoundingClientRect();
+    const rMid = document.getElementById('pane-viewport').getBoundingClientRect();
+    const rRight = document.getElementById('pane-workbench').getBoundingClientRect();
+    const rTop = document.getElementById('viewport-topbar').getBoundingClientRect();
+    const rBot = document.getElementById('viewport-bottombar').getBoundingClientRect();
+    const stats = window.__gpStudio.getStats();
+    return {
+      glErr,
+      canvasW: c.width,
+      canvasH: c.height,
+      pointerLocked: document.pointerLockElement !== null,
+      loadingHidden: getComputedStyle(document.getElementById('studio-loading')).display === 'none',
+      rosterCount: document.querySelectorAll('.roster-card').length,
+      panesNonOverlapping: (rLeft.right <= rMid.left + 1) && (rMid.right <= rRight.left + 1),
+      barsInsideViewport: (rTop.left >= rMid.left - 1) && (rTop.right <= rMid.right + 1) &&
+                          (rBot.bottom <= rMid.bottom + 1) && (rTop.bottom < rBot.top - 100),
+      stats,
+    };
+  });
+
+  console.log('[studio-e2e] 1. Init Audit:', JSON.stringify({
+    glErr: initAudit.glErr,
+    canvas: `${initAudit.canvasW}x${initAudit.canvasH}`,
+    rosterCount: initAudit.rosterCount,
+    verts: initAudit.stats.vertex_count,
+    tris: initAudit.stats.triangle_count,
+    edges: initAudit.stats.edge_count,
+    rebuild_ms: Number(initAudit.stats.rebuild_ms.toFixed(1)),
+  }));
+
+  if (initAudit.glErr !== 0) throw new Error(`WebGL2 reported error code ${initAudit.glErr}`);
+  if (!initAudit.loadingHidden) throw new Error('Studio loading overlay did not hide');
+  if (initAudit.pointerLocked) throw new Error('Pointer lock must NEVER activate in Character Studio!');
+  if (initAudit.canvasW < 600 || initAudit.canvasH < 600) {
+    throw new Error(`Unexpected center viewport canvas size: ${initAudit.canvasW}x${initAudit.canvasH}`);
+  }
+  if (!initAudit.panesNonOverlapping || !initAudit.barsInsideViewport) {
+    throw new Error('3-pane layout overlap or clipping detected!');
+  }
+  if (initAudit.rosterCount < 5) throw new Error(`Expected >= 5 roster entries, got ${initAudit.rosterCount}`);
+  if (initAudit.stats.vertex_count < 10000 || initAudit.stats.triangle_count < 20000 || initAudit.stats.edge_count < 30000) {
+    throw new Error('Initial SDF AnimeBunnyGirl mesh stats unexpectedly low: ' + JSON.stringify(initAudit.stats));
+  }
+  // Verify exact v0.1.14.2 (0e71876) baseline defaults
+  const g0 = initAudit.stats.geom;
+  const s0 = initAudit.stats.shader;
+  const approx = (a, b) => Math.abs(a - b) < 1e-4;
+  if (!approx(g0.top_anchor_x, 0.058) || !approx(g0.top_anchor_y, 1.278) || !approx(g0.lobe_rx, 0.076) ||
+      !approx(g0.k_bust_center, 0.0020) || !approx(g0.subdiv_r1_ymax, 1.32) || g0.gate_center_att_by_y !== false ||
+      !approx(s0.skin_cel_lo, 0.40) || !approx(s0.cleavage_ao_strength, 0.48) || !approx(s0.outline_width_mm, 1.6) ||
+      s0.outline_mask_front_chest !== false) {
+    throw new Error('Initial defaults do not match v0.1.14.2 (0e71876) baselines!');
+  }
+
+  // Pause idle breathing briefly for crisp deterministic frame diffs & high-res screenshot inspection
+  await page.click('#btn-breathing');
+  await waitFrames(page, 3);
+
+  // 2. Capture Full Body & Upper Chest Close-Up + Debug Modes (Normals RGB, Neutral Gray Clay, Wireframe)
+  const bufFull = await captureViewportPng(page, 'studio_01_full_body.png');
+  if (bufFull.length < 12000) throw new Error(`Full body frame looks blank (png bytes=${bufFull.length})`);
+
+  await page.click('#cam-presets .tb-btn[data-preset="1"]'); // Upper Chest Close-Up
+  await waitFrames(page, 4);
+  const bufChestNpr = await captureViewportPng(page, 'studio_02_upper_chest.png');
+  assertBuffersDistinct(bufFull, bufChestNpr, 'FullBody vs UpperChest');
+
+  await page.click('#debug-views .tb-btn[data-debug="1"]'); // Vertex Normals (RGB)
+  await waitFrames(page, 4);
+  const bufNormals = await captureViewportPng(page, 'studio_03_normals_rgb.png');
+  assertBuffersDistinct(bufChestNpr, bufNormals, 'FinalNPR vs NormalsRGB');
+
+  await page.click('#debug-views .tb-btn[data-debug="2"]'); // Neutral Gray Clay
+  await waitFrames(page, 4);
+  const bufClay = await captureViewportPng(page, 'studio_04_clay.png');
+  assertBuffersDistinct(bufNormals, bufClay, 'NormalsRGB vs GrayClay');
+  assertBuffersDistinct(bufChestNpr, bufClay, 'FinalNPR vs GrayClay');
+
+  await page.click('#debug-views .tb-btn[data-debug="3"]'); // Wireframe / Edge Overlay
+  await waitFrames(page, 4);
+  const bufWire = await captureViewportPng(page, 'studio_05_wireframe.png');
+  assertBuffersDistinct(bufClay, bufWire, 'GrayClay vs WireframeOverlay');
+
+  // Return to Final NPR
+  await page.click('#debug-views .tb-btn[data-debug="0"]');
+  await waitFrames(page, 3);
+
+  // 3. Roster Character Switching (preserves current camera orientation!)
+  const camBeforeSwitch = await page.evaluate(() => window.__gpStudio.getStats().camera);
+  for (const cid of ['anime_high_scoop', 'classic_deadpan', 'retro_ellipsoid', 'greasy_uncle', 'anime_straight_drop']) {
+    await page.click(`.roster-card[data-char-id="${cid}"]`);
+    await waitFrames(page, 3);
+    const st = await page.evaluate(() => window.__gpStudio.getStats());
+    if (st.character_id !== cid) throw new Error(`Expected active character ${cid}, got ${st.character_id}`);
+    if (st.vertex_count < 200 || st.triangle_count < 200) {
+      throw new Error(`Character ${cid} produced empty mesh`);
+    }
+    if (Math.abs(st.camera.yaw - camBeforeSwitch.yaw) > 1e-4 ||
+        Math.abs(st.camera.distance - camBeforeSwitch.distance) > 1e-4) {
+      throw new Error(`Camera was not preserved when switching to ${cid}!`);
+    }
+  }
+  console.log('[studio-e2e] 3. All 5 roster characters switched cleanly with camera preserved');
+
+  // 4. Instant Shader Slider Update (ZERO mesh rebuild!) + Visual Diff
+  const beforeShader = await page.evaluate(() => window.__gpStudio.getStats());
+  const bufBeforeShader = await captureViewportPng(page, null);
+  await page.evaluate(() => {
+    const s1 = document.getElementById('slider-cleavage_ao_strength');
+    s1.value = '0.92';
+    s1.dispatchEvent(new Event('input', { bubbles: true }));
+    const s2 = document.getElementById('slider-upper_chest_normal_blend');
+    s2.value = '0.42';
+    s2.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await waitFrames(page, 4);
+  const afterShader = await page.evaluate(() => window.__gpStudio.getStats());
+  const bufAfterShader = await captureViewportPng(page, null);
+  if (afterShader.rebuild_count !== beforeShader.rebuild_count) {
+    throw new Error('Shader slider unexpectedly triggered an SDF mesh rebuild!');
+  }
+  assertBuffersDistinct(bufBeforeShader, bufAfterShader, 'ShaderSlider visual diff');
+
+  // 5. Live Geometry Rebuild Sliders (SDF Rebuild + Updated Stats + Visual Diff)
+  const beforeGeom = afterShader;
+  await page.evaluate(() => {
+    const g1 = document.getElementById('slider-lobe_rx');
+    g1.value = '0.092';
+    g1.dispatchEvent(new Event('change', { bubbles: true }));
+    const g2 = document.getElementById('slider-top_anchor_y');
+    g2.value = '1.298';
+    g2.dispatchEvent(new Event('change', { bubbles: true }));
+    const g3 = document.getElementById('ctrl-geom-gate_center_att_by_y');
+    g3.checked = true;
+    g3.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await waitFrames(page, 4);
+  const afterGeom = await page.evaluate(() => window.__gpStudio.getStats());
+  const bufAfterGeom = await captureViewportPng(page, 'studio_06_after_edits.png');
+  if (afterGeom.rebuild_count <= beforeGeom.rebuild_count) {
+    throw new Error('Geometry slider did not trigger SDF mesh rebuild!');
+  }
+  if (!approx(afterGeom.geom.lobe_rx, 0.092) || !approx(afterGeom.geom.top_anchor_y, 1.298) ||
+      afterGeom.geom.gate_center_att_by_y !== true) {
+    throw new Error('Geometry params did not stick after rebuild!');
+  }
+  assertBuffersDistinct(bufAfterShader, bufAfterGeom, 'GeometrySlider rebuild visual diff');
+  console.log('[studio-e2e] 5. Live SDF rebuild verified:', JSON.stringify({
+    rebuild_count: afterGeom.rebuild_count,
+    verts_before: beforeGeom.vertex_count,
+    verts_after: afterGeom.vertex_count,
+    tris_after: afterGeom.triangle_count,
+    rebuild_ms: Number(afterGeom.rebuild_ms.toFixed(1)),
+  }));
+
+  // 6. Copy C++ Params & JSON Export / Import + Reset Defaults Verification
+  await page.click('#btn-copy-cpp');
+  await page.waitForTimeout(80);
+  const exportCheck = await page.evaluate(() => {
+    const cpp = window.__gpStudioLastCppExport || '';
+    const jsonStr = window.__gpStudio.buildJsonPreset();
+    const parsed = JSON.parse(jsonStr);
+    return { cpp, parsed };
+  });
+  if (!exportCheck.cpp.includes('.lobe_rx = 0.092f') ||
+      !exportCheck.cpp.includes('.top_anchor_y = 1.298f') ||
+      !exportCheck.cpp.includes('.gate_center_att_by_y = true') ||
+      !exportCheck.cpp.includes('.cleavage_ao_strength = 0.92f') ||
+      !exportCheck.cpp.includes('.upper_chest_normal_blend = 0.42f')) {
+    throw new Error('Copy C++ Params output missing exact modified values!\n' + exportCheck.cpp);
+  }
+  if (!approx(exportCheck.parsed.geom.lobe_rx, 0.092) || !approx(exportCheck.parsed.shader.cleavage_ao_strength, 0.92)) {
+    throw new Error('JSON export values mismatch!');
+  }
+
+  // Close modal if clipboard fallback opened it, then test Reset Defaults
+  await page.evaluate(() => document.getElementById('io-modal').classList.remove('open'));
+  await page.click('#btn-reset');
+  await waitFrames(page, 3);
+  const afterReset = await page.evaluate(() => window.__gpStudio.getStats());
+  if (!approx(afterReset.geom.lobe_rx, 0.076) || !approx(afterReset.geom.top_anchor_y, 1.278) ||
+      afterReset.geom.gate_center_att_by_y !== false || !approx(afterReset.shader.cleavage_ao_strength, 0.48)) {
+    throw new Error('Reset Defaults did not restore exact v0.1.14.2 baselines!');
+  }
+
+  // 7. Pointer-Free Orbit / Pan / Zoom Mouse Interaction on #canvas (ZERO Pointer Lock!)
+  const camBeforeDrag = afterReset.camera;
+  const box = await page.locator('#canvas').boundingBox();
+  const cx = box.x + box.width * 0.5;
+  const cy = box.y + box.height * 0.5;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({ button: 'left' });
+  await page.mouse.move(cx + 90, cy - 30, { steps: 5 });
+  await page.mouse.up({ button: 'left' });
+  await page.mouse.wheel(0, 120);
+  await waitFrames(page, 3);
+  const afterDrag = await page.evaluate(() => ({
+    cam: window.__gpStudio.getStats().camera,
+    pointerLocked: document.pointerLockElement !== null,
+    glErr: document.getElementById('canvas').getContext('webgl2').getError(),
+  }));
+  if (afterDrag.pointerLocked) throw new Error('Orbit drag triggered Pointer Lock!');
+  if (afterDrag.glErr !== 0) throw new Error(`WebGL2 error after studio session: ${afterDrag.glErr}`);
+  if (Math.abs(afterDrag.cam.yaw - camBeforeDrag.yaw) < 0.1 ||
+      Math.abs(afterDrag.cam.distance - camBeforeDrag.distance) < 0.02) {
+    throw new Error('Orbit/zoom interaction did not update StudioCamera!');
+  }
+
+  if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s):\n' + pageErrors.join('\n'));
+  if (consoleErrors.length > 0) throw new Error('Console error(s):\n' + consoleErrors.join('\n'));
+  if (badResponses.length > 0) throw new Error('HTTP >= 400 response(s):\n' + badResponses.join('\n'));
+
+  console.log('[studio-e2e] ALL CHARACTER STUDIO E2E CHECKS PASSED!');
+} finally {
+  if (browser) await browser.close();
+  if (server) server.close();
+}

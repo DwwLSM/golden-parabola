@@ -13,6 +13,7 @@
 //     flash, SDL3 gamepad haptics, F11/Alt+Enter fullscreen, and full Web C ABI.
 // =============================================================================
 
+#include "app/character_studio.hpp"
 #include "app/exterior_mesh_builder.hpp"
 #include "app/hud_renderer.hpp"
 #include "app/mesh_builder.hpp"
@@ -223,6 +224,12 @@ struct AppState {
 
     // Pending one-shot frame inputs accumulated from SDL events
     gp::SemanticInputFrame frame_input{};
+
+    // Interactive Character Studio mode (v0.1.14.3 — shared Wasm binary, zero Pointer Lock!)
+    bool studio_mode{false};
+    int studio_vp_w{0};
+    int studio_vp_h{0};
+    gp::app::CharacterStudioController studio{};
 };
 
 std::unique_ptr<AppState> g_app_owner;
@@ -2031,6 +2038,41 @@ void tick_one_frame(void* arg) {
     app.last_ticks_ns = now;
     app.time_sec += raw_dt;
 
+    if (app.studio_mode) {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_EVENT_QUIT) {
+                app.running = false;
+            }
+#if !defined(__EMSCRIPTEN__)
+            else if (ev.type == SDL_EVENT_MOUSE_MOTION) {
+                if ((ev.motion.state & SDL_BUTTON_LMASK) != 0) {
+                    const bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+                    if (shift) app.studio.camera().pan(ev.motion.xrel, ev.motion.yrel);
+                    else       app.studio.camera().orbit(ev.motion.xrel, ev.motion.yrel);
+                } else if ((ev.motion.state & (SDL_BUTTON_RMASK | SDL_BUTTON_MMASK)) != 0) {
+                    app.studio.camera().pan(ev.motion.xrel, ev.motion.yrel);
+                }
+            } else if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
+                app.studio.camera().zoom(-ev.wheel.y);
+            }
+#endif
+        }
+        int w = app.studio_vp_w;
+        int h = app.studio_vp_h;
+        if (w <= 0 || h <= 0) {
+            SDL_GetWindowSizeInPixels(app.window, &w, &h);
+        }
+        app.studio.render(
+            app.rhi, app.tex_bunny_face, app.tex_bunny_face_sdf, app.tex_uncle_face,
+            w, h, app.time_sec);
+        SDL_GL_SwapWindow(app.window);
+#if defined(__EMSCRIPTEN__)
+        if (!app.running) emscripten_cancel_main_loop();
+#endif
+        return;
+    }
+
     if (app.perfect_flash > 0.0f) {
         app.perfect_flash = std::fmax(0.0f, app.perfect_flash - raw_dt * 2.6f);
     }
@@ -2869,6 +2911,84 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
     return g_app->cached_hud_json.c_str();
 }
 
+// =============================================================================
+// Interactive Character Studio C ABI Bridge (v0.1.14.3 — /dev/character/)
+// =============================================================================
+EMSCRIPTEN_KEEPALIVE void gp_studio_select_character(const char* id) {
+    if (!g_app || !id) return;
+    const uint64_t t0 = SDL_GetTicksNS();
+    g_app->studio.select_character(id, &g_app->rhi);
+    const double ms = static_cast<double>(SDL_GetTicksNS() - t0) * 1e-6;
+    g_app->studio.set_rebuild_ms(ms);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_studio_set_character_options(int ear_pose, int face_style, int holding_drink) {
+    if (!g_app) return;
+    const uint64_t t0 = SDL_GetTicksNS();
+    g_app->studio.set_character_options(ear_pose, face_style, holding_drink, &g_app->rhi);
+    const double ms = static_cast<double>(SDL_GetTicksNS() - t0) * 1e-6;
+    g_app->studio.set_rebuild_ms(ms);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_studio_set_geom_params(const char* json_str) {
+    if (!g_app || !json_str) return;
+    const uint64_t t0 = SDL_GetTicksNS();
+    g_app->studio.set_geom_params_json(json_str, &g_app->rhi);
+    const double ms = static_cast<double>(SDL_GetTicksNS() - t0) * 1e-6;
+    g_app->studio.set_rebuild_ms(ms);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_studio_set_shader_params(const char* json_str) {
+    if (!g_app || !json_str) return;
+    g_app->studio.set_shader_params_json(json_str);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_studio_set_camera_preset(int preset_id) {
+    if (!g_app) return;
+    g_app->studio.set_camera_preset(preset_id);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_studio_orbit(float dx, float dy) {
+    if (!g_app) return;
+    g_app->studio.camera().orbit(dx, dy);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_studio_pan(float dx, float dy) {
+    if (!g_app) return;
+    g_app->studio.camera().pan(dx, dy);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_studio_zoom(float delta) {
+    if (!g_app) return;
+    g_app->studio.camera().zoom(delta);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_studio_set_viewport(int pixel_w, int pixel_h) {
+    if (!g_app) return;
+    if (pixel_w > 0 && pixel_h > 0) {
+        g_app->studio_vp_w = pixel_w;
+        g_app->studio_vp_h = pixel_h;
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_studio_reset_defaults() {
+    if (!g_app) return;
+    const uint64_t t0 = SDL_GetTicksNS();
+    g_app->studio.reset_defaults(&g_app->rhi);
+    const double ms = static_cast<double>(SDL_GetTicksNS() - t0) * 1e-6;
+    g_app->studio.set_rebuild_ms(ms);
+}
+
+EMSCRIPTEN_KEEPALIVE const char* gp_studio_get_roster_json() {
+    if (!g_app) return "[]";
+    return g_app->studio.roster_json().c_str();
+}
+
+EMSCRIPTEN_KEEPALIVE const char* gp_studio_get_stats_json() {
+    if (!g_app) return "{}";
+    return g_app->studio.stats_json().c_str();
+}
+
 } // extern "C"
 #endif
 
@@ -2881,6 +3001,8 @@ int main(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--portrait") == 0) {
             app.portrait_preview = true;
+        } else if (std::strcmp(argv[i], "--character-studio") == 0) {
+            app.studio_mode = true;
         } else if (std::strncmp(argv[i], "--query=", 8) == 0) {
             cli_share = gp::parse_share_query(argv[i] + 8);
         }
@@ -2888,6 +3010,16 @@ int main(int argc, char* argv[]) {
 
 #if defined(__EMSCRIPTEN__)
     app.door_opened = false;
+    app.studio_mode = (EM_ASM_INT({
+        return (window.GP_CHARACTER_STUDIO === true ||
+                (typeof location !== 'undefined' &&
+                 (location.pathname.indexOf('/character') !== -1 ||
+                  location.search.indexOf('studio=1') !== -1))) ? 1 : 0;
+    }) != 0);
+    if (app.studio_mode) {
+        // Keep browser keyboard input (number boxes, JSON import, Ctrl+C) free from SDL capture!
+        SDL_SetHint("SDL_EMSCRIPTEN_KEYBOARD_ELEMENT", "#canvas");
+    }
 #endif
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
@@ -2940,6 +3072,45 @@ int main(int argc, char* argv[]) {
         SDL_DestroyWindow(app.window);
         SDL_Quit();
         return 1;
+    }
+
+    // Fast-path Dedicated Character Studio Mode (100% shared Wasm/RHI/SDF/shaders, zero restroom overhead!)
+    if (app.studio_mode) {
+        const auto face_img = gp::app::bunny_head::generate_anime_face_texture();
+        app.tex_bunny_face = app.rhi.create_texture_rgba8(
+            face_img.width, face_img.height, face_img.pixels.data(), true);
+        const auto face_sdf_img = gp::app::bunny_head::generate_anime_face_sdf_shadow_map();
+        app.tex_bunny_face_sdf = app.rhi.create_texture_rgba8(
+            face_sdf_img.width, face_sdf_img.height, face_sdf_img.pixels.data(), true);
+        const auto uncle_img = gp::app::bunny_head::generate_greasy_uncle_face_texture();
+        app.tex_uncle_face = app.rhi.create_texture_rgba8(
+            uncle_img.width, uncle_img.height, uncle_img.pixels.data(), true);
+
+        const uint64_t t0 = SDL_GetTicksNS();
+        app.studio.init(app.rhi);
+        app.studio.set_rebuild_ms(static_cast<double>(SDL_GetTicksNS() - t0) * 1e-6);
+        app.ready = true;
+#if defined(__EMSCRIPTEN__)
+        EM_ASM({
+            if (typeof window.__gpOnEngineReady === 'function') {
+                window.__gpOnEngineReady();
+            }
+        });
+        emscripten_set_main_loop_arg(&tick_one_frame, &app, 0, false);
+        return 0;
+#else
+        while (app.running) {
+            tick_one_frame(&app);
+        }
+        app.ready = false;
+        app.rhi.shutdown();
+        SDL_GL_DestroyContext(app.gl_ctx);
+        SDL_DestroyWindow(app.window);
+        SDL_Quit();
+        g_app = nullptr;
+        g_app_owner.reset();
+        return 0;
+#endif
     }
 
 #if GP_HAS_IMGUI

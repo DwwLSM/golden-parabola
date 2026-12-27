@@ -1,0 +1,1384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Golden Parabola — Live Character Studio (dev)</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23131722'/%3E%3Ccircle cx='32' cy='24' r='10' fill='%2352e5f5'/%3E%3Cpath d='M16 52 Q32 34 48 52' stroke='%23f5c838' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg-0: #0c0f16;
+      --bg-1: #121722;
+      --bg-2: #181f2e;
+      --bg-3: #20293d;
+      --border: rgba(164, 184, 218, 0.16);
+      --border-hi: rgba(82, 229, 245, 0.55);
+      --text: #e8eef8;
+      --text-dim: #9aa7bf;
+      --cyan: #52e5f5;
+      --gold: #f5c838;
+      --rose: #ff6e8a;
+      --green: #38e078;
+      --mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: var(--bg-0); color: var(--text);
+      font-family: var(--sans); font-size: 13px;
+    }
+    #studio-shell {
+      display: grid;
+      grid-template-columns: 256px minmax(360px, 1fr) 364px;
+      width: 100vw; height: 100vh; overflow: hidden;
+    }
+
+    /* Left Pane: Extensible Character Roster */
+    #pane-roster {
+      background: var(--bg-1);
+      border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; overflow: hidden;
+      min-width: 0;
+    }
+    .pane-header {
+      padding: 13px 14px 11px;
+      border-bottom: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 5px;
+      background: linear-gradient(180deg, rgba(82, 229, 245, 0.06) 0%, transparent 100%);
+    }
+    .brand-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .brand-title {
+      font-weight: 800; font-size: 13.5px; letter-spacing: 0.4px; color: var(--gold);
+    }
+    .dev-pill {
+      font-size: 10px; font-weight: 800; letter-spacing: 1px;
+      padding: 2px 7px; border-radius: 99px;
+      background: linear-gradient(90deg, #52e5f5 0%, #f5c838 100%);
+      color: #0e141c; text-transform: uppercase;
+    }
+    .sub-row {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 11px; color: var(--text-dim);
+    }
+    .sub-row a {
+      color: var(--cyan); text-decoration: none; font-weight: 600;
+    }
+    .sub-row a:hover { text-decoration: underline; }
+    #roster-scroll {
+      flex: 1; overflow-y: auto; padding: 10px 10px 14px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .roster-cat-label {
+      font-size: 10.5px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 1.2px; color: var(--text-dim);
+      padding: 0 4px 5px; display: flex; justify-content: space-between;
+    }
+    .roster-list {
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .roster-card {
+      width: 100%; text-align: left; cursor: pointer;
+      background: var(--bg-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 9px;
+      padding: 9px 11px; display: flex; flex-direction: column; gap: 3px;
+      transition: border-color 0.12s ease, background 0.12s ease, transform 0.08s ease;
+    }
+    .roster-card:hover {
+      border-color: rgba(82, 229, 245, 0.42); background: var(--bg-3);
+    }
+    .roster-card.active {
+      border-color: var(--cyan);
+      background: linear-gradient(135deg, rgba(82, 229, 245, 0.14) 0%, rgba(245, 200, 56, 0.07) 100%);
+      box-shadow: 0 0 0 1px rgba(82, 229, 245, 0.25) inset;
+    }
+    .roster-card-name {
+      font-weight: 700; font-size: 12.5px; color: #f2f6ff;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .roster-tag {
+      font-size: 9.5px; font-weight: 700; padding: 1px 6px; border-radius: 99px;
+      background: rgba(82, 229, 245, 0.16); color: var(--cyan);
+    }
+    .roster-tag.legacy {
+      background: rgba(245, 200, 56, 0.15); color: var(--gold);
+    }
+    .roster-card-sub {
+      font-size: 11px; color: var(--text-dim); line-height: 1.35;
+    }
+    #char-options-box {
+      border-top: 1px solid var(--border);
+      padding: 11px 12px; background: rgba(12, 15, 22, 0.55);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .opt-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .opt-label { font-size: 11px; color: var(--text-dim); font-weight: 600; }
+    .seg-group {
+      display: inline-flex; background: var(--bg-0);
+      border: 1px solid var(--border); border-radius: 7px; padding: 2px; gap: 2px;
+    }
+    .seg-btn {
+      border: none; background: transparent; color: var(--text-dim);
+      font-size: 11px; font-weight: 600; padding: 4px 8px; border-radius: 5px;
+      cursor: pointer; transition: background 0.1s ease, color 0.1s ease;
+    }
+    .seg-btn:hover { color: var(--text); }
+    .seg-btn.active { background: var(--cyan); color: #0b1118; font-weight: 800; }
+
+    /* Center Pane: Interactive 3D WebGL2 Viewport */
+    #pane-viewport {
+      position: relative; overflow: hidden; background: var(--bg-0);
+      min-width: 0; min-height: 0;
+    }
+    #canvas {
+      display: block; width: 100% !important; height: 100% !important;
+      cursor: grab; touch-action: none;
+    }
+    #canvas.dragging { cursor: grabbing; }
+    #viewport-topbar {
+      position: absolute; top: 10px; left: 10px; right: 10px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      pointer-events: none; z-index: 10;
+    }
+    .tb-cluster {
+      pointer-events: auto;
+      display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px;
+      background: rgba(14, 19, 29, 0.86);
+      border: 1px solid var(--border); border-radius: 9px;
+      padding: 4px 6px; backdrop-filter: blur(8px);
+    }
+    .tb-btn {
+      border: 1px solid transparent; background: transparent; color: #c7d3e6;
+      font-size: 11.5px; font-weight: 600; padding: 5px 9px; border-radius: 6px;
+      cursor: pointer; transition: all 0.1s ease; white-space: nowrap;
+    }
+    .tb-btn:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+    .tb-btn.active {
+      background: rgba(82, 229, 245, 0.18); border-color: rgba(82, 229, 245, 0.65);
+      color: var(--cyan); font-weight: 700;
+    }
+    .tb-btn.toggle-on {
+      background: rgba(56, 224, 120, 0.16); border-color: rgba(56, 224, 120, 0.55);
+      color: #88f7b2;
+    }
+    #viewport-bottombar {
+      position: absolute; bottom: 10px; left: 10px; right: 10px;
+      display: flex; align-items: flex-end; justify-content: space-between; gap: 10px;
+      pointer-events: none; z-index: 10;
+    }
+    #studio-stats {
+      pointer-events: auto;
+      background: rgba(14, 19, 29, 0.88);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 10px; font-family: var(--mono); font-size: 11px;
+      color: #cfe0f5; backdrop-filter: blur(8px);
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    }
+    .stat-k { color: var(--text-dim); }
+    .stat-v { color: var(--cyan); font-weight: 700; }
+    .stat-v.gold { color: var(--gold); }
+    #nav-hint {
+      background: rgba(14, 19, 29, 0.78); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 10px; font-size: 11px; color: var(--text-dim);
+      backdrop-filter: blur(6px);
+    }
+    #studio-loading {
+      position: absolute; inset: 0; z-index: 25;
+      background: radial-gradient(circle at 50% 45%, #182032 0%, #0b0e15 100%);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 10px; text-align: center; padding: 20px;
+    }
+    .spinner {
+      width: 28px; height: 28px; border-radius: 50%;
+      border: 3px solid rgba(82, 229, 245, 0.22); border-top-color: var(--cyan);
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #studio-error {
+      display: none; position: absolute; top: 58px; left: 50%; transform: translateX(-50%);
+      max-width: 520px; z-index: 30;
+      background: rgba(148, 24, 34, 0.95); border: 1px solid #ff7b82;
+      color: #fff3f3; border-radius: 9px; padding: 10px 14px; font-size: 12px;
+    }
+
+    /* Right Pane: Live Parameter Workbench */
+    #pane-workbench {
+      background: var(--bg-1);
+      border-left: 1px solid var(--border);
+      display: flex; flex-direction: column; overflow: hidden;
+      min-width: 0;
+    }
+    #wb-actions {
+      padding: 10px 11px; border-bottom: 1px solid var(--border);
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+      background: rgba(12, 15, 22, 0.65);
+    }
+    .act-btn {
+      border: 1px solid var(--border); background: var(--bg-2); color: var(--text);
+      border-radius: 7px; padding: 7px 8px; font-size: 11.5px; font-weight: 700;
+      cursor: pointer; transition: all 0.1s ease; text-align: center;
+    }
+    .act-btn:hover { background: var(--bg-3); border-color: rgba(164, 184, 218, 0.36); }
+    .act-btn.primary {
+      background: linear-gradient(180deg, #52e5f5 0%, #24b6cf 100%);
+      color: #09121a; border-color: #79f0ff;
+    }
+    .act-btn.primary:hover { filter: brightness(1.06); }
+    .act-btn.danger { color: #ff9aa5; border-color: rgba(255, 110, 138, 0.35); }
+    .act-btn.danger:hover { background: rgba(255, 110, 138, 0.14); }
+    #wb-note {
+      padding: 6px 12px; font-size: 11px; color: var(--text-dim);
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+      background: rgba(245, 200, 56, 0.05);
+    }
+    #wb-scroll {
+      flex: 1; overflow-y: auto; padding: 8px 10px 20px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    details.param-group {
+      background: var(--bg-2); border: 1px solid var(--border);
+      border-radius: 9px; overflow: hidden;
+    }
+    details.param-group summary {
+      list-style: none; cursor: pointer; padding: 9px 11px;
+      font-weight: 700; font-size: 12px; color: #eaf1fc;
+      display: flex; align-items: center; justify-content: space-between;
+      background: rgba(255, 255, 255, 0.025);
+      user-select: none;
+    }
+    details.param-group summary::-webkit-details-marker { display: none; }
+    .grp-meta {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 10px;
+      color: var(--text-dim); font-weight: 600;
+    }
+    .grp-badge {
+      padding: 1px 6px; border-radius: 99px; font-size: 9.5px; font-weight: 700;
+      background: rgba(82, 229, 245, 0.14); color: var(--cyan);
+    }
+    .grp-badge.sdf { background: rgba(245, 200, 56, 0.15); color: var(--gold); }
+    .mod-dot {
+      width: 7px; height: 7px; border-radius: 50%; background: var(--rose);
+      display: none;
+    }
+    details.param-group.has-modified .mod-dot { display: inline-block; }
+    .param-body {
+      padding: 6px 11px 10px; display: flex; flex-direction: column; gap: 8px;
+      border-top: 1px solid rgba(164, 184, 218, 0.10);
+    }
+    .param-row {
+      display: flex; flex-direction: column; gap: 3px;
+    }
+    .param-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .param-name {
+      font-family: var(--mono); font-size: 11px; color: #d5e0f2;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .param-row.modified .param-name { color: var(--gold); }
+    .param-val-input {
+      width: 74px; background: var(--bg-0); color: var(--cyan);
+      border: 1px solid var(--border); border-radius: 5px;
+      padding: 2px 5px; font-family: var(--mono); font-size: 11px;
+      text-align: right; outline: none;
+    }
+    .param-val-input:focus { border-color: var(--cyan); }
+    input[type="range"].param-slider {
+      width: 100%; height: 5px; accent-color: var(--cyan); cursor: pointer;
+      margin: 1px 0;
+    }
+    .param-row.sdf-row input[type="range"].param-slider { accent-color: var(--gold); }
+    .toggle-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 4px 0;
+    }
+    .toggle-row label {
+      font-family: var(--mono); font-size: 11px; color: #d5e0f2; cursor: pointer;
+    }
+    .toggle-row.modified label { color: var(--gold); }
+    .toggle-row input[type="checkbox"] {
+      width: 16px; height: 16px; accent-color: var(--cyan); cursor: pointer;
+    }
+    .preset-row {
+      display: flex; gap: 5px; flex-wrap: wrap; padding-top: 2px;
+    }
+    .preset-chip {
+      flex: 1; border: 1px solid var(--border); background: var(--bg-0);
+      color: var(--text-dim); border-radius: 6px; padding: 5px 6px;
+      font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .preset-chip.active {
+      border-color: var(--cyan); color: var(--cyan); background: rgba(82, 229, 245, 0.14);
+    }
+
+    /* Toast & Export/Import Modal */
+    #studio-toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(14px);
+      background: rgba(16, 26, 36, 0.96); border: 1px solid var(--cyan);
+      color: #e6fbff; padding: 8px 16px; border-radius: 99px;
+      font-size: 12px; font-weight: 700; opacity: 0; pointer-events: none;
+      transition: opacity 0.18s ease, transform 0.18s ease; z-index: 60;
+    }
+    #studio-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    #io-modal {
+      display: none; position: fixed; inset: 0; z-index: 50;
+      background: rgba(6, 9, 14, 0.78); backdrop-filter: blur(5px);
+      align-items: center; justify-content: center; padding: 20px;
+    }
+    #io-modal.open { display: flex; }
+    .io-card {
+      width: min(680px, 94vw); max-height: 86vh;
+      background: var(--bg-1); border: 1px solid var(--border-hi);
+      border-radius: 12px; padding: 14px 16px;
+      display: flex; flex-direction: column; gap: 10px;
+      box-shadow: 0 22px 64px rgba(0, 0, 0, 0.65);
+    }
+    .io-head {
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .io-title { font-weight: 800; font-size: 14px; color: var(--gold); }
+    #io-textarea {
+      width: 100%; height: 340px; resize: vertical;
+      background: var(--bg-0); color: #d8f2ff;
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; font-family: var(--mono); font-size: 11.5px; line-height: 1.45;
+      outline: none;
+    }
+    #io-textarea:focus { border-color: var(--cyan); }
+    .io-foot {
+      display: flex; justify-content: flex-end; gap: 8px;
+    }
+
+    @media (max-width: 1080px) {
+      #studio-shell { grid-template-columns: 210px minmax(280px, 1fr) 310px; }
+    }
+  </style>
+  <script>
+    window.GP_CHARACTER_STUDIO = true;
+  </script>
+</head>
+<body>
+  <div id="studio-shell">
+    <!-- LEFT PANE: Extensible Character Roster -->
+    <aside id="pane-roster">
+      <div class="pane-header">
+        <div class="brand-row">
+          <span class="brand-title">CHARACTER STUDIO</span>
+          <span class="dev-pill">dev 0.1.14.3</span>
+        </div>
+        <div class="sub-row">
+          <span>1:1 Wasm SDF + WebGL2</span>
+          <a href="../">&larr; Back to Game</a>
+        </div>
+      </div>
+
+      <div id="roster-scroll"></div>
+
+      <div id="char-options-box">
+        <div class="opt-row" id="opt-ear-row">
+          <span class="opt-label">Ear Pose</span>
+          <div class="seg-group">
+            <button type="button" class="seg-btn active" data-ear="0">Upright</button>
+            <button type="button" class="seg-btn" data-ear="1">Drooped</button>
+          </div>
+        </div>
+        <div class="opt-row" id="opt-face-row">
+          <span class="opt-label">Face Style</span>
+          <div class="seg-group">
+            <button type="button" class="seg-btn active" data-face="0">2D Anime</button>
+            <button type="button" class="seg-btn" data-face="1">Legacy 3D</button>
+          </div>
+        </div>
+        <div class="opt-row">
+          <span class="opt-label">Serving Tray</span>
+          <div class="seg-group">
+            <button type="button" class="seg-btn active" data-drink="1">Drink</button>
+            <button type="button" class="seg-btn" data-drink="0">Empty</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- CENTER PANE: Live Interactive WebGL2 3D Viewport -->
+    <main id="pane-viewport">
+      <canvas id="canvas"></canvas>
+
+      <div id="viewport-topbar">
+        <div class="tb-cluster" id="cam-presets">
+          <button type="button" class="tb-btn active" data-preset="0">Full Body</button>
+          <button type="button" class="tb-btn" data-preset="1">Upper Chest</button>
+          <button type="button" class="tb-btn" data-preset="2">Face</button>
+          <button type="button" class="tb-btn" data-preset="3">Side Profile</button>
+          <button type="button" class="tb-btn" data-preset="4">Back</button>
+        </div>
+        <div class="tb-cluster" id="debug-views">
+          <button type="button" class="tb-btn active" data-debug="0">Final NPR</button>
+          <button type="button" class="tb-btn" data-debug="1">Normals (RGB)</button>
+          <button type="button" class="tb-btn" data-debug="2">Gray Clay</button>
+          <button type="button" class="tb-btn" data-debug="3">Wireframe</button>
+        </div>
+        <div class="tb-cluster">
+          <button type="button" class="tb-btn toggle-on" id="btn-breathing">Breathing: ON</button>
+          <button type="button" class="tb-btn toggle-on" id="btn-stage">Plinth: ON</button>
+        </div>
+      </div>
+
+      <div id="viewport-bottombar">
+        <div id="studio-stats">
+          <span class="stat-v gold" id="st-char">Anime Bunny — StraightDrop</span>
+          <span><span class="stat-k">Verts</span> <span class="stat-v" id="st-verts">—</span></span>
+          <span><span class="stat-k">Tris</span> <span class="stat-v" id="st-tris">—</span></span>
+          <span><span class="stat-k">Edges</span> <span class="stat-v" id="st-edges">—</span></span>
+          <span><span class="stat-k">SDF</span> <span class="stat-v gold" id="st-ms">—</span></span>
+        </div>
+        <div id="nav-hint">Left-Drag Orbit &middot; Right-Drag / Shift+Drag Pan &middot; Wheel Zoom</div>
+      </div>
+
+      <div id="studio-loading">
+        <div class="spinner"></div>
+        <div style="font-weight:700;color:#eaf1fc;">Booting Golden Parabola Wasm Studio…</div>
+        <div style="font-size:11.5px;color:#9aa7bf;">Executing real C++23 Surface Nets SDF + WebGL2 NPR shaders</div>
+      </div>
+      <div id="studio-error"></div>
+    </main>
+
+    <!-- RIGHT PANE: Real-Time Parameter Tuning Workbench -->
+    <aside id="pane-workbench">
+      <div id="wb-actions">
+        <button type="button" class="act-btn primary" id="btn-copy-cpp">Copy C++ Params</button>
+        <button type="button" class="act-btn" id="btn-export-json">Export JSON</button>
+        <button type="button" class="act-btn" id="btn-import-json">Import JSON</button>
+        <button type="button" class="act-btn danger" id="btn-reset">Reset Defaults</button>
+      </div>
+      <div id="wb-note">
+        <span>Defaults: exact <strong>v0.1.14.2 (0e71876)</strong></span>
+        <span id="mod-counter">0 modified</span>
+      </div>
+      <div id="wb-scroll"></div>
+    </aside>
+  </div>
+
+  <div id="studio-toast"></div>
+
+  <div id="io-modal">
+    <div class="io-card">
+      <div class="io-head">
+        <span class="io-title" id="io-title">Export</span>
+        <button type="button" class="act-btn" id="io-close" style="padding:4px 10px;">Close</button>
+      </div>
+      <textarea id="io-textarea" spellcheck="false"></textarea>
+      <div class="io-foot">
+        <button type="button" class="act-btn" id="io-copy">Copy to Clipboard</button>
+        <button type="button" class="act-btn" id="io-download" style="display:none;">Download .json</button>
+        <button type="button" class="act-btn primary" id="io-apply" style="display:none;">Apply JSON</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // Exact v0.1.14.2 (0e71876) Numeric Baselines (Mandatory Slider Defaults)
+    // =========================================================================
+    const GEOM_DEFAULTS = {
+      top_anchor_x: 0.058,
+      top_anchor_y: 1.278,
+      top_anchor_z_off: 0.046,
+      r_top: 0.043,
+      low_full_x: 0.071,
+      low_full_y: 1.196,
+      low_full_z_off: 0.094,
+      r_bot: 0.071,
+      lobe_x: 0.071,
+      lobe_y: 1.188,
+      lobe_z_off: 0.094,
+      lobe_rx: 0.076,
+      lobe_ry: 0.074,
+      lobe_rz: 0.084,
+      lobe_rot_x: 0.16,
+      lobe_rot_y: 0.14,
+      slope_lobe_smin: 0.020,
+      k_bust_center: 0.0020,
+      k_bust_lower: 0.024,
+      k_bust_upper: 0.040,
+      center_att_inner: 0.004,
+      center_att_outer: 0.016,
+      upper_env_y0: 1.225,
+      upper_env_y1: 1.320,
+      gate_center_att_by_y: false,
+      subdiv_r1_ymax: 1.32,
+      subdiv_r2_ymax: 1.280,
+      normal_smooth_passes: 2,
+      normal_smooth_weight: 0.58,
+      normal_smooth_center_excl_x0: 0.015,
+      normal_smooth_center_excl_x1: 0.026,
+      normal_smooth_include_upper_center: false,
+    };
+
+    const SHADER_DEFAULTS = {
+      skin_cel_lo: 0.40,
+      skin_cel_hi: 0.54,
+      skin_cel_dark: 0.76,
+      cleavage_y_lo0: 1.120,
+      cleavage_y_lo1: 1.155,
+      cleavage_y_hi0: 1.242,
+      cleavage_y_hi1: 1.280,
+      cleavage_x_inner: 0.003,
+      cleavage_x_outer: 0.019,
+      cleavage_ao_strength: 0.48,
+      upper_chest_normal_blend: 0.00,
+      outline_width_mm: 1.6,
+      outline_mask_front_chest: false,
+      light_azimuth_deg: 45.0,
+      light_elevation_deg: 43.0,
+      light_preset: 0,
+      debug_view: 0,
+      idle_breathing: true,
+      show_stage: true,
+    };
+
+    const PARAM_GROUPS = [
+      {
+        id: 'grp-bust',
+        title: 'Teardrop Bust Shape',
+        tier: 'sdf',
+        badge: 'SDF Rebuild',
+        open: true,
+        items: [
+          { key: 'top_anchor_x', domain: 'geom', min: 0.030, max: 0.095, step: 0.001, dec: 3 },
+          { key: 'top_anchor_y', domain: 'geom', min: 1.220, max: 1.350, step: 0.001, dec: 3 },
+          { key: 'top_anchor_z_off', domain: 'geom', min: 0.015, max: 0.090, step: 0.001, dec: 3 },
+          { key: 'r_top', domain: 'geom', min: 0.020, max: 0.075, step: 0.001, dec: 3 },
+          { key: 'low_full_x', domain: 'geom', min: 0.045, max: 0.105, step: 0.001, dec: 3 },
+          { key: 'low_full_y', domain: 'geom', min: 1.140, max: 1.260, step: 0.001, dec: 3 },
+          { key: 'low_full_z_off', domain: 'geom', min: 0.055, max: 0.140, step: 0.001, dec: 3 },
+          { key: 'r_bot', domain: 'geom', min: 0.045, max: 0.105, step: 0.001, dec: 3 },
+          { key: 'lobe_x', domain: 'geom', min: 0.045, max: 0.105, step: 0.001, dec: 3 },
+          { key: 'lobe_y', domain: 'geom', min: 1.130, max: 1.250, step: 0.001, dec: 3 },
+          { key: 'lobe_z_off', domain: 'geom', min: 0.055, max: 0.140, step: 0.001, dec: 3 },
+          { key: 'lobe_rx', domain: 'geom', min: 0.050, max: 0.105, step: 0.001, dec: 3 },
+          { key: 'lobe_ry', domain: 'geom', min: 0.050, max: 0.105, step: 0.001, dec: 3 },
+          { key: 'lobe_rz', domain: 'geom', min: 0.055, max: 0.120, step: 0.001, dec: 3 },
+          { key: 'lobe_rot_x', domain: 'geom', min: -0.30, max: 0.50, step: 0.01, dec: 2 },
+          { key: 'lobe_rot_y', domain: 'geom', min: -0.30, max: 0.50, step: 0.01, dec: 2 },
+          { key: 'slope_lobe_smin', domain: 'geom', min: 0.000, max: 0.050, step: 0.001, dec: 3 },
+        ],
+      },
+      {
+        id: 'grp-blend',
+        title: 'Torso Blend & Normals',
+        tier: 'sdf',
+        badge: 'SDF Rebuild',
+        open: true,
+        items: [
+          { key: 'k_bust_center', domain: 'geom', min: 0.0000, max: 0.0250, step: 0.0005, dec: 4 },
+          { key: 'k_bust_lower', domain: 'geom', min: 0.002, max: 0.060, step: 0.001, dec: 3 },
+          { key: 'k_bust_upper', domain: 'geom', min: 0.005, max: 0.080, step: 0.001, dec: 3 },
+          { key: 'center_att_inner', domain: 'geom', min: 0.000, max: 0.030, step: 0.001, dec: 3 },
+          { key: 'center_att_outer', domain: 'geom', min: 0.004, max: 0.060, step: 0.001, dec: 3 },
+          { key: 'upper_env_y0', domain: 'geom', min: 1.180, max: 1.300, step: 0.001, dec: 3 },
+          { key: 'upper_env_y1', domain: 'geom', min: 1.260, max: 1.400, step: 0.001, dec: 3 },
+          { key: 'gate_center_att_by_y', domain: 'geom', type: 'bool' },
+          { key: 'subdiv_r1_ymax', domain: 'geom', min: 1.28, max: 1.42, step: 0.005, dec: 3 },
+          { key: 'subdiv_r2_ymax', domain: 'geom', min: 1.220, max: 1.380, step: 0.005, dec: 3 },
+          { key: 'normal_smooth_passes', domain: 'geom', min: 0, max: 8, step: 1, dec: 0, isInt: true },
+          { key: 'normal_smooth_weight', domain: 'geom', min: 0.00, max: 1.00, step: 0.01, dec: 2 },
+          { key: 'normal_smooth_center_excl_x0', domain: 'geom', min: 0.000, max: 0.040, step: 0.001, dec: 3 },
+          { key: 'normal_smooth_center_excl_x1', domain: 'geom', min: 0.005, max: 0.060, step: 0.001, dec: 3 },
+          { key: 'normal_smooth_include_upper_center', domain: 'geom', type: 'bool' },
+        ],
+      },
+      {
+        id: 'grp-skin',
+        title: 'Skin Cel & Cleavage AO',
+        tier: 'shader',
+        badge: '60 FPS Live',
+        open: true,
+        items: [
+          { key: 'skin_cel_lo', domain: 'shader', min: 0.10, max: 0.80, step: 0.01, dec: 2 },
+          { key: 'skin_cel_hi', domain: 'shader', min: 0.15, max: 0.95, step: 0.01, dec: 2 },
+          { key: 'skin_cel_dark', domain: 'shader', min: 0.40, max: 1.00, step: 0.01, dec: 2 },
+          { key: 'cleavage_y_lo0', domain: 'shader', min: 1.060, max: 1.200, step: 0.002, dec: 3 },
+          { key: 'cleavage_y_lo1', domain: 'shader', min: 1.090, max: 1.240, step: 0.002, dec: 3 },
+          { key: 'cleavage_y_hi0', domain: 'shader', min: 1.180, max: 1.320, step: 0.002, dec: 3 },
+          { key: 'cleavage_y_hi1', domain: 'shader', min: 1.210, max: 1.360, step: 0.002, dec: 3 },
+          { key: 'cleavage_x_inner', domain: 'shader', min: 0.000, max: 0.020, step: 0.0005, dec: 4 },
+          { key: 'cleavage_x_outer', domain: 'shader', min: 0.005, max: 0.050, step: 0.001, dec: 3 },
+          { key: 'cleavage_ao_strength', domain: 'shader', min: 0.00, max: 1.00, step: 0.01, dec: 2 },
+          { key: 'upper_chest_normal_blend', domain: 'shader', min: 0.00, max: 0.60, step: 0.01, dec: 2 },
+        ],
+      },
+      {
+        id: 'grp-outline',
+        title: 'Outline & Lighting',
+        tier: 'shader',
+        badge: '60 FPS Live',
+        open: true,
+        items: [
+          { key: 'outline_width_mm', domain: 'shader', min: 0.0, max: 4.0, step: 0.1, dec: 1 },
+          { key: 'outline_mask_front_chest', domain: 'shader', type: 'bool' },
+          { key: 'light_azimuth_deg', domain: 'shader', min: -180, max: 180, step: 1, dec: 0 },
+          { key: 'light_elevation_deg', domain: 'shader', min: -20, max: 85, step: 1, dec: 0 },
+          { key: 'light_preset', domain: 'shader', type: 'light_preset' },
+        ],
+      },
+    ];
+
+    const state = {
+      ready: false,
+      character_id: 'anime_straight_drop',
+      ear_pose: 0,
+      face_style: 0,
+      holding_drink: 1,
+      geom: { ...GEOM_DEFAULTS },
+      shader: { ...SHADER_DEFAULTS },
+      roster: [],
+      stats: null,
+    };
+
+    const controlRefs = new Map();
+    let geomDebounceTimer = null;
+    let toastTimer = null;
+
+    function showToast(msg) {
+      const el = document.getElementById('studio-toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+    }
+
+    function showFatalError(msg) {
+      window.__gpLastError = msg;
+      const el = document.getElementById('studio-error');
+      el.textContent = 'Character Studio Error: ' + msg;
+      el.style.display = 'block';
+      document.getElementById('studio-loading').style.display = 'none';
+    }
+
+    function isParamModified(domain, key) {
+      const cur = state[domain][key];
+      const def = (domain === 'geom' ? GEOM_DEFAULTS : SHADER_DEFAULTS)[key];
+      if (typeof def === 'boolean') return Boolean(cur) !== def;
+      return Math.abs(Number(cur) - Number(def)) > 1e-5;
+    }
+
+    function formatFloatCpp(v, dec) {
+      const n = Number(v);
+      const s = n.toFixed(Math.max(1, dec));
+      return s + 'f';
+    }
+
+    function updateModifiedBadges() {
+      let totalMod = 0;
+      for (const grp of PARAM_GROUPS) {
+        let grpMod = 0;
+        for (const item of grp.items) {
+          const mod = isParamModified(item.domain, item.key);
+          if (mod) {
+            grpMod++;
+            totalMod++;
+          }
+          const ref = controlRefs.get(item.domain + '.' + item.key);
+          if (ref && ref.row) ref.row.classList.toggle('modified', mod);
+        }
+        const det = document.getElementById(grp.id);
+        if (det) det.classList.toggle('has-modified', grpMod > 0);
+      }
+      document.getElementById('mod-counter').textContent =
+        totalMod === 0 ? '0 modified' : `${totalMod} modified`;
+    }
+
+    function syncInputsFromState() {
+      for (const grp of PARAM_GROUPS) {
+        for (const item of grp.items) {
+          const ref = controlRefs.get(item.domain + '.' + item.key);
+          if (!ref) continue;
+          const val = state[item.domain][item.key];
+          if (item.type === 'bool') {
+            ref.checkbox.checked = Boolean(val);
+          } else if (item.type === 'light_preset') {
+            ref.chips.forEach((b) => b.classList.toggle('active', Number(b.dataset.lpreset) === Number(val)));
+          } else {
+            ref.slider.value = String(val);
+            ref.num.value = item.isInt ? String(Math.round(val)) : Number(val).toFixed(item.dec);
+          }
+        }
+      }
+      // Sync top toggles & debug mode buttons
+      document.querySelectorAll('#debug-views .tb-btn').forEach((b) => {
+        b.classList.toggle('active', Number(b.dataset.debug) === Number(state.shader.debug_view));
+      });
+      const brBtn = document.getElementById('btn-breathing');
+      brBtn.textContent = state.shader.idle_breathing ? 'Breathing: ON' : 'Breathing: OFF';
+      brBtn.classList.toggle('toggle-on', Boolean(state.shader.idle_breathing));
+      const stBtn = document.getElementById('btn-stage');
+      stBtn.textContent = state.shader.show_stage ? 'Plinth: ON' : 'Plinth: OFF';
+      stBtn.classList.toggle('toggle-on', Boolean(state.shader.show_stage));
+
+      document.querySelectorAll('[data-ear]').forEach((b) => {
+        b.classList.toggle('active', Number(b.dataset.ear) === Number(state.ear_pose));
+      });
+      document.querySelectorAll('[data-face]').forEach((b) => {
+        b.classList.toggle('active', Number(b.dataset.face) === Number(state.face_style));
+      });
+      document.querySelectorAll('[data-drink]').forEach((b) => {
+        b.classList.toggle('active', Number(b.dataset.drink) === Number(state.holding_drink));
+      });
+      updateModifiedBadges();
+    }
+
+    function pushShaderParams() {
+      if (!state.ready || !window.Module) return;
+      window.Module.ccall('gp_studio_set_shader_params', null, ['string'], [JSON.stringify(state.shader)]);
+      refreshStats();
+    }
+
+    function pushGeomParamsImmediate() {
+      clearTimeout(geomDebounceTimer);
+      geomDebounceTimer = null;
+      if (!state.ready || !window.Module) return;
+      window.Module.ccall('gp_studio_set_geom_params', null, ['string'], [JSON.stringify(state.geom)]);
+      refreshStats();
+    }
+
+    function scheduleGeomRebuild() {
+      clearTimeout(geomDebounceTimer);
+      geomDebounceTimer = setTimeout(pushGeomParamsImmediate, 150);
+    }
+
+    function refreshStats() {
+      if (!state.ready || !window.Module) return null;
+      const raw = window.Module.ccall('gp_studio_get_stats_json', 'string', [], []);
+      try {
+        const st = JSON.parse(raw);
+        state.stats = st;
+        window.__gpStudioLastStats = st;
+        document.getElementById('st-char').textContent = st.display_name || st.character_id;
+        document.getElementById('st-verts').textContent = Number(st.vertex_count || 0).toLocaleString();
+        document.getElementById('st-tris').textContent = Number(st.triangle_count || 0).toLocaleString();
+        document.getElementById('st-edges').textContent = Number(st.edge_count || 0).toLocaleString();
+        document.getElementById('st-ms').textContent = `${Number(st.rebuild_ms || 0).toFixed(1)} ms`;
+        document.getElementById('opt-ear-row').style.opacity = st.supports_ear_face ? '1' : '0.42';
+        document.getElementById('opt-face-row').style.opacity = st.supports_sdf_geom ? '1' : '0.42';
+        return st;
+      } catch (e) {
+        console.error('[CharacterStudio] stats parse error:', e);
+        return null;
+      }
+    }
+
+    function buildWorkbenchDom() {
+      const container = document.getElementById('wb-scroll');
+      container.innerHTML = '';
+      for (const grp of PARAM_GROUPS) {
+        const det = document.createElement('details');
+        det.className = 'param-group';
+        det.id = grp.id;
+        det.open = grp.open;
+
+        const sum = document.createElement('summary');
+        sum.innerHTML = `<span>${grp.title}</span><span class="grp-meta"><span class="mod-dot"></span><span class="grp-badge ${grp.tier}">${grp.badge}</span></span>`;
+        det.appendChild(sum);
+
+        const body = document.createElement('div');
+        body.className = 'param-body';
+
+        for (const item of grp.items) {
+          if (item.type === 'bool') {
+            const row = document.createElement('div');
+            row.className = 'toggle-row';
+            const id = `ctrl-${item.domain}-${item.key}`;
+            const lbl = document.createElement('label');
+            lbl.htmlFor = id;
+            lbl.textContent = item.key;
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.id = id;
+            cb.checked = Boolean(state[item.domain][item.key]);
+            cb.addEventListener('change', () => {
+              state[item.domain][item.key] = cb.checked;
+              updateModifiedBadges();
+              if (item.domain === 'geom') pushGeomParamsImmediate();
+              else pushShaderParams();
+            });
+            row.appendChild(lbl);
+            row.appendChild(cb);
+            body.appendChild(row);
+            controlRefs.set(item.domain + '.' + item.key, { row, checkbox: cb });
+          } else if (item.type === 'light_preset') {
+            const row = document.createElement('div');
+            row.className = 'param-row';
+            const head = document.createElement('div');
+            head.className = 'param-head';
+            head.innerHTML = `<span class="param-name">light_preset</span>`;
+            const chipsRow = document.createElement('div');
+            chipsRow.className = 'preset-row';
+            const presets = [
+              { id: 0, label: 'Nightclub' },
+              { id: 1, label: 'Neutral Studio' },
+              { id: 2, label: 'Warm Daylight' },
+            ];
+            const chips = presets.map((p) => {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'preset-chip' + (p.id === 0 ? ' active' : '');
+              btn.dataset.lpreset = String(p.id);
+              btn.textContent = p.label;
+              btn.addEventListener('click', () => {
+                state.shader.light_preset = p.id;
+                syncInputsFromState();
+                pushShaderParams();
+              });
+              chipsRow.appendChild(btn);
+              return btn;
+            });
+            row.appendChild(head);
+            row.appendChild(chipsRow);
+            body.appendChild(row);
+            controlRefs.set(item.domain + '.' + item.key, { row, chips });
+          } else {
+            const row = document.createElement('div');
+            row.className = 'param-row' + (item.domain === 'geom' ? ' sdf-row' : '');
+            const head = document.createElement('div');
+            head.className = 'param-head';
+
+            const nameEl = document.createElement('span');
+            nameEl.className = 'param-name';
+            nameEl.textContent = item.key;
+            nameEl.title = 'Double-click slider to reset to v0.1.14.2 default';
+
+            const num = document.createElement('input');
+            num.type = 'number';
+            num.className = 'param-val-input';
+            num.id = `num-${item.key}`;
+            num.min = String(item.min);
+            num.max = String(item.max);
+            num.step = String(item.step);
+            num.value = item.isInt
+              ? String(Math.round(state[item.domain][item.key]))
+              : Number(state[item.domain][item.key]).toFixed(item.dec);
+
+            const slider = document.createElement('input');
+            slider.type = 'range';
+            slider.className = 'param-slider';
+            slider.id = `slider-${item.key}`;
+            slider.min = String(item.min);
+            slider.max = String(item.max);
+            slider.step = String(item.step);
+            slider.value = String(state[item.domain][item.key]);
+
+            const applyVal = (rawVal, immediate) => {
+              let v = Number(rawVal);
+              if (!Number.isFinite(v)) return;
+              v = Math.max(item.min, Math.min(item.max, v));
+              if (item.isInt) v = Math.round(v);
+              state[item.domain][item.key] = v;
+              slider.value = String(v);
+              num.value = item.isInt ? String(v) : v.toFixed(item.dec);
+              updateModifiedBadges();
+              if (item.domain === 'geom') {
+                if (immediate) pushGeomParamsImmediate();
+                else scheduleGeomRebuild();
+              } else {
+                pushShaderParams();
+              }
+            };
+
+            slider.addEventListener('input', () => applyVal(slider.value, false));
+            slider.addEventListener('change', () => applyVal(slider.value, true));
+            slider.addEventListener('dblclick', () => {
+              const def = (item.domain === 'geom' ? GEOM_DEFAULTS : SHADER_DEFAULTS)[item.key];
+              applyVal(def, true);
+              showToast(`Reset ${item.key} to default`);
+            });
+            num.addEventListener('change', () => applyVal(num.value, true));
+
+            head.appendChild(nameEl);
+            head.appendChild(num);
+            row.appendChild(head);
+            row.appendChild(slider);
+            body.appendChild(row);
+            controlRefs.set(item.domain + '.' + item.key, { row, slider, num });
+          }
+        }
+
+        det.appendChild(body);
+        container.appendChild(det);
+      }
+      updateModifiedBadges();
+    }
+
+    function buildRosterDom(roster) {
+      state.roster = roster;
+      const scroll = document.getElementById('roster-scroll');
+      scroll.innerHTML = '';
+
+      // Group dynamically by category so upcoming Comic-Con / Coser entries appear in their own section automatically!
+      const byCat = new Map();
+      for (const entry of roster) {
+        const cat = entry.category || 'Characters';
+        if (!byCat.has(cat)) byCat.set(cat, []);
+        byCat.get(cat).push(entry);
+      }
+
+      for (const [cat, entries] of byCat.entries()) {
+        const sec = document.createElement('div');
+        const lbl = document.createElement('div');
+        lbl.className = 'roster-cat-label';
+        lbl.innerHTML = `<span>${cat}</span><span>${entries.length}</span>`;
+        sec.appendChild(lbl);
+
+        const list = document.createElement('div');
+        list.className = 'roster-list';
+        for (const e of entries) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'roster-card' + (e.id === state.character_id ? ' active' : '');
+          btn.dataset.charId = e.id;
+          const badge = e.supports_sdf_geom ? 'SDF+NPR' : (e.supports_npr_shader ? 'NPR' : 'Toon');
+          const badgeCls = e.supports_sdf_geom ? 'roster-tag' : 'roster-tag legacy';
+          btn.innerHTML = `
+            <div class="roster-card-name">
+              <span>${e.display_name}</span>
+              <span class="${badgeCls}">${badge}</span>
+            </div>
+            <div class="roster-card-sub">${e.subtitle}</div>
+          `;
+          btn.addEventListener('click', () => selectCharacter(e.id));
+          list.appendChild(btn);
+        }
+        sec.appendChild(list);
+        scroll.appendChild(sec);
+      }
+    }
+
+    function selectCharacter(id) {
+      if (!state.ready || !window.Module) return;
+      state.character_id = id;
+      window.Module.ccall('gp_studio_select_character', null, ['string'], [id]);
+      document.querySelectorAll('.roster-card').forEach((el) => {
+        el.classList.toggle('active', el.dataset.charId === id);
+      });
+      refreshStats();
+    }
+
+    function buildCppSnippet() {
+      const decMap = new Map();
+      for (const grp of PARAM_GROUPS) {
+        for (const it of grp.items) decMap.set(it.domain + '.' + it.key, it);
+      }
+      const fmt = (domain, key, val) => {
+        if (typeof val === 'boolean') return val ? 'true' : 'false';
+        const it = decMap.get(domain + '.' + key);
+        if (it && it.isInt) return String(Math.round(val));
+        return formatFloatCpp(val, it ? it.dec : 3);
+      };
+
+      const modLines = [];
+      for (const key of Object.keys(GEOM_DEFAULTS)) {
+        if (isParamModified('geom', key)) {
+          modLines.push(`//   geom.${key} = ${fmt('geom', key, state.geom[key])};  // default: ${fmt('geom', key, GEOM_DEFAULTS[key])}`);
+        }
+      }
+      for (const key of Object.keys(SHADER_DEFAULTS)) {
+        if (['debug_view', 'idle_breathing', 'show_stage'].includes(key)) continue;
+        if (isParamModified('shader', key)) {
+          modLines.push(`//   shader.${key} = ${fmt('shader', key, state.shader[key])};  // default: ${fmt('shader', key, SHADER_DEFAULTS[key])}`);
+        }
+      }
+
+      const lines = [
+        `// Golden Parabola Character Studio Export — ${state.character_id}`,
+        modLines.length ? '// Modified vs v0.1.14.2 (0e71876):' : '// Modified vs v0.1.14.2 (0e71876): (none — exact baseline)',
+        ...modLines,
+        '',
+        'gp::app::bunny_sdf::CharacterGeomParams geom_params{',
+      ];
+      for (const key of Object.keys(GEOM_DEFAULTS)) {
+        lines.push(`    .${key} = ${fmt('geom', key, state.geom[key])},`);
+      }
+      lines.push('};', '', 'gp::rhi::CharacterShaderParams shader_params{');
+      const shaderStructKeys = [
+        'skin_cel_lo', 'skin_cel_hi', 'skin_cel_dark',
+        'cleavage_y_lo0', 'cleavage_y_lo1', 'cleavage_y_hi0', 'cleavage_y_hi1',
+        'cleavage_x_inner', 'cleavage_x_outer', 'cleavage_ao_strength',
+        'upper_chest_normal_blend', 'outline_width_mm', 'outline_mask_front_chest',
+      ];
+      for (const key of shaderStructKeys) {
+        lines.push(`    .${key} = ${fmt('shader', key, state.shader[key])},`);
+      }
+      lines.push('};');
+      lines.push(`// Studio Lighting: azimuth=${state.shader.light_azimuth_deg} deg, elevation=${state.shader.light_elevation_deg} deg, preset=${state.shader.light_preset}`);
+      const text = lines.join('\n');
+      window.__gpStudioLastCppExport = text;
+      return text;
+    }
+
+    function buildJsonPreset() {
+      const payload = {
+        schema: 'gp_character_studio_v1',
+        character_id: state.character_id,
+        ear_pose: state.ear_pose,
+        face_style: state.face_style,
+        holding_drink: Boolean(state.holding_drink),
+        geom: { ...state.geom },
+        shader: { ...state.shader },
+      };
+      const text = JSON.stringify(payload, null, 2);
+      window.__gpStudioLastJsonExport = text;
+      return text;
+    }
+
+    function applyJsonPreset(rawText) {
+      const obj = JSON.parse(rawText);
+      if (!obj || typeof obj !== 'object') throw new Error('Expected JSON object');
+      if (obj.geom && typeof obj.geom === 'object') {
+        for (const k of Object.keys(GEOM_DEFAULTS)) {
+          if (k in obj.geom) {
+            state.geom[k] = typeof GEOM_DEFAULTS[k] === 'boolean' ? Boolean(obj.geom[k]) : Number(obj.geom[k]);
+          }
+        }
+      }
+      if (obj.shader && typeof obj.shader === 'object') {
+        for (const k of Object.keys(SHADER_DEFAULTS)) {
+          if (k in obj.shader) {
+            state.shader[k] = typeof SHADER_DEFAULTS[k] === 'boolean' ? Boolean(obj.shader[k]) : Number(obj.shader[k]);
+          }
+        }
+      }
+      if (typeof obj.ear_pose === 'number') state.ear_pose = obj.ear_pose ? 1 : 0;
+      if (typeof obj.face_style === 'number') state.face_style = obj.face_style ? 1 : 0;
+      if (typeof obj.holding_drink === 'boolean') state.holding_drink = obj.holding_drink ? 1 : 0;
+      if (typeof obj.character_id === 'string') state.character_id = obj.character_id;
+
+      syncInputsFromState();
+      if (state.ready && window.Module) {
+        window.Module.ccall('gp_studio_set_character_options', null, ['number', 'number', 'number'],
+          [state.ear_pose, state.face_style, state.holding_drink]);
+        window.Module.ccall('gp_studio_select_character', null, ['string'], [state.character_id]);
+        document.querySelectorAll('.roster-card').forEach((el) => {
+          el.classList.toggle('active', el.dataset.charId === state.character_id);
+        });
+        pushGeomParamsImmediate();
+        pushShaderParams();
+      }
+    }
+
+    async function copyTextSafe(text) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch (_) {}
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        ta.remove();
+        return ok;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    // Modal wiring (Export/Import JSON & optional C++ viewer)
+    const ioModal = document.getElementById('io-modal');
+    const ioTitle = document.getElementById('io-title');
+    const ioText = document.getElementById('io-textarea');
+    const ioDownload = document.getElementById('io-download');
+    const ioApply = document.getElementById('io-apply');
+
+    function openIoModal(mode, title, text) {
+      ioTitle.textContent = title;
+      ioText.value = text;
+      ioText.readOnly = (mode !== 'import');
+      ioDownload.style.display = (mode === 'json') ? 'inline-block' : 'none';
+      ioApply.style.display = (mode === 'import') ? 'inline-block' : 'none';
+      ioModal.classList.add('open');
+      if (mode === 'import') ioText.focus();
+    }
+    document.getElementById('io-close').addEventListener('click', () => ioModal.classList.remove('open'));
+    ioModal.addEventListener('click', (e) => { if (e.target === ioModal) ioModal.classList.remove('open'); });
+    document.getElementById('io-copy').addEventListener('click', async () => {
+      await copyTextSafe(ioText.value);
+      showToast('Copied to clipboard');
+    });
+    ioDownload.addEventListener('click', () => {
+      const blob = new Blob([ioText.value], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `gp_character_${state.character_id}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+    ioApply.addEventListener('click', () => {
+      try {
+        applyJsonPreset(ioText.value);
+        ioModal.classList.remove('open');
+        showToast('Applied JSON preset');
+      } catch (err) {
+        showToast('Invalid JSON: ' + (err && err.message ? err.message : String(err)));
+      }
+    });
+
+    // Top Workbench Action Buttons
+    document.getElementById('btn-copy-cpp').addEventListener('click', async () => {
+      const snippet = buildCppSnippet();
+      const copied = await copyTextSafe(snippet);
+      showToast(copied ? 'Copied C++ params to clipboard!' : 'C++ params ready (preview opened)');
+      if (!copied) openIoModal('cpp', 'C++ Parameter Snippet (v0.1.14.2 Baseline)', snippet);
+    });
+    document.getElementById('btn-export-json').addEventListener('click', () => {
+      openIoModal('json', 'Export JSON Preset', buildJsonPreset());
+    });
+    document.getElementById('btn-import-json').addEventListener('click', () => {
+      openIoModal('import', 'Import JSON Preset (Paste & Apply)', buildJsonPreset());
+    });
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      state.geom = { ...GEOM_DEFAULTS };
+      state.shader = { ...SHADER_DEFAULTS };
+      state.ear_pose = 0;
+      state.face_style = 0;
+      state.holding_drink = 1;
+      syncInputsFromState();
+      if (state.ready && window.Module) {
+        window.Module._gp_studio_reset_defaults();
+        refreshStats();
+      }
+      showToast('Reset all params to v0.1.14.2 (0e71876) defaults');
+    });
+
+    // Camera Presets, Debug View Modes & Viewport Toggles
+    document.querySelectorAll('#cam-presets .tb-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pid = Number(btn.dataset.preset);
+        document.querySelectorAll('#cam-presets .tb-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        if (state.ready && window.Module) {
+          window.Module._gp_studio_set_camera_preset(pid);
+          refreshStats();
+        }
+      });
+    });
+    document.querySelectorAll('#debug-views .tb-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.shader.debug_view = Number(btn.dataset.debug);
+        syncInputsFromState();
+        pushShaderParams();
+      });
+    });
+    document.getElementById('btn-breathing').addEventListener('click', () => {
+      state.shader.idle_breathing = !state.shader.idle_breathing;
+      syncInputsFromState();
+      pushShaderParams();
+    });
+    document.getElementById('btn-stage').addEventListener('click', () => {
+      state.shader.show_stage = !state.shader.show_stage;
+      syncInputsFromState();
+      pushShaderParams();
+    });
+
+    // Left-pane character options (Ear Pose / Face Style / Tray Drink)
+    function pushCharacterOptions() {
+      syncInputsFromState();
+      if (!state.ready || !window.Module) return;
+      window.Module.ccall('gp_studio_set_character_options', null, ['number', 'number', 'number'],
+        [state.ear_pose, state.face_style, state.holding_drink]);
+      refreshStats();
+    }
+    document.querySelectorAll('[data-ear]').forEach((b) => b.addEventListener('click', () => {
+      state.ear_pose = Number(b.dataset.ear); pushCharacterOptions();
+    }));
+    document.querySelectorAll('[data-face]').forEach((b) => b.addEventListener('click', () => {
+      state.face_style = Number(b.dataset.face); pushCharacterOptions();
+    }));
+    document.querySelectorAll('[data-drink]').forEach((b) => b.addEventListener('click', () => {
+      state.holding_drink = Number(b.dataset.drink); pushCharacterOptions();
+    }));
+
+    // =========================================================================
+    // Pointer-Free Orbit / Pan / Zoom Camera Interaction (ZERO Pointer Lock!)
+    // =========================================================================
+    const canvasEl = document.getElementById('canvas');
+    const viewportPane = document.getElementById('pane-viewport');
+    const activePointers = new Map();
+    let dragMode = 'none'; // 'orbit' | 'pan' | 'pinch'
+    let lastX = 0, lastY = 0, lastPinchDist = 0;
+
+    canvasEl.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvasEl.addEventListener('pointerdown', (e) => {
+      if (!state.ready) return;
+      canvasEl.setPointerCapture(e.pointerId);
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        lastX = 0.5 * (pts[0].x + pts[1].x);
+        lastY = 0.5 * (pts[0].y + pts[1].y);
+        dragMode = 'pinch';
+      } else {
+        const isPan = (e.button === 2 || e.button === 1 || e.shiftKey);
+        dragMode = isPan ? 'pan' : 'orbit';
+        lastX = e.clientX;
+        lastY = e.clientY;
+      }
+      canvasEl.classList.add('dragging');
+    });
+    canvasEl.addEventListener('pointermove', (e) => {
+      if (!activePointers.has(e.pointerId) || !state.ready || !window.Module) return;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (dragMode === 'pinch' && activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const cx = 0.5 * (pts[0].x + pts[1].x);
+        const cy = 0.5 * (pts[0].y + pts[1].y);
+        if (lastPinchDist > 1) {
+          window.Module._gp_studio_zoom((lastPinchDist - dist) * 0.03);
+        }
+        window.Module._gp_studio_pan(cx - lastX, cy - lastY);
+        lastPinchDist = dist;
+        lastX = cx; lastY = cy;
+      } else if (dragMode === 'orbit') {
+        window.Module._gp_studio_orbit(e.clientX - lastX, e.clientY - lastY);
+        lastX = e.clientX; lastY = e.clientY;
+      } else if (dragMode === 'pan') {
+        window.Module._gp_studio_pan(e.clientX - lastX, e.clientY - lastY);
+        lastX = e.clientX; lastY = e.clientY;
+      }
+    });
+    const endPointer = (e) => {
+      activePointers.delete(e.pointerId);
+      if (activePointers.size === 0) {
+        dragMode = 'none';
+        canvasEl.classList.remove('dragging');
+      }
+    };
+    canvasEl.addEventListener('pointerup', endPointer);
+    canvasEl.addEventListener('pointercancel', endPointer);
+    canvasEl.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (!state.ready || !window.Module) return;
+      const step = Math.sign(e.deltaY) * Math.min(3.0, Math.abs(e.deltaY) / 100.0);
+      window.Module._gp_studio_zoom(step);
+    }, { passive: false });
+
+    // Pixel-accurate WebGL2 canvas sizing matched 1:1 to Center Pane
+    function syncViewportSize() {
+      const rect = viewportPane.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      const pw = Math.max(1, Math.round(rect.width * dpr));
+      const ph = Math.max(1, Math.round(rect.height * dpr));
+      if (canvasEl.width !== pw || canvasEl.height !== ph) {
+        canvasEl.width = pw;
+        canvasEl.height = ph;
+      }
+      if (state.ready && window.Module && window.Module._gp_studio_set_viewport) {
+        window.Module._gp_studio_set_viewport(pw, ph);
+      }
+    }
+    const resizeObs = new ResizeObserver(syncViewportSize);
+    resizeObs.observe(viewportPane);
+    window.addEventListener('resize', syncViewportSize);
+
+    // Public console / E2E helper API
+    window.__gpStudio = {
+      getStats: () => refreshStats(),
+      selectCharacter: (id) => selectCharacter(id),
+      setCameraPreset: (pid) => {
+        if (!state.ready || !window.Module) return;
+        document.querySelectorAll('#cam-presets .tb-btn').forEach((b) => {
+          b.classList.toggle('active', Number(b.dataset.preset) === Number(pid));
+        });
+        window.Module._gp_studio_set_camera_preset(pid);
+        return refreshStats();
+      },
+      setDebugView: (mode) => {
+        state.shader.debug_view = Number(mode);
+        syncInputsFromState();
+        pushShaderParams();
+        return refreshStats();
+      },
+      setGeom: (partial) => {
+        Object.assign(state.geom, partial);
+        syncInputsFromState();
+        pushGeomParamsImmediate();
+        return refreshStats();
+      },
+      setShader: (partial) => {
+        Object.assign(state.shader, partial);
+        syncInputsFromState();
+        pushShaderParams();
+        return refreshStats();
+      },
+      resetDefaults: () => {
+        document.getElementById('btn-reset').click();
+        return refreshStats();
+      },
+      buildCppSnippet,
+      buildJsonPreset,
+      applyJsonPreset,
+    };
+
+    buildWorkbenchDom();
+
+    function onStudioEngineReady() {
+      if (state.ready) return;
+      if (!window.Module || !window.Module._gp_web_is_ready || window.Module._gp_web_is_ready() !== 1) return;
+      state.ready = true;
+      window.__gpStudioReady = true;
+      document.getElementById('studio-loading').style.display = 'none';
+
+      syncViewportSize();
+      try {
+        const rosterRaw = window.Module.ccall('gp_studio_get_roster_json', 'string', [], []);
+        buildRosterDom(JSON.parse(rosterRaw));
+      } catch (e) {
+        console.error('[CharacterStudio] roster load error:', e);
+      }
+      syncInputsFromState();
+      refreshStats();
+
+      // Keep canvas framebuffer locked to center pane in case SDL adjusted it during startup
+      requestAnimationFrame(() => {
+        syncViewportSize();
+        requestAnimationFrame(syncViewportSize);
+      });
+    }
+    window.__gpOnEngineReady = onStudioEngineReady;
+
+    var Module = {
+      canvas: canvasEl,
+      locateFile: function(file) { return '../' + file; },
+      printErr: function(text) { console.error('[Wasm stderr]', text); },
+      onAbort: function(what) { showFatalError('Wasm aborted: ' + what); },
+      onRuntimeInitialized: function() {
+        onStudioEngineReady();
+        if (!state.ready) {
+          let tries = 0;
+          const t = setInterval(() => {
+            tries++;
+            onStudioEngineReady();
+            if (state.ready || tries > 120) {
+              clearInterval(t);
+              if (!state.ready && !window.__gpLastError) {
+                showFatalError('Studio Wasm initialization timed out.');
+              }
+            }
+          }, 50);
+        }
+      },
+    };
+  </script>
+  <script async src="../golden_parabola.js"></script>
+</body>
+</html>

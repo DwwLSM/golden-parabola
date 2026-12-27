@@ -33,4 +33,4 @@
 - [x] **Stage 4 — 构建三栏 `web/character.html` 交互式角色工坊与参数导出面板**
 - [x] **Stage 5 — 更新 `pages.yml` / `ci.yml`，增补 C++23 单元测试与 Playwright `tools/character_studio_test.mjs`**
 - [x] **Stage 6 — 本地 C++23 `-Werror` 全套测试与 JS 语法检查全绿（40/40 用例、2,563,873 断言全过）**
-- [ ] **Stage 7 — 仅推送 `dev`，等待四端 CI 与 `/dev/` + `/dev/character/` 部署全绿并高清验收渲染帧**
+- [x] **Stage 7 — 仅推送 `dev`，完成四端 CI + `/dev/` + `/dev/character/` 部署与高清渲染帧复核（修复右侧面板 flex 收缩裁切并优化全身取景边距）**

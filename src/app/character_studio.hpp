@@ -192,8 +192,8 @@ inline constexpr std::array<StudioCharacterEntry, 5> kStudioCharacterRoster = {{
 struct StudioCamera {
     float yaw{0.0f};          // 0 = looking straight at +Z character front
     float pitch{0.05f};       // Radians above horizontal
-    float distance{2.38f};    // Meters from target
-    Vec3 target{0.0f, 0.98f, 0.0f};
+    float distance{2.72f};    // Meters from target
+    Vec3 target{0.0f, 1.02f, 0.0f};
     float fov_deg{44.0f};
 
     void apply_preset(int preset_id) noexcept {
@@ -230,8 +230,8 @@ struct StudioCamera {
             default:
                 yaw = 0.0f;
                 pitch = 0.05f;
-                distance = 2.38f;
-                target = {0.0f, 0.98f, 0.0f};
+                distance = 2.72f;
+                target = {0.0f, 1.02f, 0.0f};
                 fov_deg = 44.0f;
                 break;
         }

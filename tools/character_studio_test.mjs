@@ -179,6 +179,8 @@ try {
     const rRight = document.getElementById('pane-workbench').getBoundingClientRect();
     const rTop = document.getElementById('viewport-topbar').getBoundingClientRect();
     const rBot = document.getElementById('viewport-bottombar').getBoundingClientRect();
+    const groupsUnclipped = Array.from(document.querySelectorAll('details.param-group[open]'))
+      .every((d) => d.scrollHeight <= d.clientHeight + 2);
     const stats = window.__gpStudio.getStats();
     return {
       glErr,
@@ -190,6 +192,7 @@ try {
       panesNonOverlapping: (rLeft.right <= rMid.left + 1) && (rMid.right <= rRight.left + 1),
       barsInsideViewport: (rTop.left >= rMid.left - 1) && (rTop.right <= rMid.right + 1) &&
                           (rBot.bottom <= rMid.bottom + 1) && (rTop.bottom < rBot.top - 100),
+      groupsUnclipped,
       stats,
     };
   });
@@ -210,8 +213,8 @@ try {
   if (initAudit.canvasW < 600 || initAudit.canvasH < 600) {
     throw new Error(`Unexpected center viewport canvas size: ${initAudit.canvasW}x${initAudit.canvasH}`);
   }
-  if (!initAudit.panesNonOverlapping || !initAudit.barsInsideViewport) {
-    throw new Error('3-pane layout overlap or clipping detected!');
+  if (!initAudit.panesNonOverlapping || !initAudit.barsInsideViewport || !initAudit.groupsUnclipped) {
+    throw new Error('3-pane layout overlap or parameter group clipping detected!');
   }
   if (initAudit.rosterCount < 5) throw new Error(`Expected >= 5 roster entries, got ${initAudit.rosterCount}`);
   if (initAudit.stats.vertex_count < 10000 || initAudit.stats.triangle_count < 20000 || initAudit.stats.edge_count < 30000) {

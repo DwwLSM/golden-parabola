@@ -3954,7 +3954,7 @@ TEST_CASE("v0.1.14.4 Tuned Character Baseline, PCHIP Torso Spline, Smooth Cleava
     CHECK(dg.lobe_x == doctest::Approx(0.069f));
     CHECK(dg.lobe_y == doctest::Approx(1.188f));
     CHECK(dg.lobe_z_off == doctest::Approx(0.094f));
-    CHECK(dg.lobe_rx == doctest::Approx(0.082f));
+    CHECK(dg.lobe_rx == doctest::Approx(0.083f));
     CHECK(dg.lobe_ry == doctest::Approx(0.077f));
     CHECK(dg.lobe_rz == doctest::Approx(0.096f));
     CHECK(dg.lobe_rot_x == doctest::Approx(0.16f));
@@ -4151,4 +4151,179 @@ TEST_CASE("v0.1.14.4 Tuned Character Baseline, PCHIP Torso Spline, Smooth Cleava
     const auto stage = build_studio_stage_mesh();
     CHECK(stage.vertices.size() > 60u);
     CHECK(stage.indices.size() > 120u);
+}
+
+TEST_CASE("v0.1.14.5 sd_round_cone C0/C1 Smoothness (r1 > r2 & r1 < r2), Front-Chest Vertical Normal Continuity & CharacterRegistry") {
+    using namespace gp::app;
+
+    // 1. Exact sd_round_cone continuity & C1 smoothness for r1 > r2, r1 < r2 (bust slope & trapezius),
+    //    and degenerate enclosed sphere (a2 <= 0)
+    {
+        struct ConeCase {
+            gp::Vec3 a;
+            gp::Vec3 b;
+            float r1;
+            float r2;
+            gp::Vec3 radial_dir;
+        };
+        const ConeCase cases[] = {
+            // Bust upper slope (r1 < r2: r_top = 0.032 < r_bot = 0.071)
+            {{0.052f, 1.312f, 0.026f}, {0.069f, 1.196f, 0.094f}, 0.032f, 0.071f, {0.0f, 0.0f, 1.0f}},
+            // Reversed orientation (r1 > r2)
+            {{0.069f, 1.196f, 0.094f}, {0.052f, 1.312f, 0.026f}, 0.071f, 0.032f, {0.0f, 0.0f, 1.0f}},
+            // Shoulders/trapezius (r1 < r2: 0.030 < 0.035)
+            {{-0.028f, 1.372f, -0.004f}, {-0.148f, 1.314f, -0.008f}, 0.030f, 0.035f, {0.0f, 1.0f, 0.0f}},
+            // Equal radii (cylinder + sphere caps)
+            {{0.0f, 1.0f, 0.0f}, {0.0f, 1.2f, 0.0f}, 0.050f, 0.050f, {0.0f, 0.0f, 1.0f}},
+        };
+
+        auto cone_grad = [](gp::Vec3 p, gp::Vec3 a, gp::Vec3 b, float r1, float r2) noexcept -> gp::Vec3 {
+            static constexpr float e = 2e-4f;
+            const float gx = bunny_sdf::sd_round_cone({p.x + e, p.y, p.z}, a, b, r1, r2)
+                           - bunny_sdf::sd_round_cone({p.x - e, p.y, p.z}, a, b, r1, r2);
+            const float gy = bunny_sdf::sd_round_cone({p.x, p.y + e, p.z}, a, b, r1, r2)
+                           - bunny_sdf::sd_round_cone({p.x, p.y - e, p.z}, a, b, r1, r2);
+            const float gz = bunny_sdf::sd_round_cone({p.x, p.y, p.z + e}, a, b, r1, r2)
+                           - bunny_sdf::sd_round_cone({p.x, p.y, p.z - e}, a, b, r1, r2);
+            return gp::normalize_safe({gx, gy, gz}, {0.0f, 0.0f, 1.0f});
+        };
+
+        for (const auto& tc : cases) {
+            const gp::Vec3 axis = tc.b - tc.a;
+            const float axis_len = gp::length(axis);
+            const gp::Vec3 axis_dir = axis * (1.0f / axis_len);
+            // Construct an orthonormal radial direction perpendicular to the cone axis
+            gp::Vec3 rad = tc.radial_dir - axis_dir * gp::dot(tc.radial_dir, axis_dir);
+            rad = gp::normalize_safe(rad, {1.0f, 0.0f, 0.0f});
+
+            // Sweep closely along the outer lateral surface across BOTH end-cap planes (t in [-0.35, 1.35])
+            constexpr int kSteps = 220;
+            gp::Vec3 prev_p{};
+            float prev_d = 0.0f;
+            gp::Vec3 prev_n{};
+            for (int i = 0; i <= kSteps; ++i) {
+                const float t = -0.35f + 1.70f * (static_cast<float>(i) / static_cast<float>(kSteps));
+                const float r_off = std::fmax(tc.r1, tc.r2) + 0.015f;
+                const gp::Vec3 p = tc.a + axis * t + rad * r_off;
+                const float d = bunny_sdf::sd_round_cone(p, tc.a, tc.b, tc.r1, tc.r2);
+                const gp::Vec3 n = cone_grad(p, tc.a, tc.b, tc.r1, tc.r2);
+                CHECK(std::isfinite(d));
+                CHECK(std::isfinite(n.x));
+                CHECK(std::isfinite(n.y));
+                CHECK(std::isfinite(n.z));
+                if (i > 0) {
+                    const float step_len = gp::length(p - prev_p);
+                    // True SDF must be 1-Lipschitz (ZERO discontinuous cliffs!)
+                    CHECK(std::fabs(d - prev_d) <= step_len * 1.05f + 1e-4f);
+                    // Smooth C1 normal evolution across cone-to-cap transition
+                    CHECK(gp::dot(prev_n, n) > 0.995f);
+                }
+                prev_p = p;
+                prev_d = d;
+                prev_n = n;
+            }
+        }
+
+        // Degenerate enclosed sphere guard (a2 <= 0): smaller sphere completely inside larger sphere
+        const float d_enc = bunny_sdf::sd_round_cone({0.0f, 0.0f, 0.20f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.02f, 0.0f}, 0.02f, 0.10f);
+        CHECK(std::isfinite(d_enc));
+        CHECK(d_enc == doctest::Approx(gp::length(gp::Vec3{0.0f, -0.02f, 0.20f}) - 0.10f).epsilon(1e-4f));
+    }
+
+    // 2. Front-Chest Vertical Surface Normal Continuity on full torso+bust SDF across y in [1.18, 1.35]
+    //    (Zero horizontal dashed normal cliff across both breasts at y ~ 1.237 m or upper chest y ~ 1.333 m!)
+    {
+        const bunny_sdf::CharacterGeomParams dg{};
+        CHECK(dg.lobe_rx == doctest::Approx(0.083f));
+
+        auto torso_grad = [&](gp::Vec3 p) noexcept -> gp::Vec3 {
+            static constexpr float e = 4e-4f;
+            const float gx = bunny_sdf::evaluate_torso_shell_sdf({p.x + e, p.y, p.z}, dg)
+                           - bunny_sdf::evaluate_torso_shell_sdf({p.x - e, p.y, p.z}, dg);
+            const float gy = bunny_sdf::evaluate_torso_shell_sdf({p.x, p.y + e, p.z}, dg)
+                           - bunny_sdf::evaluate_torso_shell_sdf({p.x, p.y - e, p.z}, dg);
+            const float gz = bunny_sdf::evaluate_torso_shell_sdf({p.x, p.y, p.z + e}, dg)
+                           - bunny_sdf::evaluate_torso_shell_sdf({p.x, p.y, p.z - e}, dg);
+            return gp::normalize_safe({gx, gy, gz}, {0.0f, 0.0f, 1.0f});
+        };
+
+        for (float side : {-1.0f, 1.0f}) {
+            const float x_probe = bunny_sdf::spine_x(1.24f) + side * 0.068f;
+            gp::Vec3 prev_n{};
+            float min_dot = 1.0f;
+            constexpr int kYSteps = 170; // 1.0 mm vertical steps over [1.18, 1.35]
+            for (int i = 0; i <= kYSteps; ++i) {
+                const float y = 1.18f + 0.17f * (static_cast<float>(i) / static_cast<float>(kYSteps));
+                const float cz = bunny_sdf::spine_z(y);
+                float z_lo = cz + 0.02f;
+                float z_hi = cz + 0.25f;
+                for (int it = 0; it < 22; ++it) {
+                    const float zm = 0.5f * (z_lo + z_hi);
+                    if (bunny_sdf::evaluate_torso_shell_sdf({x_probe, y, zm}, dg) <= 0.0f) z_lo = zm;
+                    else z_hi = zm;
+                }
+                const float z_surf = 0.5f * (z_lo + z_hi);
+                const gp::Vec3 n = torso_grad({x_probe, y, z_surf});
+                if (i > 0) {
+                    const float d_n = gp::dot(prev_n, n);
+                    min_dot = std::fmin(min_dot, d_n);
+                    CHECK(d_n > 0.99f);
+                }
+                prev_n = n;
+            }
+            CHECK(min_dot > 0.99f);
+        }
+    }
+
+    // 3. Central Zero-Cost CharacterRegistry Verification
+    {
+        const auto specs = CharacterRegistry::all();
+        REQUIRE(specs.size() >= 5u);
+        CHECK(CharacterRegistry::count() == specs.size());
+        CHECK(CharacterRegistry::find("nonexistent_character_xyz") == nullptr);
+
+        const auto roster_json = CharacterRegistry::to_roster_json();
+        const auto parsed = nlohmann::json::parse(roster_json, nullptr, false);
+        REQUIRE(!parsed.is_discarded());
+        REQUIRE(parsed.is_array());
+        REQUIRE(parsed.size() == specs.size());
+
+        for (std::size_t idx = 0; idx < specs.size(); ++idx) {
+            const auto& spec = specs[idx];
+            CHECK(!spec.id.empty());
+            CHECK(!spec.display_name.empty());
+            CHECK(!spec.category.empty());
+            CHECK(!spec.theme_tag.empty());
+            CHECK(spec.build_mesh != nullptr);
+            CHECK(spec.default_geom.lobe_rx == doctest::Approx(0.083f));
+            CHECK(CharacterRegistry::find(spec.id) == &spec);
+
+            // JSON metadata matches C++ spec 1:1
+            CHECK(parsed[idx]["id"].get<std::string>() == std::string(spec.id));
+            CHECK(parsed[idx]["category"].get<std::string>() == std::string(spec.category));
+            CHECK(parsed[idx]["theme_tag"].get<std::string>() == std::string(spec.theme_tag));
+            CHECK(parsed[idx]["source_kind"].get<std::string>() == std::string(character_mesh_source_name(spec.source_kind)));
+            CHECK(parsed[idx]["supports_geom_sliders"].get<bool>() == spec.supports_geom_sliders);
+
+            // Standalone build_mesh produces valid non-empty flat POD MeshData with ZERO NaN vertices/normals
+            const MeshData md = CharacterRegistry::build_mesh(spec);
+            REQUIRE(!md.vertices.empty());
+            REQUIRE(!md.indices.empty());
+            CHECK((md.indices.size() % 3u) == 0u);
+            for (const auto& v : md.vertices) {
+                CHECK(std::isfinite(v.pos.x));
+                CHECK(std::isfinite(v.pos.y));
+                CHECK(std::isfinite(v.pos.z));
+                CHECK(std::isfinite(v.normal.x));
+                CHECK(std::isfinite(v.normal.y));
+                CHECK(std::isfinite(v.normal.z));
+                const float nl = gp::length(v.normal);
+                CHECK(nl >= 0.95f);
+                CHECK(nl <= 1.05f);
+            }
+            for (uint32_t vi : md.indices) {
+                CHECK(vi < md.vertices.size());
+            }
+        }
+    }
 }

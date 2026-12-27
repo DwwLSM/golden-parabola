@@ -391,7 +391,7 @@
       <div class="pane-header">
         <div class="brand-row">
           <span class="brand-title">CHARACTER STUDIO</span>
-          <span class="dev-pill">dev 0.1.14.4</span>
+          <span class="dev-pill">dev 0.1.14.5</span>
         </div>
         <div class="sub-row">
           <span>1:1 Wasm SDF + WebGL2</span>
@@ -452,7 +452,7 @@
 
       <div id="viewport-bottombar">
         <div id="studio-stats">
-          <span class="stat-v gold" id="st-char">Anime Bunny — StraightDrop</span>
+          <span class="stat-v gold" id="st-char">Loading…</span>
           <span><span class="stat-k">Verts</span> <span class="stat-v" id="st-verts">—</span></span>
           <span><span class="stat-k">Tris</span> <span class="stat-v" id="st-tris">—</span></span>
           <span><span class="stat-k">Edges</span> <span class="stat-v" id="st-edges">—</span></span>
@@ -478,7 +478,7 @@
         <button type="button" class="act-btn danger" id="btn-reset">Reset Defaults</button>
       </div>
       <div id="wb-note">
-        <span>Defaults: <strong>v0.1.14.4 baseline</strong></span>
+        <span>Defaults: <strong>v0.1.14.5 baseline</strong></span>
         <span id="mod-counter">0 modified</span>
       </div>
       <div id="wb-scroll"></div>
@@ -504,7 +504,7 @@
 
   <script>
     // =========================================================================
-    // Exact v0.1.14.4 Tuned Numeric Baselines (Mandatory Slider Defaults)
+    // Exact v0.1.14.5 Tuned Numeric Baselines (Mandatory Slider Defaults)
     // =========================================================================
     const GEOM_DEFAULTS = {
       top_anchor_x: 0.052,
@@ -518,7 +518,7 @@
       lobe_x: 0.069,
       lobe_y: 1.188,
       lobe_z_off: 0.094,
-      lobe_rx: 0.082,
+      lobe_rx: 0.083,
       lobe_ry: 0.077,
       lobe_rz: 0.096,
       lobe_rot_x: 0.16,
@@ -656,7 +656,7 @@
 
     const state = {
       ready: false,
-      character_id: 'anime_straight_drop',
+      character_id: '',
       ear_pose: 0,
       face_style: 0,
       holding_drink: 1,
@@ -818,8 +818,9 @@
         document.getElementById('st-tris').textContent = Number(st.triangle_count || 0).toLocaleString();
         document.getElementById('st-edges').textContent = Number(st.edge_count || 0).toLocaleString();
         document.getElementById('st-ms').textContent = `${Number(st.rebuild_ms || 0).toFixed(1)} ms`;
+        const supportsGeom = Boolean(st.supports_geom_sliders ?? st.supports_sdf_geom);
         document.getElementById('opt-ear-row').style.opacity = st.supports_ear_face ? '1' : '0.42';
-        document.getElementById('opt-face-row').style.opacity = st.supports_sdf_geom ? '1' : '0.42';
+        document.getElementById('opt-face-row').style.opacity = supportsGeom ? '1' : '0.42';
         return st;
       } catch (e) {
         console.error('[CharacterStudio] stats parse error:', e);
@@ -922,7 +923,7 @@
             const nameEl = document.createElement('span');
             nameEl.className = 'param-name';
             nameEl.textContent = item.key;
-            nameEl.title = 'Double-click slider (or click diff pill) to reset to v0.1.14.4 default';
+            nameEl.title = 'Double-click slider (or click diff pill) to reset to v0.1.14.5 default';
 
             const num = document.createElement('input');
             num.type = 'number';
@@ -985,13 +986,16 @@
     }
 
     function buildRosterDom(roster) {
-      state.roster = roster;
+      state.roster = Array.isArray(roster) ? roster : [];
+      if (!state.character_id && state.roster.length > 0) {
+        state.character_id = state.roster[0].id;
+      }
       const scroll = document.getElementById('roster-scroll');
       scroll.innerHTML = '';
 
-      // Group dynamically by category so upcoming Comic-Con / Coser entries appear in their own section automatically!
+      // Group dynamically by category from C++ CharacterRegistry (zero hardcoded character IDs!)
       const byCat = new Map();
-      for (const entry of roster) {
+      for (const entry of state.roster) {
         const cat = entry.category || 'Characters';
         if (!byCat.has(cat)) byCat.set(cat, []);
         byCat.get(cat).push(entry);
@@ -1011,8 +1015,13 @@
           btn.type = 'button';
           btn.className = 'roster-card' + (e.id === state.character_id ? ' active' : '');
           btn.dataset.charId = e.id;
-          const badge = e.supports_sdf_geom ? 'SDF+NPR' : (e.supports_npr_shader ? 'NPR' : 'Toon');
-          const badgeCls = e.supports_sdf_geom ? 'roster-tag' : 'roster-tag legacy';
+          btn.dataset.themeTag = e.theme_tag || '';
+          btn.dataset.sourceKind = e.source_kind || 'procedural';
+          const supportsGeom = Boolean(e.supports_geom_sliders ?? e.supports_sdf_geom);
+          const badge = e.source_kind === 'glb_asset'
+            ? 'GLB'
+            : (supportsGeom ? 'SDF+NPR' : (e.supports_npr_shader ? 'NPR' : 'Toon'));
+          const badgeCls = (supportsGeom || e.source_kind === 'glb_asset') ? 'roster-tag' : 'roster-tag legacy';
           btn.innerHTML = `
             <div class="roster-card-name">
               <span>${e.display_name}</span>
@@ -1065,7 +1074,7 @@
 
       const lines = [
         `// Golden Parabola Character Studio Export — ${state.character_id}`,
-        modLines.length ? '// Modified vs v0.1.14.4 baseline:' : '// Modified vs v0.1.14.4 baseline: (none — exact baseline)',
+        modLines.length ? '// Modified vs v0.1.14.5 baseline:' : '// Modified vs v0.1.14.5 baseline: (none — exact baseline)',
         ...modLines,
         '',
         'gp::app::bunny_sdf::CharacterGeomParams geom_params{',
@@ -1207,7 +1216,7 @@
       const snippet = buildCppSnippet();
       const copied = await copyTextSafe(snippet);
       showToast(copied ? 'Copied C++ params to clipboard!' : 'C++ params ready (preview opened)');
-      if (!copied) openIoModal('cpp', 'C++ Parameter Snippet (v0.1.14.4 Baseline)', snippet);
+      if (!copied) openIoModal('cpp', 'C++ Parameter Snippet (v0.1.14.5 Baseline)', snippet);
     });
     document.getElementById('btn-export-json').addEventListener('click', () => {
       openIoModal('json', 'Export JSON Preset', buildJsonPreset());
@@ -1226,7 +1235,7 @@
         window.Module._gp_studio_reset_defaults();
         refreshStats();
       }
-      showToast('Reset all params to v0.1.14.4 defaults');
+      showToast('Reset all params to v0.1.14.5 defaults');
     });
 
     // Camera Presets, Debug View Modes & Viewport Toggles
@@ -1437,21 +1446,21 @@
     }
 
     const gpStudioApi = {
-      version: '0.1.14.4',
+      version: '0.1.14.5',
       help: () => {
         const lines = [
           '=== Golden Parabola Character Studio Console API (window.gpStudio) ===',
           '  gpStudio.getStats()                     -> Live mesh counts, SDF ms, camera & params',
           '  gpStudio.getParams()                    -> Current { character_id, geom, shader, ... }',
-          '  gpStudio.getDefaults()                  -> Exact v0.1.14.4 default baseline values',
+          '  gpStudio.getDefaults()                  -> Exact v0.1.14.5 default baseline values',
           '  gpStudio.getDiff()                      -> Only modified params { key: { domain, default, current } }',
           '  gpStudio.set("lobe_rx", 0.088)          -> Set any geom or shader param (auto-routed)',
           '  gpStudio.set({ cleavage_u_smin: 0.006, cleavage_ao_strength: 0.45 })',
           '  gpStudio.setGeom({ ... })               -> Batch-set SDF geom params & rebuild immediately',
           '  gpStudio.setShader({ ... })             -> Batch-set shader/lighting uniforms (60 FPS)',
-          '  gpStudio.reset("lobe_rx")               -> Reset single param to v0.1.14.4 default',
-          '  gpStudio.reset()                        -> Reset ALL params to v0.1.14.4 defaults',
-          '  gpStudio.getRoster()                    -> List all roster characters',
+          '  gpStudio.reset("lobe_rx")               -> Reset single param to v0.1.14.5 default',
+          '  gpStudio.reset()                        -> Reset ALL params to v0.1.14.5 defaults',
+          '  gpStudio.listCharacters() / getRoster() -> List all C++ CharacterRegistry characters',
           '  gpStudio.selectCharacter(id)            -> Switch character (e.g. "anime_high_scoop")',
           '  gpStudio.setOptions({ ear_pose, face_style, holding_drink })',
           '  gpStudio.setCameraPreset(p)             -> 0..4 or "full"|"chest"|"face"|"profile"|"back"',
@@ -1464,6 +1473,7 @@
         return lines.join('\n');
       },
       getStats: () => refreshStats(),
+      listCharacters: () => state.roster.map((e) => ({ ...e })),
       getRoster: () => state.roster.map((e) => ({ ...e })),
       getDefaults: () => ({
         geom: { ...GEOM_DEFAULTS },
@@ -1594,14 +1604,17 @@
 
       syncViewportSize();
       try {
-        const rosterRaw = window.Module.ccall('gp_studio_get_roster_json', 'string', [], []);
+        const listFn = window.Module._gp_studio_list_characters_json
+          ? 'gp_studio_list_characters_json'
+          : 'gp_studio_get_roster_json';
+        const rosterRaw = window.Module.ccall(listFn, 'string', [], []);
         buildRosterDom(JSON.parse(rosterRaw));
       } catch (e) {
         console.error('[CharacterStudio] roster load error:', e);
       }
       syncInputsFromState();
       refreshStats();
-      console.info('[Golden Parabola Character Studio v0.1.14.4] Ready! Run gpStudio.help() in DevTools for live parameter & camera API.');
+      console.info('[Golden Parabola Character Studio v0.1.14.5] Ready! Run gpStudio.help() in DevTools for live parameter & camera API.');
 
       // Keep canvas framebuffer locked to center pane in case SDL adjusted it during startup
       requestAnimationFrame(() => {

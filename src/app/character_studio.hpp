@@ -1,27 +1,24 @@
 #pragma once
 // =============================================================================
 // src/app/character_studio.hpp — Live 1:1 Character Studio & Parameter Workbench
-//   (v0.1.14.3 dev Preview: Roster, Orbit/Pan/Zoom Camera, Live SDF Rebuild,
-//    Live NPR/Outline Uniforms, Wireframe GL_LINES Builder & JSON Bridge)
+//   (v0.1.14.5 dev Preview: Central CharacterRegistry Roster, Orbit/Pan/Zoom
+//    Camera, Live SDF Rebuild, Live NPR/Outline Uniforms, Wireframe & JSON)
 // =============================================================================
 // 1. State Invariants:
-//    - Uses the EXACT same C++23 SDF builders (`bunny_sdf_body.hpp`,
-//      `bunny_head_hair.hpp`, `exterior_mesh_builder.hpp`) and RHI shaders
-//      (`rhi.hpp`, `shaders.hpp`) as the live game — 100% 1:1 pixel parity.
-//    - Every parameter default matches `v0.1.14.2` (`0e71876`) verbatim.
+//    - Uses the EXACT same C++23 CharacterRegistry (`character_registry.hpp`),
+//      SDF builders (`bunny_sdf_body.hpp`, `bunny_head_hair.hpp`), and RHI
+//      shaders (`rhi.hpp`, `shaders.hpp`) as the live game — 100% 1:1 parity.
 //    - JSON parsing strictly uses `nlohmann::json::parse(..., nullptr, false)`
 //      (`JSON_NOEXCEPTION=1`, `-fno-exceptions` safe).
 //    - Reuses pre-created GPU MeshHandles via `replace_static_mesh` (zero GPU
 //      buffer leaks across hundreds of interactive slider rebuilds).
 // 2. Ownership & Boundaries:
 //    - Pure C++23 header with zero SDL/GL direct calls (depends only on
-//      `rhi::IRenderBackend` and mesh builders); directly testable in headless
-//      `tests/test_core.cpp`.
+//      `rhi::IRenderBackend` and `CharacterRegistry`); directly testable in
+//      headless `tests/test_core.cpp`.
 // =============================================================================
 
-#include "app/bunny_head_hair.hpp"
-#include "app/bunny_sdf_body.hpp"
-#include "app/exterior_mesh_builder.hpp"
+#include "app/character_registry.hpp"
 #include "rhi/rhi.hpp"
 
 #include <nlohmann/json.hpp>
@@ -36,96 +33,12 @@
 
 namespace gp::app {
 
-enum class StudioCharacterKind : uint8_t {
-    AnimeStraightDrop = 0,
-    AnimeHighScoop,
-    ClassicDeadpan,
-    RetroEllipsoid,
-    GreasyUncle,
-};
+// Aliases backed directly by the central zero-cost `CharacterRegistry`
+using StudioCharacterEntry = CharacterSpec;
+inline constexpr const auto& kStudioCharacterRoster = kCharacterRegistry;
 
-struct StudioCharacterEntry {
-    const char* id;
-    const char* display_name;
-    const char* category;
-    const char* subtitle;
-    StudioCharacterKind kind;
-    int variant_index;
-    bool supports_sdf_geom;
-    bool supports_npr_shader;
-    bool supports_ear_face;
-};
-
-// Extensible Data-Driven Character Roster (append upcoming Comic-Con Cosers cleanly here!)
-inline constexpr std::array<StudioCharacterEntry, 5> kStudioCharacterRoster = {{
-    {
-        "anime_straight_drop",
-        "Anime Bunny — StraightDrop",
-        "Nightclub",
-        "34% · Lower Twin-Triangle Cut · SDF + NPR",
-        StudioCharacterKind::AnimeStraightDrop,
-        1,
-        true,
-        true,
-        true
-    },
-    {
-        "anime_high_scoop",
-        "Anime Bunny — Scooped",
-        "Nightclub",
-        "34% · Taller Scooped Cut · SDF + NPR",
-        StudioCharacterKind::AnimeHighScoop,
-        2,
-        true,
-        true,
-        true
-    },
-    {
-        "classic_deadpan",
-        "Classic Deadpan Bunny",
-        "Nightclub",
-        "15% · Original Deadpan Male Gag",
-        StudioCharacterKind::ClassicDeadpan,
-        0,
-        false,
-        false,
-        false
-    },
-    {
-        "retro_ellipsoid",
-        "Retro v0.1.10 Ellipsoid",
-        "Nightclub",
-        "2% · Nostalgic Pure-Ellipsoid Easter Egg",
-        StudioCharacterKind::RetroEllipsoid,
-        3,
-        false,
-        false,
-        true
-    },
-    {
-        "greasy_uncle",
-        "Mustachioed Uncle Bunny",
-        "Nightclub",
-        "15% · Dad-Bod + Handlebar Mustache",
-        StudioCharacterKind::GreasyUncle,
-        4,
-        false,
-        true,
-        false
-    }
-}};
-
-[[nodiscard]] inline const StudioCharacterEntry& find_studio_character(std::string_view id_or_index) noexcept {
-    for (const auto& entry : kStudioCharacterRoster) {
-        if (id_or_index == entry.id) return entry;
-    }
-    // Convenience aliases matching Proposal shorthand names
-    if (id_or_index == "StraightDrop" || id_or_index == "0") return kStudioCharacterRoster[0];
-    if (id_or_index == "Scooped" || id_or_index == "HighScoop" || id_or_index == "1") return kStudioCharacterRoster[1];
-    if (id_or_index == "ClassicDeadpan" || id_or_index == "2") return kStudioCharacterRoster[2];
-    if (id_or_index == "RetroEllipsoid" || id_or_index == "RetroV0110" || id_or_index == "3") return kStudioCharacterRoster[3];
-    if (id_or_index == "GreasyUncle" || id_or_index == "4") return kStudioCharacterRoster[4];
-    return kStudioCharacterRoster[0];
+[[nodiscard]] inline const CharacterSpec& find_studio_character(std::string_view id_or_index) noexcept {
+    return CharacterRegistry::find_or_default(id_or_index);
 }
 
 // =============================================================================
@@ -444,10 +357,11 @@ public:
     }
 
     void reset_defaults(rhi::IRenderBackend* rhi, double start_ms = 0.0) {
-        const bunny_sdf::CharacterGeomParams def_geom{};
+        const bunny_sdf::CharacterGeomParams def_geom = active_entry_->default_geom;
         const bool geom_changed = !(geom_ == def_geom);
         geom_ = def_geom;
         shader_ctrl_ = StudioShaderControlState{};
+        shader_ctrl_.shader = active_entry_->default_shader;
         ear_pose_ = BunnyEarPose::Upright;
         face_style_ = BunnyFaceStyle::ProceduralAnime;
         holding_drink_ = true;
@@ -527,15 +441,14 @@ public:
             rhi.draw_scene_mesh(mesh_stage_, su, false);
         }
 
-        // 2. Active Character Mesh (100% Real In-Game Shader Path!)
+        // 2. Active Character Mesh (100% Real In-Game Shader Path — Zero Virtual Dispatch!)
         if (mesh_char_.valid()) {
-            const auto kind = active_entry_->kind;
+            const auto rp = active_entry_->render_path;
             const bool uses_bunny_shader =
-                (kind == StudioCharacterKind::AnimeStraightDrop ||
-                 kind == StudioCharacterKind::AnimeHighScoop ||
-                 kind == StudioCharacterKind::GreasyUncle);
+                (rp == CharacterRenderPath::StylizedAnimeNPR ||
+                 rp == CharacterRenderPath::StylizedUncleNPR);
             if (uses_bunny_shader) {
-                const bool is_uncle = (kind == StudioCharacterKind::GreasyUncle);
+                const bool is_uncle = (rp == CharacterRenderPath::StylizedUncleNPR);
                 const rhi::TextureHandle ftex = is_uncle ? tex_uncle_face : tex_anime_face;
                 rhi.draw_bunny_mesh(mesh_char_, ftex, tex_face_sdf, u, !is_uncle);
             } else {
@@ -553,20 +466,7 @@ public:
     }
 
     [[nodiscard]] const std::string& roster_json() const {
-        nlohmann::json arr = nlohmann::json::array();
-        for (const auto& e : kStudioCharacterRoster) {
-            arr.push_back({
-                {"id", e.id},
-                {"display_name", e.display_name},
-                {"category", e.category},
-                {"subtitle", e.subtitle},
-                {"variant_index", e.variant_index},
-                {"supports_sdf_geom", e.supports_sdf_geom},
-                {"supports_npr_shader", e.supports_npr_shader},
-                {"supports_ear_face", e.supports_ear_face}
-            });
-        }
-        cached_roster_json_ = arr.dump();
+        cached_roster_json_ = CharacterRegistry::to_roster_json();
         return cached_roster_json_;
     }
 
@@ -577,7 +477,10 @@ public:
             {"character_id", active_entry_->id},
             {"display_name", active_entry_->display_name},
             {"category", active_entry_->category},
-            {"supports_sdf_geom", active_entry_->supports_sdf_geom},
+            {"theme_tag", active_entry_->theme_tag},
+            {"source_kind", character_mesh_source_name(active_entry_->source_kind)},
+            {"supports_geom_sliders", active_entry_->supports_geom_sliders},
+            {"supports_sdf_geom", active_entry_->supports_geom_sliders},
             {"supports_npr_shader", active_entry_->supports_npr_shader},
             {"supports_ear_face", active_entry_->supports_ear_face},
             {"vertex_count", vertex_count_},
@@ -672,34 +575,26 @@ public:
 
 private:
     void rebuild_active_character(rhi::IRenderBackend* rhi, bool force_sdf, double /*start_ms*/, double /*end_ms*/) {
-        MeshData md{};
-        const auto kind = active_entry_->kind;
+        CharacterBuildContext ctx{};
+        ctx.geom = &geom_;
+        ctx.ear_pose = ear_pose_;
+        ctx.face_style = face_style_;
+        ctx.holding_drink = holding_drink_;
 
-        if (kind == StudioCharacterKind::AnimeStraightDrop || kind == StudioCharacterKind::AnimeHighScoop) {
+        if (active_entry_->supports_geom_sliders) {
             if (!has_cached_base_body_ || force_sdf || !(cached_base_geom_ == geom_)) {
                 last_bake_stats_ = bunny_sdf::BakeStats{};
                 cached_base_body_ = bunny_sdf::bake_body_surface_nets(&last_bake_stats_, geom_);
                 cached_base_geom_ = geom_;
                 has_cached_base_body_ = true;
             }
-            bunny_head::BunnyCharacterRecipe recipe{};
-            recipe.body.cut = (kind == StudioCharacterKind::AnimeHighScoop)
-                ? bunny_sdf::BunnyOutfitCut::HighScoop
-                : bunny_sdf::BunnyOutfitCut::StraightDrop;
-            recipe.body.holding_tray_drink = holding_drink_;
-            recipe.head.face_style = face_style_;
-            recipe.head.ear_pose = ear_pose_;
-            md = bunny_head::assemble_stylized_bunny_from_base(cached_base_body_, recipe, geom_);
-        } else if (kind == StudioCharacterKind::ClassicDeadpan) {
-            last_bake_stats_ = bunny_sdf::BakeStats{};
-            md = build_bunny_girl_npc_mesh(holding_drink_);
-        } else if (kind == StudioCharacterKind::RetroEllipsoid) {
-            last_bake_stats_ = bunny_sdf::BakeStats{};
-            md = build_retro_v0110_bunny_girl_npc_mesh(holding_drink_, ear_pose_);
+            ctx.cached_sdf_base = &cached_base_body_;
         } else {
             last_bake_stats_ = bunny_sdf::BakeStats{};
-            md = build_greasy_uncle_bunny_mesh(holding_drink_);
+            ctx.out_bake_stats = &last_bake_stats_;
         }
+
+        const MeshData md = CharacterRegistry::build_mesh(*active_entry_, ctx);
 
         const auto wire_indices = build_wireframe_edge_indices(md);
         vertex_count_ = static_cast<uint32_t>(md.vertices.size());

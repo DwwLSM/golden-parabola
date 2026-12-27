@@ -74,7 +74,7 @@ struct BunnyBodyRecipe {
     bool holding_tray_drink{true};
 };
 
-// Runtime-tunable SDF & Normal Smoothing Parameters (v0.1.14.4 Tuned Baseline)
+// Runtime-tunable SDF & Normal Smoothing Parameters (v0.1.14.5 Tuned Baseline)
 struct CharacterGeomParams {
     // Teardrop Upper Slope (d_slope)
     float top_anchor_x{0.052f};
@@ -90,7 +90,7 @@ struct CharacterGeomParams {
     float lobe_x{0.069f};
     float lobe_y{1.188f};
     float lobe_z_off{0.094f};
-    float lobe_rx{0.082f};
+    float lobe_rx{0.083f};
     float lobe_ry{0.077f};
     float lobe_rz{0.096f};
     float lobe_rot_x{0.16f};
@@ -164,6 +164,9 @@ struct CharacterGeomParams {
     if (l2 < 1e-8f) return length(p - a) - std::fmax(r1, r2);
     const float rr = r1 - r2;
     const float a2 = l2 - rr * rr;
+    if (a2 <= 0.0f) {
+        return length(p - (r1 >= r2 ? a : b)) - std::fmax(r1, r2);
+    }
     const float il2 = 1.0f / l2;
     const Vec3 pa = p - a;
     const float y = dot(pa, ba);
@@ -172,9 +175,12 @@ struct CharacterGeomParams {
     const float x2 = dot(x_vec, x_vec);
     const float y2 = y * y * l2;
     const float z2 = z * z * l2;
-    const float k = (rr >= 0.0f ? 1.0f : -1.0f) * rr * rr * x2;
-    if (z > 0.0f && z2 * a2 > k) return std::sqrt(x2 + z2) * il2 - r2;
-    if (y < 0.0f && y2 * a2 > k) return std::sqrt(x2 + y2) * il2 - r1;
+    const float s_rr = (rr > 0.0f) ? 1.0f : ((rr < 0.0f) ? -1.0f : 0.0f);
+    const float s_z  = (z  > 0.0f) ? 1.0f : ((z  < 0.0f) ? -1.0f : 0.0f);
+    const float s_y  = (y  > 0.0f) ? 1.0f : ((y  < 0.0f) ? -1.0f : 0.0f);
+    const float k = s_rr * rr * rr * x2;
+    if (s_z * a2 * z2 > k) return std::sqrt(x2 + z2) * il2 - r2;
+    if (s_y * a2 * y2 < k) return std::sqrt(x2 + y2) * il2 - r1;
     const float term = std::fmax(0.0f, x2 * a2 * il2);
     return (std::sqrt(term) + y * rr) * il2 - r1;
 }

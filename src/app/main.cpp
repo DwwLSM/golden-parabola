@@ -2979,9 +2979,13 @@ EMSCRIPTEN_KEEPALIVE void gp_studio_reset_defaults() {
     g_app->studio.set_rebuild_ms(ms);
 }
 
-EMSCRIPTEN_KEEPALIVE const char* gp_studio_get_roster_json() {
+EMSCRIPTEN_KEEPALIVE const char* gp_studio_list_characters_json() {
     if (!g_app) return "[]";
     return g_app->studio.roster_json().c_str();
+}
+
+EMSCRIPTEN_KEEPALIVE const char* gp_studio_get_roster_json() {
+    return gp_studio_list_characters_json();
 }
 
 EMSCRIPTEN_KEEPALIVE const char* gp_studio_get_stats_json() {

@@ -181,14 +181,23 @@ try {
     const rBot = document.getElementById('viewport-bottombar').getBoundingClientRect();
     const groupsUnclipped = Array.from(document.querySelectorAll('details.param-group[open]'))
       .every((d) => d.scrollHeight <= d.clientHeight + 2);
-    const stats = window.__gpStudio.getStats();
+    const stats = window.gpStudio.getStats();
+    const roster = window.gpStudio.listCharacters();
+    const defaults = window.gpStudio.getDefaults();
+    const cppRosterRaw = window.Module.ccall('gp_studio_list_characters_json', 'string', [], []);
+    const cppRoster = JSON.parse(cppRosterRaw);
+    const domIds = Array.from(document.querySelectorAll('.roster-card')).map((el) => el.dataset.charId);
     return {
       glErr,
       canvasW: c.width,
       canvasH: c.height,
       pointerLocked: document.pointerLockElement !== null,
       loadingHidden: getComputedStyle(document.getElementById('studio-loading')).display === 'none',
-      rosterCount: document.querySelectorAll('.roster-card').length,
+      rosterCount: domIds.length,
+      domIds,
+      cppRoster,
+      roster,
+      defaults,
       panesNonOverlapping: (rLeft.right <= rMid.left + 1) && (rMid.right <= rRight.left + 1),
       barsInsideViewport: (rTop.left >= rMid.left - 1) && (rTop.right <= rMid.right + 1) &&
                           (rBot.bottom <= rMid.bottom + 1) && (rTop.bottom < rBot.top - 100),
@@ -217,21 +226,29 @@ try {
     throw new Error('3-pane layout overlap or parameter group clipping detected!');
   }
   if (initAudit.rosterCount < 5) throw new Error(`Expected >= 5 roster entries, got ${initAudit.rosterCount}`);
+  if (initAudit.domIds.length !== initAudit.cppRoster.length ||
+      initAudit.domIds.some((id, i) => id !== initAudit.cppRoster[i].id) ||
+      !initAudit.cppRoster.every((e) => e.theme_tag && e.source_kind && typeof e.supports_geom_sliders === 'boolean')) {
+    throw new Error('Left roster DOM does not match C++ gp_studio_list_characters_json dynamically!');
+  }
+  if (initAudit.defaults.geom.lobe_rx !== 0.083) {
+    throw new Error(`Expected window.gpStudio.getDefaults().geom.lobe_rx === 0.083, got ${initAudit.defaults.geom.lobe_rx}`);
+  }
   if (initAudit.stats.vertex_count < 10000 || initAudit.stats.triangle_count < 20000 || initAudit.stats.edge_count < 30000) {
     throw new Error('Initial SDF AnimeBunnyGirl mesh stats unexpectedly low: ' + JSON.stringify(initAudit.stats));
   }
-  // Verify exact v0.1.14.4 tuned baseline defaults
+  // Verify exact v0.1.14.5 tuned baseline defaults
   const g0 = initAudit.stats.geom;
   const s0 = initAudit.stats.shader;
   const approx = (a, b) => Math.abs(a - b) < 1e-4;
-  if (!approx(g0.top_anchor_x, 0.052) || !approx(g0.top_anchor_y, 1.312) || !approx(g0.lobe_rx, 0.082) ||
+  if (!approx(g0.top_anchor_x, 0.052) || !approx(g0.top_anchor_y, 1.312) || !approx(g0.lobe_rx, 0.083) ||
       !approx(g0.lobe_rz, 0.096) || !approx(g0.cleavage_u_smin, 0.0050) || !approx(g0.k_bust_center, 0.0020) ||
       !approx(g0.subdiv_r1_ymax, 1.390) || g0.gate_center_att_by_y !== true || g0.normal_smooth_passes !== 3 ||
       g0.normal_smooth_include_upper_center !== true ||
       !approx(s0.skin_cel_lo, 0.38) || !approx(s0.skin_cel_hi, 0.56) ||
       !approx(s0.cleavage_ao_strength, 0.42) || !approx(s0.upper_chest_normal_blend, 0.32) ||
       !approx(s0.outline_width_mm, 1.6) || s0.outline_mask_front_chest !== true) {
-    throw new Error('Initial defaults do not match v0.1.14.4 tuned baselines!');
+    throw new Error('Initial defaults do not match v0.1.14.5 tuned baselines!');
   }
 
   // Pause idle breathing briefly for crisp deterministic frame diffs & high-res screenshot inspection
@@ -337,13 +354,13 @@ try {
       .every((d) => d.scrollHeight <= d.clientHeight + 2);
     return { visible, text, groupsUnclipped };
   });
-  if (!diffCheck.visible || !diffCheck.text.includes('0.082') || !diffCheck.text.includes('0.095')) {
+  if (!diffCheck.visible || !diffCheck.text.includes('0.083') || !diffCheck.text.includes('0.095')) {
     throw new Error('Inline default -> current diff pill missing or wrong: ' + JSON.stringify(diffCheck));
   }
   if (!diffCheck.groupsUnclipped) {
     throw new Error('Modified diff pills caused parameter group clipping!');
   }
-  // Click single-param diff pill to reset ONLY lobe_rx back to 0.082 while cleavage_u_smin stays 0.0110!
+  // Click single-param diff pill to reset ONLY lobe_rx back to 0.083 while cleavage_u_smin stays 0.0110!
   await page.click('.param-diff-btn[data-diff-key="lobe_rx"]');
   await waitFrames(page, 3);
   const afterSingleReset = await page.evaluate(() => ({
@@ -351,7 +368,7 @@ try {
     diff: window.gpStudio.getDiff(),
     lobeDiffVisible: getComputedStyle(document.querySelector('.param-diff-btn[data-diff-key="lobe_rx"]')).display !== 'none',
   }));
-  if (!approx(afterSingleReset.stats.geom.lobe_rx, 0.082) ||
+  if (!approx(afterSingleReset.stats.geom.lobe_rx, 0.083) ||
       !approx(afterSingleReset.stats.geom.cleavage_u_smin, 0.0110) ||
       afterSingleReset.lobeDiffVisible ||
       !('cleavage_u_smin' in afterSingleReset.diff)) {
@@ -382,7 +399,8 @@ try {
   await waitFrames(page, 3);
   if (!apiAudit.helpTxt.includes('gpStudio.set(') ||
       !approx(apiAudit.defaults.geom.cleavage_u_smin, 0.0050) ||
-      !approx(apiAudit.diff1.lobe_rx.default, 0.082) ||
+      !approx(apiAudit.defaults.geom.lobe_rx, 0.083) ||
+      !approx(apiAudit.diff1.lobe_rx.default, 0.083) ||
       !approx(apiAudit.diff1.lobe_rx.current, 0.092) ||
       Math.abs(apiAudit.profileYaw - 1.48) > 0.05 ||
       apiAudit.normDebug !== 1) {
@@ -416,12 +434,12 @@ try {
     stats: window.gpStudio.getStats(),
     diffKeys: Object.keys(window.gpStudio.getDiff()),
   }));
-  if (!approx(afterReset.stats.geom.lobe_rx, 0.082) ||
+  if (!approx(afterReset.stats.geom.lobe_rx, 0.083) ||
       !approx(afterReset.stats.geom.cleavage_u_smin, 0.0050) ||
       afterReset.stats.geom.gate_center_att_by_y !== true ||
       !approx(afterReset.stats.shader.cleavage_ao_strength, 0.42) ||
       afterReset.diffKeys.length !== 0) {
-    throw new Error('Reset Defaults did not restore exact v0.1.14.4 baselines!');
+    throw new Error('Reset Defaults did not restore exact v0.1.14.5 baselines!');
   }
 
   // 7. Pointer-Free Orbit / Pan / Zoom Mouse Interaction on #canvas (ZERO Pointer Lock!)

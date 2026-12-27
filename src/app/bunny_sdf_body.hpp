@@ -25,7 +25,9 @@
 //        * HighScoop (34%): preserved taller v0.1.11 peak cut (y = 1.288).
 //    - Vertex UV Material Channels for single-draw-call `prog_bunny_`:
 //        * uv.x < -0.5f        : Textured 256x256 Anime Face (u = -(uv.x+1), v = uv.y)
-//        * uv.x >  2.5f        : Physical Patent-Leather Bodysuit Shell (uv.y = front_w)
+//        * uv.x in (2.5, 3.5]  : Physical Patent-Leather Bodysuit Shell (uv.y = front_w)
+//        * uv.x in (3.5, 4.5]  : Satin / Brocade / Lace Cloth (uv.y = sheen)
+//        * uv.x >  4.5f        : Sheer Tulle / Organza Veil (alpha blended, uv.y = sheen)
 //        * uv.x in (1.5, 2.5]  : Silky Bezier Hair Ribbon (uv.y = strand t in [0,1])
 //        * uv.x in (0.5, 1.5]  : Skin + Sheer Black Fishnet Stocking Body (uv.y = arm_mask)
 //        * uv.x in [-0.5, 0.5] : Accessories, 3D Crimson Piping, Hands, Shoes,

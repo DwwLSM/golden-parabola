@@ -29,7 +29,9 @@
 //   - uv.x < -0.5f        : Textured 256x256 Anime Face (`u = -(uv.x+1), v = uv.y`)
 //   - uv.x in (0.5, 1.5]  : Skin & Sheer Stocking Body (`uv.y = arm_mask`)
 //   - uv.x in (1.5, 2.5]  : Silky Hair Ribbons (`uv.y = strand t in [0, 1]`)
-//   - uv.x >  2.5f        : Physical Patent/Outfit Shell (`uv.y = front_w`)
+//   - uv.x in (2.5, 3.5]  : Physical Patent-Leather Bodysuit Shell (`uv.y = front_w`)
+//   - uv.x in (3.5, 4.5]  : Satin / Brocade / Lace Cloth (`uv.y = sheen`, 0 matte -> 1 bright satin)
+//   - uv.x >  4.5f        : Sheer Tulle / Organza Veil (alpha blended, `uv.y = sheen`)
 //   - uv.x in [-0.5, 0.5] : Accessories, Piping, Hands, Shoes, Props (`uv.y = gloss`)
 //   For `StandardScene` characters (non-NPR toon shading), standard vertex color
 //   and normal attributes are used directly by `draw_scene_mesh`.
@@ -249,7 +251,7 @@ inline constexpr std::array<CharacterSpec, 6> kCharacterRegistry = {{
         "Linglong — Azure Tassel",
         "Showcase",
         "showcase",
-        "Cobalt Halter Qipao · Gold Filigree · Chin-Length Bob & Tassels",
+        "Sheer Cobalt Tulle Gown · Navy Lace & Gold Filigree · Chin-Length Bob & Tassels",
         CharacterMeshSource::Procedural,
         "",
         5,

@@ -600,7 +600,9 @@ public:
         const auto& gm = meshes_[handle.id - 1u];
         if (gm.index_count <= 0) return;
 
-        glDisable(GL_BLEND);
+        // Blending enabled for CHANNEL F2 sheer tulle (every other channel emits alpha = 1.0)
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_TRUE);
         glDisable(GL_CULL_FACE);
 
@@ -650,6 +652,7 @@ public:
 
         // Pass 2: Lightweight Tinted Inverted-Hull Cartoon Outline (GL_FRONT culled, Final NPR only!)
         if (draw_outline && u.debug_view == 0 && u.char_shader.outline_width_mm > 0.001f && prog_bunny_outline_) {
+            glDisable(GL_BLEND);
             glEnable(GL_CULL_FACE);
             glCullFace(GL_FRONT);
             glDepthFunc(GL_LEQUAL);
@@ -669,6 +672,7 @@ public:
         }
 
         gl_bind_vao(0);
+        glDisable(GL_BLEND);
         if (face_sdf_tex.valid() && face_sdf_tex.id <= textures_.size()) {
             gl_active_tex(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, 0);

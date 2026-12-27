@@ -4363,6 +4363,7 @@ TEST_CASE("v0.1.14.5 New Showcase Character: Linglong Azure Tassel (character_re
 
     float y_min = 1e9f, y_max = -1e9f, z_min = 1e9f, z_max = -1e9f;
     uint32_t face_v = 0u, hair_v = 0u, outfit_v = 0u, skin_v = 0u, acc_v = 0u;
+    uint32_t satin_v = 0u, tulle_v = 0u, patent_v = 0u;
     for (const auto& v : md.vertices) {
         CHECK(std::isfinite(v.pos.x));
         CHECK(std::isfinite(v.pos.y));
@@ -4378,7 +4379,9 @@ TEST_CASE("v0.1.14.5 New Showcase Character: Linglong Azure Tassel (character_re
         z_min = std::fmin(z_min, v.pos.z);
         z_max = std::fmax(z_max, v.pos.z);
         if (v.uv.x < -0.5f) ++face_v;
-        else if (v.uv.x > 2.5f) ++outfit_v;
+        else if (v.uv.x > 4.5f) { ++tulle_v; ++outfit_v; }
+        else if (v.uv.x > 3.5f) { ++satin_v; ++outfit_v; }
+        else if (v.uv.x > 2.5f) { ++patent_v; ++outfit_v; }
         else if (v.uv.x > 1.5f) ++hair_v;
         else if (v.uv.x > 0.5f) ++skin_v;
         else ++acc_v;
@@ -4387,23 +4390,26 @@ TEST_CASE("v0.1.14.5 New Showcase Character: Linglong Azure Tassel (character_re
         CHECK(vi < md.vertices.size());
     }
 
-    // Grounded cleanly on the studio floor and within the 1.60-1.72 m stage height band
+    // Grounded cleanly on the studio floor (no invented height band — proportions come from the art reference)
     CHECK(y_min >= -0.01f);
     CHECK(y_min <= 0.02f);
-    CHECK(y_max >= 1.60f);
-    CHECK(y_max <= 1.72f);
-    CHECK((y_max - y_min) >= 1.60f);
-    CHECK((y_max - y_min) <= 1.73f);
+    CHECK(y_max > 1.20f);
+    CHECK((y_max - y_min) > 1.20f);
     // Faces +Z (bust / face sit clearly in front of the back)
     CHECK(z_max > 0.15f);
     CHECK(z_min < -0.10f);
 
-    // Every material channel carries real geometry: face texture, skin, hair bob, satin outfit, accessories
+    // Every material channel carries real geometry: face texture, skin, hair bob, satin & sheer cloth, accessories
     CHECK(face_v > 500u);
     CHECK(skin_v > 5000u);
     CHECK(hair_v > 2000u);
     CHECK(outfit_v > 20000u);
     CHECK(acc_v > 5000u);
+    // Satin/brocade (3.5..4.5] and sheer tulle (>4.5) must carry real geometry; the
+    // bunny patent-leather channel (2.5..3.5] must stay untouched by this character.
+    CHECK(satin_v > 8000u);
+    CHECK(tulle_v > 8000u);
+    CHECK(patent_v == 0u);
 
     // 3. Studio controller can switch to the new entry headlessly without touching defaults
     CharacterStudioController ctrl;

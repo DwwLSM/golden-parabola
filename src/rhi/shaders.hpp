@@ -626,9 +626,48 @@ void main() {
                                 vec3(0.68), vec3(1.06));
         final_rgb = warm_face * face_light
                   + vec3(0.98, 0.80, 0.88) * (fresnel * 0.042);
+    } else if (vUv.x > 4.5) {
+        // =====================================================================
+        // CHANNEL F2 (uv.x > 4.5): SHEER TULLE / ORGANZA VEIL (alpha blended)
+        //   vColor.a = cloth opacity; uv.y = sheen amount [0,1]
+        // =====================================================================
+        float sheen = clamp(vUv.y, 0.0, 1.0);
+        float rim_t = pow(1.0 - ndv, 2.2);
+        vec3 tulle_lit = vColor.rgb * (diffuse_light * 0.92 + vec3(0.05, 0.05, 0.11));
+        float soft_spec = pow(max(dot(N, H1), 0.0), 14.0) * 0.11
+                        + pow(max(dot(N, H3), 0.0), 10.0) * 0.09;
+        vec3 tulle_rgb = tulle_lit
+                       + vec3(0.46, 0.56, 0.96) * (soft_spec * (0.45 + 0.55 * sheen))
+                       + vec3(0.54, 0.64, 0.98) * (rim_t * 0.12 * (0.40 + 0.60 * sheen));
+        tulle_rgb *= clamp(uLightLevel, 0.25, 1.0);
+        tulle_rgb += vec3(0.98, 0.84, 0.26) * (uHighlightBoost * 0.10);
+        // Grazing-aware opacity: sheer cloth reads denser toward silhouettes
+        float tulle_a = clamp(vColor.a * (0.82 + 0.52 * rim_t + 0.12 * sheen), 0.0, 1.0);
+        FragColor = vec4(tulle_rgb, tulle_a);
+        return;
+    } else if (vUv.x > 3.5) {
+        // =====================================================================
+        // CHANNEL F1 (uv.x in (3.5, 4.5]): SATIN / BROCADE / LACE CLOTH
+        //   uv.y = sheen amount (0 = matte lace, 0.5 = brocade, 1 = bright satin)
+        //   Soft cloth specular response only — NO patent-leather hard plastic!
+        // =====================================================================
+        float sheen = clamp(vUv.y, 0.0, 1.0);
+        float wrap_c = clamp(dot(N, L1) * 0.50 + 0.50, 0.0, 1.0);
+        float cloth_cel = mix(0.78, 1.00, smoothstep(0.34, 0.54, wrap_c));
+        vec3 cloth_light = uAmbientColor * 0.82 + uLightColor * (cloth_cel * 0.58)
+                         + vec3(0.16, 0.15, 0.28) * (ndl2 * 0.32)
+                         + vec3(0.22, 0.20, 0.22) * (ndl3 * 0.28);
+        float sheen_broad = pow(max(dot(N, H1), 0.0), 10.0) * 0.22;
+        float sheen_soft  = pow(max(dot(N, H1), 0.0), 34.0) * 0.10;
+        float sheen_fill  = pow(max(dot(N, H3), 0.0), 16.0) * 0.10;
+        float cloth_rim   = pow(1.0 - ndv, 2.8) * mix(0.08, 0.26, sheen);
+        vec3 cloth_spec = mix(vec3(0.52, 0.62, 1.00), vec3(0.90, 0.94, 1.00), sheen);
+        final_rgb = vColor.rgb * cloth_light
+                  + cloth_spec * ((sheen_broad + sheen_soft + sheen_fill) * (0.30 + 0.70 * sheen))
+                  + cloth_spec * cloth_rim;
     } else if (vUv.x > 2.5) {
         // =====================================================================
-        // CHANNEL B (uv.x > 2.5): PHYSICAL PATENT-LEATHER BODYSUIT SHELL (+3.4 mm)
+        // CHANNEL B (uv.x in (2.5, 3.5]): PHYSICAL PATENT-LEATHER BODYSUIT SHELL (+3.4 mm)
         // =====================================================================
         float y = vLocalPos.y;
         float dy_hip = (y - 0.85) / 0.14;
@@ -861,6 +900,12 @@ void main() {
         float out_x = smoothstep(0.34, 0.43, abs(fuv.x - 0.50));
         float out_y = max(smoothstep(0.16, 0.08, fuv.y), smoothstep(0.74, 0.84, fuv.y));
         w = clamp(max(out_x, out_y), 0.0, 1.0) * 0.82;
+    } else if (aUv.x > 4.5) {
+        // Sheer tulle/organza: whisper-thin contour (still readable, never heavy)
+        w = 0.46;
+    } else if (aUv.x > 3.5) {
+        // Satin/brocade cloth: fine tailored contour
+        w = 0.78;
     } else if (aUv.x > 1.5 && aUv.x <= 2.5) {
         // Silky hair ribbons: crisp outer contour, zero smudging on inner bang tips over eyes/brows!
         float is_inner_bang = smoothstep(0.052, 0.078, aPos.z)
@@ -930,6 +975,12 @@ void main() {
     if (vUv.x < -0.5) {
         // Face silhouette: deep warm brown-rose (never harsh black!)
         out_col = vec3(0.42, 0.22, 0.21);
+    } else if (vUv.x > 4.5) {
+        // Sheer tulle/organza: soft indigo-navy line
+        out_col = vec3(0.11, 0.13, 0.36);
+    } else if (vUv.x > 3.5) {
+        // Satin/brocade cloth: deep navy-indigo line
+        out_col = vec3(0.07, 0.08, 0.24);
     } else if (vUv.x > 2.5) {
         // Patent-leather bodysuit: deep cool charcoal-violet
         out_col = vec3(0.09, 0.08, 0.14);

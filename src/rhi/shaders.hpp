@@ -714,17 +714,23 @@ void main() {
         float shadow_t = 1.0 - skin_cel_step;
         vec3 skin_tint = mix(skin_albedo, skin_albedo * vec3(0.95, 0.80, 0.78), shadow_t * 0.42);
 
-        // Delicate warm peach-rose contact crease AO hugging the locally subdivided central cleavage line
+        // Delicate warm peach-rose contact crease AO hugging the smooth cleavage U-groove
+        // (monotonically strongest at center x = 0 so the U-groove bottom never reads brighter than its walls)
         float valley_y = safe_smoothstep(uCleavageYLo0, uCleavageYLo1, y)
                        * (1.0 - safe_smoothstep(uCleavageYHi0, uCleavageYHi1, y));
         float valley_x = 1.0 - safe_smoothstep(uCleavageXInner, uCleavageXOuter, abs(lx));
         float valley_z = smoothstep(0.045, 0.095, lz);
+        float valley_mask = valley_y * valley_x * valley_z * (1.0 - arm_excl);
         float inward_n = clamp(abs(N.x) * 0.85 + (1.0 - max(dot(N, vHeadFwd), 0.0)) * 0.25, 0.0, 1.0);
-        float cleavage_ao = valley_y * valley_x * valley_z * (0.38 + 0.62 * inward_n) * (1.0 - arm_excl);
+        float center_core = 1.0 - smoothstep(0.0, max(uCleavageXOuter * 0.55, 0.004), abs(lx));
+        float cleavage_ao = valley_mask * max(center_core, 0.38 + 0.62 * inward_n);
         skin_tint = mix(skin_tint, skin_tint * vec3(0.92, 0.73, 0.70), cleavage_ao * uCleavageAoStrength);
 
-        // Exact v0.1.13 weights: uAmbientColor * 0.74, uLightColor * 0.56, ndl2 * 0.22, ndl3 * 0.26
-        float ndl2_s = max(dot(N_skin, L2), 0.0);
+        // Attenuate occluded grazing rim & back-rim light inside the cleavage groove (ZERO white stitched edges!)
+        float groove_rim_atten = 1.0 - clamp(valley_mask * 1.15, 0.0, 1.0);
+
+        // Exact v0.1.13 weights outside the groove: uAmbientColor * 0.74, uLightColor * 0.56, ndl2 * 0.22, ndl3 * 0.26
+        float ndl2_s = max(dot(N_skin, L2), 0.0) * mix(0.15, 1.0, groove_rim_atten);
         float ndl3_s = max(dot(N_skin, L3), 0.0);
         vec3 raw_skin_light = uAmbientColor * 0.74 + uLightColor * (skin_cel * 0.56)
                             + vec3(0.14, 0.12, 0.18) * (ndl2_s * 0.22)
@@ -736,7 +742,7 @@ void main() {
         vec3 skin_light = warm_skin_light - skin_over + skin_over / (vec3(1.0) + skin_over * 2.2);
         skin_light = clamp(skin_light, vec3(0.60), vec3(1.04));
         vec3 skin_rgb = skin_tint * skin_light
-                      + vec3(0.98, 0.78, 0.84) * (fresnel * 0.045);
+                      + vec3(0.98, 0.78, 0.84) * (fresnel * 0.045 * groove_rim_atten);
 
         // Sheer Black Fishnet Stockings (Fresnel skin translucency + fwidth anti-aliased diamond weave!)
         float t_leg = clamp((y - 0.082) / (0.835 - 0.082), 0.0, 1.0);
@@ -865,14 +871,19 @@ void main() {
         w = 0.82 * (1.0 - is_inner_bang * 0.88) * tip_taper;
     } else if (aUv.x > 0.5 && aUv.x <= 1.5) {
         if (uOutlineMaskFrontChest > 0.5) {
-            // Zero outline extrusion strictly across front upper-chest interior while keeping outer silhouette outlines!
+            // Zero outline extrusion strictly across front upper-chest & inner cleavage U-groove
+            // while keeping all outer torso/bust silhouette outlines crisp!
             float arm_excl = smoothstep(0.30, 0.56, clamp(aUv.y, 0.0, 1.0));
             float fc_y = smoothstep(1.13, 1.17, aPos.y) * (1.0 - smoothstep(1.36, 1.40, aPos.y));
             float fc_z = smoothstep(0.020, 0.045, aPos.z);
             float fc_x = 1.0 - smoothstep(0.115, 0.145, abs(aPos.x));
             float fc_n = smoothstep(0.28, 0.52, aNormal.z);
-            float front_chest_interior = fc_y * fc_z * fc_x * fc_n * (1.0 - arm_excl);
-            w *= (1.0 - front_chest_interior);
+            float front_chest_interior = fc_y * fc_z * fc_x * fc_n;
+            float cleave_interior = smoothstep(1.10, 1.14, aPos.y)
+                                  * (1.0 - smoothstep(1.27, 1.31, aPos.y))
+                                  * smoothstep(0.040, 0.065, aPos.z)
+                                  * (1.0 - smoothstep(0.014, 0.028, abs(aPos.x)));
+            w *= (1.0 - max(front_chest_interior, cleave_interior) * (1.0 - arm_excl));
         }
     } else if (aUv.x >= -0.5 && aUv.x <= 0.5) {
         // Zero outline on 3D upper eyelashes (uv.y ~ 0.11) so eyes stay razor-clean!

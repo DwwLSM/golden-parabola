@@ -313,6 +313,7 @@ inline void apply_geom_params_json(bunny_sdf::CharacterGeomParams& gp, std::stri
     read_f("lobe_rot_x", gp.lobe_rot_x, -0.60f, 0.80f);
     read_f("lobe_rot_y", gp.lobe_rot_y, -0.60f, 0.80f);
     read_f("slope_lobe_smin", gp.slope_lobe_smin, 0.000f, 0.070f);
+    read_f("cleavage_u_smin", gp.cleavage_u_smin, 0.0000f, 0.040f);
 
     read_f("k_bust_center", gp.k_bust_center, 0.0000f, 0.040f);
     read_f("k_bust_lower", gp.k_bust_lower, 0.000f, 0.080f);
@@ -622,6 +623,7 @@ public:
                 {"lobe_rot_x", g.lobe_rot_x},
                 {"lobe_rot_y", g.lobe_rot_y},
                 {"slope_lobe_smin", g.slope_lobe_smin},
+                {"cleavage_u_smin", g.cleavage_u_smin},
                 {"k_bust_center", g.k_bust_center},
                 {"k_bust_lower", g.k_bust_lower},
                 {"k_bust_upper", g.k_bust_upper},

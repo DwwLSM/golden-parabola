@@ -282,6 +282,26 @@
       display: inline-flex; align-items: center; gap: 5px;
     }
     .param-row.modified .param-name { color: var(--gold); }
+    .param-diff-btn {
+      display: none; align-self: flex-start; align-items: center; gap: 5px;
+      margin-top: 1px; padding: 1px 7px; border-radius: 99px;
+      border: 1px solid rgba(245, 200, 56, 0.42);
+      background: rgba(245, 200, 56, 0.10);
+      color: var(--gold); font-family: var(--mono); font-size: 10px; font-weight: 600;
+      cursor: pointer; transition: background 0.1s ease, border-color 0.1s ease;
+    }
+    .param-diff-btn:hover {
+      background: rgba(245, 200, 56, 0.22); border-color: var(--gold); color: #fff6d6;
+    }
+    .param-diff-btn .diff-arrow { color: var(--text-dim); }
+    .param-diff-btn .diff-cur { color: var(--cyan); font-weight: 700; }
+    .param-diff-btn .diff-reset { color: var(--rose); margin-left: 2px; }
+    .param-row.modified .param-diff-btn,
+    .toggle-wrap.modified .param-diff-btn { display: inline-flex; }
+    .toggle-wrap {
+      display: flex; flex-direction: column; gap: 2px;
+    }
+    .toggle-wrap.modified .toggle-row label { color: var(--gold); }
     .param-val-input {
       width: 74px; background: var(--bg-0); color: var(--cyan);
       border: 1px solid var(--border); border-radius: 5px;
@@ -371,7 +391,7 @@
       <div class="pane-header">
         <div class="brand-row">
           <span class="brand-title">CHARACTER STUDIO</span>
-          <span class="dev-pill">dev 0.1.14.3</span>
+          <span class="dev-pill">dev 0.1.14.4</span>
         </div>
         <div class="sub-row">
           <span>1:1 Wasm SDF + WebGL2</span>
@@ -458,7 +478,7 @@
         <button type="button" class="act-btn danger" id="btn-reset">Reset Defaults</button>
       </div>
       <div id="wb-note">
-        <span>Defaults: exact <strong>v0.1.14.2 (0e71876)</strong></span>
+        <span>Defaults: <strong>v0.1.14.4 baseline</strong></span>
         <span id="mod-counter">0 modified</span>
       </div>
       <div id="wb-scroll"></div>
@@ -484,57 +504,58 @@
 
   <script>
     // =========================================================================
-    // Exact v0.1.14.2 (0e71876) Numeric Baselines (Mandatory Slider Defaults)
+    // Exact v0.1.14.4 Tuned Numeric Baselines (Mandatory Slider Defaults)
     // =========================================================================
     const GEOM_DEFAULTS = {
-      top_anchor_x: 0.058,
-      top_anchor_y: 1.278,
-      top_anchor_z_off: 0.046,
-      r_top: 0.043,
-      low_full_x: 0.071,
+      top_anchor_x: 0.052,
+      top_anchor_y: 1.312,
+      top_anchor_z_off: 0.026,
+      r_top: 0.032,
+      low_full_x: 0.069,
       low_full_y: 1.196,
       low_full_z_off: 0.094,
       r_bot: 0.071,
-      lobe_x: 0.071,
+      lobe_x: 0.069,
       lobe_y: 1.188,
       lobe_z_off: 0.094,
-      lobe_rx: 0.076,
-      lobe_ry: 0.074,
-      lobe_rz: 0.084,
+      lobe_rx: 0.082,
+      lobe_ry: 0.077,
+      lobe_rz: 0.096,
       lobe_rot_x: 0.16,
       lobe_rot_y: 0.14,
       slope_lobe_smin: 0.020,
+      cleavage_u_smin: 0.0050,
       k_bust_center: 0.0020,
       k_bust_lower: 0.024,
       k_bust_upper: 0.040,
       center_att_inner: 0.004,
       center_att_outer: 0.016,
-      upper_env_y0: 1.225,
-      upper_env_y1: 1.320,
-      gate_center_att_by_y: false,
-      subdiv_r1_ymax: 1.32,
-      subdiv_r2_ymax: 1.280,
-      normal_smooth_passes: 2,
-      normal_smooth_weight: 0.58,
+      upper_env_y0: 1.235,
+      upper_env_y1: 1.340,
+      gate_center_att_by_y: true,
+      subdiv_r1_ymax: 1.390,
+      subdiv_r2_ymax: 1.310,
+      normal_smooth_passes: 3,
+      normal_smooth_weight: 0.65,
       normal_smooth_center_excl_x0: 0.015,
       normal_smooth_center_excl_x1: 0.026,
-      normal_smooth_include_upper_center: false,
+      normal_smooth_include_upper_center: true,
     };
 
     const SHADER_DEFAULTS = {
-      skin_cel_lo: 0.40,
-      skin_cel_hi: 0.54,
+      skin_cel_lo: 0.38,
+      skin_cel_hi: 0.56,
       skin_cel_dark: 0.76,
       cleavage_y_lo0: 1.120,
       cleavage_y_lo1: 1.155,
-      cleavage_y_hi0: 1.242,
-      cleavage_y_hi1: 1.280,
-      cleavage_x_inner: 0.003,
-      cleavage_x_outer: 0.019,
-      cleavage_ao_strength: 0.48,
-      upper_chest_normal_blend: 0.00,
+      cleavage_y_hi0: 1.258,
+      cleavage_y_hi1: 1.298,
+      cleavage_x_inner: 0.0030,
+      cleavage_x_outer: 0.015,
+      cleavage_ao_strength: 0.42,
+      upper_chest_normal_blend: 0.32,
       outline_width_mm: 1.6,
-      outline_mask_front_chest: false,
+      outline_mask_front_chest: true,
       light_azimuth_deg: 45.0,
       light_elevation_deg: 43.0,
       light_preset: 0,
@@ -542,6 +563,8 @@
       idle_breathing: true,
       show_stage: true,
     };
+
+    const LIGHT_PRESET_LABELS = ['Nightclub', 'Neutral Studio', 'Warm Daylight'];
 
     const PARAM_GROUPS = [
       {
@@ -552,9 +575,9 @@
         open: true,
         items: [
           { key: 'top_anchor_x', domain: 'geom', min: 0.030, max: 0.095, step: 0.001, dec: 3 },
-          { key: 'top_anchor_y', domain: 'geom', min: 1.220, max: 1.350, step: 0.001, dec: 3 },
-          { key: 'top_anchor_z_off', domain: 'geom', min: 0.015, max: 0.090, step: 0.001, dec: 3 },
-          { key: 'r_top', domain: 'geom', min: 0.020, max: 0.075, step: 0.001, dec: 3 },
+          { key: 'top_anchor_y', domain: 'geom', min: 1.220, max: 1.370, step: 0.001, dec: 3 },
+          { key: 'top_anchor_z_off', domain: 'geom', min: 0.010, max: 0.090, step: 0.001, dec: 3 },
+          { key: 'r_top', domain: 'geom', min: 0.015, max: 0.075, step: 0.001, dec: 3 },
           { key: 'low_full_x', domain: 'geom', min: 0.045, max: 0.105, step: 0.001, dec: 3 },
           { key: 'low_full_y', domain: 'geom', min: 1.140, max: 1.260, step: 0.001, dec: 3 },
           { key: 'low_full_z_off', domain: 'geom', min: 0.055, max: 0.140, step: 0.001, dec: 3 },
@@ -562,12 +585,13 @@
           { key: 'lobe_x', domain: 'geom', min: 0.045, max: 0.105, step: 0.001, dec: 3 },
           { key: 'lobe_y', domain: 'geom', min: 1.130, max: 1.250, step: 0.001, dec: 3 },
           { key: 'lobe_z_off', domain: 'geom', min: 0.055, max: 0.140, step: 0.001, dec: 3 },
-          { key: 'lobe_rx', domain: 'geom', min: 0.050, max: 0.105, step: 0.001, dec: 3 },
-          { key: 'lobe_ry', domain: 'geom', min: 0.050, max: 0.105, step: 0.001, dec: 3 },
-          { key: 'lobe_rz', domain: 'geom', min: 0.055, max: 0.120, step: 0.001, dec: 3 },
+          { key: 'lobe_rx', domain: 'geom', min: 0.050, max: 0.110, step: 0.001, dec: 3 },
+          { key: 'lobe_ry', domain: 'geom', min: 0.050, max: 0.110, step: 0.001, dec: 3 },
+          { key: 'lobe_rz', domain: 'geom', min: 0.055, max: 0.130, step: 0.001, dec: 3 },
           { key: 'lobe_rot_x', domain: 'geom', min: -0.30, max: 0.50, step: 0.01, dec: 2 },
           { key: 'lobe_rot_y', domain: 'geom', min: -0.30, max: 0.50, step: 0.01, dec: 2 },
           { key: 'slope_lobe_smin', domain: 'geom', min: 0.000, max: 0.050, step: 0.001, dec: 3 },
+          { key: 'cleavage_u_smin', domain: 'geom', min: 0.0000, max: 0.0250, step: 0.0005, dec: 4 },
         ],
       },
       {
@@ -582,11 +606,11 @@
           { key: 'k_bust_upper', domain: 'geom', min: 0.005, max: 0.080, step: 0.001, dec: 3 },
           { key: 'center_att_inner', domain: 'geom', min: 0.000, max: 0.030, step: 0.001, dec: 3 },
           { key: 'center_att_outer', domain: 'geom', min: 0.004, max: 0.060, step: 0.001, dec: 3 },
-          { key: 'upper_env_y0', domain: 'geom', min: 1.180, max: 1.300, step: 0.001, dec: 3 },
-          { key: 'upper_env_y1', domain: 'geom', min: 1.260, max: 1.400, step: 0.001, dec: 3 },
+          { key: 'upper_env_y0', domain: 'geom', min: 1.180, max: 1.320, step: 0.001, dec: 3 },
+          { key: 'upper_env_y1', domain: 'geom', min: 1.260, max: 1.420, step: 0.001, dec: 3 },
           { key: 'gate_center_att_by_y', domain: 'geom', type: 'bool' },
-          { key: 'subdiv_r1_ymax', domain: 'geom', min: 1.28, max: 1.42, step: 0.005, dec: 3 },
-          { key: 'subdiv_r2_ymax', domain: 'geom', min: 1.220, max: 1.380, step: 0.005, dec: 3 },
+          { key: 'subdiv_r1_ymax', domain: 'geom', min: 1.280, max: 1.440, step: 0.005, dec: 3 },
+          { key: 'subdiv_r2_ymax', domain: 'geom', min: 1.220, max: 1.400, step: 0.005, dec: 3 },
           { key: 'normal_smooth_passes', domain: 'geom', min: 0, max: 8, step: 1, dec: 0, isInt: true },
           { key: 'normal_smooth_weight', domain: 'geom', min: 0.00, max: 1.00, step: 0.01, dec: 2 },
           { key: 'normal_smooth_center_excl_x0', domain: 'geom', min: 0.000, max: 0.040, step: 0.001, dec: 3 },
@@ -606,8 +630,8 @@
           { key: 'skin_cel_dark', domain: 'shader', min: 0.40, max: 1.00, step: 0.01, dec: 2 },
           { key: 'cleavage_y_lo0', domain: 'shader', min: 1.060, max: 1.200, step: 0.002, dec: 3 },
           { key: 'cleavage_y_lo1', domain: 'shader', min: 1.090, max: 1.240, step: 0.002, dec: 3 },
-          { key: 'cleavage_y_hi0', domain: 'shader', min: 1.180, max: 1.320, step: 0.002, dec: 3 },
-          { key: 'cleavage_y_hi1', domain: 'shader', min: 1.210, max: 1.360, step: 0.002, dec: 3 },
+          { key: 'cleavage_y_hi0', domain: 'shader', min: 1.180, max: 1.340, step: 0.002, dec: 3 },
+          { key: 'cleavage_y_hi1', domain: 'shader', min: 1.210, max: 1.380, step: 0.002, dec: 3 },
           { key: 'cleavage_x_inner', domain: 'shader', min: 0.000, max: 0.020, step: 0.0005, dec: 4 },
           { key: 'cleavage_x_outer', domain: 'shader', min: 0.005, max: 0.050, step: 0.001, dec: 3 },
           { key: 'cleavage_ao_strength', domain: 'shader', min: 0.00, max: 1.00, step: 0.01, dec: 2 },
@@ -675,6 +699,24 @@
       return s + 'f';
     }
 
+    function formatDisplayVal(item, val) {
+      if (item.type === 'bool') return val ? 'true' : 'false';
+      if (item.type === 'light_preset') return LIGHT_PRESET_LABELS[Number(val)] || String(val);
+      if (item.isInt) return String(Math.round(Number(val)));
+      return Number(val).toFixed(item.dec);
+    }
+
+    function resetSingleParam(domain, key) {
+      const def = (domain === 'geom' ? GEOM_DEFAULTS : SHADER_DEFAULTS)[key];
+      state[domain][key] = def;
+      syncInputsFromState();
+      if (domain === 'geom') pushGeomParamsImmediate();
+      else pushShaderParams();
+      const ref = controlRefs.get(domain + '.' + key);
+      const disp = ref ? formatDisplayVal(ref.item, def) : String(def);
+      showToast(`Reset ${key} → ${disp}`);
+    }
+
     function updateModifiedBadges() {
       let totalMod = 0;
       for (const grp of PARAM_GROUPS) {
@@ -686,7 +728,18 @@
             totalMod++;
           }
           const ref = controlRefs.get(item.domain + '.' + item.key);
-          if (ref && ref.row) ref.row.classList.toggle('modified', mod);
+          if (ref && ref.row) {
+            ref.row.classList.toggle('modified', mod);
+            if (ref.diffBtn) {
+              const defVal = (item.domain === 'geom' ? GEOM_DEFAULTS : SHADER_DEFAULTS)[item.key];
+              const curVal = state[item.domain][item.key];
+              const defTxt = formatDisplayVal(item, defVal);
+              const curTxt = formatDisplayVal(item, curVal);
+              ref.diffBtn.innerHTML =
+                `<span>${defTxt}</span><span class="diff-arrow">&rarr;</span><span class="diff-cur">${curTxt}</span><span class="diff-reset">&#8634;</span>`;
+              ref.diffBtn.title = `Click to reset ${item.key} to default (${defTxt})`;
+            }
+          }
         }
         const det = document.getElementById(grp.id);
         if (det) det.classList.toggle('has-modified', grpMod > 0);
@@ -790,8 +843,20 @@
         const body = document.createElement('div');
         body.className = 'param-body';
 
+        const makeDiffBtn = (item) => {
+          const diffBtn = document.createElement('button');
+          diffBtn.type = 'button';
+          diffBtn.className = 'param-diff-btn';
+          diffBtn.dataset.diffKey = item.key;
+          diffBtn.dataset.diffDomain = item.domain;
+          diffBtn.addEventListener('click', () => resetSingleParam(item.domain, item.key));
+          return diffBtn;
+        };
+
         for (const item of grp.items) {
           if (item.type === 'bool') {
+            const wrap = document.createElement('div');
+            wrap.className = 'toggle-wrap';
             const row = document.createElement('div');
             row.className = 'toggle-row';
             const id = `ctrl-${item.domain}-${item.key}`;
@@ -808,16 +873,20 @@
               if (item.domain === 'geom') pushGeomParamsImmediate();
               else pushShaderParams();
             });
+            const diffBtn = makeDiffBtn(item);
             row.appendChild(lbl);
             row.appendChild(cb);
-            body.appendChild(row);
-            controlRefs.set(item.domain + '.' + item.key, { row, checkbox: cb });
+            wrap.appendChild(row);
+            wrap.appendChild(diffBtn);
+            body.appendChild(wrap);
+            controlRefs.set(item.domain + '.' + item.key, { row: wrap, checkbox: cb, diffBtn, item });
           } else if (item.type === 'light_preset') {
             const row = document.createElement('div');
             row.className = 'param-row';
             const head = document.createElement('div');
             head.className = 'param-head';
             head.innerHTML = `<span class="param-name">light_preset</span>`;
+            const diffBtn = makeDiffBtn(item);
             const chipsRow = document.createElement('div');
             chipsRow.className = 'preset-row';
             const presets = [
@@ -840,9 +909,10 @@
               return btn;
             });
             row.appendChild(head);
+            row.appendChild(diffBtn);
             row.appendChild(chipsRow);
             body.appendChild(row);
-            controlRefs.set(item.domain + '.' + item.key, { row, chips });
+            controlRefs.set(item.domain + '.' + item.key, { row, chips, diffBtn, item });
           } else {
             const row = document.createElement('div');
             row.className = 'param-row' + (item.domain === 'geom' ? ' sdf-row' : '');
@@ -852,7 +922,7 @@
             const nameEl = document.createElement('span');
             nameEl.className = 'param-name';
             nameEl.textContent = item.key;
-            nameEl.title = 'Double-click slider to reset to v0.1.14.2 default';
+            nameEl.title = 'Double-click slider (or click diff pill) to reset to v0.1.14.4 default';
 
             const num = document.createElement('input');
             num.type = 'number';
@@ -864,6 +934,8 @@
             num.value = item.isInt
               ? String(Math.round(state[item.domain][item.key]))
               : Number(state[item.domain][item.key]).toFixed(item.dec);
+
+            const diffBtn = makeDiffBtn(item);
 
             const slider = document.createElement('input');
             slider.type = 'range';
@@ -893,19 +965,16 @@
 
             slider.addEventListener('input', () => applyVal(slider.value, false));
             slider.addEventListener('change', () => applyVal(slider.value, true));
-            slider.addEventListener('dblclick', () => {
-              const def = (item.domain === 'geom' ? GEOM_DEFAULTS : SHADER_DEFAULTS)[item.key];
-              applyVal(def, true);
-              showToast(`Reset ${item.key} to default`);
-            });
+            slider.addEventListener('dblclick', () => resetSingleParam(item.domain, item.key));
             num.addEventListener('change', () => applyVal(num.value, true));
 
             head.appendChild(nameEl);
             head.appendChild(num);
             row.appendChild(head);
+            row.appendChild(diffBtn);
             row.appendChild(slider);
             body.appendChild(row);
-            controlRefs.set(item.domain + '.' + item.key, { row, slider, num });
+            controlRefs.set(item.domain + '.' + item.key, { row, slider, num, diffBtn, item });
           }
         }
 
@@ -996,7 +1065,7 @@
 
       const lines = [
         `// Golden Parabola Character Studio Export — ${state.character_id}`,
-        modLines.length ? '// Modified vs v0.1.14.2 (0e71876):' : '// Modified vs v0.1.14.2 (0e71876): (none — exact baseline)',
+        modLines.length ? '// Modified vs v0.1.14.4 baseline:' : '// Modified vs v0.1.14.4 baseline: (none — exact baseline)',
         ...modLines,
         '',
         'gp::app::bunny_sdf::CharacterGeomParams geom_params{',
@@ -1138,7 +1207,7 @@
       const snippet = buildCppSnippet();
       const copied = await copyTextSafe(snippet);
       showToast(copied ? 'Copied C++ params to clipboard!' : 'C++ params ready (preview opened)');
-      if (!copied) openIoModal('cpp', 'C++ Parameter Snippet (v0.1.14.2 Baseline)', snippet);
+      if (!copied) openIoModal('cpp', 'C++ Parameter Snippet (v0.1.14.4 Baseline)', snippet);
     });
     document.getElementById('btn-export-json').addEventListener('click', () => {
       openIoModal('json', 'Export JSON Preset', buildJsonPreset());
@@ -1157,7 +1226,7 @@
         window.Module._gp_studio_reset_defaults();
         refreshStats();
       }
-      showToast('Reset all params to v0.1.14.2 (0e71876) defaults');
+      showToast('Reset all params to v0.1.14.4 defaults');
     });
 
     // Camera Presets, Debug View Modes & Viewport Toggles
@@ -1291,44 +1360,228 @@
     resizeObs.observe(viewportPane);
     window.addEventListener('resize', syncViewportSize);
 
-    // Public console / E2E helper API
-    window.__gpStudio = {
+    // =========================================================================
+    // Public F12 DevTools Console API (`window.gpStudio`, aliased as `__gpStudio`)
+    // =========================================================================
+    const CAMERA_PRESET_MAP = {
+      full: 0, full_body: 0, body: 0,
+      chest: 1, upper_chest: 1, bust: 1,
+      face: 2, head: 2,
+      profile: 3, side: 3, side_profile: 3,
+      back: 4, rear: 4,
+    };
+    const DEBUG_VIEW_MAP = {
+      npr: 0, final: 0, default: 0,
+      normals: 1, normal: 1, rgb: 1,
+      clay: 2, gray: 2, grey: 2,
+      wireframe: 3, wire: 3, edges: 3,
+    };
+
+    function resolvePresetId(v, map) {
+      if (typeof v === 'string') {
+        const key = v.trim().toLowerCase().replace(/[\s-]+/g, '_');
+        if (key in map) return map[key];
+      }
+      return Number(v) || 0;
+    }
+
+    function getParamDiff() {
+      const diff = {};
+      for (const k of Object.keys(GEOM_DEFAULTS)) {
+        if (isParamModified('geom', k)) {
+          diff[k] = { domain: 'geom', default: GEOM_DEFAULTS[k], current: state.geom[k] };
+        }
+      }
+      for (const k of Object.keys(SHADER_DEFAULTS)) {
+        if (isParamModified('shader', k)) {
+          diff[k] = { domain: 'shader', default: SHADER_DEFAULTS[k], current: state.shader[k] };
+        }
+      }
+      return diff;
+    }
+
+    function setUnified(keyOrObj, value) {
+      const patch = (typeof keyOrObj === 'string') ? { [keyOrObj]: value } : (keyOrObj || {});
+      let geomDirty = false;
+      let shaderDirty = false;
+      let optDirty = false;
+      const unknown = [];
+
+      for (const [k, raw] of Object.entries(patch)) {
+        if (k in GEOM_DEFAULTS) {
+          state.geom[k] = typeof GEOM_DEFAULTS[k] === 'boolean' ? Boolean(raw) : Number(raw);
+          geomDirty = true;
+        } else if (k in SHADER_DEFAULTS) {
+          state.shader[k] = typeof SHADER_DEFAULTS[k] === 'boolean' ? Boolean(raw) : Number(raw);
+          shaderDirty = true;
+        } else if (k === 'character_id' && typeof raw === 'string') {
+          selectCharacter(raw);
+        } else if (k === 'ear_pose') {
+          state.ear_pose = raw ? 1 : 0; optDirty = true;
+        } else if (k === 'face_style') {
+          state.face_style = raw ? 1 : 0; optDirty = true;
+        } else if (k === 'holding_drink') {
+          state.holding_drink = raw ? 1 : 0; optDirty = true;
+        } else {
+          unknown.push(k);
+        }
+      }
+      if (unknown.length) {
+        console.warn('[gpStudio.set] Unknown key(s):', unknown.join(', '));
+      }
+      syncInputsFromState();
+      if (optDirty) pushCharacterOptions();
+      if (geomDirty) pushGeomParamsImmediate();
+      if (shaderDirty) pushShaderParams();
+      return refreshStats();
+    }
+
+    const gpStudioApi = {
+      version: '0.1.14.4',
+      help: () => {
+        const lines = [
+          '=== Golden Parabola Character Studio Console API (window.gpStudio) ===',
+          '  gpStudio.getStats()                     -> Live mesh counts, SDF ms, camera & params',
+          '  gpStudio.getParams()                    -> Current { character_id, geom, shader, ... }',
+          '  gpStudio.getDefaults()                  -> Exact v0.1.14.4 default baseline values',
+          '  gpStudio.getDiff()                      -> Only modified params { key: { domain, default, current } }',
+          '  gpStudio.set("lobe_rx", 0.088)          -> Set any geom or shader param (auto-routed)',
+          '  gpStudio.set({ cleavage_u_smin: 0.006, cleavage_ao_strength: 0.45 })',
+          '  gpStudio.setGeom({ ... })               -> Batch-set SDF geom params & rebuild immediately',
+          '  gpStudio.setShader({ ... })             -> Batch-set shader/lighting uniforms (60 FPS)',
+          '  gpStudio.reset("lobe_rx")               -> Reset single param to v0.1.14.4 default',
+          '  gpStudio.reset()                        -> Reset ALL params to v0.1.14.4 defaults',
+          '  gpStudio.getRoster()                    -> List all roster characters',
+          '  gpStudio.selectCharacter(id)            -> Switch character (e.g. "anime_high_scoop")',
+          '  gpStudio.setOptions({ ear_pose, face_style, holding_drink })',
+          '  gpStudio.setCameraPreset(p)             -> 0..4 or "full"|"chest"|"face"|"profile"|"back"',
+          '  gpStudio.orbit(dx, dy) / pan(dx, dy) / zoom(delta)',
+          '  gpStudio.setDebugView(m)                -> 0..3 or "npr"|"normals"|"clay"|"wireframe"',
+          '  gpStudio.exportCpp() / copyCpp()        -> Generate or copy C++ struct snippet',
+          '  gpStudio.exportJson() / importJson(x)   -> Export or apply JSON preset (string or object)',
+        ];
+        console.info(lines.join('\n'));
+        return lines.join('\n');
+      },
       getStats: () => refreshStats(),
-      selectCharacter: (id) => selectCharacter(id),
-      setCameraPreset: (pid) => {
-        if (!state.ready || !window.Module) return;
-        document.querySelectorAll('#cam-presets .tb-btn').forEach((b) => {
-          b.classList.toggle('active', Number(b.dataset.preset) === Number(pid));
-        });
-        window.Module._gp_studio_set_camera_preset(pid);
-        return refreshStats();
-      },
-      setDebugView: (mode) => {
-        state.shader.debug_view = Number(mode);
-        syncInputsFromState();
-        pushShaderParams();
-        return refreshStats();
-      },
+      getRoster: () => state.roster.map((e) => ({ ...e })),
+      getDefaults: () => ({
+        geom: { ...GEOM_DEFAULTS },
+        shader: { ...SHADER_DEFAULTS },
+      }),
+      getParams: () => ({
+        character_id: state.character_id,
+        ear_pose: state.ear_pose,
+        face_style: state.face_style,
+        holding_drink: Boolean(state.holding_drink),
+        geom: { ...state.geom },
+        shader: { ...state.shader },
+      }),
+      getDiff: () => getParamDiff(),
+      set: (keyOrObj, value) => setUnified(keyOrObj, value),
       setGeom: (partial) => {
-        Object.assign(state.geom, partial);
+        if (partial && typeof partial === 'object') {
+          for (const [k, v] of Object.entries(partial)) {
+            if (k in GEOM_DEFAULTS) {
+              state.geom[k] = typeof GEOM_DEFAULTS[k] === 'boolean' ? Boolean(v) : Number(v);
+            }
+          }
+        }
         syncInputsFromState();
         pushGeomParamsImmediate();
         return refreshStats();
       },
       setShader: (partial) => {
-        Object.assign(state.shader, partial);
+        if (partial && typeof partial === 'object') {
+          for (const [k, v] of Object.entries(partial)) {
+            if (k in SHADER_DEFAULTS) {
+              state.shader[k] = typeof SHADER_DEFAULTS[k] === 'boolean' ? Boolean(v) : Number(v);
+            }
+          }
+        }
         syncInputsFromState();
         pushShaderParams();
+        return refreshStats();
+      },
+      reset: (key) => {
+        if (typeof key === 'string' && key.length > 0) {
+          if (key in GEOM_DEFAULTS) {
+            resetSingleParam('geom', key);
+            return refreshStats();
+          }
+          if (key in SHADER_DEFAULTS) {
+            resetSingleParam('shader', key);
+            return refreshStats();
+          }
+          console.warn('[gpStudio.reset] Unknown parameter:', key);
+          return refreshStats();
+        }
+        document.getElementById('btn-reset').click();
         return refreshStats();
       },
       resetDefaults: () => {
         document.getElementById('btn-reset').click();
         return refreshStats();
       },
+      selectCharacter: (id) => {
+        selectCharacter(id);
+        return refreshStats();
+      },
+      setOptions: (opts) => {
+        if (opts && typeof opts === 'object') {
+          if ('ear_pose' in opts) state.ear_pose = opts.ear_pose ? 1 : 0;
+          if ('face_style' in opts) state.face_style = opts.face_style ? 1 : 0;
+          if ('holding_drink' in opts) state.holding_drink = opts.holding_drink ? 1 : 0;
+          pushCharacterOptions();
+        }
+        return refreshStats();
+      },
+      setCameraPreset: (preset) => {
+        if (!state.ready || !window.Module) return null;
+        const pid = resolvePresetId(preset, CAMERA_PRESET_MAP);
+        document.querySelectorAll('#cam-presets .tb-btn').forEach((b) => {
+          b.classList.toggle('active', Number(b.dataset.preset) === pid);
+        });
+        window.Module._gp_studio_set_camera_preset(pid);
+        return refreshStats();
+      },
+      orbit: (dx, dy) => {
+        if (state.ready && window.Module) window.Module._gp_studio_orbit(Number(dx) || 0, Number(dy) || 0);
+        return refreshStats();
+      },
+      pan: (dx, dy) => {
+        if (state.ready && window.Module) window.Module._gp_studio_pan(Number(dx) || 0, Number(dy) || 0);
+        return refreshStats();
+      },
+      zoom: (delta) => {
+        if (state.ready && window.Module) window.Module._gp_studio_zoom(Number(delta) || 0);
+        return refreshStats();
+      },
+      setDebugView: (mode) => {
+        state.shader.debug_view = resolvePresetId(mode, DEBUG_VIEW_MAP);
+        syncInputsFromState();
+        pushShaderParams();
+        return refreshStats();
+      },
+      exportCpp: () => buildCppSnippet(),
+      copyCpp: async () => {
+        const s = buildCppSnippet();
+        await copyTextSafe(s);
+        showToast('Copied C++ params via gpStudio.copyCpp()');
+        return s;
+      },
+      exportJson: () => buildJsonPreset(),
+      importJson: (strOrObj) => {
+        const raw = (typeof strOrObj === 'string') ? strOrObj : JSON.stringify(strOrObj);
+        applyJsonPreset(raw);
+        return refreshStats();
+      },
       buildCppSnippet,
       buildJsonPreset,
       applyJsonPreset,
     };
+    window.gpStudio = gpStudioApi;
+    window.__gpStudio = gpStudioApi;
 
     buildWorkbenchDom();
 
@@ -1348,6 +1601,7 @@
       }
       syncInputsFromState();
       refreshStats();
+      console.info('[Golden Parabola Character Studio v0.1.14.4] Ready! Run gpStudio.help() in DevTools for live parameter & camera API.');
 
       // Keep canvas framebuffer locked to center pane in case SDL adjusted it during startup
       requestAnimationFrame(() => {

@@ -74,28 +74,29 @@ struct BunnyBodyRecipe {
     bool holding_tray_drink{true};
 };
 
-// Runtime-tunable SDF & Normal Smoothing Parameters (Exact v0.1.14.2 / 0e71876 Defaults!)
+// Runtime-tunable SDF & Normal Smoothing Parameters (v0.1.14.4 Tuned Baseline)
 struct CharacterGeomParams {
     // Teardrop Upper Slope (d_slope)
-    float top_anchor_x{0.058f};
-    float top_anchor_y{1.278f};
-    float top_anchor_z_off{0.046f};
-    float r_top{0.043f};
-    float low_full_x{0.071f};
+    float top_anchor_x{0.052f};
+    float top_anchor_y{1.312f};
+    float top_anchor_z_off{0.026f};
+    float r_top{0.032f};
+    float low_full_x{0.069f};
     float low_full_y{1.196f};
     float low_full_z_off{0.094f};
     float r_bot{0.071f};
 
     // Bust Ellipsoid (d_lobe)
-    float lobe_x{0.071f};
+    float lobe_x{0.069f};
     float lobe_y{1.188f};
     float lobe_z_off{0.094f};
-    float lobe_rx{0.076f};
-    float lobe_ry{0.074f};
-    float lobe_rz{0.084f};
+    float lobe_rx{0.082f};
+    float lobe_ry{0.077f};
+    float lobe_rz{0.096f};
     float lobe_rot_x{0.16f};
     float lobe_rot_y{0.14f};
     float slope_lobe_smin{0.020f};
+    float cleavage_u_smin{0.0050f}; // Tight smooth U-groove between left & right bust lobes
 
     // Torso-Bust Blending (evaluate_torso_shell_sdf)
     float k_bust_center{0.0020f};
@@ -103,18 +104,18 @@ struct CharacterGeomParams {
     float k_bust_upper{0.040f};
     float center_att_inner{0.004f};
     float center_att_outer{0.016f};
-    float upper_env_y0{1.225f};
-    float upper_env_y1{1.320f};
-    bool gate_center_att_by_y{false};
+    float upper_env_y0{1.235f};
+    float upper_env_y1{1.340f};
+    bool gate_center_att_by_y{true};
 
     // Local Chest Subdivision & Upper-Chest Normal Smoothing
-    float subdiv_r1_ymax{1.32f};
-    float subdiv_r2_ymax{1.280f};
-    int normal_smooth_passes{2};
-    float normal_smooth_weight{0.58f};
+    float subdiv_r1_ymax{1.390f};
+    float subdiv_r2_ymax{1.310f};
+    int normal_smooth_passes{3};
+    float normal_smooth_weight{0.65f};
     float normal_smooth_center_excl_x0{0.015f};
     float normal_smooth_center_excl_x1{0.026f};
-    bool normal_smooth_include_upper_center{false};
+    bool normal_smooth_include_upper_center{true};
 
     [[nodiscard]] bool operator==(const CharacterGeomParams&) const noexcept = default;
 };
@@ -199,17 +200,72 @@ struct CharacterGeomParams {
     return sd_ellipsoid(q2, {0.0f, 0.0f, 0.0f}, r);
 }
 
+// Shape-Preserving Monotone Cubic Hermite Spline (Fritsch-Carlson / PCHIP) for Non-Uniform Knots:
+//   - Strictly C1-continuous across every height knot with NON-ZERO dr/dy wherever the profile is
+//     monotonic -> COMPLETELY eliminates 360-deg horizontal terraces / dents on chest, sides & suit!
+//   - Zero overshoot / ringing across sharp transitions (e.g., shoulder -> neck taper).
 [[nodiscard]] inline float eval_profile(float y, const float* ys, const float* vs, int n) noexcept {
-    if (y <= ys[0]) return vs[0];
+    if (n <= 1 || y <= ys[0]) return vs[0];
     if (y >= ys[n - 1]) return vs[n - 1];
-    for (int i = 0; i < n - 1; ++i) {
-        if (y <= ys[i + 1]) {
-            const float t = (y - ys[i]) / (ys[i + 1] - ys[i]);
-            const float s = t * t * (3.0f - 2.0f * t);
-            return lerp_f(vs[i], vs[i + 1], s);
+
+    int i = 0;
+    for (int k = 0; k < n - 1; ++k) {
+        if (y <= ys[k + 1]) {
+            i = k;
+            break;
         }
     }
-    return vs[n - 1];
+
+    auto seg_h = [&](int k) noexcept -> float { return ys[k + 1] - ys[k]; };
+    auto seg_d = [&](int k) noexcept -> float {
+        const float h = ys[k + 1] - ys[k];
+        return (std::fabs(h) > 1e-7f) ? ((vs[k + 1] - vs[k]) / h) : 0.0f;
+    };
+
+    auto knot_tangent = [&](int k) noexcept -> float {
+        if (n == 2) return seg_d(0);
+        if (k == 0) {
+            const float h0 = seg_h(0), h1 = seg_h(1);
+            const float d0 = seg_d(0), d1 = seg_d(1);
+            float m = ((2.0f * h0 + h1) * d0 - h0 * d1) / (h0 + h1);
+            if (m * d0 <= 0.0f) return 0.0f;
+            if (d0 * d1 <= 0.0f && std::fabs(m) > 3.0f * std::fabs(d0)) {
+                m = 3.0f * d0;
+            }
+            return m;
+        }
+        if (k == n - 1) {
+            const int last = n - 2;
+            const float hk = seg_h(last), hp = seg_h(last - 1);
+            const float dk = seg_d(last), dp = seg_d(last - 1);
+            float m = ((2.0f * hk + hp) * dk - hk * dp) / (hk + hp);
+            if (m * dk <= 0.0f) return 0.0f;
+            if (dk * dp <= 0.0f && std::fabs(m) > 3.0f * std::fabs(dk)) {
+                m = 3.0f * dk;
+            }
+            return m;
+        }
+        const float h_prev = seg_h(k - 1), h_next = seg_h(k);
+        const float d_prev = seg_d(k - 1), d_next = seg_d(k);
+        if (d_prev * d_next <= 0.0f) return 0.0f;
+        // Fritsch-Carlson / Brodlie weighted harmonic mean for non-uniform knot spacing
+        const float w1 = 2.0f * h_next + h_prev;
+        const float w2 = h_next + 2.0f * h_prev;
+        return (w1 + w2) / (w1 / d_prev + w2 / d_next);
+    };
+
+    const float hi = seg_h(i);
+    if (hi <= 1e-7f) return vs[i];
+    const float m0 = knot_tangent(i);
+    const float m1 = knot_tangent(i + 1);
+    const float t = clamp_val((y - ys[i]) / hi, 0.0f, 1.0f);
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    const float h00 =  2.0f * t3 - 3.0f * t2 + 1.0f;
+    const float h10 =         t3 - 2.0f * t2 + t;
+    const float h01 = -2.0f * t3 + 3.0f * t2;
+    const float h11 =         t3 -        t2;
+    return h00 * vs[i] + h10 * hi * m0 + h01 * vs[i + 1] + h11 * hi * m1;
 }
 
 // Evaluate Catmull-Rom spline smoothly through control points (for sleek limbs!)
@@ -354,8 +410,9 @@ struct CharacterGeomParams {
         if (s < 0.0f) d_left = d_one;
         else          d_right = d_one;
     }
-    // Hard min creates a crisp natural contact cleavage crease right where the close-together lobes meet!
-    return std::fmin(d_left, d_right);
+    // Tight smooth U-groove (cleavage_u_smin = 5 mm) replaces the non-differentiable V-cusp
+    // of hard min(d_left, d_right) so normals rotate smoothly across x = 0 with ZERO stitched micro-tris!
+    return smin_poly(d_left, d_right, gp.cleavage_u_smin);
 }
 
 // Plush Rounded Glutes & Side Hip Curves

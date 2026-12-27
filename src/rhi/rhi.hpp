@@ -56,21 +56,21 @@ struct TextureHandle {
     [[nodiscard]] constexpr bool valid() const noexcept { return id != 0u; }
 };
 
-// Runtime-tunable NPR Character Shader & Outline Params (Exact v0.1.14.2 / 0e71876 Defaults!)
+// Runtime-tunable NPR Character Shader & Outline Params (v0.1.14.4 Tuned Baseline)
 struct CharacterShaderParams {
-    float skin_cel_lo{0.40f};
-    float skin_cel_hi{0.54f};
+    float skin_cel_lo{0.38f};
+    float skin_cel_hi{0.56f};
     float skin_cel_dark{0.76f};
     float cleavage_y_lo0{1.120f};
     float cleavage_y_lo1{1.155f};
-    float cleavage_y_hi0{1.242f};
-    float cleavage_y_hi1{1.280f};
-    float cleavage_x_inner{0.003f};
-    float cleavage_x_outer{0.019f};
-    float cleavage_ao_strength{0.48f};
-    float upper_chest_normal_blend{0.00f};
+    float cleavage_y_hi0{1.258f};
+    float cleavage_y_hi1{1.298f};
+    float cleavage_x_inner{0.0030f};
+    float cleavage_x_outer{0.015f};
+    float cleavage_ao_strength{0.42f};
+    float upper_chest_normal_blend{0.32f};
     float outline_width_mm{1.6f};
-    bool outline_mask_front_chest{false};
+    bool outline_mask_front_chest{true};
 };
 
 struct SceneUniforms {

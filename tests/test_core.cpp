@@ -3031,7 +3031,7 @@ TEST_CASE("v0.1.12 P0 Hybrid Fine SDF Torso, Smooth Parametric Limbs, Physical B
 
     REQUIRE(stats_a.vertex_count > 4500u);
     REQUIRE(stats_a.triangle_count >= 12000u);
-    REQUIRE(stats_a.triangle_count <= 40000u);
+    REQUIRE(stats_a.triangle_count <= 48000u);
     CHECK(stats_a.vertex_count == stats_b.vertex_count);
     CHECK(stats_a.triangle_count == stats_b.triangle_count);
     REQUIRE(body_a.vertices.size() == body_b.vertices.size());
@@ -3938,58 +3938,142 @@ TEST_CASE("v0.1.14.2 P0 NPR 128x128 SDF Face Shadow Map, Flattened Anime Profile
     }
 }
 
-TEST_CASE("v0.1.14.3 Character Studio Params, Roster, Wireframe Edges & Live SDF Rebuild") {
+TEST_CASE("v0.1.14.4 Tuned Character Baseline, PCHIP Torso Spline, Smooth Cleavage U-Groove & Studio API") {
     using namespace gp::app;
 
-    // 1. Mandatory v0.1.14.2 (0e71876) exact defaults on CharacterGeomParams & CharacterShaderParams
+    // 1. Exact v0.1.14.4 tuned defaults on CharacterGeomParams & CharacterShaderParams
     const bunny_sdf::CharacterGeomParams dg{};
-    CHECK(dg.top_anchor_x == doctest::Approx(0.058f));
-    CHECK(dg.top_anchor_y == doctest::Approx(1.278f));
-    CHECK(dg.top_anchor_z_off == doctest::Approx(0.046f));
-    CHECK(dg.r_top == doctest::Approx(0.043f));
-    CHECK(dg.low_full_x == doctest::Approx(0.071f));
+    CHECK(dg.top_anchor_x == doctest::Approx(0.052f));
+    CHECK(dg.top_anchor_y == doctest::Approx(1.312f));
+    CHECK(dg.top_anchor_z_off == doctest::Approx(0.026f));
+    CHECK(dg.r_top == doctest::Approx(0.032f));
+    CHECK(dg.low_full_x == doctest::Approx(0.069f));
     CHECK(dg.low_full_y == doctest::Approx(1.196f));
     CHECK(dg.low_full_z_off == doctest::Approx(0.094f));
     CHECK(dg.r_bot == doctest::Approx(0.071f));
-    CHECK(dg.lobe_x == doctest::Approx(0.071f));
+    CHECK(dg.lobe_x == doctest::Approx(0.069f));
     CHECK(dg.lobe_y == doctest::Approx(1.188f));
     CHECK(dg.lobe_z_off == doctest::Approx(0.094f));
-    CHECK(dg.lobe_rx == doctest::Approx(0.076f));
-    CHECK(dg.lobe_ry == doctest::Approx(0.074f));
-    CHECK(dg.lobe_rz == doctest::Approx(0.084f));
+    CHECK(dg.lobe_rx == doctest::Approx(0.082f));
+    CHECK(dg.lobe_ry == doctest::Approx(0.077f));
+    CHECK(dg.lobe_rz == doctest::Approx(0.096f));
     CHECK(dg.lobe_rot_x == doctest::Approx(0.16f));
     CHECK(dg.lobe_rot_y == doctest::Approx(0.14f));
     CHECK(dg.slope_lobe_smin == doctest::Approx(0.020f));
+    CHECK(dg.cleavage_u_smin == doctest::Approx(0.0050f));
     CHECK(dg.k_bust_center == doctest::Approx(0.0020f));
     CHECK(dg.k_bust_lower == doctest::Approx(0.024f));
     CHECK(dg.k_bust_upper == doctest::Approx(0.040f));
     CHECK(dg.center_att_inner == doctest::Approx(0.004f));
     CHECK(dg.center_att_outer == doctest::Approx(0.016f));
-    CHECK(dg.upper_env_y0 == doctest::Approx(1.225f));
-    CHECK(dg.upper_env_y1 == doctest::Approx(1.320f));
-    CHECK(!dg.gate_center_att_by_y);
-    CHECK(dg.subdiv_r1_ymax == doctest::Approx(1.32f));
-    CHECK(dg.subdiv_r2_ymax == doctest::Approx(1.280f));
-    CHECK(dg.normal_smooth_passes == 2);
-    CHECK(dg.normal_smooth_weight == doctest::Approx(0.58f));
+    CHECK(dg.upper_env_y0 == doctest::Approx(1.235f));
+    CHECK(dg.upper_env_y1 == doctest::Approx(1.340f));
+    CHECK(dg.gate_center_att_by_y);
+    CHECK(dg.subdiv_r1_ymax == doctest::Approx(1.390f));
+    CHECK(dg.subdiv_r2_ymax == doctest::Approx(1.310f));
+    CHECK(dg.normal_smooth_passes == 3);
+    CHECK(dg.normal_smooth_weight == doctest::Approx(0.65f));
     CHECK(dg.normal_smooth_center_excl_x0 == doctest::Approx(0.015f));
     CHECK(dg.normal_smooth_center_excl_x1 == doctest::Approx(0.026f));
-    CHECK(!dg.normal_smooth_include_upper_center);
+    CHECK(dg.normal_smooth_include_upper_center);
 
     const gp::rhi::CharacterShaderParams ds{};
-    CHECK(ds.skin_cel_lo == doctest::Approx(0.40f));
-    CHECK(ds.skin_cel_hi == doctest::Approx(0.54f));
+    CHECK(ds.skin_cel_lo == doctest::Approx(0.38f));
+    CHECK(ds.skin_cel_hi == doctest::Approx(0.56f));
     CHECK(ds.skin_cel_dark == doctest::Approx(0.76f));
     CHECK(ds.cleavage_y_lo0 == doctest::Approx(1.120f));
     CHECK(ds.cleavage_y_lo1 == doctest::Approx(1.155f));
-    CHECK(ds.cleavage_y_hi0 == doctest::Approx(1.242f));
-    CHECK(ds.cleavage_y_hi1 == doctest::Approx(1.280f));
-    CHECK(ds.cleavage_x_inner == doctest::Approx(0.003f));
-    CHECK(ds.cleavage_x_outer == doctest::Approx(0.019f));
-    CHECK(ds.cleavage_ao_strength == doctest::Approx(0.48f));
-    CHECK(ds.upper_chest_normal_blend == doctest::Approx(0.00f));
+    CHECK(ds.cleavage_y_hi0 == doctest::Approx(1.258f));
+    CHECK(ds.cleavage_y_hi1 == doctest::Approx(1.298f));
+    CHECK(ds.cleavage_x_inner == doctest::Approx(0.0030f));
+    CHECK(ds.cleavage_x_outer == doctest::Approx(0.015f));
+    CHECK(ds.cleavage_ao_strength == doctest::Approx(0.42f));
+    CHECK(ds.upper_chest_normal_blend == doctest::Approx(0.32f));
     CHECK(ds.outline_width_mm == doctest::Approx(1.6f));
-    CHECK(!ds.outline_mask_front_chest);
+    CHECK(ds.outline_mask_front_chest);
+
+    // 1b. PCHIP Monotone Cubic Hermite Spline in eval_profile():
+    //     Eliminates zero-slope 360-deg horizontal terraces at monotonic torso knots with ZERO overshoot!
+    {
+        static constexpr int kN = 10;
+        static constexpr float kY[kN] = {
+            0.735f, 0.805f, 0.870f, 0.945f, 1.035f, 1.130f, 1.225f, 1.310f, 1.362f, 1.448f
+        };
+        static constexpr float kRx[kN] = {
+            0.072f, 0.132f, 0.156f, 0.120f, 0.088f, 0.104f, 0.118f, 0.124f, 0.054f, 0.036f
+        };
+        static constexpr float kRzFront[kN] = {
+            0.062f, 0.082f, 0.088f, 0.072f, 0.062f, 0.071f, 0.068f, 0.058f, 0.045f, 0.037f
+        };
+        const float eps = 1e-4f;
+        // Exact interpolation at every knot
+        for (int i = 0; i < kN; ++i) {
+            CHECK(bunny_sdf::eval_profile(kY[i], kY, kRx, kN) == doctest::Approx(kRx[i]).epsilon(1e-5f));
+            CHECK(bunny_sdf::eval_profile(kY[i], kY, kRzFront, kN) == doctest::Approx(kRzFront[i]).epsilon(1e-5f));
+        }
+        // Monotonic interior knots MUST have continuous, strictly NON-ZERO dr/dy (ZERO flat terrace!)
+        for (int idx : {1, 3, 5, 6, 8}) {
+            const float yk = kY[idx];
+            const float d_left  = (bunny_sdf::eval_profile(yk, kY, kRx, kN) - bunny_sdf::eval_profile(yk - eps, kY, kRx, kN)) / eps;
+            const float d_right = (bunny_sdf::eval_profile(yk + eps, kY, kRx, kN) - bunny_sdf::eval_profile(yk, kY, kRx, kN)) / eps;
+            CHECK(std::fabs(d_left - d_right) < 0.03f);  // C1 continuous!
+            CHECK(std::fabs(d_left) > 0.08f);            // Strictly non-zero slope (no terrace)!
+            CHECK(d_left * d_right > 0.0f);
+        }
+        // Upper-chest monotonic front depth knots (1.225, 1.310, 1.362) must descend smoothly with ZERO terraces
+        for (int idx : {6, 7, 8}) {
+            const float yk = kY[idx];
+            const float d_left  = (bunny_sdf::eval_profile(yk, kY, kRzFront, kN) - bunny_sdf::eval_profile(yk - eps, kY, kRzFront, kN)) / eps;
+            const float d_right = (bunny_sdf::eval_profile(yk + eps, kY, kRzFront, kN) - bunny_sdf::eval_profile(yk, kY, kRzFront, kN)) / eps;
+            CHECK(d_left < -0.02f);
+            CHECK(d_right < -0.02f);
+            CHECK(std::fabs(d_left - d_right) < 0.02f);
+        }
+        // Zero overshoot inside every interval (strictly bounded by adjacent knot values!)
+        for (int i = 0; i < kN - 1; ++i) {
+            const float lo_x = std::fmin(kRx[i], kRx[i + 1]) - 1e-5f;
+            const float hi_x = std::fmax(kRx[i], kRx[i + 1]) + 1e-5f;
+            for (int s = 1; s < 10; ++s) {
+                const float ys = gp::lerp_f(kY[i], kY[i + 1], static_cast<float>(s) / 10.0f);
+                const float vx = bunny_sdf::eval_profile(ys, kY, kRx, kN);
+                CHECK(vx >= lo_x);
+                CHECK(vx <= hi_x);
+            }
+        }
+    }
+
+    // 1c. Smooth Cleavage U-Groove (`cleavage_u_smin = 0.0050f`):
+    //     Normals across x = spine_x(1.20) +- 1.2 mm must rotate smoothly (ZERO 180-deg flip!)
+    {
+        const float cx = bunny_sdf::spine_x(1.20f);
+        const float cz = bunny_sdf::spine_z(1.20f);
+        // Find exact z where sd_teardrop_bust(cx, 1.19, z) == 0
+        float z_lo = cz + 0.04f, z_hi = cz + 0.22f;
+        for (int it = 0; it < 20; ++it) {
+            const float zm = 0.5f * (z_lo + z_hi);
+            if (bunny_sdf::sd_teardrop_bust({cx, 1.19f, zm}, dg) <= 0.0f) z_lo = zm;
+            else z_hi = zm;
+        }
+        const float z_surf = 0.5f * (z_lo + z_hi);
+        auto bust_grad = [&](gp::Vec3 p, const bunny_sdf::CharacterGeomParams& prm) noexcept -> gp::Vec3 {
+            static constexpr float e = 0.0005f;
+            const float gx = bunny_sdf::sd_teardrop_bust({p.x + e, p.y, p.z}, prm) - bunny_sdf::sd_teardrop_bust({p.x - e, p.y, p.z}, prm);
+            const float gy = bunny_sdf::sd_teardrop_bust({p.x, p.y + e, p.z}, prm) - bunny_sdf::sd_teardrop_bust({p.x, p.y - e, p.z}, prm);
+            const float gz = bunny_sdf::sd_teardrop_bust({p.x, p.y, p.z + e}, prm) - bunny_sdf::sd_teardrop_bust({p.x, p.y, p.z - e}, prm);
+            return gp::normalize_safe({gx, gy, gz}, {0.0f, 0.0f, 1.0f});
+        };
+        const gp::Vec3 nl_smooth = bust_grad({cx - 0.0012f, 1.19f, z_surf}, dg);
+        const gp::Vec3 nr_smooth = bust_grad({cx + 0.0012f, 1.19f, z_surf}, dg);
+        CHECK(gp::dot(nl_smooth, nr_smooth) > 0.25f); // Smooth forward U-groove transition (ZERO obtuse flip!)
+
+        // Compare against legacy hard-min (cleavage_u_smin = 0.0f) which snaps normals past 90 deg across x=0
+        bunny_sdf::CharacterGeomParams hard_gp = dg;
+        hard_gp.cleavage_u_smin = 0.0f;
+        const gp::Vec3 nl_hard = bust_grad({cx - 0.0012f, 1.19f, z_surf}, hard_gp);
+        const gp::Vec3 nr_hard = bust_grad({cx + 0.0012f, 1.19f, z_surf}, hard_gp);
+        CHECK(gp::dot(nl_hard, nr_hard) < 0.0f);
+        CHECK(gp::dot(nl_smooth, nr_smooth) > gp::dot(nl_hard, nr_hard) + 0.35f);
+    }
 
     // 2. Roster & Controller Headless Verification (all 5 variants + camera preservation + wireframe edges)
     REQUIRE(kStudioCharacterRoster.size() == 5u);
@@ -4024,38 +4108,40 @@ TEST_CASE("v0.1.14.3 Character Studio Params, Roster, Wireframe Edges & Live SDF
     CHECK(ctrl.rebuild_count() == rc_before); // Malformed JSON safely ignored (no exceptions!)
 
     ctrl.set_geom_params_json(
-        R"({"lobe_rx": 0.092, "top_anchor_y": 1.298, "gate_center_att_by_y": true, "subdiv_r1_ymax": 1.38, "normal_smooth_include_upper_center": true})",
+        R"({"lobe_rx": 0.092, "top_anchor_y": 1.328, "cleavage_u_smin": 0.0080, "gate_center_att_by_y": false, "subdiv_r1_ymax": 1.34, "normal_smooth_include_upper_center": false})",
         nullptr);
     CHECK(ctrl.rebuild_count() == rc_before + 1u);
     CHECK(ctrl.geom_params().lobe_rx == doctest::Approx(0.092f));
-    CHECK(ctrl.geom_params().top_anchor_y == doctest::Approx(1.298f));
-    CHECK(ctrl.geom_params().gate_center_att_by_y);
-    CHECK(ctrl.geom_params().subdiv_r1_ymax == doctest::Approx(1.38f));
-    CHECK(ctrl.geom_params().normal_smooth_include_upper_center);
-    // Larger subdiv_r1_ymax + fuller bust lobe produces more vertices cleanly
+    CHECK(ctrl.geom_params().top_anchor_y == doctest::Approx(1.328f));
+    CHECK(ctrl.geom_params().cleavage_u_smin == doctest::Approx(0.0080f));
+    CHECK(!ctrl.geom_params().gate_center_att_by_y);
+    CHECK(ctrl.geom_params().subdiv_r1_ymax == doctest::Approx(1.34f));
+    CHECK(!ctrl.geom_params().normal_smooth_include_upper_center);
     CHECK(ctrl.vertex_count() != v0);
 
     // 4. Shader Params JSON Update & Reset Defaults
     ctrl.set_shader_params_json(
-        R"({"cleavage_ao_strength": 0.88, "upper_chest_normal_blend": 0.45, "outline_width_mm": 2.4, "outline_mask_front_chest": true, "debug_view": 1})");
+        R"({"cleavage_ao_strength": 0.88, "upper_chest_normal_blend": 0.45, "outline_width_mm": 2.4, "outline_mask_front_chest": false, "debug_view": 1})");
     CHECK(ctrl.shader_ctrl().shader.cleavage_ao_strength == doctest::Approx(0.88f));
     CHECK(ctrl.shader_ctrl().shader.upper_chest_normal_blend == doctest::Approx(0.45f));
     CHECK(ctrl.shader_ctrl().shader.outline_width_mm == doctest::Approx(2.4f));
-    CHECK(ctrl.shader_ctrl().shader.outline_mask_front_chest);
+    CHECK(!ctrl.shader_ctrl().shader.outline_mask_front_chest);
     CHECK(ctrl.shader_ctrl().debug_view == 1);
 
-    // Roster & stats JSON serialize cleanly and parse back
+    // Roster & stats JSON serialize cleanly and parse back (including cleavage_u_smin)
     const auto rj = nlohmann::json::parse(ctrl.roster_json(), nullptr, false);
     REQUIRE(!rj.is_discarded());
     CHECK(rj.size() == 5u);
     const auto sj = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
     REQUIRE(!sj.is_discarded());
     CHECK(sj["geom"]["lobe_rx"].get<float>() == doctest::Approx(0.092f));
+    CHECK(sj["geom"]["cleavage_u_smin"].get<float>() == doctest::Approx(0.0080f));
     CHECK(sj["shader"]["cleavage_ao_strength"].get<float>() == doctest::Approx(0.88f));
 
     ctrl.reset_defaults(nullptr);
     CHECK(ctrl.geom_params() == dg);
-    CHECK(ctrl.shader_ctrl().shader.cleavage_ao_strength == doctest::Approx(0.48f));
+    CHECK(ctrl.shader_ctrl().shader.cleavage_ao_strength == doctest::Approx(0.42f));
+    CHECK(ctrl.shader_ctrl().shader.outline_mask_front_chest);
     CHECK(ctrl.shader_ctrl().debug_view == 0);
     CHECK(ctrl.vertex_count() == v0);
     CHECK(ctrl.triangle_count() == t0);

@@ -220,15 +220,18 @@ try {
   if (initAudit.stats.vertex_count < 10000 || initAudit.stats.triangle_count < 20000 || initAudit.stats.edge_count < 30000) {
     throw new Error('Initial SDF AnimeBunnyGirl mesh stats unexpectedly low: ' + JSON.stringify(initAudit.stats));
   }
-  // Verify exact v0.1.14.2 (0e71876) baseline defaults
+  // Verify exact v0.1.14.4 tuned baseline defaults
   const g0 = initAudit.stats.geom;
   const s0 = initAudit.stats.shader;
   const approx = (a, b) => Math.abs(a - b) < 1e-4;
-  if (!approx(g0.top_anchor_x, 0.058) || !approx(g0.top_anchor_y, 1.278) || !approx(g0.lobe_rx, 0.076) ||
-      !approx(g0.k_bust_center, 0.0020) || !approx(g0.subdiv_r1_ymax, 1.32) || g0.gate_center_att_by_y !== false ||
-      !approx(s0.skin_cel_lo, 0.40) || !approx(s0.cleavage_ao_strength, 0.48) || !approx(s0.outline_width_mm, 1.6) ||
-      s0.outline_mask_front_chest !== false) {
-    throw new Error('Initial defaults do not match v0.1.14.2 (0e71876) baselines!');
+  if (!approx(g0.top_anchor_x, 0.052) || !approx(g0.top_anchor_y, 1.312) || !approx(g0.lobe_rx, 0.082) ||
+      !approx(g0.lobe_rz, 0.096) || !approx(g0.cleavage_u_smin, 0.0050) || !approx(g0.k_bust_center, 0.0020) ||
+      !approx(g0.subdiv_r1_ymax, 1.390) || g0.gate_center_att_by_y !== true || g0.normal_smooth_passes !== 3 ||
+      g0.normal_smooth_include_upper_center !== true ||
+      !approx(s0.skin_cel_lo, 0.38) || !approx(s0.skin_cel_hi, 0.56) ||
+      !approx(s0.cleavage_ao_strength, 0.42) || !approx(s0.upper_chest_normal_blend, 0.32) ||
+      !approx(s0.outline_width_mm, 1.6) || s0.outline_mask_front_chest !== true) {
+    throw new Error('Initial defaults do not match v0.1.14.4 tuned baselines!');
   }
 
   // Pause idle breathing briefly for crisp deterministic frame diffs & high-res screenshot inspection
@@ -300,31 +303,61 @@ try {
   }
   assertBuffersDistinct(bufBeforeShader, bufAfterShader, 'ShaderSlider visual diff');
 
-  // 5. Live Geometry Rebuild Sliders (SDF Rebuild + Updated Stats + Visual Diff)
+  // 5. Live Geometry Rebuild Sliders (SDF Rebuild + Inline Diff Pill + Click-to-Reset + Visual Diff)
   const beforeGeom = afterShader;
   await page.evaluate(() => {
     const g1 = document.getElementById('slider-lobe_rx');
-    g1.value = '0.092';
+    g1.value = '0.095';
     g1.dispatchEvent(new Event('change', { bubbles: true }));
-    const g2 = document.getElementById('slider-top_anchor_y');
-    g2.value = '1.298';
+    const g2 = document.getElementById('slider-cleavage_u_smin');
+    g2.value = '0.0110';
     g2.dispatchEvent(new Event('change', { bubbles: true }));
     const g3 = document.getElementById('ctrl-geom-gate_center_att_by_y');
-    g3.checked = true;
+    g3.checked = false;
     g3.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await waitFrames(page, 4);
-  const afterGeom = await page.evaluate(() => window.__gpStudio.getStats());
+  const afterGeom = await page.evaluate(() => window.gpStudio.getStats());
   const bufAfterGeom = await captureViewportPng(page, 'studio_06_after_edits.png');
   if (afterGeom.rebuild_count <= beforeGeom.rebuild_count) {
     throw new Error('Geometry slider did not trigger SDF mesh rebuild!');
   }
-  if (!approx(afterGeom.geom.lobe_rx, 0.092) || !approx(afterGeom.geom.top_anchor_y, 1.298) ||
-      afterGeom.geom.gate_center_att_by_y !== true) {
+  if (!approx(afterGeom.geom.lobe_rx, 0.095) || !approx(afterGeom.geom.cleavage_u_smin, 0.0110) ||
+      afterGeom.geom.gate_center_att_by_y !== false) {
     throw new Error('Geometry params did not stick after rebuild!');
   }
   assertBuffersDistinct(bufAfterShader, bufAfterGeom, 'GeometrySlider rebuild visual diff');
-  console.log('[studio-e2e] 5. Live SDF rebuild verified:', JSON.stringify({
+
+  // Verify inline `default -> current` diff indicators appear and click-to-reset restores a single param!
+  const diffCheck = await page.evaluate(() => {
+    const btn = document.querySelector('.param-diff-btn[data-diff-key="lobe_rx"]');
+    const visible = btn && getComputedStyle(btn).display !== 'none';
+    const text = btn ? btn.textContent.trim() : '';
+    const groupsUnclipped = Array.from(document.querySelectorAll('details.param-group[open]'))
+      .every((d) => d.scrollHeight <= d.clientHeight + 2);
+    return { visible, text, groupsUnclipped };
+  });
+  if (!diffCheck.visible || !diffCheck.text.includes('0.082') || !diffCheck.text.includes('0.095')) {
+    throw new Error('Inline default -> current diff pill missing or wrong: ' + JSON.stringify(diffCheck));
+  }
+  if (!diffCheck.groupsUnclipped) {
+    throw new Error('Modified diff pills caused parameter group clipping!');
+  }
+  // Click single-param diff pill to reset ONLY lobe_rx back to 0.082 while cleavage_u_smin stays 0.0110!
+  await page.click('.param-diff-btn[data-diff-key="lobe_rx"]');
+  await waitFrames(page, 3);
+  const afterSingleReset = await page.evaluate(() => ({
+    stats: window.gpStudio.getStats(),
+    diff: window.gpStudio.getDiff(),
+    lobeDiffVisible: getComputedStyle(document.querySelector('.param-diff-btn[data-diff-key="lobe_rx"]')).display !== 'none',
+  }));
+  if (!approx(afterSingleReset.stats.geom.lobe_rx, 0.082) ||
+      !approx(afterSingleReset.stats.geom.cleavage_u_smin, 0.0110) ||
+      afterSingleReset.lobeDiffVisible ||
+      !('cleavage_u_smin' in afterSingleReset.diff)) {
+    throw new Error('Single-parameter diff pill click-to-reset failed: ' + JSON.stringify(afterSingleReset.diff));
+  }
+  console.log('[studio-e2e] 5. Live SDF rebuild & inline diff pill click-to-reset verified:', JSON.stringify({
     rebuild_count: afterGeom.rebuild_count,
     verts_before: beforeGeom.vertex_count,
     verts_after: afterGeom.vertex_count,
@@ -332,38 +365,67 @@ try {
     rebuild_ms: Number(afterGeom.rebuild_ms.toFixed(1)),
   }));
 
-  // 6. Copy C++ Params & JSON Export / Import + Reset Defaults Verification
+  // 6. Public F12 Console API (`window.gpStudio`) + Copy C++ Params & JSON Export / Import + Reset Defaults
+  const apiAudit = await page.evaluate(() => {
+    const helpTxt = window.gpStudio.help();
+    const defaults = window.gpStudio.getDefaults();
+    window.gpStudio.set({ lobe_rx: 0.092, cleavage_ao_strength: 0.90 });
+    const diff1 = window.gpStudio.getDiff();
+    window.gpStudio.setCameraPreset('profile');
+    const stProfile = window.gpStudio.getStats();
+    window.gpStudio.setCameraPreset('chest');
+    window.gpStudio.setDebugView('normals');
+    const stNorm = window.gpStudio.getStats();
+    window.gpStudio.setDebugView('npr');
+    return { helpTxt, defaults, diff1, profileYaw: stProfile.camera.yaw, normDebug: stNorm.debug_view };
+  });
+  await waitFrames(page, 3);
+  if (!apiAudit.helpTxt.includes('gpStudio.set(') ||
+      !approx(apiAudit.defaults.geom.cleavage_u_smin, 0.0050) ||
+      !approx(apiAudit.diff1.lobe_rx.default, 0.082) ||
+      !approx(apiAudit.diff1.lobe_rx.current, 0.092) ||
+      Math.abs(apiAudit.profileYaw - 1.48) > 0.05 ||
+      apiAudit.normDebug !== 1) {
+    throw new Error('window.gpStudio Console API audit failed: ' + JSON.stringify(apiAudit));
+  }
+
   await page.click('#btn-copy-cpp');
   await page.waitForTimeout(80);
   const exportCheck = await page.evaluate(() => {
     const cpp = window.__gpStudioLastCppExport || '';
-    const jsonStr = window.__gpStudio.buildJsonPreset();
+    const jsonStr = window.gpStudio.exportJson();
     const parsed = JSON.parse(jsonStr);
     return { cpp, parsed };
   });
   if (!exportCheck.cpp.includes('.lobe_rx = 0.092f') ||
-      !exportCheck.cpp.includes('.top_anchor_y = 1.298f') ||
-      !exportCheck.cpp.includes('.gate_center_att_by_y = true') ||
-      !exportCheck.cpp.includes('.cleavage_ao_strength = 0.92f') ||
+      !exportCheck.cpp.includes('.cleavage_u_smin = 0.0110f') ||
+      !exportCheck.cpp.includes('.gate_center_att_by_y = false') ||
+      !exportCheck.cpp.includes('.cleavage_ao_strength = 0.90f') ||
       !exportCheck.cpp.includes('.upper_chest_normal_blend = 0.42f')) {
     throw new Error('Copy C++ Params output missing exact modified values!\n' + exportCheck.cpp);
   }
-  if (!approx(exportCheck.parsed.geom.lobe_rx, 0.092) || !approx(exportCheck.parsed.shader.cleavage_ao_strength, 0.92)) {
+  if (!approx(exportCheck.parsed.geom.lobe_rx, 0.092) || !approx(exportCheck.parsed.shader.cleavage_ao_strength, 0.90)) {
     throw new Error('JSON export values mismatch!');
   }
 
-  // Close modal if clipboard fallback opened it, then test Reset Defaults
+  // Close modal if clipboard fallback opened it, then test Reset Defaults via gpStudio.reset()
   await page.evaluate(() => document.getElementById('io-modal').classList.remove('open'));
-  await page.click('#btn-reset');
+  await page.evaluate(() => window.gpStudio.reset());
   await waitFrames(page, 3);
-  const afterReset = await page.evaluate(() => window.__gpStudio.getStats());
-  if (!approx(afterReset.geom.lobe_rx, 0.076) || !approx(afterReset.geom.top_anchor_y, 1.278) ||
-      afterReset.geom.gate_center_att_by_y !== false || !approx(afterReset.shader.cleavage_ao_strength, 0.48)) {
-    throw new Error('Reset Defaults did not restore exact v0.1.14.2 baselines!');
+  const afterReset = await page.evaluate(() => ({
+    stats: window.gpStudio.getStats(),
+    diffKeys: Object.keys(window.gpStudio.getDiff()),
+  }));
+  if (!approx(afterReset.stats.geom.lobe_rx, 0.082) ||
+      !approx(afterReset.stats.geom.cleavage_u_smin, 0.0050) ||
+      afterReset.stats.geom.gate_center_att_by_y !== true ||
+      !approx(afterReset.stats.shader.cleavage_ao_strength, 0.42) ||
+      afterReset.diffKeys.length !== 0) {
+    throw new Error('Reset Defaults did not restore exact v0.1.14.4 baselines!');
   }
 
   // 7. Pointer-Free Orbit / Pan / Zoom Mouse Interaction on #canvas (ZERO Pointer Lock!)
-  const camBeforeDrag = afterReset.camera;
+  const camBeforeDrag = afterReset.stats.camera;
   const box = await page.locator('#canvas').boundingBox();
   const cx = box.x + box.width * 0.5;
   const cy = box.y + box.height * 0.5;

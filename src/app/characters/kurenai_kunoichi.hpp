@@ -387,15 +387,20 @@ inline void append_kimono_bodice_and_collar(
     const float front_bw = clamp_val(kp.front_bodice_width, 0.35f, 1.65f);
     const float back_bw  = clamp_val(kp.back_bodice_width,  0.35f, 1.65f);
 
-    // Helper: evaluate SDF surface point at (theta, y) with smooth fabric bridging + strict clearance
+    // Helper: evaluate SDF surface point at (theta, y) with smooth fabric bridging + strict under-bust clearance
     auto eval_bodice_pt = [&](float theta, float y, float extra_off) noexcept -> Vec3 {
         float r0 = sample_torso_r(theta, y, gp);
         const float r_l = sample_torso_r(theta - 0.24f, y, gp);
         const float r_r = sample_torso_r(theta + 0.24f, y, gp);
         const float r_bridge = std::fmax(r0, 0.5f * (r_l + r_r) * 0.975f);
         const float front_w = bunny_sdf::smoothstep_f(-0.20f, 0.35f, std::cos(theta));
-        float r = lerp_f(r0, r_bridge, lerp_f(0.75f, 0.82f, front_w)) + base_off + extra_off;
-        r = enforce_sdf_clear_r(theta, y, r, base_off + extra_off - 0.0004f, gp);
+        // Gentle extra clearance across the steep under-bust overhang (y in [1.04, 1.15]) so chords never graze skin!
+        const float under_bust = front_w *
+            bunny_sdf::smoothstep_f(1.035f, 1.075f, y) *
+            (1.0f - bunny_sdf::smoothstep_f(1.115f, 1.165f, y));
+        const float ub_pad = 0.0042f * under_bust;
+        float r = lerp_f(r0, r_bridge, lerp_f(0.75f, 0.82f, front_w)) + base_off + extra_off + ub_pad;
+        r = enforce_sdf_clear_r(theta, y, r, base_off + extra_off + ub_pad - 0.0004f, gp);
         return {bunny_sdf::spine_x_for(y, gp) + std::sin(theta) * r, y,
                 bunny_sdf::spine_z_for(y, gp) + std::cos(theta) * r};
     };

@@ -162,21 +162,22 @@ struct CharacterPoseParams {
             p.r_elbow_bend      =  8.0f;
             break;
         case CharacterPosePreset::Wave:
-            p.pelvis_roll       = -3.0f;
-            p.spine_roll        =  4.0f;
-            p.chest_yaw         = -8.0f;
-            p.chest_roll        =  4.0f;
-            p.head_roll         = -8.0f;
-            p.head_yaw          =  6.0f;
+            // Cheerful wave using the FREE -X arm (LUpperArm/LForearm/LWrist) so tray/fan on +X stays level & poised!
+            p.pelvis_roll       =  3.0f;
+            p.spine_roll        = -4.0f;
+            p.chest_yaw         =  7.0f;
+            p.chest_roll        = -3.5f;
+            p.head_roll         =  7.5f;
+            p.head_yaw          = -5.0f;
             p.head_pitch        = -3.0f;
-            p.r_shoulder_roll   = 14.0f;
-            p.r_upper_arm_pitch = -42.0f;
-            p.r_upper_arm_roll  = 78.0f;
-            p.r_upper_arm_yaw   = -12.0f;
-            p.r_elbow_bend      = 58.0f;
-            p.r_wrist_roll      = 12.0f;
-            p.l_upper_arm_roll  = -8.0f;
-            p.l_elbow_bend      = 14.0f;
+            p.l_shoulder_roll   = -12.0f;
+            p.l_upper_arm_pitch = -24.0f;
+            p.l_upper_arm_roll  = -112.0f;
+            p.l_upper_arm_yaw   =  12.0f;
+            p.l_elbow_bend      =  42.0f;
+            p.l_wrist_roll      = -14.0f;
+            p.r_upper_arm_roll  =  -4.0f;
+            p.r_elbow_bend      =   6.0f;
             break;
         case CharacterPosePreset::HipHand:
             p.pelvis_roll       = -7.0f;
@@ -408,14 +409,23 @@ struct HumanoidSkinCache {
             // 1. Face & Hair above neck -> Head (with smooth ponytail drape blend to Chest below shoulders)
             const bool is_face = (u_ch < -0.5f);
             const bool is_hair = (u_ch > 1.5f && u_ch <= 2.5f);
-            if (is_face || y >= y_head + 0.015f * hs) {
+            const bool is_skin = (u_ch > 0.5f && u_ch <= 1.5f);
+            const bool is_suit = (u_ch > 2.5f && u_ch <= 3.5f);
+            const float sx_top = spx(clamp_val(y / hs, 0.74f, 1.44f));
+            const bool in_head_col = (std::fabs(p.x - sx_top) < 0.22f * hs && std::fabs(p.z) < 0.22f * hs);
+            if (is_face || (y >= y_head + 0.015f * hs && in_head_col && u_ch <= 2.5f)) {
                 w_acc[static_cast<std::size_t>(B::Head)] = 1.0f;
             } else if (is_hair) {
                 const float h_w = smooth_t(y_chest, y_neck, y);
                 w_acc[static_cast<std::size_t>(B::Head)]  = 0.35f + 0.65f * h_w;
                 w_acc[static_cast<std::size_t>(B::Chest)] = 0.65f * (1.0f - h_w);
             } else {
-                // 2. Check Arm / Hand / Kote / Fan / Tray proximity (both sides!)
+                // 2. Strict Anatomical Arm / Hand / Kote / Fan / Tray Classification!
+                //    - Body skin uses exact SDF `arm_uv = v.uv.y` (>= 0.18 on arms, 0.0 on torso/bust/hips/legs!)
+                //      so hips and bust can NEVER be stolen by arm bones!
+                //    - Patent-leather bodysuit (`is_suit`) is ALWAYS torso/pelvis — NEVER arm!
+                //    - Accessories & props (`!is_skin && !is_suit`): classify strictly by arm polyline proximity
+                //      (outside bust/torso envelope) OR clear hand-held prop region (tray/drinks/fan)!
                 float dl_up = 9.0f, dl_lo = 9.0f, dr_up = 9.0f, dr_lo = 9.0f;
                 const float tl_up = seg_t(p, l_sh_p, l_el_p, dl_up);
                 const float tl_lo = seg_t(p, l_el_p, l_wr_p, dl_lo);
@@ -426,17 +436,72 @@ struct HumanoidSkinCache {
 
                 const float sx_here = spx(clamp_val(y / hs, 0.74f, 1.44f));
                 const float dx = p.x - sx_here;
-                const float torso_half_x = (0.145f * std::fmax(sw, hw) + 0.015f) * hs;
-                const bool high_arm_y = (y >= y_hip - 0.04f * hs && y <= y_sh + 0.08f * hs);
-                const bool is_prop_far_r = (p.x > torso_half_x + 0.05f * hs) || (p.z > 0.16f * hs && p.x > 0.02f * hs && y > y_hip + 0.12f * hs);
-                const bool is_prop_far_l = (p.x < -torso_half_x - 0.05f * hs);
-                const bool is_arm_vert =
-                    (arm_uv > 0.45f && y > y_hip + 0.06f * hs) ||
-                    (high_arm_y && (std::fabs(dx) > torso_half_x)) ||
-                    (is_prop_far_r && y > y_ankle + 0.08f * hs && dr_wr < 4.5f * hs && u_ch < 3.0f + 1.6f && (p.z > 0.14f * hs || p.x > torso_half_x + 0.06f * hs)) ||
-                    (is_prop_far_l && y > y_hip - 0.08f * hs && dl_wr < 0.35f * hs);
+                const float d_arm_l = std::fmin(dl_up, dl_lo);
+                const float d_arm_r = std::fmin(dr_up, dr_lo);
+                const float r_cyl_xz = std::hypot(dx, p.z - spz(clamp_val(y / hs, 0.74f, 1.44f)));
 
-                if (is_arm_vert) {
+                // Hand-held prop on +X wrist (serving tray, drinks, folding fan — including giant ~3m fan!)
+                const bool is_r_wrist_prop =
+                    (!is_skin && !is_suit) &&
+                    (
+                        (u_ch <= 0.5f && p.z > 0.195f * hs && y > y_hip + 0.18f * hs && p.x > -0.04f * hs) || // Serving tray & drinks
+                        (p.z > 0.220f * hs && y > y_hip + 0.16f * hs && p.x > -0.05f * hs) ||                 // Fan blades in front
+                        (r_cyl_xz > 0.245f * std::fmax(sw, hw) * hs && y > y_hip + 0.08f * hs && p.x > -0.25f * hs &&
+                         (y > y_sh + 0.02f * hs || p.x > 0.16f * hs || p.z > 0.14f * hs)) ||                  // Wide/giant fan blades & tassel
+                        (y > y_head + 0.15f * hs && (!in_head_col || u_ch > 3.5f))                            // Giant fan apex above head
+                    );
+                // Accessory mounted directly on an arm (armbands, cuffs, hands, kote wrist guards)
+                const bool is_arm_acc =
+                    (!is_skin && !is_suit) && !is_r_wrist_prop &&
+                    (
+                        (d_arm_l < 0.072f * hs && dx < -0.115f * sw * hs && y > y_hip - 0.02f * hs) ||
+                        (dl_wr   < 0.105f * hs && dx < -0.095f * sw * hs && y > y_hip - 0.04f * hs) ||
+                        (d_arm_r < 0.072f * hs && dx >  0.115f * sw * hs && y > y_hip + 0.08f * hs) ||
+                        (dr_wr   < 0.105f * hs && dx >  0.095f * sw * hs && y > y_hip + 0.08f * hs)
+                    );
+                // Exact SDF body-skin arm mask (zero hip/bust leakage!)
+                const bool is_arm_skin = is_skin && (arm_uv > 0.18f) && (y > y_hip - 0.02f * hs);
+
+                auto accumulate_torso_or_leg = [&](float scale) noexcept {
+                    if (scale <= 1e-5f) return;
+                    if (y < y_hip + 0.03f * hs) {
+                        const float side_r = smooth_t(-0.025f * hs, 0.025f * hs, dx);
+                        const float side_l = 1.0f - side_r;
+                        const float pel_w = smooth_t(y_hip - 0.12f * hs, y_hip + 0.02f * hs, y);
+                        const float leg_w = 1.0f - pel_w;
+                        w_acc[static_cast<std::size_t>(B::Pelvis)] += scale * pel_w;
+
+                        const float k_blend = 1.0f - smooth_t(y_knee - 0.055f * hs, y_knee + 0.055f * hs, y);
+                        const float a_blend = 1.0f - smooth_t(y_ankle - 0.025f * hs, y_ankle + 0.045f * hs, y);
+                        const float w_hip = leg_w * (1.0f - k_blend);
+                        const float w_kn  = leg_w * std::fmax(0.0f, k_blend - a_blend);
+                        const float w_an  = leg_w * a_blend;
+
+                        w_acc[static_cast<std::size_t>(B::LHip)]   += scale * side_l * w_hip;
+                        w_acc[static_cast<std::size_t>(B::LKnee)]  += scale * side_l * w_kn;
+                        w_acc[static_cast<std::size_t>(B::LAnkle)] += scale * side_l * w_an;
+                        w_acc[static_cast<std::size_t>(B::RHip)]   += scale * side_r * w_hip;
+                        w_acc[static_cast<std::size_t>(B::RKnee)]  += scale * side_r * w_kn;
+                        w_acc[static_cast<std::size_t>(B::RAnkle)] += scale * side_r * w_an;
+                    } else {
+                        const float t_sp = smooth_t(y_hip, y_spine, y);
+                        const float t_ch = smooth_t(y_spine, y_chest, y);
+                        const float t_nk = smooth_t(y_sh - 0.025f * hs, y_neck + 0.025f * hs, y);
+                        const float t_hd = smooth_t(y_neck + 0.015f * hs, y_head + 0.015f * hs, y);
+
+                        w_acc[static_cast<std::size_t>(B::Pelvis)] += scale * (1.0f - t_sp);
+                        w_acc[static_cast<std::size_t>(B::Spine)]  += scale * (t_sp * (1.0f - t_ch));
+                        w_acc[static_cast<std::size_t>(B::Chest)]  += scale * (t_ch * (1.0f - t_nk));
+                        w_acc[static_cast<std::size_t>(B::Neck)]   += scale * (t_nk * (1.0f - t_hd));
+                        w_acc[static_cast<std::size_t>(B::Head)]   += scale * t_hd;
+                    }
+                };
+
+                if (is_r_wrist_prop) {
+                    // Rigid 100% wrist attachment for cocktail tray, glasses & folding fan (never stretches!)
+                    w_acc[static_cast<std::size_t>(B::RWrist)] = 1.0f;
+                } else if (is_arm_skin || is_arm_acc) {
+                    const float arm_w = is_arm_skin ? smooth_t(0.18f, 0.68f, arm_uv) : 1.0f;
                     const bool right_side = (dx >= 0.0f);
                     const float d_up = right_side ? dr_up : dl_up;
                     const float d_lo = right_side ? dr_lo : dl_lo;
@@ -448,57 +513,31 @@ struct HumanoidSkinCache {
                     const B b_fa = right_side ? B::RForearm  : B::LForearm;
                     const B b_wr = right_side ? B::RWrist    : B::LWrist;
 
-                    // Giant hand-held props (e.g. Kurenai folding fan or Bunny serving tray) follow wrist cleanly!
-                    if ((right_side && is_prop_far_r && d_wr < std::fmin(d_up, d_lo) + 0.06f * hs) ||
-                        (!right_side && dl_wr < 0.14f * hs && d_lo < d_up)) {
+                    if (d_wr < 0.085f * hs && d_lo <= d_up) {
                         const float wr_w = smooth_t(0.70f, 0.96f, t_lo);
-                        w_acc[static_cast<std::size_t>(b_wr)] = (d_wr < d_lo) ? 1.0f : wr_w;
-                        w_acc[static_cast<std::size_t>(b_fa)] = 1.0f - w_acc[static_cast<std::size_t>(b_wr)];
+                        const float ww = (d_wr < d_lo) ? 1.0f : wr_w;
+                        w_acc[static_cast<std::size_t>(b_wr)] += arm_w * ww;
+                        w_acc[static_cast<std::size_t>(b_fa)] += arm_w * (1.0f - ww);
                     } else if (d_up <= d_lo) {
-                        const float sh_blend = 1.0f - smooth_t(0.0f, 0.25f, t_up);
-                        const float el_blend = smooth_t(0.78f, 1.0f, t_up);
-                        w_acc[static_cast<std::size_t>(b_sh)] = sh_blend * 0.55f;
-                        w_acc[static_cast<std::size_t>(b_fa)] = el_blend * 0.45f;
-                        w_acc[static_cast<std::size_t>(b_ua)] = std::fmax(0.0f, 1.0f - w_acc[static_cast<std::size_t>(b_sh)] - w_acc[static_cast<std::size_t>(b_fa)]);
+                        const float sh_blend = (1.0f - smooth_t(0.0f, 0.25f, t_up)) * 0.55f;
+                        const float el_blend = smooth_t(0.78f, 1.0f, t_up) * 0.45f;
+                        const float ua_w = std::fmax(0.0f, 1.0f - sh_blend - el_blend);
+                        w_acc[static_cast<std::size_t>(b_sh)] += arm_w * sh_blend;
+                        w_acc[static_cast<std::size_t>(b_ua)] += arm_w * ua_w;
+                        w_acc[static_cast<std::size_t>(b_fa)] += arm_w * el_blend;
                     } else {
-                        const float wr_blend = smooth_t(0.75f, 1.0f, t_lo);
-                        const float el_blend = 1.0f - smooth_t(0.0f, 0.22f, t_lo);
-                        w_acc[static_cast<std::size_t>(b_wr)] = wr_blend;
-                        w_acc[static_cast<std::size_t>(b_ua)] = el_blend * 0.35f;
-                        w_acc[static_cast<std::size_t>(b_fa)] = std::fmax(0.0f, 1.0f - wr_blend - w_acc[static_cast<std::size_t>(b_ua)]);
+                        const float wr_blend = smooth_t(0.76f, 1.0f, t_lo);
+                        const float el_blend = (1.0f - smooth_t(0.0f, 0.22f, t_lo)) * 0.35f;
+                        const float fa_w = std::fmax(0.0f, 1.0f - wr_blend - el_blend);
+                        w_acc[static_cast<std::size_t>(b_wr)] += arm_w * wr_blend;
+                        w_acc[static_cast<std::size_t>(b_ua)] += arm_w * el_blend;
+                        w_acc[static_cast<std::size_t>(b_fa)] += arm_w * fa_w;
                     }
-                } else if (y < y_hip + 0.03f * hs) {
-                    // 3. Legs, Footwear & Lower Skirt (smooth Left/Right split + Pelvis transition!)
-                    const float side_r = smooth_t(-0.025f * hs, 0.025f * hs, dx);
-                    const float side_l = 1.0f - side_r;
-                    const float pel_w = smooth_t(y_hip - 0.12f * hs, y_hip + 0.02f * hs, y);
-                    const float leg_w = 1.0f - pel_w;
-                    w_acc[static_cast<std::size_t>(B::Pelvis)] += pel_w;
-
-                    const float k_blend = 1.0f - smooth_t(y_knee - 0.055f * hs, y_knee + 0.055f * hs, y);
-                    const float a_blend = 1.0f - smooth_t(y_ankle - 0.025f * hs, y_ankle + 0.045f * hs, y);
-                    const float w_hip = leg_w * (1.0f - k_blend);
-                    const float w_kn  = leg_w * std::fmax(0.0f, k_blend - a_blend);
-                    const float w_an  = leg_w * a_blend;
-
-                    w_acc[static_cast<std::size_t>(B::LHip)]   += side_l * w_hip;
-                    w_acc[static_cast<std::size_t>(B::LKnee)]  += side_l * w_kn;
-                    w_acc[static_cast<std::size_t>(B::LAnkle)] += side_l * w_an;
-                    w_acc[static_cast<std::size_t>(B::RHip)]   += side_r * w_hip;
-                    w_acc[static_cast<std::size_t>(B::RKnee)]  += side_r * w_kn;
-                    w_acc[static_cast<std::size_t>(B::RAnkle)] += side_r * w_an;
+                    // Smooth shoulder-socket transition into Chest for low arm_uv skin vertices!
+                    accumulate_torso_or_leg(1.0f - arm_w);
                 } else {
-                    // 4. Torso, Bodysuit, Kimono Bodice, Obi, Back Bow & Neck (100% consistent skin + cloth!)
-                    const float t_sp = smooth_t(y_hip, y_spine, y);
-                    const float t_ch = smooth_t(y_spine, y_chest, y);
-                    const float t_nk = smooth_t(y_sh - 0.025f * hs, y_neck + 0.025f * hs, y);
-                    const float t_hd = smooth_t(y_neck + 0.015f * hs, y_head + 0.015f * hs, y);
-
-                    w_acc[static_cast<std::size_t>(B::Pelvis)] = (1.0f - t_sp);
-                    w_acc[static_cast<std::size_t>(B::Spine)]  = t_sp * (1.0f - t_ch);
-                    w_acc[static_cast<std::size_t>(B::Chest)]  = t_ch * (1.0f - t_nk);
-                    w_acc[static_cast<std::size_t>(B::Neck)]   = t_nk * (1.0f - t_hd);
-                    w_acc[static_cast<std::size_t>(B::Head)]   = t_hd;
+                    // 3. Torso, Bodysuit, Kimono Bodice, Obi, Back Bow, Legs & Footwear (100% unified skin + cloth!)
+                    accumulate_torso_or_leg(1.0f);
                 }
             }
 

@@ -530,10 +530,15 @@ MegaVenueBundle build_mega_school_meshes(const ExteriorVenueSpec& ev) {
         ch_buildings.mesh.add_box({ 16.0f, kF2 - 0.14f, 41.0f}, {5.8f, 0.14f, 1.6f}, concrete);
         ch_buildings.mesh.add_box({-11.9f, kF2 - 0.14f, 35.6f}, {1.7f, 0.14f, 3.8f}, concrete);
         ch_buildings.mesh.add_box({ 11.9f, kF2 - 0.14f, 35.6f}, {1.7f, 0.14f, 3.8f}, concrete);
-        // 3F top landings sit cleanly South of z=32.2 (z in [29.0, 32.2]) -> >= 3.4m unobstructed headroom above stairs!
+        // 3F top landings sit cleanly South of z=32.2 (z in [29.0, 32.2]) -> open sky & >= 3.8m headroom above stairs!
         ch_buildings.mesh.add_box({-19.7f, kF3 - 0.14f, 30.6f}, {2.1f, 0.14f, 1.6f}, concrete);
         ch_buildings.mesh.add_box({ 19.7f, kF3 - 0.14f, 30.6f}, {2.1f, 0.14f, 1.6f}, concrete);
-        // Safety parapets around 2F North stair landings & 3F landing outer edges
+        // Clean waist-high safety parapets around 3F landing outer edges (west/east/south of stair arrival)
+        ch_buildings.mesh.add_box({-21.75f, kF3 + 0.54f, 30.6f}, {0.10f, 0.54f, 1.6f}, dado_gr);
+        ch_buildings.mesh.add_box({-21.75f, kF3 + 1.10f, 30.6f}, {0.14f, 0.05f, 1.6f}, rail_c);
+        ch_buildings.mesh.add_box({ 21.75f, kF3 + 0.54f, 30.6f}, {0.10f, 0.54f, 1.6f}, dado_gr);
+        ch_buildings.mesh.add_box({ 21.75f, kF3 + 1.10f, 30.6f}, {0.14f, 0.05f, 1.6f}, rail_c);
+        // Safety parapets around 2F North stair landings
         ch_buildings.mesh.add_box({-16.0f, kF2 + 0.54f, 42.55f}, {5.8f, 0.54f, 0.10f}, dado_gr);
         ch_buildings.mesh.add_box({-16.0f, kF2 + 1.12f, 42.55f}, {5.8f, 0.05f, 0.14f}, rail_c);
         ch_buildings.mesh.add_box({ 16.0f, kF2 + 0.54f, 42.55f}, {5.8f, 0.54f, 0.10f}, dado_gr);
@@ -541,10 +546,13 @@ MegaVenueBundle build_mega_school_meshes(const ExteriorVenueSpec& ev) {
         ch_buildings.mesh.add_box({-21.75f, kF2 + 0.54f, 41.0f}, {0.10f, 0.54f, 1.6f}, dado_gr);
         ch_buildings.mesh.add_box({ 21.75f, kF2 + 0.54f, 41.0f}, {0.10f, 0.54f, 1.6f}, dado_gr);
 
-        // Red-Tiled Roofs over West & East Academic Wings — raised & pulled back cleanly to z <= 31.8 (ZERO stair overhang!)
-        const float y_roof = kF3 + kH + 0.45f;
-        ch_buildings.mesh.add_box({-19.0f, y_roof, 17.5f}, {6.2f, 0.30f, 14.3f}, roof_tile);
-        ch_buildings.mesh.add_box({ 19.0f, y_roof, 17.5f}, {6.2f, 0.30f, 14.3f}, roof_tile);
+        // Red-Tiled Roofs over West & East Academic Wings — pulled cleanly back to z <= 27.6 (100% open sky over 3F
+        // stair landings & 2F->3F stairs!) with a bright cream ceiling soffit underneath so no dark-red slab looms!
+        const float y_roof = kF3 + kH + 0.55f;
+        ch_buildings.mesh.add_box({-19.0f, y_roof - 0.18f, 15.4f}, {6.1f, 0.10f, 12.1f}, facade_cr);
+        ch_buildings.mesh.add_box({ 19.0f, y_roof - 0.18f, 15.4f}, {6.1f, 0.10f, 12.1f}, facade_cr);
+        ch_buildings.mesh.add_box({-19.0f, y_roof + 0.14f, 15.4f}, {6.2f, 0.22f, 12.2f}, roof_tile);
+        ch_buildings.mesh.add_box({ 19.0f, y_roof + 0.14f, 15.4f}, {6.2f, 0.22f, 12.2f}, roof_tile);
 
         // Corridor Bulletin Boards, Potted Plants & Courtyard Benches in Twin-Wing Campus
         for (float pz : {8.5f, 14.5f, 22.5f, 29.5f}) {

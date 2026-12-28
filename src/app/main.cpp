@@ -87,6 +87,7 @@ struct AppState {
     gp::rhi::TextureHandle tex_bunny_face_sdf{};
     gp::rhi::TextureHandle tex_uncle_face{};
     gp::rhi::TextureHandle tex_studio_alt_face{};
+    gp::rhi::TextureHandle tex_studio_face2{};
     gp::rhi::TextureHandle tex_school_atlas{};
     gp::rhi::MeshHandle mesh_school_panels{};
     gp::rhi::MeshHandle mesh_school_glass{};
@@ -2066,7 +2067,7 @@ void tick_one_frame(void* arg) {
         }
         app.studio.render(
             app.rhi, app.tex_bunny_face, app.tex_bunny_face_sdf, app.tex_uncle_face,
-            w, h, app.time_sec, app.tex_studio_alt_face);
+            w, h, app.time_sec, app.tex_studio_alt_face, app.tex_studio_face2);
         SDL_GL_SwapWindow(app.window);
 #if defined(__EMSCRIPTEN__)
         if (!app.running) emscripten_cancel_main_loop();
@@ -3095,6 +3096,12 @@ int main(int argc, char* argv[]) {
             const auto alt_img = gp::app::bunny_head::generate_anime_face_texture(gp::app::linglong::face_recipe());
             app.tex_studio_alt_face = app.rhi.create_texture_rgba8(
                 alt_img.width, alt_img.height, alt_img.pixels.data(), true);
+        }
+        {
+            // Own warm-brown face texture for CharacterSpec.face_variant == 2 entries
+            const auto f2_img = gp::app::bunny_head::generate_anime_face_texture(gp::app::suyue::face_recipe());
+            app.tex_studio_face2 = app.rhi.create_texture_rgba8(
+                f2_img.width, f2_img.height, f2_img.pixels.data(), true);
         }
 
         const uint64_t t0 = SDL_GetTicksNS();

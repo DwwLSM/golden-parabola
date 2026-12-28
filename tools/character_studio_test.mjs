@@ -10,7 +10,7 @@
  *      Center WebGL2 Viewport, Right Parameter Workbench, and floating bars.
  *   4. Non-blank & visually distinct frames across Final NPR (Full Body & Upper Chest),
  *      Vertex Normals (RGB), Neutral Gray Clay, and Wireframe / Edge Overlay.
- *   5. Roster character switching across all 5 variants preserving camera orientation.
+ *   5. Roster character switching across all 7 variants preserving camera orientation.
  *   6. Instant 60 FPS shader slider updates (zero SDF rebuild) + live SDF geometry
  *      rebuild sliders (incrementing rebuild_count, updating vertex/tri stats, visually
  *      distinct frame output).
@@ -286,7 +286,7 @@ try {
 
   // 3. Roster Character Switching (preserves current camera orientation!)
   const camBeforeSwitch = await page.evaluate(() => window.__gpStudio.getStats().camera);
-  for (const cid of ['anime_high_scoop', 'classic_deadpan', 'retro_ellipsoid', 'greasy_uncle', 'linglong_azure', 'anime_straight_drop']) {
+  for (const cid of ['anime_high_scoop', 'classic_deadpan', 'retro_ellipsoid', 'greasy_uncle', 'linglong_azure', 'suyue_sapphire', 'anime_straight_drop']) {
     await page.click(`.roster-card[data-char-id="${cid}"]`);
     await waitFrames(page, 3);
     const st = await page.evaluate(() => window.__gpStudio.getStats());
@@ -299,7 +299,7 @@ try {
       throw new Error(`Camera was not preserved when switching to ${cid}!`);
     }
   }
-  console.log('[studio-e2e] 3. All 6 roster characters switched cleanly with camera preserved');
+  console.log('[studio-e2e] 3. All 7 roster characters switched cleanly with camera preserved');
 
   // 4. Instant Shader Slider Update (ZERO mesh rebuild!) + Visual Diff
   const beforeShader = await page.evaluate(() => window.__gpStudio.getStats());

@@ -101,13 +101,14 @@ struct CharacterSpec {
     bunny_sdf::CharacterGeomParams default_geom{};
     rhi::CharacterShaderParams default_shader{};
     BuildCharacterMeshFn build_mesh{nullptr};
-    uint8_t face_variant{0}; // 0 = shared porcelain-blue anime face, 1 = alternate warm-amber face texture
+    uint8_t face_variant{0}; // 0 = shared porcelain-blue anime face, 1 = alternate warm-amber face, 2 = own warm-brown face
 };
 
 } // namespace gp::app
 
 // Character builder headers are included AFTER CharacterBuildContext is defined above
 #include "app/characters/linglong_azure.hpp"
+#include "app/characters/suyue_sapphire.hpp"
 
 namespace gp::app {
 
@@ -160,7 +161,7 @@ namespace detail {
 // Central Data-Driven Character Registry Table
 // (Append upcoming Comic-Con Cosers, School NPCs, or GlbAsset characters here!)
 // =============================================================================
-inline constexpr std::array<CharacterSpec, 6> kCharacterRegistry = {{
+inline constexpr std::array<CharacterSpec, 7> kCharacterRegistry = {{
     {
         "anime_straight_drop",
         "Anime Bunny — StraightDrop",
@@ -263,6 +264,24 @@ inline constexpr std::array<CharacterSpec, 6> kCharacterRegistry = {{
         rhi::CharacterShaderParams{},
         &linglong::build_linglong_azure,
         1
+    },
+    {
+        "suyue_sapphire",
+        "Suyue — Sapphire Filigree",
+        "Showcase",
+        "showcase",
+        "Cobalt Satin Halter & Sheer Tulle Gown · Navy Brocade & Gold Filigree · Chin-Length Bob",
+        CharacterMeshSource::Procedural,
+        "",
+        6,
+        false,
+        true,
+        false,
+        CharacterRenderPath::StylizedAnimeNPR,
+        bunny_sdf::CharacterGeomParams{},
+        rhi::CharacterShaderParams{},
+        &suyue::build_suyue_sapphire,
+        2
     }
 }};
 
@@ -289,6 +308,7 @@ struct CharacterRegistry {
         if (id_or_alias == "RetroEllipsoid" || id_or_alias == "RetroV0110" || id_or_alias == "3") return &kCharacterRegistry[3];
         if (id_or_alias == "GreasyUncle" || id_or_alias == "4") return &kCharacterRegistry[4];
         if (id_or_alias == "Linglong" || id_or_alias == "AzureTassel" || id_or_alias == "5") return &kCharacterRegistry[5];
+        if (id_or_alias == "Suyue" || id_or_alias == "SapphireFiligree" || id_or_alias == "6") return &kCharacterRegistry[6];
         return nullptr;
     }
 

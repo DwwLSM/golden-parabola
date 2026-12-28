@@ -3,10 +3,15 @@
 // src/app/characters/suyue_sapphire.hpp — "Suyue — Sapphire Filigree"
 //   Clean-slate Showcase character authored ONLY from the attached reference
 //   art (front 3/4 + back view): cobalt satin halter cups with scalloped navy
-//   lace, navy brocade mandarin collar and wide filigree belt, sheer tulle
-//   halter / floor-length slit skirt / off-shoulder bell sleeves, gold
-//   filigree + sapphire gems + blue tassels, chin-length dark-brown bob with
-//   side-swept fringe, warm brown eyes (face_variant = 2).
+//   lace, navy brocade mandarin collar and V-dipped filigree belt, sheer tulle
+//   halter / hip wrap with the navel V-opening / tapering satin front tabard /
+//   short sheer back veil / long off-shoulder bell sleeves, gold filigree +
+//   sapphire gems + blue tassels, chin-length dark-brown bob with side-swept
+//   fringe, warm brown eyes (face_variant = 2).
+//
+//   The reference skirt is NOT a closed tube: the outer hips and thighs stay
+//   bare, the front cloth narrows toward the hem and the back is covered by a
+//   small low-opacity veil only.
 //
 //   Proportions: the shared verified SDF body (bunny_sdf_body.hpp) is reused as
 //   the anatomical base; every outfit landmark (collar 1.383-1.437, cups around
@@ -58,7 +63,9 @@ inline constexpr Vec4 kHairRoot{0.300f, 0.210f, 0.170f, 1.0f};
 inline constexpr Vec4 kHairTip{0.190f, 0.130f, 0.110f, 1.0f};
 inline constexpr Vec4 kTulle{0.060f, 0.110f, 0.600f, 0.800f};
 inline constexpr Vec4 kTulleDense{0.080f, 0.130f, 0.600f, 0.620f};
-inline constexpr Vec4 kTulleSleeve{0.080f, 0.130f, 0.600f, 0.560f};
+inline constexpr Vec4 kTulleSleeve{0.060f, 0.110f, 0.600f, 0.400f};
+inline constexpr Vec4 kTulleHip{0.035f, 0.075f, 0.560f, 0.460f};
+inline constexpr Vec4 kTulleBack{0.035f, 0.075f, 0.560f, 0.500f};
 } // namespace pal
 
 // =============================================================================
@@ -383,6 +390,43 @@ inline void add_scallops(
         const Basis b = make_basis(nrms[i]);
         add_ellipsoid_basis(m, pts[i], b, {r, r, r * squash}, 3, 6, col, uv);
     }
+}
+
+// Resample a polyline (with per-point normals) at a fixed arc-length spacing.
+inline void resample_polyline(
+    const std::vector<Vec3>& pts, const std::vector<Vec3>& nrms, float spacing,
+    std::vector<Vec3>& out_pts, std::vector<Vec3>& out_nrms)
+{
+    out_pts.clear();
+    out_nrms.clear();
+    const std::size_t n = std::min(pts.size(), nrms.size());
+    if (n < 2 || spacing <= 1.0e-5f) return;
+    float carry = 0.0f;
+    for (std::size_t i = 0; i + 1 < n; ++i) {
+        const Vec3 a = pts[i];
+        const Vec3 b = pts[i + 1];
+        const float seg = std::sqrt(dot(b - a, b - a));
+        if (seg < 1.0e-6f) continue;
+        float t = carry;
+        while (t <= seg) {
+            const float k = t / seg;
+            out_pts.push_back(lerp_v3(a, b, k));
+            out_nrms.push_back(normalize_safe(lerp_v3(nrms[i], nrms[i + 1], k), nrms[i]));
+            t += spacing;
+        }
+        carry = t - seg;
+    }
+}
+
+// Evenly spaced lace scallops along a curve (reads as a continuous scalloped band).
+inline void add_scallop_chain(
+    MeshData& m, const std::vector<Vec3>& pts, const std::vector<Vec3>& nrms,
+    float r, float spacing, Vec4 col, Vec2 uv, float squash = 0.40f)
+{
+    std::vector<Vec3> rp;
+    std::vector<Vec3> rn;
+    resample_polyline(pts, nrms, spacing, rp, rn);
+    add_scallops(m, rp, rn, r, col, uv, squash);
 }
 
 inline void add_projected_edge_tube(
@@ -761,56 +805,64 @@ inline void append_collar(MeshData& m, const CharacterGeomParams& gp) {
     add_tassel(m, prev, 0.070f, 0.0085f, pal::kTasselBlue, pal::kGold);
 }
 
-// =============================================================================
-// 6. Sheer halter straps (tulle emitted later) + lace edging
-// =============================================================================
-struct HalterPath {
-    Vec3 p0;
-    Vec3 p1;
-    Vec3 lat;
-};
-
-[[nodiscard]] inline HalterPath halter_path(float s, const CharacterGeomParams& gp) noexcept {
+// Cup patch seed on a sphere around the lobe centre (u: inner->outer, v: lower->upper).
+[[nodiscard]] inline Vec3 cup_seed(float s, float u, float v, const CharacterGeomParams& gp) noexcept {
     const float cx = bunny_sdf::spine_x(1.20f);
     const float cz = bunny_sdf::spine_z(1.20f);
-    const Vec3 c0 = torso_center(1.392f);
-    HalterPath h{};
-    h.p0 = {c0.x + s * 0.036f, 1.392f, c0.z + 0.088f};
+    const float phiA = -62.0f * kDegToRad, psiA = -56.0f * kDegToRad;
+    const float phiB =  70.0f * kDegToRad, psiB =  44.0f * kDegToRad;
+    const float phiC =  70.0f * kDegToRad, psiC = -58.0f * kDegToRad;
     const Vec3 lc{cx + s * gp.lobe_x, gp.lobe_y, cz + gp.lobe_z_off};
-    const float phi = 68.0f * kDegToRad;
-    const float psi = 44.0f * kDegToRad;
-    h.p1 = {lc.x + s * 0.125f * std::sin(phi) * std::cos(psi),
+    const float phi = phiA + u * (phiB - phiA) + v * (1.0f - u) * (phiC - phiA);
+    const float psi = psiA + u * (psiB - psiA) + v * (1.0f - u) * (psiC - psiA);
+    const float cp = std::cos(psi);
+    return {lc.x + s * 0.125f * std::sin(phi) * cp,
             lc.y + 0.125f * std::sin(psi),
-            lc.z + 0.125f * std::cos(phi) * std::cos(psi)};
-    h.lat = normalize_safe(cross(h.p1 - h.p0, {0.0f, 0.0f, 1.0f}), {1.0f, 0.0f, 0.0f});
-    return h;
+            lc.z + 0.125f * std::cos(phi) * cp};
+}
+
+// =============================================================================
+// 6. Sheer halter straps: two inverted triangles (wide base hidden under the
+//    collar's lower edge, narrow end seated on the cup's upper edge)
+// =============================================================================
+inline constexpr float kHalterBaseTh   = 0.61f;   // base centre angle on the collar (35 deg)
+inline constexpr float kHalterBaseDth  = 0.30f;   // angular half-width of the base (wide end of the triangle)
+inline constexpr float kHalterCupU0    = 0.965f;  // the tip spans the last 3.5% of the cup's upper edge
+
+// Seed of the strap: u runs across (0 = inner edge, 1 = outer edge), v runs from the
+// collar (0) down to the cup (1).
+[[nodiscard]] inline Vec3 halter_seed(float s, float u, float v, const CharacterGeomParams& gp) noexcept {
+    // Base: arc along the collar's lower edge (same circle the collar itself uses).
+    const float y_base = 1.400f;
+    const Vec3 c = torso_center(y_base);
+    const float r = 0.5f * (neck_radius(0.0f, y_base, gp) + neck_radius(kPi, y_base, gp)) + 0.0040f;
+    const float th = s * (kHalterBaseTh + (u * 2.0f - 1.0f) * kHalterBaseDth);
+    const Vec3 base{c.x + r * std::sin(th), y_base, c.z + r * std::cos(th)};
+    // Tip: seated on the cup's upper (lace-trimmed) edge, slightly inside the cup.
+    const Vec3 tip = cup_seed(s, lerp_f(kHalterCupU0, 1.0f, u), 0.060f, gp);
+    return lerp_v3(base, tip, v);
 }
 
 inline void append_halter_lace(MeshData& m, const CharacterGeomParams& gp) {
     for (float s : {-1.0f, 1.0f}) {
-        const HalterPath h = halter_path(s, gp);
-        for (float edge : {-1.0f, 1.0f}) {
+        for (float edge : {0.0f, 1.0f}) {
             std::vector<Vec3> pts;
             std::vector<Vec3> nrms;
-            for (int i = 0; i <= 15; ++i) {
-                const float u = static_cast<float>(i) / 15.0f;
-                const float hw = lerp_f(0.0180f, 0.0120f, u);
-                const Vec3 sd = lerp_v3(h.p0, h.p1, u) + h.lat * (edge * hw);
-                const SurfPoint sp = project_on_torso(sd, 0.0050f, gp);
+            for (int i = 0; i <= 18; ++i) {
+                const float v = static_cast<float>(i) / 18.0f;
+                const SurfPoint sp = project_on_torso(halter_seed(s, edge, v, gp), 0.0050f, gp);
                 pts.push_back(sp.pos);
                 nrms.push_back(sp.nrm);
             }
-            add_scallops(m, pts, nrms, 0.0058f, pal::kLace, {4.0f, 0.18f}, 0.42f);
+            add_scallop_chain(m, pts, nrms, 0.0040f, 0.0062f, pal::kLace, {4.0f, 0.18f});
         }
     }
 }
 
 inline void append_halter_tulle(MeshData& m, const CharacterGeomParams& gp) {
     for (float s : {-1.0f, 1.0f}) {
-        const HalterPath h = halter_path(s, gp);
-        add_projected_patch(m, 14, 4, [&](float u, float v) noexcept -> Vec3 {
-            const float hw = lerp_f(0.0180f, 0.0120f, u);
-            return lerp_v3(h.p0, h.p1, u) + h.lat * ((v * 2.0f - 1.0f) * hw);
+        add_projected_patch(m, 12, 8, [&](float u, float v) noexcept -> Vec3 {
+            return halter_seed(s, u, v, gp);
         }, 0.0040f, gp, pal::kTulleDense, {5.0f, 0.55f});
     }
 }
@@ -819,22 +871,8 @@ inline void append_halter_tulle(MeshData& m, const CharacterGeomParams& gp) {
 // 7. Cobalt satin cups with scalloped navy lace
 // =============================================================================
 inline void append_cups(MeshData& m, const CharacterGeomParams& gp) {
-    const float cx = bunny_sdf::spine_x(1.20f);
-    const float cz = bunny_sdf::spine_z(1.20f);
-    const float phiA = -62.0f * kDegToRad, psiA = -56.0f * kDegToRad;
-    const float phiB =  70.0f * kDegToRad, psiB =  44.0f * kDegToRad;
-    const float phiC =  70.0f * kDegToRad, psiC = -58.0f * kDegToRad;
-
     for (float s : {-1.0f, 1.0f}) {
-        const Vec3 lc{cx + s * gp.lobe_x, gp.lobe_y, cz + gp.lobe_z_off};
-        auto seed = [&](float u, float v) noexcept -> Vec3 {
-            const float phi = phiA + u * (phiB - phiA) + v * (1.0f - u) * (phiC - phiA);
-            const float psi = psiA + u * (psiB - psiA) + v * (1.0f - u) * (psiC - psiA);
-            const float cp = std::cos(psi);
-            return {lc.x + s * 0.125f * std::sin(phi) * cp,
-                    lc.y + 0.125f * std::sin(psi),
-                    lc.z + 0.125f * std::cos(phi) * cp};
-        };
+        auto seed = [&](float u, float v) noexcept -> Vec3 { return cup_seed(s, u, v, gp); };
         add_projected_patch(m, 24, 16, seed, 0.0032f, gp, pal::kCobalt, {4.0f, 0.92f});
 
         std::vector<Vec3> pts;
@@ -881,9 +919,12 @@ inline void append_underbust_band(MeshData& m, const CharacterGeomParams& gp) {
 // 9. Wide navy brocade belt, gold filigree buckle, scrolls and chains
 // =============================================================================
 inline void append_belt(MeshData& m, const CharacterGeomParams& gp) {
+    // The reference belt dips into a shallow V under the front buckle.
+    auto dip = [](float th) noexcept -> float { return std::exp(-std::pow(th / 0.36f, 2.0f)); };
     auto seed = [&](float u, float v) noexcept -> Vec3 {
         const float th = -kPi + u * kTwoPi;
-        const float y = lerp_f(1.022f, 1.100f, v);
+        const float d = dip(th);
+        const float y = lerp_f(1.022f - 0.020f * d, 1.100f - 0.014f * d, v);
         const Vec3 c = torso_center(y);
         return {c.x + 0.160f * std::sin(th), y, c.z + 0.130f * std::cos(th)};
     };
@@ -896,10 +937,10 @@ inline void append_belt(MeshData& m, const CharacterGeomParams& gp) {
         add_projected_edge_tube(m, seeds, 0.0066f, 0.0026f, 6, gp, pal::kGold, 0.88f);
     }
 
-    const Vec3 cb = torso_center(1.061f);
-    const SurfPoint bk = project_on_torso({cb.x, 1.061f, cb.z + 0.130f}, 0.0105f, gp);
+    const Vec3 cb = torso_center(1.046f);
+    const SurfPoint bk = project_on_torso({cb.x, 1.046f, cb.z + 0.130f}, 0.0105f, gp);
     add_rosette(m, bk.pos, bk.nrm, 0.0340f, 8, pal::kGold, pal::kGoldDeep, pal::kGem, 0.86f, 0.95f);
-    const SurfPoint drop = project_on_torso({cb.x, 1.000f, cb.z + 0.130f}, 0.0080f, gp);
+    const SurfPoint drop = project_on_torso({cb.x, 0.990f, cb.z + 0.130f}, 0.0080f, gp);
     add_chain(m, bk.pos - Vec3{0.0f, 0.030f, 0.0f}, drop.pos, 0.0f, 4, 0.0026f, pal::kGold);
     add_ellipsoid_basis(m, drop.pos, make_basis(drop.nrm), {0.0062f, 0.0088f, 0.0048f}, 5, 8, pal::kGem, {0.0f, 0.95f});
 
@@ -916,82 +957,395 @@ inline void append_belt(MeshData& m, const CharacterGeomParams& gp) {
 
 
 // =============================================================================
-// 10. Skirt (sheer tulle, lace-trimmed slits), front satin panel, back bow
+// 10. Lower outfit: sheer hip wrap with the navel V-opening, satin front tabard
+//     and a small sheer back cover.
+//     The reference skirt is NOT a closed tube: the outer hips and thighs stay
+//     bare, the front cloth narrows toward the hem and the back is covered by a
+//     short low-opacity veil only.
 // =============================================================================
-struct SkirtProfile {
-    static constexpr int kN = 7;
-    static constexpr float kY[kN] = {0.020f, 0.300f, 0.550f, 0.750f, 0.870f, 0.950f, 1.030f};
-    static constexpr float kRx[kN] = {0.285f, 0.245f, 0.215f, 0.200f, 0.196f, 0.150f, 0.092f};
-    static constexpr float kRf[kN] = {0.215f, 0.185f, 0.155f, 0.125f, 0.108f, 0.094f, 0.070f};
-    // Back radii clear the plush glutes (z ~ -0.164 at y = 0.87) so the sheer skirt drapes OVER them
-    static constexpr float kRb[kN] = {0.205f, 0.178f, 0.162f, 0.172f, 0.202f, 0.152f, 0.070f};
+
+// --- shared landmarks (measured off the reference art) ----------------------
+inline constexpr float kSheerTop     = 1.026f;  // sheer starts just under the belt
+inline constexpr float kHipY         = 0.925f;  // hip-ornament corner / side-slit apex
+inline constexpr float kNavelY       = 0.985f;
+inline constexpr float kApexY        = 0.923f;  // lower tip of the navel opening
+inline constexpr float kPendantY     = 0.905f;  // front pendant sits just under the tip
+inline constexpr float kSheerLow     = 0.620f;  // where the hip sheer merges into the tabard edge
+inline constexpr float kThHip        = 1.31f;   // angular half-width at the hip corner (75 deg)
+inline constexpr float kHipCornerX   = 0.116f;  // lateral reach of the hip corner
+inline constexpr float kBeltCornerX  = 0.058f;  // lateral reach where the sheer meets the belt
+inline constexpr float kBackTop      = 1.020f;  // chevron apex under the bow
+inline constexpr float kBackTipY     = 0.580f;  // hem of the small back cover
+inline constexpr float kTabardTipY   = 0.140f;  // hem of the front tabard
+inline constexpr float kDrapeFreezeY = 0.660f;  // below this the cloth hangs vertically
+inline constexpr float kBackFreezeY  = 0.790f;  // below this the back veil hangs from the glutes
+inline constexpr float kSheerOffset  = 0.0045f;
+inline constexpr float kBackOffset   = 0.0080f;
+
+// Front tabard half-width: apex under the pendant, widest at mid-thigh, pointed hem.
+struct TabardProfile {
+    static constexpr int kN = 9;
+    static constexpr float kY[kN]  = {0.140f, 0.240f, 0.360f, 0.500f, 0.640f, 0.740f, 0.820f, 0.870f, 0.923f};
+    static constexpr float kHw[kN] = {0.000f, 0.030f, 0.050f, 0.072f, 0.086f, 0.078f, 0.052f, 0.028f, 0.006f};
 };
 
-[[nodiscard]] inline Vec3 skirt_point(float th, float y) noexcept {
-    const float rx = bunny_sdf::eval_profile(y, SkirtProfile::kY, SkirtProfile::kRx, SkirtProfile::kN);
-    const float rf = bunny_sdf::eval_profile(y, SkirtProfile::kY, SkirtProfile::kRf, SkirtProfile::kN);
-    const float rb = bunny_sdf::eval_profile(y, SkirtProfile::kY, SkirtProfile::kRb, SkirtProfile::kN);
-    const float fold = 1.0f + 0.030f * std::sin(7.0f * th + 2.5f * y) * bunny_sdf::smoothstep_f(1.00f, 0.35f, y);
+// Back cover angular half-width (measured from the back centre).
+struct BackProfile {
+    static constexpr int kN = 4;
+    static constexpr float kY[kN] = {0.580f, 0.680f, 0.800f, 0.925f};
+    static constexpr float kW[kN] = {0.300f, 0.600f, 1.020f, 1.310f};
+};
+
+[[nodiscard]] inline float tabard_half_width(float y) noexcept {
+    return std::fmax(bunny_sdf::eval_profile(y, TabardProfile::kY, TabardProfile::kHw, TabardProfile::kN), 0.0f);
+}
+
+// Teardrop opening that exposes the navel: narrow under the buckle, widest at the
+// navel, converging to a point at the front pendant.
+// Measured off the reference: 3.4 cm half-width at the navel, ~8 cm of visible height,
+// and the two trim lines stay apart under the buckle (this is a V cut, not a ring).
+[[nodiscard]] inline float opening_half_width(float y) noexcept {
+    if (y >= kNavelY) {
+        return lerp_f(0.034f, 0.021f, clamp_val((y - kNavelY) / (kSheerTop - kNavelY), 0.0f, 1.0f));
+    }
+    const float t = clamp_val((kNavelY - y) / (kNavelY - kApexY), 0.0f, 1.0f);
+    return 0.034f * (1.0f - std::pow(t, 1.35f));
+}
+
+// Inner edge of the hip sheer: the opening above the pendant, the tabard edge below.
+[[nodiscard]] inline float sheer_inner_half_width(float y) noexcept {
+    if (y >= kApexY) return opening_half_width(y);
+    return std::fmax(tabard_half_width(y) - 0.006f, 0.0f);
+}
+
+// Outer edge of the hip sheer: diagonal from the belt down to the hip corner, then a
+// gentle convergence into the tabard edge at mid-thigh.
+[[nodiscard]] inline float sheer_outer_half_width(float y) noexcept {
+    if (y >= kHipY) {
+        return lerp_f(kHipCornerX, kBeltCornerX, clamp_val((y - kHipY) / (kSheerTop - kHipY), 0.0f, 1.0f));
+    }
+    return lerp_f(tabard_half_width(kSheerLow), kHipCornerX,
+                  clamp_val((y - kSheerLow) / (kHipY - kSheerLow), 0.0f, 1.0f));
+}
+
+// Back cover: chevron from the bow down to the hip corners, then a tapering veil.
+[[nodiscard]] inline float back_th_out(float y) noexcept {
+    if (y >= kHipY) return kThHip * clamp_val((kBackTop - y) / (kBackTop - kHipY), 0.0f, 1.0f);
+    return std::fmax(bunny_sdf::eval_profile(y, BackProfile::kY, BackProfile::kW, BackProfile::kN), 0.0f);
+}
+
+// Radial body-surface probe: sphere-traces INWARD from outside (the exterior SDF is a
+// true distance, unlike the blended interior) and bisects the crossing.
+[[nodiscard]] inline SurfPoint body_surface_point(float th, float y, float offset, const CharacterGeomParams& gp) noexcept {
     const Vec3 c = torso_center(y);
-    const float st = std::sin(th), ct = std::cos(th);
-    return {c.x + rx * fold * st, y, c.z + ((ct >= 0.0f) ? rf : rb) * fold * ct};
+    const Vec3 dir{std::sin(th), 0.0f, std::cos(th)};
+    float r = 0.300f;
+    float prev = r;
+    for (int i = 0; i < 48; ++i) {
+        const float f = bunny_sdf::evaluate_torso_shell_sdf({c.x + dir.x * r, y, c.z + dir.z * r}, gp);
+        if (f < 0.0004f) break;
+        prev = r;
+        r -= std::fmax(f, 0.0020f);
+        if (r <= 0.0f) { r = 0.0f; break; }
+    }
+    float lo = r;
+    float hi = prev;
+    for (int k = 0; k < 7; ++k) {
+        const float mid = 0.5f * (lo + hi);
+        if (bunny_sdf::evaluate_torso_shell_sdf({c.x + dir.x * mid, y, c.z + dir.z * mid}, gp) > 0.0f) hi = mid;
+        else                                                                              lo = mid;
+    }
+    const float rs = 0.5f * (lo + hi);
+    const Vec3 p{c.x + dir.x * rs, y, c.z + dir.z * rs};
+    SurfPoint sp{};
+    sp.nrm = normalize_safe(bunny_sdf::evaluate_torso_shell_grad(p, gp), dir);
+    sp.pos = p + sp.nrm * offset;
+    return sp;
 }
 
-inline constexpr float kSlitTheta = 1.34f; // +-77 deg (outer-front thighs)
-inline constexpr float kSlitTop = 0.800f;
-
-inline void append_skirt_tulle(MeshData& m) {
-    const Vec3 ref = torso_center(0.70f);
-    add_sheet_ex(m, 96, 40, [&](float u, float v) noexcept -> Vec3 {
-        const float th = -kPi + u * kTwoPi;
-        const float y = lerp_f(1.030f, 0.020f, v);
-        return skirt_point(th, y);
-    }, pal::kTulle, {5.0f, 0.50f}, ref, [](float uc, float vc) noexcept -> bool {
-        const float th = -kPi + uc * kTwoPi;
-        const float y = lerp_f(1.030f, 0.020f, vc);
-        return (y < kSlitTop) && (std::fabs(std::fabs(th) - kSlitTheta) < 0.075f);
-    });
+// Front body surface z at a lateral position (inward sphere trace from the front).
+[[nodiscard]] inline float body_front_z(float x, float y, const CharacterGeomParams& gp) noexcept {
+    const Vec3 c = torso_center(y);
+    float z = 0.300f;
+    float prev = z;
+    for (int i = 0; i < 48; ++i) {
+        const float f = bunny_sdf::evaluate_torso_shell_sdf({x, y, c.z + z}, gp);
+        if (f < 0.0004f) break;
+        prev = z;
+        z -= std::fmax(f, 0.0020f);
+        if (z <= -0.120f) { z = -0.120f; break; }
+    }
+    float lo = z;
+    float hi = prev;
+    for (int k = 0; k < 7; ++k) {
+        const float mid = 0.5f * (lo + hi);
+        if (bunny_sdf::evaluate_torso_shell_sdf({x, y, c.z + mid}, gp) > 0.0f) hi = mid;
+        else                                                                lo = mid;
+    }
+    return c.z + 0.5f * (lo + hi);
 }
 
-inline void append_skirt_lace(MeshData& m, const CharacterGeomParams& gp) {
+// Leg centreline / radii at a given height (the shared spline keys are monotonic in y).
+inline void leg_at_y(bool is_right, float y, Vec3& c, float& rx, float& rz) noexcept {
+    float lo = 0.0f;
+    float hi = 1.0f;
+    for (int i = 0; i < 16; ++i) {
+        const float mid = 0.5f * (lo + hi);
+        Vec3 cm{};
+        float rxm = 0.0f;
+        float rzm = 0.0f;
+        bunny_sdf::sample_leg_spline(is_right, mid, cm, rxm, rzm);
+        if (cm.y > y) lo = mid; else hi = mid;
+    }
+    bunny_sdf::sample_leg_spline(is_right, 0.5f * (lo + hi), c, rx, rz);
+}
+
+// Lateral centre of the front cloth: follows the spine above the hips and the midpoint
+// between the legs below (the contrapposto legs are not centred on the spine).
+[[nodiscard]] inline float front_center_x(float y) noexcept {
+    const float spine = bunny_sdf::spine_x(clamp_val(y, 0.85f, 1.44f));
+    if (y >= 0.850f) return spine;
+    Vec3 cl{};
+    Vec3 cr{};
+    float lx = 0.0f;
+    float lz = 0.0f;
+    float rx = 0.0f;
+    float rz = 0.0f;
+    leg_at_y(false, y, cl, lx, lz);
+    leg_at_y(true, y, cr, rx, rz);
+    return lerp_f(spine, 0.5f * (cl.x + cr.x), clamp_val((0.850f - y) / 0.100f, 0.0f, 1.0f));
+}
+
+// Cloth draped over both legs: follows the thigh contour, bridges the gap between the
+// legs and hangs vertically below the upper thigh (frozen cross-section).
+[[nodiscard]] inline float leg_drape_z(float x, float y, bool front) noexcept {
+    const float y_ref = std::fmax(y, kDrapeFreezeY);
+    const float sgn = front ? 1.0f : -1.0f;
+    float best = -1.0e9f;
+    float sum = 0.0f;
+    for (int s = 0; s < 2; ++s) {
+        Vec3 c{};
+        float rx = 0.0f;
+        float rz = 0.0f;
+        leg_at_y(s == 1, y_ref, c, rx, rz);
+        sum += c.z + sgn * rz;
+        const float dx = (x - c.x) / std::fmax(rx, 1.0e-4f);
+        if (std::fabs(dx) < 1.0f) best = std::fmax(best, c.z + sgn * rz * std::sqrt(1.0f - dx * dx));
+    }
+    return std::fmax(best, 0.5f * sum);
+}
+
+// Front cloth depth: seated on the pelvis, then draped over the thighs.
+[[nodiscard]] inline float front_cloth_z(float x, float y, const CharacterGeomParams& gp) noexcept {
+    const float z_leg = leg_drape_z(x, y, true) + 0.0100f;
+    if (y <= 0.770f) return z_leg;
+    const float z_body = body_front_z(x, y, gp) + 0.0080f;
+    if (y >= 0.810f) return z_body;
+    return lerp_f(z_leg, z_body, (y - 0.770f) / 0.040f);
+}
+
+// Sheer hip wrap vertex: hugs the pelvis above, drapes over the thighs below.
+[[nodiscard]] inline SurfPoint sheer_point(float x, float y, const CharacterGeomParams& gp) noexcept {
+    SurfPoint sp{};
+    if (y <= 0.770f) {
+        sp.pos = {x, y, front_cloth_z(x, y, gp)};
+        sp.nrm = normalize_safe({(x - front_center_x(y)) * 0.55f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f});
+        return sp;
+    }
+    const Vec3 pb{x, y, body_front_z(x, y, gp)};
+    sp.nrm = normalize_safe(bunny_sdf::evaluate_torso_shell_grad(pb, gp), {0.0f, 0.0f, 1.0f});
+    if (y < 0.810f) {
+        sp.pos = Vec3{x, y, front_cloth_z(x, y, gp)} + sp.nrm * kSheerOffset;
+        return sp;
+    }
+    sp.pos = pb + sp.nrm * kSheerOffset;
+    return sp;
+}
+
+inline void append_hip_sheer(MeshData& m, const CharacterGeomParams& gp) {
+    static constexpr int kNu = 30; // per side
+    static constexpr int kNv = 40;
     for (float s : {-1.0f, 1.0f}) {
-        for (float edge : {-1.0f, 1.0f}) {
-            std::vector<Vec3> pts;
-            std::vector<Vec3> nrms;
-            for (int i = 0; i <= 30; ++i) {
-                const float y = lerp_f(kSlitTop, 0.060f, static_cast<float>(i) / 30.0f);
-                const float th = s * (kSlitTheta + edge * 0.085f);
-                const Vec3 p = skirt_point(th, y);
-                const Vec3 c = torso_center(y);
-                pts.push_back(p);
-                nrms.push_back(normalize_safe(p - c, {0.0f, 0.0f, 1.0f}));
+        const uint32_t base = static_cast<uint32_t>(m.vertices.size());
+        for (int j = 0; j <= kNv; ++j) {
+            const float v = static_cast<float>(j) / static_cast<float>(kNv);
+            const float y = lerp_f(kSheerTop, kSheerLow, v);
+            const float cx = front_center_x(y);
+            const float x_in  = sheer_inner_half_width(y);
+            const float x_out = sheer_outer_half_width(y);
+            for (int i = 0; i <= kNu; ++i) {
+                const float u = static_cast<float>(i) / static_cast<float>(kNu);
+                const SurfPoint sp = sheer_point(cx + s * lerp_f(x_in, x_out, u), y, gp);
+                m.vertices.push_back({sp.pos, sp.nrm, pal::kTulleHip, {5.0f, 0.45f}});
             }
-            add_scallops(m, pts, nrms, 0.0085f, pal::kLace, {4.0f, 0.18f}, 0.40f);
+        }
+        const uint32_t stride = static_cast<uint32_t>(kNu + 1);
+        for (int j = 0; j < kNv; ++j) {
+            for (int i = 0; i < kNu; ++i) {
+                const uint32_t a = base + static_cast<uint32_t>(j) * stride + static_cast<uint32_t>(i);
+                const uint32_t b = a + 1u;
+                const uint32_t c = a + stride;
+                const uint32_t d = c + 1u;
+                m.indices.push_back(a); m.indices.push_back(c); m.indices.push_back(d);
+                m.indices.push_back(a); m.indices.push_back(d); m.indices.push_back(b);
+            }
         }
     }
-    // Lace ring around the navel cut-out of the sheer abdomen panel
-    std::vector<Vec3> pts;
-    std::vector<Vec3> nrms;
-    const Vec3 cn = torso_center(0.985f);
-    for (int i = 0; i < 24; ++i) {
-        const float a = kTwoPi * (static_cast<float>(i) / 24.0f);
-        const Vec3 sd{cn.x + 0.040f * std::cos(a), 0.985f + 0.070f * std::sin(a), cn.z + 0.140f};
-        const SurfPoint sp = project_on_torso(sd, 0.0060f, gp);
-        pts.push_back(sp.pos);
-        nrms.push_back(sp.nrm);
-    }
-    add_scallops(m, pts, nrms, 0.0060f, pal::kLace, {4.0f, 0.18f}, 0.40f);
 }
 
-inline void append_front_panel(MeshData& m) {
+inline void append_hip_lace(MeshData& m, const CharacterGeomParams& gp) {
+    for (float s : {-1.0f, 1.0f}) {
+        // (a) navel V-opening border
+        std::vector<Vec3> pts;
+        std::vector<Vec3> nrms;
+        for (int i = 0; i <= 48; ++i) {
+            const float y = lerp_f(kSheerTop - 0.004f, kApexY + 0.004f, static_cast<float>(i) / 48.0f);
+            const SurfPoint sp = sheer_point(front_center_x(y) + s * opening_half_width(y), y, gp);
+            pts.push_back(sp.pos + sp.nrm * 0.0022f);
+            nrms.push_back(sp.nrm);
+        }
+        add_scallop_chain(m, pts, nrms, 0.0034f, 0.0052f, pal::kLace, {4.0f, 0.18f}, 0.32f);
+
+        // (b) outer edge: belt -> hip corner -> tabard edge
+        pts.clear();
+        nrms.clear();
+        for (int i = 0; i <= 56; ++i) {
+            const float y = lerp_f(kSheerTop - 0.004f, kSheerLow, static_cast<float>(i) / 56.0f);
+            const SurfPoint sp = sheer_point(front_center_x(y) + s * sheer_outer_half_width(y), y, gp);
+            pts.push_back(sp.pos + sp.nrm * 0.0022f);
+            nrms.push_back(sp.nrm);
+        }
+        add_scallop_chain(m, pts, nrms, 0.0050f, 0.0078f, pal::kLace, {4.0f, 0.18f});
+    }
+}
+
+inline void append_front_tabard(MeshData& m, const CharacterGeomParams& gp) {
     const Vec3 ref = torso_center(0.60f);
-    add_sheet(m, 8, 30, [&](float u, float v) noexcept -> Vec3 {
-        const float y = lerp_f(0.930f, 0.030f, v);
-        const float hw = lerp_f(0.012f, 0.078f, std::pow(v, 0.80f));
-        const Vec3 front = skirt_point(0.0f, y);
-        const Vec3 c = torso_center(y);
-        return {c.x + (u * 2.0f - 1.0f) * hw, y, front.z + 0.010f + 0.012f * v};
+    add_sheet(m, 18, 52, [&](float u, float v) noexcept -> Vec3 {
+        const float y = lerp_f(kApexY, kTabardTipY, v);
+        const float hw = std::fmax(tabard_half_width(y), 0.0035f);
+        const float x = front_center_x(y) + (u * 2.0f - 1.0f) * hw;
+        const float fold = 0.0060f * std::sin(u * 16.0f + y * 3.0f) * bunny_sdf::smoothstep_f(0.868f, 0.700f, y);
+        return {x, y, front_cloth_z(x, y, gp) + fold};
     }, pal::kCobalt, {4.0f, 0.90f}, ref);
+}
+
+inline void append_tabard_lace(MeshData& m, const CharacterGeomParams& gp) {
+    for (float s : {-1.0f, 1.0f}) {
+        std::vector<Vec3> pts;
+        std::vector<Vec3> nrms;
+        for (int i = 0; i <= 72; ++i) {
+            const float y = lerp_f(kApexY - 0.006f, kTabardTipY + 0.012f, static_cast<float>(i) / 72.0f);
+            const float hw = std::fmax(tabard_half_width(y), 0.0035f);
+            const float x = front_center_x(y) + s * hw;
+            pts.push_back({x, y, front_cloth_z(x, y, gp) + 0.0030f});
+            nrms.push_back(normalize_safe({(x - front_center_x(y)) * 0.55f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}));
+        }
+        add_scallop_chain(m, pts, nrms, 0.0052f, 0.0080f, pal::kLace, {4.0f, 0.18f});
+    }
+}
+
+[[nodiscard]] inline SurfPoint back_cover_point(float th, float y, const CharacterGeomParams& gp) noexcept {
+    const float y_ref = std::fmax(y, kBackFreezeY);
+    SurfPoint sp = body_surface_point(th, y_ref, kBackOffset, gp);
+    sp.pos.y = y;
+    sp.pos.z += 0.25f * (y_ref - y); // hangs from the glutes and settles toward the legs
+    return sp;
+}
+
+inline void append_back_cover(MeshData& m, const CharacterGeomParams& gp) {
+    static constexpr int kNu = 48;
+    static constexpr int kNv = 34;
+    const uint32_t base = static_cast<uint32_t>(m.vertices.size());
+    for (int j = 0; j <= kNv; ++j) {
+        const float v = static_cast<float>(j) / static_cast<float>(kNv);
+        const float y = lerp_f(kBackTop, kBackTipY, v);
+        const float w = back_th_out(y);
+        for (int i = 0; i <= kNu; ++i) {
+            const float u = static_cast<float>(i) / static_cast<float>(kNu);
+            const SurfPoint sp = back_cover_point(kPi + (u * 2.0f - 1.0f) * w, y, gp);
+            m.vertices.push_back({sp.pos, sp.nrm, pal::kTulleBack, {5.0f, 0.45f}});
+        }
+    }
+    const uint32_t stride = static_cast<uint32_t>(kNu + 1);
+    for (int j = 0; j < kNv; ++j) {
+        for (int i = 0; i < kNu; ++i) {
+            const uint32_t a = base + static_cast<uint32_t>(j) * stride + static_cast<uint32_t>(i);
+            const uint32_t b = a + 1u;
+            const uint32_t c = a + stride;
+            const uint32_t d = c + 1u;
+            m.indices.push_back(a); m.indices.push_back(c); m.indices.push_back(d);
+            m.indices.push_back(a); m.indices.push_back(d); m.indices.push_back(b);
+        }
+    }
+}
+
+// Back body surface z at a lateral position (inward sphere trace from behind).
+[[nodiscard]] inline float body_back_z(float x, float y, const CharacterGeomParams& gp) noexcept {
+    const Vec3 c = torso_center(y);
+    float z = -0.300f;
+    float prev = z;
+    for (int i = 0; i < 48; ++i) {
+        const float f = bunny_sdf::evaluate_torso_shell_sdf({x, y, c.z + z}, gp);
+        if (f < 0.0004f) break;
+        prev = z;
+        z += std::fmax(f, 0.0020f);
+        if (z >= 0.120f) { z = 0.120f; break; }
+    }
+    float lo = z;
+    float hi = prev;
+    for (int k = 0; k < 7; ++k) {
+        const float mid = 0.5f * (lo + hi);
+        if (bunny_sdf::evaluate_torso_shell_sdf({x, y, c.z + mid}, gp) > 0.0f) hi = mid;
+        else                                                                lo = mid;
+    }
+    return c.z + 0.5f * (lo + hi);
+}
+
+// Small opaque satin piece in the middle of the back veil (bridges the glute cleft).
+inline void append_back_center_panel(MeshData& m, const CharacterGeomParams& gp) {
+    const Vec3 ref = torso_center(0.800f);
+    add_sheet(m, 10, 22, [&](float u, float v) noexcept -> Vec3 {
+        const float y = lerp_f(0.985f, 0.775f, v);
+        const float hw = lerp_f(0.044f, 0.020f, v);
+        const float cx = bunny_sdf::spine_x(clamp_val(y, 0.85f, 1.44f));
+        const float x = cx + (u * 2.0f - 1.0f) * hw;
+        const float z = std::fmin(body_back_z(cx, y, gp),
+                                  std::fmin(body_back_z(cx - hw, y, gp), body_back_z(cx + hw, y, gp)));
+        return {x, y, z - 0.0120f};
+    }, pal::kCobalt, {4.0f, 0.90f}, ref);
+}
+
+inline void append_back_lace(MeshData& m, const CharacterGeomParams& gp) {
+    for (float s : {-1.0f, 1.0f}) {
+        std::vector<Vec3> pts;
+        std::vector<Vec3> nrms;
+        for (int i = 0; i <= 56; ++i) {
+            const float y = lerp_f(kBackTop, kBackTipY, static_cast<float>(i) / 56.0f);
+            const SurfPoint sp = back_cover_point(kPi + s * back_th_out(y), y, gp);
+            pts.push_back(sp.pos + sp.nrm * 0.0030f);
+            nrms.push_back(sp.nrm);
+        }
+        add_scallop_chain(m, pts, nrms, 0.0050f, 0.0078f, pal::kLace, {4.0f, 0.18f});
+    }
+    // hem
+    {
+        std::vector<Vec3> pts;
+        std::vector<Vec3> nrms;
+        const float w = back_th_out(kBackTipY);
+        for (int i = 0; i <= 12; ++i) {
+            const SurfPoint sp = back_cover_point(kPi + lerp_f(-w, w, static_cast<float>(i) / 12.0f), kBackTipY, gp);
+            pts.push_back(sp.pos + sp.nrm * 0.0030f);
+            nrms.push_back(sp.nrm);
+        }
+        add_scallop_chain(m, pts, nrms, 0.0050f, 0.0078f, pal::kLace, {4.0f, 0.18f});
+    }
+    // Small gold drop on the back veil (as in the reference back view)
+    const SurfPoint bp = back_cover_point(kPi, 0.840f, gp);
+    const Vec3 top = bp.pos + bp.nrm * 0.0060f;
+    add_rosette(m, top, bp.nrm, 0.0150f, 6, pal::kEnamel, pal::kGold, pal::kGem, 0.72f, 0.95f);
+    add_chain(m, top - Vec3{0.0f, 0.012f, 0.0f}, top - Vec3{0.0f, 0.062f, 0.0f}, 0.0f, 5, 0.0024f, pal::kGold);
+    add_tassel(m, top - Vec3{0.0f, 0.064f, 0.0f}, 0.070f, 0.0080f, pal::kTasselBlue, pal::kGold);
 }
 
 inline void append_back_bow(MeshData& m, const CharacterGeomParams& gp) {
@@ -1039,12 +1393,11 @@ inline void append_armlets(MeshData& m) {
     }
 }
 
-inline void append_hip_ornaments(MeshData& m) {
+inline void append_hip_ornaments(MeshData& m, const CharacterGeomParams& gp) {
     for (float s : {-1.0f, 1.0f}) {
-        const float th = s * 1.02f;
-        const Vec3 p = skirt_point(th, 0.925f);
-        const Vec3 c = torso_center(0.925f);
-        const Vec3 out = normalize_safe(p - c, {0.0f, 0.0f, 1.0f});
+        const SurfPoint hp = body_surface_point(s * kThHip, kHipY, 0.0080f, gp);
+        const Vec3 p = hp.pos;
+        const Vec3 out = hp.nrm;
         add_rosette(m, p + out * 0.006f, out, 0.0240f, 6, pal::kEnamel, pal::kGold, pal::kGem, 0.72f, 0.95f);
         const Vec3 h0 = p + out * 0.010f - Vec3{0.0f, 0.022f, 0.0f};
         add_chain(m, h0, h0 + Vec3{0.0f, -0.070f, 0.0f}, 0.0f, 6, 0.0026f, pal::kGold);
@@ -1054,8 +1407,9 @@ inline void append_hip_ornaments(MeshData& m) {
     }
 }
 
-inline void append_front_pendant(MeshData& m) {
-    const Vec3 top = skirt_point(0.0f, 0.900f) + Vec3{0.0f, 0.0f, 0.014f};
+inline void append_front_pendant(MeshData& m, const CharacterGeomParams& gp) {
+    const SurfPoint ap = body_surface_point(0.0f, kPendantY, 0.0120f, gp);
+    const Vec3 top = ap.pos;
     const Basis b = make_basis({0.0f, 0.0f, 1.0f});
     add_ellipsoid_basis(m, top, b, {0.0170f, 0.0260f, 0.0050f}, 5, 10, pal::kGold, {0.0f, 0.86f});
     add_ellipsoid_basis(m, top + Vec3{0.0f, 0.0f, 0.004f}, b, {0.0110f, 0.0180f, 0.0050f}, 5, 8, pal::kEnamel, {0.0f, 0.74f});
@@ -1119,15 +1473,20 @@ inline void append_navel(MeshData& m, const CharacterGeomParams& gp) {
 inline void append_sleeves(MeshData& m) {
     for (int side = 0; side < 2; ++side) {
         const bool plus_x = (side == 1);
-        float r0 = 0.0f, r1 = 0.0f;
+        float r0 = 0.0f;
+        float r1 = 0.0f;
         const Vec3 top = arm_point(plus_x, 1.212f, r0);
-        const Vec3 bot = arm_point(plus_x, 0.750f, r1);
-        const Vec3 ref = (top + bot) * 0.5f;
-        add_sheet(m, 20, 22, [&](float u, float v) noexcept -> Vec3 {
-            const Vec3 c = lerp_v3(top, bot, v);
-            const float r = lerp_f(r0 + 0.016f, 0.092f, std::pow(v, 0.85f));
+        const Vec3 wrist = arm_point(plus_x, 0.958f, r1);
+        const Vec3 ref = (top + wrist) * 0.5f;
+        const float sx = plus_x ? 1.0f : -1.0f;
+        add_sheet(m, 22, 30, [&](float u, float v) noexcept -> Vec3 {
+            // v in [0, 0.5] follows the arm, v in [0.5, 1] hangs straight down past the wrist
+            const Vec3 c0 = lerp_v3(top, wrist, std::fmin(v * 2.0f, 1.0f));
+            const float drop = std::fmax(v - 0.5f, 0.0f) * 2.0f;
+            const Vec3 c{c0.x + sx * 0.028f * drop, c0.y - 0.210f * drop, c0.z - 0.010f * drop};
+            const float r = lerp_f(r0 + 0.016f, 0.088f, std::pow(v, 0.80f)) + 0.008f * drop;
             const float th = u * kTwoPi;
-            const float ripple = 1.0f + 0.050f * std::sin(th * 5.0f) * v;
+            const float ripple = 1.0f + 0.055f * std::sin(th * 5.0f) * v;
             return {c.x + r * ripple * std::cos(th), c.y, c.z + r * ripple * std::sin(th)};
         }, pal::kTulleSleeve, {5.0f, 0.50f}, ref);
     }
@@ -1155,18 +1514,22 @@ inline void append_sleeves(MeshData& m) {
     append_cups(m, gp);
     append_underbust_band(m, gp);
     append_belt(m, gp);
-    append_front_panel(m);
+    append_front_tabard(m, gp);
     append_back_bow(m, gp);
     append_armlets(m);
-    append_hip_ornaments(m);
-    append_front_pendant(m);
-    append_skirt_lace(m, gp);
+    append_hip_ornaments(m, gp);
+    append_front_pendant(m, gp);
+    append_hip_lace(m, gp);
+    append_tabard_lace(m, gp);
+    append_back_lace(m, gp);
+    append_back_center_panel(m, gp);
     append_hair_ornament(m);
     append_earrings(m);
 
     // --- alpha-blended sheer tulle (must be emitted LAST) ---
     append_halter_tulle(m, gp);
-    append_skirt_tulle(m);
+    append_hip_sheer(m, gp);
+    append_back_cover(m, gp);
     append_sleeves(m);
 
     bunny_head::ensure_outward_ccw_winding(m);

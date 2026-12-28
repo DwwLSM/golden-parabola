@@ -251,7 +251,7 @@ inline void append_piping_loop(
 inline void append_kunoichi_undershorts(
     MeshData& m, const MeshData& base_body, const bunny_sdf::CharacterGeomParams& gp)
 {
-    static constexpr float kOff = 0.0026f;
+    static constexpr float kOff = 0.0020f;
     const std::size_t ic = base_body.indices.size();
     for (std::size_t k = 0; k + 2u < ic; k += 3u) {
         const auto& v0 = base_body.vertices[base_body.indices[k + 0u]];
@@ -259,7 +259,7 @@ inline void append_kunoichi_undershorts(
         const auto& v2 = base_body.vertices[base_body.indices[k + 2u]];
         if (v0.uv.x < 0.5f || v0.uv.y > 0.45f || v1.uv.y > 0.45f || v2.uv.y > 0.45f) continue;
         const float yc = (v0.pos.y + v1.pos.y + v2.pos.y) * (1.0f / 3.0f);
-        if (yc < 0.72f || yc > 0.965f) continue;
+        if (yc < 0.72f || yc > 0.942f) continue;
         const float cx = (v0.pos.x + v1.pos.x + v2.pos.x) * (1.0f / 3.0f) - bunny_sdf::spine_x(yc);
         const float cz = (v0.pos.z + v1.pos.z + v2.pos.z) * (1.0f / 3.0f) - bunny_sdf::spine_z(yc);
         const float th = std::atan2(cx, cz + 1e-6f);
@@ -607,7 +607,7 @@ struct ObiAnchors {
 
     // --- 3b. Layered Front & Back Hanging Short-Kimono Skirt Panels (with Open Side Slits!) ---
     const float hem_len = clamp_val(kp.kimono_hem_length, 0.160f, 0.420f);
-    const float y_sk_top = anc.y_bot + 0.014f;
+    const float y_sk_top = anc.y_bot + 0.022f;
     const float y_sk_bot = std::fmax(0.42f, anc.y_bot - hem_len);
     const float slit_rad = clamp_val(kp.side_slit_width, 0.18f, 0.58f);
     const float half_span = clamp_val((kPi * 0.5f) - 0.5f * slit_rad, 0.55f, 1.44f);
@@ -810,11 +810,11 @@ inline void append_kunoichi_arms_hands_and_fan(
     }};
     const std::array<AKey, 6> kBaseR = {{
         {{ 0.158f, 1.308f, -0.004f}, 0.034f},
-        {{ 0.176f, 1.266f,  0.006f}, 0.031f},
-        {{ 0.200f, 1.210f,  0.024f}, 0.0280f},
-        {{ 0.222f, 1.148f,  0.070f}, 0.0250f},
-        {{ 0.214f, 1.206f,  0.146f}, 0.0230f},
-        {{ 0.196f, 1.262f,  0.206f}, 0.0190f}
+        {{ 0.178f, 1.266f,  0.006f}, 0.031f},
+        {{ 0.206f, 1.208f,  0.022f}, 0.0280f},
+        {{ 0.238f, 1.142f,  0.064f}, 0.0250f},
+        {{ 0.252f, 1.186f,  0.132f}, 0.0230f},
+        {{ 0.246f, 1.226f,  0.194f}, 0.0190f}
     }};
 
     auto rig_arm = [&](const std::array<AKey, 6>& src) noexcept -> std::array<AKey, 6> {
@@ -952,10 +952,10 @@ inline void append_kunoichi_arms_hands_and_fan(
     // 4. Optional Sculpted Japanese Folding Fan (`Sensu`) held in Right Hand (`fan_scale`, 0 hides!)
     const float fs = clamp_val(kp.fan_scale, 0.0f, 1.50f);
     if (fs > 0.04f) {
-        const Vec3 pivot = rp_mid + Vec3{-0.016f, 0.008f, 0.016f} * hs;
-        // Fan plane oriented gracefully facing 3/4 forward-left so front & 3/4 studio views showcase it!
-        const Vec3 fan_up = normalize_safe({0.18f, 0.96f, 0.22f}, {0.0f, 1.0f, 0.0f});
-        const Vec3 fan_rt = normalize_safe(cross(fan_up, {-0.26f, -0.18f, 0.95f}), {1.0f, 0.0f, 0.0f});
+        const Vec3 pivot = rp_mid + Vec3{0.012f, 0.006f, 0.014f} * hs;
+        // Fan plane oriented gracefully outward-right so face stays 100% clear in Front & 3/4 views!
+        const Vec3 fan_up = normalize_safe({0.42f, 0.89f, 0.18f}, {0.0f, 1.0f, 0.0f});
+        const Vec3 fan_rt = normalize_safe(cross(fan_up, {-0.20f, -0.14f, 0.97f}), {1.0f, 0.0f, 0.0f});
         const Vec3 fan_n  = normalize_safe(cross(fan_rt, fan_up), {0.0f, 0.0f, 1.0f});
 
         const float r_inner = 0.070f * fs;

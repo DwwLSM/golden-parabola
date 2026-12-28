@@ -1359,6 +1359,8 @@
       if (st) {
         rebuildCustomParamsDom(st.custom_schema || [], st.custom || {});
       }
+      const wbScroll = document.getElementById('wb-scroll');
+      if (wbScroll) wbScroll.scrollTop = 0;
     }
 
     function buildCppSnippet() {

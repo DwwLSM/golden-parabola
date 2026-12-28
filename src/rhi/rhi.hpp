@@ -87,6 +87,8 @@ struct SceneUniforms {
     float highlight_boost{0.0f}; // Subtle diegetic hover highlight [0..1]
     int debug_view{0};           // 0=Final NPR/Toon, 1=Normals RGB, 2=Neutral Clay, 3=Wireframe Overlay
     float body_y_scale{1.0f};    // Canonical-to-rigged vertical height scale for NPR shader masks (1.0 at baseline)
+    float spine_sway_x{1.0f};    // Lateral contrapposto spine sway multiplier (1.0 = classic, 0.0 = straight)
+    float spine_sway_z{1.0f};    // Sagittal S-curve spine sway multiplier (1.0 = classic, 0.0 = straight)
     CharacterShaderParams char_shader{};
 };
 

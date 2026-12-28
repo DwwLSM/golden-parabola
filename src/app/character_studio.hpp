@@ -18,6 +18,7 @@
 //      headless `tests/test_core.cpp`.
 // =============================================================================
 
+#include "app/character_pose_rig.hpp"
 #include "app/character_registry.hpp"
 #include "rhi/rhi.hpp"
 
@@ -173,7 +174,7 @@ struct StudioCamera {
     void zoom(float wheel_delta) noexcept {
         if (!std::isfinite(wheel_delta)) return;
         const float factor = std::exp(clamp_val(wheel_delta, -6.0f, 6.0f) * 0.11f);
-        distance = clamp_val(distance * factor, 0.30f, 5.50f);
+        distance = clamp_val(distance * factor, 0.25f, 15.0f);
     }
 
     [[nodiscard]] Vec3 compute_eye() const noexcept {
@@ -209,44 +210,44 @@ inline void apply_geom_params_json(bunny_sdf::CharacterGeomParams& gp, std::stri
         }
     };
 
-    read_f("top_anchor_x", gp.top_anchor_x, 0.020f, 0.120f);
-    read_f("top_anchor_y", gp.top_anchor_y, 1.180f, 1.380f);
-    read_f("top_anchor_z_off", gp.top_anchor_z_off, 0.005f, 0.120f);
-    read_f("r_top", gp.r_top, 0.015f, 0.090f);
-    read_f("low_full_x", gp.low_full_x, 0.030f, 0.125f);
-    read_f("low_full_y", gp.low_full_y, 1.100f, 1.300f);
-    read_f("low_full_z_off", gp.low_full_z_off, 0.040f, 0.160f);
-    read_f("r_bot", gp.r_bot, 0.035f, 0.120f);
+    read_f("top_anchor_x", gp.top_anchor_x, 0.015f, 0.160f);
+    read_f("top_anchor_y", gp.top_anchor_y, 1.120f, 1.420f);
+    read_f("top_anchor_z_off", gp.top_anchor_z_off, -0.020f, 0.180f);
+    read_f("r_top", gp.r_top, 0.010f, 0.130f);
+    read_f("low_full_x", gp.low_full_x, 0.020f, 0.175f);
+    read_f("low_full_y", gp.low_full_y, 1.040f, 1.340f);
+    read_f("low_full_z_off", gp.low_full_z_off, 0.020f, 0.240f);
+    read_f("r_bot", gp.r_bot, 0.020f, 0.175f);
 
-    read_f("lobe_x", gp.lobe_x, 0.030f, 0.125f);
-    read_f("lobe_y", gp.lobe_y, 1.100f, 1.290f);
-    read_f("lobe_z_off", gp.lobe_z_off, 0.040f, 0.160f);
-    read_f("lobe_rx", gp.lobe_rx, 0.040f, 0.120f);
-    read_f("lobe_ry", gp.lobe_ry, 0.040f, 0.120f);
-    read_f("lobe_rz", gp.lobe_rz, 0.045f, 0.140f);
-    read_f("lobe_rot_x", gp.lobe_rot_x, -0.60f, 0.80f);
-    read_f("lobe_rot_y", gp.lobe_rot_y, -0.60f, 0.80f);
-    read_f("slope_lobe_smin", gp.slope_lobe_smin, 0.000f, 0.070f);
-    read_f("cleavage_u_smin", gp.cleavage_u_smin, 0.0000f, 0.040f);
+    read_f("lobe_x", gp.lobe_x, 0.020f, 0.175f);
+    read_f("lobe_y", gp.lobe_y, 1.040f, 1.330f);
+    read_f("lobe_z_off", gp.lobe_z_off, 0.020f, 0.240f);
+    read_f("lobe_rx", gp.lobe_rx, 0.025f, 0.190f);
+    read_f("lobe_ry", gp.lobe_ry, 0.025f, 0.190f);
+    read_f("lobe_rz", gp.lobe_rz, 0.030f, 0.220f);
+    read_f("lobe_rot_x", gp.lobe_rot_x, -0.90f, 0.90f);
+    read_f("lobe_rot_y", gp.lobe_rot_y, -0.90f, 0.90f);
+    read_f("slope_lobe_smin", gp.slope_lobe_smin, 0.000f, 0.090f);
+    read_f("cleavage_u_smin", gp.cleavage_u_smin, 0.0000f, 0.060f);
 
-    read_f("k_bust_center", gp.k_bust_center, 0.0000f, 0.040f);
-    read_f("k_bust_lower", gp.k_bust_lower, 0.000f, 0.080f);
-    read_f("k_bust_upper", gp.k_bust_upper, 0.000f, 0.100f);
-    read_f("center_att_inner", gp.center_att_inner, 0.000f, 0.050f);
-    read_f("center_att_outer", gp.center_att_outer, 0.002f, 0.080f);
-    read_f("upper_env_y0", gp.upper_env_y0, 1.140f, 1.340f);
-    read_f("upper_env_y1", gp.upper_env_y1, 1.220f, 1.440f);
+    read_f("k_bust_center", gp.k_bust_center, 0.0000f, 0.060f);
+    read_f("k_bust_lower", gp.k_bust_lower, 0.000f, 0.100f);
+    read_f("k_bust_upper", gp.k_bust_upper, 0.000f, 0.120f);
+    read_f("center_att_inner", gp.center_att_inner, 0.000f, 0.060f);
+    read_f("center_att_outer", gp.center_att_outer, 0.002f, 0.100f);
+    read_f("upper_env_y0", gp.upper_env_y0, 1.120f, 1.360f);
+    read_f("upper_env_y1", gp.upper_env_y1, 1.200f, 1.460f);
     read_b("gate_center_att_by_y", gp.gate_center_att_by_y);
 
-    read_f("subdiv_r1_ymax", gp.subdiv_r1_ymax, 1.260f, 1.440f);
-    read_f("subdiv_r2_ymax", gp.subdiv_r2_ymax, 1.200f, 1.400f);
+    read_f("subdiv_r1_ymax", gp.subdiv_r1_ymax, 1.240f, 1.460f);
+    read_f("subdiv_r2_ymax", gp.subdiv_r2_ymax, 1.180f, 1.420f);
     read_i("normal_smooth_passes", gp.normal_smooth_passes, 0, 8);
     read_f("normal_smooth_weight", gp.normal_smooth_weight, 0.0f, 1.0f);
     read_f("normal_smooth_center_excl_x0", gp.normal_smooth_center_excl_x0, 0.000f, 0.060f);
     read_f("normal_smooth_center_excl_x1", gp.normal_smooth_center_excl_x1, 0.002f, 0.080f);
     read_b("normal_smooth_include_upper_center", gp.normal_smooth_include_upper_center);
 
-    // Full-Body Proportion Parameters (accepted both flat under geom AND nested under geom.body!)
+    // Full-Body Proportion Parameters (generously widened ranges; accepted flat under geom AND nested under geom.body!)
     auto read_body = [&](const nlohmann::json& obj) {
         auto rf = [&](const char* key, float& dst, float lo, float hi) {
             if (auto it = obj.find(key); it != obj.end() && it->is_number()) {
@@ -254,20 +255,22 @@ inline void apply_geom_params_json(bunny_sdf::CharacterGeomParams& gp, std::stri
                 if (std::isfinite(v)) dst = clamp_val(v, lo, hi);
             }
         };
-        rf("height_scale",           gp.body.height_scale,           0.75f, 1.30f);
-        rf("head_scale",             gp.body.head_scale,             0.75f, 1.30f);
-        rf("neck_length_scale",      gp.body.neck_length_scale,      0.60f, 1.50f);
-        rf("neck_y_offset",          gp.body.neck_y_offset,         -0.035f, 0.035f);
-        rf("shoulder_width_scale",   gp.body.shoulder_width_scale,   0.75f, 1.30f);
-        rf("torso_length_scale",     gp.body.torso_length_scale,     0.80f, 1.25f);
-        rf("waist_width_scale",      gp.body.waist_width_scale,      0.75f, 1.35f);
-        rf("hip_width_scale",        gp.body.hip_width_scale,        0.75f, 1.35f);
-        rf("upper_arm_length_scale", gp.body.upper_arm_length_scale, 0.75f, 1.30f);
-        rf("lower_arm_length_scale", gp.body.lower_arm_length_scale, 0.75f, 1.30f);
-        rf("hand_scale",             gp.body.hand_scale,             0.70f, 1.35f);
-        rf("finger_length_scale",    gp.body.finger_length_scale,    0.65f, 1.45f);
-        rf("thigh_length_scale",     gp.body.thigh_length_scale,     0.75f, 1.30f);
-        rf("calf_length_scale",      gp.body.calf_length_scale,      0.75f, 1.30f);
+        rf("height_scale",           gp.body.height_scale,           0.35f,  3.00f);
+        rf("head_scale",             gp.body.head_scale,             0.35f,  3.00f);
+        rf("neck_length_scale",      gp.body.neck_length_scale,      0.30f,  2.80f);
+        rf("neck_y_offset",          gp.body.neck_y_offset,         -0.120f, 0.120f);
+        rf("shoulder_width_scale",   gp.body.shoulder_width_scale,   0.45f,  2.40f);
+        rf("torso_length_scale",     gp.body.torso_length_scale,     0.45f,  2.40f);
+        rf("waist_width_scale",      gp.body.waist_width_scale,      0.40f,  2.50f);
+        rf("hip_width_scale",        gp.body.hip_width_scale,        0.40f,  2.50f);
+        rf("upper_arm_length_scale", gp.body.upper_arm_length_scale, 0.35f,  2.60f);
+        rf("lower_arm_length_scale", gp.body.lower_arm_length_scale, 0.35f,  2.60f);
+        rf("hand_scale",             gp.body.hand_scale,             0.35f,  3.00f);
+        rf("finger_length_scale",    gp.body.finger_length_scale,    0.35f,  3.00f);
+        rf("thigh_length_scale",     gp.body.thigh_length_scale,     0.40f,  2.50f);
+        rf("calf_length_scale",      gp.body.calf_length_scale,      0.40f,  2.50f);
+        rf("spine_sway_x",           gp.body.spine_sway_x,          -2.50f,  3.50f);
+        rf("spine_sway_z",           gp.body.spine_sway_z,          -2.50f,  3.50f);
     };
     read_body(j);
     if (auto it = j.find("body"); it != j.end() && it->is_object()) {
@@ -351,10 +354,54 @@ public:
     void select_character(std::string_view id_or_index, rhi::IRenderBackend* rhi, double start_ms = 0.0) {
         const auto& next = find_studio_character(id_or_index);
         if (active_entry_->id == next.id && has_mesh_) return;
+        const auto* prev = active_entry_;
         active_entry_ = &next;
+        // Adopt the new character's default spine sway if the user had not manually diverged from prev's default
+        if (std::fabs(geom_.body.spine_sway_x - prev->default_geom.body.spine_sway_x) < 1e-4f) {
+            geom_.body.spine_sway_x = next.default_geom.body.spine_sway_x;
+        }
+        if (std::fabs(geom_.body.spine_sway_z - prev->default_geom.body.spine_sway_z) < 1e-4f) {
+            geom_.body.spine_sway_z = next.default_geom.body.spine_sway_z;
+        }
         sync_active_custom_values();
-        // Preserve current camera angle & lighting when switching characters!
+        // Preserve current camera angle, pose & lighting when switching characters!
         rebuild_active_character(rhi, false, start_ms, start_ms);
+    }
+
+    // Real-time 60 FPS Pose Controls (ZERO SDF rebake!)
+    void set_pose_params_json(std::string_view json_str, rhi::IRenderBackend* rhi) {
+        const auto j = nlohmann::json::parse(json_str.begin(), json_str.end(), nullptr, false);
+        if (j.is_discarded() || !j.is_object()) return;
+        CharacterPoseParams next = pose_;
+        apply_pose_params_json(next, json_str);
+        if (auto it = j.find("pose_idle_anim"); it != j.end() && it->is_boolean()) {
+            pose_idle_anim_ = it->get<bool>();
+        }
+        const bool changed = !(next == pose_);
+        pose_ = next;
+        if (changed) pose_preset_id_ = -1;
+        if (has_mesh_) {
+            apply_pose_and_upload(rhi, pose_);
+        }
+    }
+
+    void apply_pose_preset(int preset_id, rhi::IRenderBackend* rhi) {
+        const int clamped = clamp_val(preset_id, 0, 4);
+        pose_preset_id_ = clamped;
+        pose_ = make_pose_preset(static_cast<CharacterPosePreset>(clamped));
+        pose_idle_anim_ = (clamped == static_cast<int>(CharacterPosePreset::IdleBreath));
+        if (has_mesh_) {
+            apply_pose_and_upload(rhi, pose_);
+        }
+    }
+
+    void reset_pose(rhi::IRenderBackend* rhi) {
+        pose_ = CharacterPoseParams{};
+        pose_preset_id_ = 0;
+        pose_idle_anim_ = false;
+        if (has_mesh_) {
+            apply_pose_and_upload(rhi, pose_);
+        }
     }
 
     void set_custom_params_json(std::string_view json_str, rhi::IRenderBackend* rhi, double start_ms = 0.0) {
@@ -441,6 +488,9 @@ public:
         geom_ = def_geom;
         shader_ctrl_ = StudioShaderControlState{};
         shader_ctrl_.shader = active_entry_->default_shader;
+        pose_ = CharacterPoseParams{};
+        pose_preset_id_ = 0;
+        pose_idle_anim_ = false;
         ear_pose_ = BunnyEarPose::Upright;
         face_style_ = BunnyFaceStyle::ProceduralAnime;
         holding_drink_ = true;
@@ -506,7 +556,19 @@ public:
         u.body_y_scale = active_entry_->supports_geom_sliders
             ? bunny_sdf::BodyRigFrame::from(geom_.body).shader_y_scale()
             : 1.0f;
+        u.spine_sway_x = active_entry_->supports_geom_sliders
+            ? geom_.body.spine_sway_x
+            : active_entry_->default_geom.body.spine_sway_x;
+        u.spine_sway_z = active_entry_->supports_geom_sliders
+            ? geom_.body.spine_sway_z
+            : active_entry_->default_geom.body.spine_sway_z;
         u.char_shader = shader_ctrl_.shader;
+
+        // Live 60 FPS Idle Animation Preview (fast CPU LBS, zero SDF rebake!)
+        if (pose_idle_anim_ && has_mesh_) {
+            const CharacterPoseParams anim_pose = evaluate_idle_pose_overlay(pose_, time_sec);
+            apply_pose_and_upload(&rhi, anim_pose);
+        }
 
         if (shader_ctrl_.light_preset == 1) {
             // Neutral Studio (clean white key + cool-neutral fill)
@@ -648,8 +710,13 @@ public:
                 {"hand_scale", g.body.hand_scale},
                 {"finger_length_scale", g.body.finger_length_scale},
                 {"thigh_length_scale", g.body.thigh_length_scale},
-                {"calf_length_scale", g.body.calf_length_scale}
+                {"calf_length_scale", g.body.calf_length_scale},
+                {"spine_sway_x", g.body.spine_sway_x},
+                {"spine_sway_z", g.body.spine_sway_z}
             }},
+            {"pose_preset", pose_preset_id_},
+            {"pose_idle_anim", pose_idle_anim_},
+            {"pose", pose_params_to_json(pose_)},
             {"custom_schema", CharacterRegistry::custom_schema_json(*active_entry_)},
             {"custom", build_active_custom_values_json()},
             {"shader", {
@@ -675,6 +742,8 @@ public:
     [[nodiscard]] StudioCamera& camera() noexcept { return camera_; }
     [[nodiscard]] const StudioCamera& camera() const noexcept { return camera_; }
     [[nodiscard]] const bunny_sdf::CharacterGeomParams& geom_params() const noexcept { return geom_; }
+    [[nodiscard]] const CharacterPoseParams& pose_params() const noexcept { return pose_; }
+    [[nodiscard]] const MeshData& posed_mesh() const noexcept { return posed_mesh_; }
     [[nodiscard]] const StudioShaderControlState& shader_ctrl() const noexcept { return shader_ctrl_; }
     [[nodiscard]] const StudioCharacterEntry& active_entry() const noexcept { return *active_entry_; }
     [[nodiscard]] uint32_t vertex_count() const noexcept { return vertex_count_; }
@@ -748,25 +817,35 @@ private:
             ctx.out_bake_stats = &last_bake_stats_;
         }
 
-        const MeshData md = CharacterRegistry::build_mesh(*active_entry_, ctx);
+        rest_mesh_ = CharacterRegistry::build_mesh(*active_entry_, ctx);
+        skin_cache_.build(rest_mesh_, active_entry_->supports_geom_sliders ? geom_ : active_entry_->default_geom);
 
-        const auto wire_indices = build_wireframe_edge_indices(md);
-        vertex_count_ = static_cast<uint32_t>(md.vertices.size());
-        triangle_count_ = static_cast<uint32_t>(md.indices.size() / 3u);
-        edge_count_ = static_cast<uint32_t>(wire_indices.size() / 2u);
+        rest_wire_indices_ = build_wireframe_edge_indices(rest_mesh_);
+        vertex_count_ = static_cast<uint32_t>(rest_mesh_.vertices.size());
+        triangle_count_ = static_cast<uint32_t>(rest_mesh_.indices.size() / 3u);
+        edge_count_ = static_cast<uint32_t>(rest_wire_indices_.size() / 2u);
         ++rebuild_count_;
         has_mesh_ = true;
 
+        apply_pose_and_upload(rhi, pose_);
+    }
+
+    void apply_pose_and_upload(rhi::IRenderBackend* rhi, const CharacterPoseParams& p) {
+        if (p.is_identity()) {
+            posed_mesh_ = rest_mesh_;
+        } else {
+            apply_humanoid_pose(rest_mesh_, skin_cache_, p, posed_mesh_);
+        }
         if (rhi) {
             if (mesh_char_.valid()) {
-                rhi->replace_static_mesh(mesh_char_, md.vertices, md.indices);
+                rhi->replace_static_mesh(mesh_char_, posed_mesh_.vertices, posed_mesh_.indices);
             } else {
-                mesh_char_ = rhi->create_static_mesh(md.vertices, md.indices);
+                mesh_char_ = rhi->create_static_mesh(posed_mesh_.vertices, posed_mesh_.indices);
             }
             if (mesh_wire_.valid()) {
-                rhi->replace_static_mesh(mesh_wire_, md.vertices, wire_indices);
+                rhi->replace_static_mesh(mesh_wire_, posed_mesh_.vertices, rest_wire_indices_);
             } else {
-                mesh_wire_ = rhi->create_static_mesh(md.vertices, wire_indices);
+                mesh_wire_ = rhi->create_static_mesh(posed_mesh_.vertices, rest_wire_indices_);
             }
         }
     }
@@ -776,6 +855,9 @@ private:
     const StudioCharacterEntry* active_entry_{&kStudioCharacterRoster[0]};
     StudioCamera camera_{};
     bunny_sdf::CharacterGeomParams geom_{};
+    CharacterPoseParams pose_{};
+    int pose_preset_id_{0};
+    bool pose_idle_anim_{false};
     StudioShaderControlState shader_ctrl_{};
     BunnyEarPose ear_pose_{BunnyEarPose::Upright};
     BunnyFaceStyle face_style_{BunnyFaceStyle::ProceduralAnime};
@@ -784,6 +866,10 @@ private:
     bool has_cached_base_body_{false};
     bunny_sdf::CharacterGeomParams cached_base_geom_{};
     MeshData cached_base_body_{};
+    MeshData rest_mesh_{};
+    MeshData posed_mesh_{};
+    std::vector<uint32_t> rest_wire_indices_{};
+    HumanoidSkinCache skin_cache_{};
     bunny_sdf::BakeStats last_bake_stats_{};
     uint32_t vertex_count_{0};
     uint32_t triangle_count_{0};

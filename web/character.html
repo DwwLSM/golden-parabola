@@ -264,11 +264,18 @@
     .grp-badge.sdf { background: rgba(245, 200, 56, 0.15); color: var(--gold); }
     .grp-badge.custom { background: rgba(255, 110, 138, 0.18); color: #ff9ab0; }
     .grp-badge.body { background: rgba(56, 224, 120, 0.16); color: #7af5a8; }
+    .grp-badge.pose { background: rgba(168, 130, 255, 0.20); color: #cbb2ff; }
     .param-unit {
       font-size: 9.5px; color: var(--text-dim); font-weight: 500;
     }
     .param-row.custom-row input[type="range"].param-slider { accent-color: #ff6e8a; }
     .param-row.body-row input[type="range"].param-slider { accent-color: #38e078; }
+    .param-row.pose-row input[type="range"].param-slider { accent-color: #b48aff; }
+    .pose-subhead {
+      font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--text-dim); padding-top: 6px; margin-top: 2px;
+      border-top: 1px dashed rgba(164, 184, 218, 0.14);
+    }
     #custom-params-mount { margin-bottom: 4px; }
     .custom-empty-hint {
       font-size: 11px; color: var(--text-dim); padding: 7px 10px;
@@ -567,13 +574,115 @@
       finger_length_scale: 1.00,
       thigh_length_scale: 1.00,
       calf_length_scale: 1.00,
+      spine_sway_x: 1.00,
+      spine_sway_z: 1.00,
     };
 
     const BODY_PROP_KEYS = [
       'height_scale', 'head_scale', 'neck_length_scale', 'neck_y_offset',
       'shoulder_width_scale', 'torso_length_scale', 'waist_width_scale', 'hip_width_scale',
       'upper_arm_length_scale', 'lower_arm_length_scale', 'hand_scale', 'finger_length_scale',
-      'thigh_length_scale', 'calf_length_scale',
+      'thigh_length_scale', 'calf_length_scale', 'spine_sway_x', 'spine_sway_z',
+    ];
+
+    const POSE_DEFAULTS = {
+      pelvis_y: 0.000,
+      pelvis_pitch: 0, pelvis_yaw: 0, pelvis_roll: 0,
+      spine_pitch: 0, spine_yaw: 0, spine_roll: 0,
+      chest_pitch: 0, chest_yaw: 0, chest_roll: 0,
+      neck_pitch: 0, neck_yaw: 0, neck_roll: 0,
+      head_pitch: 0, head_yaw: 0, head_roll: 0,
+      l_shoulder_pitch: 0, l_shoulder_yaw: 0, l_shoulder_roll: 0,
+      r_shoulder_pitch: 0, r_shoulder_yaw: 0, r_shoulder_roll: 0,
+      l_upper_arm_pitch: 0, l_upper_arm_yaw: 0, l_upper_arm_roll: 0,
+      r_upper_arm_pitch: 0, r_upper_arm_yaw: 0, r_upper_arm_roll: 0,
+      l_elbow_bend: 0, r_elbow_bend: 0,
+      l_wrist_pitch: 0, l_wrist_yaw: 0, l_wrist_roll: 0,
+      r_wrist_pitch: 0, r_wrist_yaw: 0, r_wrist_roll: 0,
+      l_hip_pitch: 0, l_hip_yaw: 0, l_hip_roll: 0,
+      r_hip_pitch: 0, r_hip_yaw: 0, r_hip_roll: 0,
+      l_knee_bend: 0, r_knee_bend: 0,
+      l_ankle_pitch: 0, l_ankle_roll: 0,
+      r_ankle_pitch: 0, r_ankle_roll: 0,
+    };
+
+    const POSE_PRESET_DEFS = [
+      { id: 0, key: 'straight_rest', label: 'Straight / A-Pose' },
+      { id: 1, key: 'contrapposto',  label: 'Contrapposto' },
+      { id: 2, key: 'idle_breath',   label: 'Idle Breath' },
+      { id: 3, key: 'wave',          label: 'Wave' },
+      { id: 4, key: 'hip_hand',      label: 'Hip-Hand' },
+    ];
+
+    const POSE_SECTIONS = [
+      {
+        title: 'Pelvis & Spine',
+        items: [
+          { key: 'pelvis_y', min: -0.60, max: 0.60, step: 0.005, dec: 3, unit: 'm' },
+          { key: 'pelvis_pitch', min: -120, max: 120, step: 1, dec: 0, unit: 'deg' },
+          { key: 'pelvis_yaw',   min: -180, max: 180, step: 1, dec: 0, unit: 'deg' },
+          { key: 'pelvis_roll',  min: -120, max: 120, step: 1, dec: 0, unit: 'deg' },
+          { key: 'spine_pitch',  min: -120, max: 120, step: 1, dec: 0, unit: 'deg' },
+          { key: 'spine_yaw',    min: -120, max: 120, step: 1, dec: 0, unit: 'deg' },
+          { key: 'spine_roll',   min: -120, max: 120, step: 1, dec: 0, unit: 'deg' },
+          { key: 'chest_pitch',  min: -120, max: 120, step: 1, dec: 0, unit: 'deg' },
+          { key: 'chest_yaw',    min: -120, max: 120, step: 1, dec: 0, unit: 'deg' },
+          { key: 'chest_roll',   min: -120, max: 120, step: 1, dec: 0, unit: 'deg' },
+        ],
+      },
+      {
+        title: 'Neck & Head',
+        items: [
+          { key: 'neck_pitch', min: -90, max: 90, step: 1, dec: 0, unit: 'deg' },
+          { key: 'neck_yaw',   min: -120, max: 120, step: 1, dec: 0, unit: 'deg' },
+          { key: 'neck_roll',  min: -90, max: 90, step: 1, dec: 0, unit: 'deg' },
+          { key: 'head_pitch', min: -90, max: 90, step: 1, dec: 0, unit: 'deg' },
+          { key: 'head_yaw',   min: -140, max: 140, step: 1, dec: 0, unit: 'deg' },
+          { key: 'head_roll',  min: -90, max: 90, step: 1, dec: 0, unit: 'deg' },
+        ],
+      },
+      {
+        title: 'Arms, Elbows & Wrists',
+        items: [
+          { key: 'l_shoulder_pitch', min: -90, max: 90, step: 1, dec: 0, unit: 'deg' },
+          { key: 'l_shoulder_yaw',   min: -90, max: 90, step: 1, dec: 0, unit: 'deg' },
+          { key: 'l_shoulder_roll',  min: -90, max: 90, step: 1, dec: 0, unit: 'deg' },
+          { key: 'l_upper_arm_pitch', min: -180, max: 180, step: 1, dec: 0, unit: 'deg' },
+          { key: 'l_upper_arm_yaw',   min: -180, max: 180, step: 1, dec: 0, unit: 'deg' },
+          { key: 'l_upper_arm_roll',  min: -180, max: 180, step: 1, dec: 0, unit: 'deg' },
+          { key: 'l_elbow_bend',      min: -160, max: 160, step: 1, dec: 0, unit: 'deg' },
+          { key: 'l_wrist_pitch',     min: -140, max: 140, step: 1, dec: 0, unit: 'deg' },
+          { key: 'l_wrist_yaw',       min: -140, max: 140, step: 1, dec: 0, unit: 'deg' },
+          { key: 'l_wrist_roll',      min: -180, max: 180, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_shoulder_pitch', min: -90, max: 90, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_shoulder_yaw',   min: -90, max: 90, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_shoulder_roll',  min: -90, max: 90, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_upper_arm_pitch', min: -180, max: 180, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_upper_arm_yaw',   min: -180, max: 180, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_upper_arm_roll',  min: -180, max: 180, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_elbow_bend',      min: -160, max: 160, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_wrist_pitch',     min: -140, max: 140, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_wrist_yaw',       min: -140, max: 140, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_wrist_roll',      min: -180, max: 180, step: 1, dec: 0, unit: 'deg' },
+        ],
+      },
+      {
+        title: 'Hips, Knees & Ankles',
+        items: [
+          { key: 'l_hip_pitch',  min: -160, max: 160, step: 1, dec: 0, unit: 'deg' },
+          { key: 'l_hip_yaw',    min: -120, max: 120, step: 1, dec: 0, unit: 'deg' },
+          { key: 'l_hip_roll',   min: -120, max: 120, step: 1, dec: 0, unit: 'deg' },
+          { key: 'l_knee_bend',  min: -160, max: 160, step: 1, dec: 0, unit: 'deg' },
+          { key: 'l_ankle_pitch', min: -90, max: 90, step: 1, dec: 0, unit: 'deg' },
+          { key: 'l_ankle_roll',  min: -90, max: 90, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_hip_pitch',  min: -160, max: 160, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_hip_yaw',    min: -120, max: 120, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_hip_roll',   min: -120, max: 120, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_knee_bend',  min: -160, max: 160, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_ankle_pitch', min: -90, max: 90, step: 1, dec: 0, unit: 'deg' },
+          { key: 'r_ankle_roll',  min: -90, max: 90, step: 1, dec: 0, unit: 'deg' },
+        ],
+      },
     ];
 
     const SHADER_DEFAULTS = {
@@ -603,19 +712,21 @@
     const PARAM_GROUPS = [
       {
         id: 'grp-body-frame',
-        title: 'Body Proportions — Frame & Head',
+        title: 'Body Proportions — Frame, Spine & Head',
         tier: 'body',
         badge: 'Body Rig',
         open: false,
         items: [
-          { key: 'height_scale', domain: 'geom', min: 0.75, max: 1.30, step: 0.01, dec: 2, unit: 'x' },
-          { key: 'head_scale', domain: 'geom', min: 0.75, max: 1.30, step: 0.01, dec: 2, unit: 'x' },
-          { key: 'neck_length_scale', domain: 'geom', min: 0.60, max: 1.50, step: 0.01, dec: 2, unit: 'x' },
-          { key: 'neck_y_offset', domain: 'geom', min: -0.035, max: 0.035, step: 0.001, dec: 3, unit: 'm' },
-          { key: 'shoulder_width_scale', domain: 'geom', min: 0.75, max: 1.30, step: 0.01, dec: 2, unit: 'x' },
-          { key: 'torso_length_scale', domain: 'geom', min: 0.80, max: 1.25, step: 0.01, dec: 2, unit: 'x' },
-          { key: 'waist_width_scale', domain: 'geom', min: 0.75, max: 1.35, step: 0.01, dec: 2, unit: 'x' },
-          { key: 'hip_width_scale', domain: 'geom', min: 0.75, max: 1.35, step: 0.01, dec: 2, unit: 'x' },
+          { key: 'spine_sway_x', domain: 'geom', min: -2.50, max: 3.50, step: 0.05, dec: 2, unit: 'x' },
+          { key: 'spine_sway_z', domain: 'geom', min: -2.50, max: 3.50, step: 0.05, dec: 2, unit: 'x' },
+          { key: 'height_scale', domain: 'geom', min: 0.35, max: 3.00, step: 0.02, dec: 2, unit: 'x' },
+          { key: 'head_scale', domain: 'geom', min: 0.35, max: 3.00, step: 0.02, dec: 2, unit: 'x' },
+          { key: 'neck_length_scale', domain: 'geom', min: 0.30, max: 2.80, step: 0.02, dec: 2, unit: 'x' },
+          { key: 'neck_y_offset', domain: 'geom', min: -0.120, max: 0.120, step: 0.002, dec: 3, unit: 'm' },
+          { key: 'shoulder_width_scale', domain: 'geom', min: 0.45, max: 2.40, step: 0.02, dec: 2, unit: 'x' },
+          { key: 'torso_length_scale', domain: 'geom', min: 0.45, max: 2.40, step: 0.02, dec: 2, unit: 'x' },
+          { key: 'waist_width_scale', domain: 'geom', min: 0.40, max: 2.50, step: 0.02, dec: 2, unit: 'x' },
+          { key: 'hip_width_scale', domain: 'geom', min: 0.40, max: 2.50, step: 0.02, dec: 2, unit: 'x' },
         ],
       },
       {
@@ -625,12 +736,12 @@
         badge: 'Body Rig',
         open: false,
         items: [
-          { key: 'upper_arm_length_scale', domain: 'geom', min: 0.75, max: 1.30, step: 0.01, dec: 2, unit: 'x' },
-          { key: 'lower_arm_length_scale', domain: 'geom', min: 0.75, max: 1.30, step: 0.01, dec: 2, unit: 'x' },
-          { key: 'hand_scale', domain: 'geom', min: 0.70, max: 1.35, step: 0.01, dec: 2, unit: 'x' },
-          { key: 'finger_length_scale', domain: 'geom', min: 0.65, max: 1.45, step: 0.01, dec: 2, unit: 'x' },
-          { key: 'thigh_length_scale', domain: 'geom', min: 0.75, max: 1.30, step: 0.01, dec: 2, unit: 'x' },
-          { key: 'calf_length_scale', domain: 'geom', min: 0.75, max: 1.30, step: 0.01, dec: 2, unit: 'x' },
+          { key: 'upper_arm_length_scale', domain: 'geom', min: 0.35, max: 2.60, step: 0.02, dec: 2, unit: 'x' },
+          { key: 'lower_arm_length_scale', domain: 'geom', min: 0.35, max: 2.60, step: 0.02, dec: 2, unit: 'x' },
+          { key: 'hand_scale', domain: 'geom', min: 0.35, max: 3.00, step: 0.02, dec: 2, unit: 'x' },
+          { key: 'finger_length_scale', domain: 'geom', min: 0.35, max: 3.00, step: 0.02, dec: 2, unit: 'x' },
+          { key: 'thigh_length_scale', domain: 'geom', min: 0.40, max: 2.50, step: 0.02, dec: 2, unit: 'x' },
+          { key: 'calf_length_scale', domain: 'geom', min: 0.40, max: 2.50, step: 0.02, dec: 2, unit: 'x' },
         ],
       },
       {
@@ -640,24 +751,24 @@
         badge: 'SDF Rebuild',
         open: true,
         items: [
-          { key: 'top_anchor_x', domain: 'geom', min: 0.030, max: 0.095, step: 0.001, dec: 3 },
-          { key: 'top_anchor_y', domain: 'geom', min: 1.220, max: 1.370, step: 0.001, dec: 3 },
-          { key: 'top_anchor_z_off', domain: 'geom', min: 0.010, max: 0.090, step: 0.001, dec: 3 },
-          { key: 'r_top', domain: 'geom', min: 0.015, max: 0.075, step: 0.001, dec: 3 },
-          { key: 'low_full_x', domain: 'geom', min: 0.045, max: 0.105, step: 0.001, dec: 3 },
-          { key: 'low_full_y', domain: 'geom', min: 1.140, max: 1.260, step: 0.001, dec: 3 },
-          { key: 'low_full_z_off', domain: 'geom', min: 0.055, max: 0.140, step: 0.001, dec: 3 },
-          { key: 'r_bot', domain: 'geom', min: 0.045, max: 0.105, step: 0.001, dec: 3 },
-          { key: 'lobe_x', domain: 'geom', min: 0.045, max: 0.105, step: 0.001, dec: 3 },
-          { key: 'lobe_y', domain: 'geom', min: 1.130, max: 1.250, step: 0.001, dec: 3 },
-          { key: 'lobe_z_off', domain: 'geom', min: 0.055, max: 0.140, step: 0.001, dec: 3 },
-          { key: 'lobe_rx', domain: 'geom', min: 0.050, max: 0.110, step: 0.001, dec: 3 },
-          { key: 'lobe_ry', domain: 'geom', min: 0.050, max: 0.110, step: 0.001, dec: 3 },
-          { key: 'lobe_rz', domain: 'geom', min: 0.055, max: 0.130, step: 0.001, dec: 3 },
-          { key: 'lobe_rot_x', domain: 'geom', min: -0.30, max: 0.50, step: 0.01, dec: 2 },
-          { key: 'lobe_rot_y', domain: 'geom', min: -0.30, max: 0.50, step: 0.01, dec: 2 },
-          { key: 'slope_lobe_smin', domain: 'geom', min: 0.000, max: 0.050, step: 0.001, dec: 3 },
-          { key: 'cleavage_u_smin', domain: 'geom', min: 0.0000, max: 0.0250, step: 0.0005, dec: 4 },
+          { key: 'top_anchor_x', domain: 'geom', min: 0.015, max: 0.160, step: 0.001, dec: 3 },
+          { key: 'top_anchor_y', domain: 'geom', min: 1.120, max: 1.420, step: 0.001, dec: 3 },
+          { key: 'top_anchor_z_off', domain: 'geom', min: -0.020, max: 0.180, step: 0.001, dec: 3 },
+          { key: 'r_top', domain: 'geom', min: 0.010, max: 0.130, step: 0.001, dec: 3 },
+          { key: 'low_full_x', domain: 'geom', min: 0.020, max: 0.175, step: 0.001, dec: 3 },
+          { key: 'low_full_y', domain: 'geom', min: 1.040, max: 1.340, step: 0.001, dec: 3 },
+          { key: 'low_full_z_off', domain: 'geom', min: 0.020, max: 0.240, step: 0.001, dec: 3 },
+          { key: 'r_bot', domain: 'geom', min: 0.020, max: 0.175, step: 0.001, dec: 3 },
+          { key: 'lobe_x', domain: 'geom', min: 0.020, max: 0.175, step: 0.001, dec: 3 },
+          { key: 'lobe_y', domain: 'geom', min: 1.040, max: 1.330, step: 0.001, dec: 3 },
+          { key: 'lobe_z_off', domain: 'geom', min: 0.020, max: 0.240, step: 0.001, dec: 3 },
+          { key: 'lobe_rx', domain: 'geom', min: 0.025, max: 0.190, step: 0.001, dec: 3 },
+          { key: 'lobe_ry', domain: 'geom', min: 0.025, max: 0.190, step: 0.001, dec: 3 },
+          { key: 'lobe_rz', domain: 'geom', min: 0.030, max: 0.220, step: 0.001, dec: 3 },
+          { key: 'lobe_rot_x', domain: 'geom', min: -0.90, max: 0.90, step: 0.01, dec: 2 },
+          { key: 'lobe_rot_y', domain: 'geom', min: -0.90, max: 0.90, step: 0.01, dec: 2 },
+          { key: 'slope_lobe_smin', domain: 'geom', min: 0.000, max: 0.090, step: 0.001, dec: 3 },
+          { key: 'cleavage_u_smin', domain: 'geom', min: 0.0000, max: 0.0600, step: 0.0005, dec: 4 },
         ],
       },
       {
@@ -727,7 +838,11 @@
       face_style: 0,
       holding_drink: 1,
       geom: { ...GEOM_DEFAULTS },
+      geomDefaults: { ...GEOM_DEFAULTS },
       shader: { ...SHADER_DEFAULTS },
+      pose: { ...POSE_DEFAULTS },
+      pose_preset: 0,
+      pose_idle_anim: false,
       customSchema: [],
       customDefaults: {},
       custom: {},
@@ -737,6 +852,7 @@
 
     const controlRefs = new Map();
     const customControlRefs = new Map();
+    const poseControlRefs = new Map();
     let geomDebounceTimer = null;
     let customDebounceTimer = null;
     let toastTimer = null;
@@ -774,8 +890,12 @@
         if (typeof def === 'boolean') return Boolean(cur) !== def;
         return Math.abs(Number(cur) - Number(def)) > 1e-5;
       }
+      if (domain === 'pose') {
+        if (!(key in POSE_DEFAULTS)) return false;
+        return Math.abs(Number(state.pose[key]) - Number(POSE_DEFAULTS[key])) > 1e-4;
+      }
       const cur = state[domain][key];
-      const def = (domain === 'geom' ? GEOM_DEFAULTS : SHADER_DEFAULTS)[key];
+      const def = (domain === 'geom' ? state.geomDefaults : SHADER_DEFAULTS)[key];
       if (typeof def === 'boolean') return Boolean(cur) !== def;
       return Math.abs(Number(cur) - Number(def)) > 1e-5;
     }
@@ -806,7 +926,19 @@
         showToast(`Reset ${key} → ${disp}`);
         return;
       }
-      const def = (domain === 'geom' ? GEOM_DEFAULTS : SHADER_DEFAULTS)[key];
+      if (domain === 'pose') {
+        if (!(key in POSE_DEFAULTS)) return;
+        const def = POSE_DEFAULTS[key];
+        state.pose[key] = def;
+        state.pose_preset = -1;
+        syncInputsFromState();
+        pushPoseParams();
+        const ref = poseControlRefs.get(key);
+        const disp = ref ? formatDisplayVal(ref.item, def) : String(def);
+        showToast(`Reset pose.${key} → ${disp}`);
+        return;
+      }
+      const def = (domain === 'geom' ? state.geomDefaults : SHADER_DEFAULTS)[key];
       state[domain][key] = def;
       syncInputsFromState();
       if (domain === 'geom') pushGeomParamsImmediate();
@@ -830,7 +962,7 @@
           if (ref && ref.row) {
             ref.row.classList.toggle('modified', mod);
             if (ref.diffBtn) {
-              const defVal = (item.domain === 'geom' ? GEOM_DEFAULTS : SHADER_DEFAULTS)[item.key];
+              const defVal = (item.domain === 'geom' ? state.geomDefaults : SHADER_DEFAULTS)[item.key];
               const curVal = state[item.domain][item.key];
               const defTxt = formatDisplayVal(item, defVal);
               const curTxt = formatDisplayVal(item, curVal);
@@ -869,6 +1001,28 @@
         det.classList.toggle('has-modified', (customGrpMod.get(gname) || 0) > 0);
       });
 
+      // Humanoid Pose & Action group
+      let poseMod = 0;
+      for (const sec of POSE_SECTIONS) {
+        for (const item of sec.items) {
+          const mod = isParamModified('pose', item.key);
+          if (mod) { poseMod++; totalMod++; }
+          const ref = poseControlRefs.get(item.key);
+          if (ref && ref.row) {
+            ref.row.classList.toggle('modified', mod);
+            if (ref.diffBtn) {
+              const defTxt = formatDisplayVal(item, POSE_DEFAULTS[item.key]);
+              const curTxt = formatDisplayVal(item, state.pose[item.key]);
+              ref.diffBtn.innerHTML =
+                `<span>${defTxt}</span><span class="diff-arrow">&rarr;</span><span class="diff-cur">${curTxt}</span><span class="diff-reset">&#8634;</span>`;
+              ref.diffBtn.title = `Click to reset pose.${item.key} to default (${defTxt})`;
+            }
+          }
+        }
+      }
+      const poseDet = document.getElementById('grp-pose-action');
+      if (poseDet) poseDet.classList.toggle('has-modified', poseMod > 0 || state.pose_idle_anim);
+
       document.getElementById('mod-counter').textContent =
         totalMod === 0 ? '0 modified' : `${totalMod} modified`;
     }
@@ -901,6 +1055,20 @@
           ref.num.value = (def.kind === 'int') ? String(Math.round(val)) : Number(val).toFixed(dec);
         }
       }
+      for (const sec of POSE_SECTIONS) {
+        for (const item of sec.items) {
+          const ref = poseControlRefs.get(item.key);
+          if (!ref) continue;
+          const val = state.pose[item.key];
+          ref.slider.value = String(val);
+          ref.num.value = Number(val).toFixed(item.dec);
+        }
+      }
+      document.querySelectorAll('[data-pose-preset]').forEach((b) => {
+        b.classList.toggle('active', Number(b.dataset.posePreset) === Number(state.pose_preset));
+      });
+      const idleCb = document.getElementById('ctrl-pose-idle-anim');
+      if (idleCb) idleCb.checked = Boolean(state.pose_idle_anim);
       // Sync top toggles & debug mode buttons
       document.querySelectorAll('#debug-views .tb-btn').forEach((b) => {
         b.classList.toggle('active', Number(b.dataset.debug) === Number(state.shader.debug_view));
@@ -949,6 +1117,41 @@
       if (!state.ready || !window.Module || !window.Module._gp_studio_set_custom_params) return;
       window.Module.ccall('gp_studio_set_custom_params', null, ['string'], [JSON.stringify(state.custom)]);
       refreshStats();
+    }
+
+    function pushPoseParams() {
+      if (!state.ready || !window.Module || !window.Module._gp_studio_set_pose_params) return;
+      const payload = { ...state.pose, pose_idle_anim: Boolean(state.pose_idle_anim) };
+      window.Module.ccall('gp_studio_set_pose_params', null, ['string'], [JSON.stringify(payload)]);
+      refreshStats();
+    }
+
+    function applyPosePresetById(pid) {
+      state.pose_preset = Number(pid);
+      if (state.ready && window.Module && window.Module._gp_studio_apply_pose_preset) {
+        window.Module._gp_studio_apply_pose_preset(state.pose_preset);
+        const st = refreshStats();
+        if (st && st.pose) {
+          for (const k of Object.keys(POSE_DEFAULTS)) {
+            if (k in st.pose) state.pose[k] = Number(st.pose[k]);
+          }
+          state.pose_idle_anim = Boolean(st.pose_idle_anim);
+          state.pose_preset = Number(st.pose_preset ?? pid);
+        }
+      }
+      syncInputsFromState();
+    }
+
+    function resetPoseOnly() {
+      state.pose = { ...POSE_DEFAULTS };
+      state.pose_preset = 0;
+      state.pose_idle_anim = false;
+      if (state.ready && window.Module && window.Module._gp_studio_reset_pose) {
+        window.Module._gp_studio_reset_pose();
+        refreshStats();
+      }
+      syncInputsFromState();
+      showToast('Reset Pose to Straight Rest / A-Pose');
     }
 
     function scheduleCustomRebuild() {
@@ -1130,12 +1333,143 @@
       }
     }
 
+    function buildPosePanelDom(container) {
+      poseControlRefs.clear();
+      const det = document.createElement('details');
+      det.className = 'param-group';
+      det.id = 'grp-pose-action';
+      det.open = false;
+
+      const sum = document.createElement('summary');
+      sum.innerHTML = `<span>Pose &amp; Action</span><span class="grp-meta"><span class="mod-dot"></span><span class="grp-badge pose">60 FPS Rig</span></span>`;
+      det.appendChild(sum);
+
+      const body = document.createElement('div');
+      body.className = 'param-body';
+
+      const presetWrap = document.createElement('div');
+      presetWrap.className = 'preset-row';
+      for (const p of POSE_PRESET_DEFS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'preset-chip' + (p.id === 0 ? ' active' : '');
+        btn.dataset.posePreset = String(p.id);
+        btn.textContent = p.label;
+        btn.addEventListener('click', () => applyPosePresetById(p.id));
+        presetWrap.appendChild(btn);
+      }
+      body.appendChild(presetWrap);
+
+      const idleRow = document.createElement('div');
+      idleRow.className = 'toggle-row';
+      const idleLbl = document.createElement('label');
+      idleLbl.htmlFor = 'ctrl-pose-idle-anim';
+      idleLbl.textContent = 'Idle Animation Preview';
+      const idleCb = document.createElement('input');
+      idleCb.type = 'checkbox';
+      idleCb.id = 'ctrl-pose-idle-anim';
+      idleCb.checked = Boolean(state.pose_idle_anim);
+      idleCb.addEventListener('change', () => {
+        state.pose_idle_anim = idleCb.checked;
+        updateModifiedBadges();
+        pushPoseParams();
+      });
+      idleRow.appendChild(idleLbl);
+      idleRow.appendChild(idleCb);
+      body.appendChild(idleRow);
+
+      const resetPoseBtn = document.createElement('button');
+      resetPoseBtn.type = 'button';
+      resetPoseBtn.className = 'act-btn';
+      resetPoseBtn.id = 'btn-reset-pose';
+      resetPoseBtn.textContent = 'Reset Pose Only';
+      resetPoseBtn.addEventListener('click', resetPoseOnly);
+      body.appendChild(resetPoseBtn);
+
+      for (const sec of POSE_SECTIONS) {
+        const sh = document.createElement('div');
+        sh.className = 'pose-subhead';
+        sh.textContent = sec.title;
+        body.appendChild(sh);
+
+        for (const item of sec.items) {
+          const row = document.createElement('div');
+          row.className = 'param-row pose-row';
+          const head = document.createElement('div');
+          head.className = 'param-head';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'param-name';
+          nameEl.textContent = item.key;
+          if (item.unit) {
+            const uSpan = document.createElement('span');
+            uSpan.className = 'param-unit';
+            uSpan.textContent = `(${item.unit})`;
+            nameEl.appendChild(uSpan);
+          }
+
+          const num = document.createElement('input');
+          num.type = 'number';
+          num.className = 'param-val-input';
+          num.id = `num-pose-${item.key}`;
+          num.min = String(item.min);
+          num.max = String(item.max);
+          num.step = String(item.step);
+          num.value = Number(state.pose[item.key]).toFixed(item.dec);
+
+          const diffBtn = document.createElement('button');
+          diffBtn.type = 'button';
+          diffBtn.className = 'param-diff-btn';
+          diffBtn.dataset.diffKey = item.key;
+          diffBtn.dataset.diffDomain = 'pose';
+          diffBtn.addEventListener('click', () => resetSingleParam('pose', item.key));
+
+          const slider = document.createElement('input');
+          slider.type = 'range';
+          slider.className = 'param-slider';
+          slider.id = `slider-pose-${item.key}`;
+          slider.min = String(item.min);
+          slider.max = String(item.max);
+          slider.step = String(item.step);
+          slider.value = String(state.pose[item.key]);
+
+          const applyPoseVal = (rawVal) => {
+            let v = Number(rawVal);
+            if (!Number.isFinite(v)) return;
+            v = Math.max(item.min, Math.min(item.max, v));
+            state.pose[item.key] = v;
+            state.pose_preset = -1;
+            slider.value = String(v);
+            num.value = v.toFixed(item.dec);
+            updateModifiedBadges();
+            pushPoseParams();
+          };
+
+          slider.addEventListener('input', () => applyPoseVal(slider.value));
+          slider.addEventListener('change', () => applyPoseVal(slider.value));
+          slider.addEventListener('dblclick', () => resetSingleParam('pose', item.key));
+          num.addEventListener('change', () => applyPoseVal(num.value));
+
+          head.appendChild(nameEl);
+          head.appendChild(num);
+          row.appendChild(head);
+          row.appendChild(diffBtn);
+          row.appendChild(slider);
+          body.appendChild(row);
+          poseControlRefs.set(item.key, { row, slider, num, diffBtn, item });
+        }
+      }
+
+      det.appendChild(body);
+      container.appendChild(det);
+    }
+
     function buildWorkbenchDom() {
       const container = document.getElementById('wb-scroll');
       container.innerHTML = '';
       const customMount = document.createElement('div');
       customMount.id = 'custom-params-mount';
       container.appendChild(customMount);
+      buildPosePanelDom(container);
       for (const grp of PARAM_GROUPS) {
         const det = document.createElement('details');
         det.className = 'param-group';
@@ -1357,7 +1691,18 @@
       });
       const st = refreshStats();
       if (st) {
+        state.geomDefaults = { ...GEOM_DEFAULTS };
+        if (id === 'kurenai_kunoichi') {
+          state.geomDefaults.spine_sway_x = 0.0;
+          state.geomDefaults.spine_sway_z = 0.0;
+        }
+        if (st.geom) {
+          for (const k of Object.keys(GEOM_DEFAULTS)) {
+            if (k in st.geom) state.geom[k] = typeof GEOM_DEFAULTS[k] === 'boolean' ? Boolean(st.geom[k]) : Number(st.geom[k]);
+          }
+        }
         rebuildCustomParamsDom(st.custom_schema || [], st.custom || {});
+        syncInputsFromState();
       }
       const wbScroll = document.getElementById('wb-scroll');
       if (wbScroll) wbScroll.scrollTop = 0;
@@ -1393,6 +1738,11 @@
           const curStr = formatDisplayVal(def, state.custom[def.key]);
           const defStr = formatDisplayVal(def, state.customDefaults[def.key]);
           modLines.push(`//   custom.${def.key} = ${curStr};  // default: ${defStr}`);
+        }
+      }
+      for (const key of Object.keys(POSE_DEFAULTS)) {
+        if (isParamModified('pose', key)) {
+          modLines.push(`//   pose.${key} = ${formatFloatCpp(state.pose[key], key === 'pelvis_y' ? 3 : 1)};  // default: 0`);
         }
       }
 
@@ -1433,6 +1783,14 @@
         }
         lines.push('}};');
       }
+      const poseNonZero = Object.keys(POSE_DEFAULTS).filter((k) => isParamModified('pose', k));
+      if (poseNonZero.length > 0) {
+        lines.push('', 'gp::app::CharacterPoseParams pose_params{');
+        for (const k of poseNonZero) {
+          lines.push(`    .${k} = ${formatFloatCpp(state.pose[k], k === 'pelvis_y' ? 3 : 1)},`);
+        }
+        lines.push('};');
+      }
       lines.push(`// Studio Lighting: azimuth=${state.shader.light_azimuth_deg} deg, elevation=${state.shader.light_elevation_deg} deg, preset=${state.shader.light_preset}`);
       const text = lines.join('\n');
       window.__gpStudioLastCppExport = text;
@@ -1441,7 +1799,7 @@
 
     function buildJsonPreset() {
       const payload = {
-        schema: 'gp_character_studio_v2',
+        schema: 'gp_character_studio_v3',
         character_id: state.character_id,
         ear_pose: state.ear_pose,
         face_style: state.face_style,
@@ -1449,6 +1807,8 @@
         geom: { ...state.geom },
         shader: { ...state.shader },
         custom: { ...state.custom },
+        pose: { ...state.pose },
+        pose_idle_anim: Boolean(state.pose_idle_anim),
       };
       const text = JSON.stringify(payload, null, 2);
       window.__gpStudioLastJsonExport = text;
@@ -1501,10 +1861,18 @@
           }
         }
       }
+      if (obj.pose && typeof obj.pose === 'object') {
+        for (const k of Object.keys(POSE_DEFAULTS)) {
+          if (k in obj.pose) state.pose[k] = Number(obj.pose[k]);
+        }
+        state.pose_preset = -1;
+      }
+      if (typeof obj.pose_idle_anim === 'boolean') state.pose_idle_anim = obj.pose_idle_anim;
       syncInputsFromState();
       if (state.ready && window.Module) {
         pushGeomParamsImmediate();
         pushCustomParamsImmediate();
+        pushPoseParams();
         pushShaderParams();
       }
     }
@@ -1585,8 +1953,11 @@
       openIoModal('import', 'Import JSON Preset (Paste & Apply)', buildJsonPreset());
     });
     document.getElementById('btn-reset').addEventListener('click', () => {
-      state.geom = { ...GEOM_DEFAULTS };
+      state.geom = { ...state.geomDefaults };
       state.shader = { ...SHADER_DEFAULTS };
+      state.pose = { ...POSE_DEFAULTS };
+      state.pose_preset = 0;
+      state.pose_idle_anim = false;
       state.custom = { ...state.customDefaults };
       state.ear_pose = 0;
       state.face_style = 0;
@@ -1760,7 +2131,7 @@
       const diff = {};
       for (const k of Object.keys(GEOM_DEFAULTS)) {
         if (isParamModified('geom', k)) {
-          diff[k] = { domain: 'geom', default: GEOM_DEFAULTS[k], current: state.geom[k] };
+          diff[k] = { domain: 'geom', default: state.geomDefaults[k], current: state.geom[k] };
         }
       }
       for (const k of Object.keys(SHADER_DEFAULTS)) {
@@ -1773,6 +2144,11 @@
           diff[def.key] = { domain: 'custom', default: state.customDefaults[def.key], current: state.custom[def.key] };
         }
       }
+      for (const k of Object.keys(POSE_DEFAULTS)) {
+        if (isParamModified('pose', k)) {
+          diff[k] = { domain: 'pose', default: POSE_DEFAULTS[k], current: state.pose[k] };
+        }
+      }
       return diff;
     }
 
@@ -1781,6 +2157,7 @@
       let geomDirty = false;
       let shaderDirty = false;
       let customDirty = false;
+      let poseDirty = false;
       let optDirty = false;
       const unknown = [];
 
@@ -1794,6 +2171,13 @@
         } else if (k in state.customDefaults) {
           state.custom[k] = typeof state.customDefaults[k] === 'boolean' ? Boolean(raw) : Number(raw);
           customDirty = true;
+        } else if (k in POSE_DEFAULTS) {
+          state.pose[k] = Number(raw);
+          state.pose_preset = -1;
+          poseDirty = true;
+        } else if (k === 'pose_idle_anim') {
+          state.pose_idle_anim = Boolean(raw);
+          poseDirty = true;
         } else if (k === 'character_id' && typeof raw === 'string') {
           selectCharacter(raw);
         } else if (k === 'ear_pose') {
@@ -1813,6 +2197,7 @@
       if (optDirty) pushCharacterOptions();
       if (geomDirty) pushGeomParamsImmediate();
       if (customDirty) pushCustomParamsImmediate();
+      if (poseDirty) pushPoseParams();
       if (shaderDirty) pushShaderParams();
       return refreshStats();
     }
@@ -1860,7 +2245,33 @@
         geom: { ...state.geom },
         shader: { ...state.shader },
         custom: { ...state.custom },
+        pose: { ...state.pose },
+        pose_preset: state.pose_preset,
+        pose_idle_anim: Boolean(state.pose_idle_anim),
       }),
+      getPose: () => ({ ...state.pose, pose_preset: state.pose_preset, pose_idle_anim: Boolean(state.pose_idle_anim) }),
+      setPose: (partial) => {
+        if (partial && typeof partial === 'object') {
+          for (const [k, v] of Object.entries(partial)) {
+            if (k in POSE_DEFAULTS) { state.pose[k] = Number(v); state.pose_preset = -1; }
+            else if (k === 'pose_idle_anim') { state.pose_idle_anim = Boolean(v); }
+          }
+        }
+        syncInputsFromState();
+        pushPoseParams();
+        return refreshStats();
+      },
+      applyPosePreset: (presetOrName) => {
+        let pid = Number(presetOrName);
+        if (typeof presetOrName === 'string') {
+          const norm = presetOrName.trim().toLowerCase().replace(/[\s-]+/g, '_');
+          const found = POSE_PRESET_DEFS.find((d) => d.key === norm || d.label.toLowerCase().includes(norm));
+          pid = found ? found.id : 0;
+        }
+        applyPosePresetById(Number.isFinite(pid) ? pid : 0);
+        return refreshStats();
+      },
+      resetPose: () => { resetPoseOnly(); return refreshStats(); },
       getCustomSchema: () => state.customSchema.map((d) => ({ ...d })),
       getCustom: () => ({ ...state.custom }),
       setCustom: (partial) => {

@@ -92,6 +92,8 @@ struct BodyProportionParams {
     float finger_length_scale{1.0f};     // Individual finger phalanx length multiplier
     float thigh_length_scale{1.0f};      // Knee-to-hip vertical length multiplier
     float calf_length_scale{1.0f};       // Ankle-to-knee vertical length multiplier
+    float spine_sway_x{1.0f};            // Lateral contrapposto spine sway multiplier (1.0=classic, 0.0=straight)
+    float spine_sway_z{1.0f};            // Sagittal S-curve spine sway multiplier (1.0=classic, 0.0=straight)
 
     [[nodiscard]] bool operator==(const BodyProportionParams&) const noexcept = default;
     [[nodiscard]] bool is_default() const noexcept { return *this == BodyProportionParams{}; }
@@ -260,21 +262,29 @@ inline void apply_height_scale(MeshData& m, float height_scale) noexcept {
 
 inline constexpr std::size_t kParametricArmVertCount = 2u * 27u * 21u;
 
-// Canonical contrapposto S-curve spine centerline (MUST match shaders.hpp kBunnyFragBody 1:1!)
-[[nodiscard]] inline float spine_x(float y) noexcept {
+// Parameterized contrapposto S-curve spine centerline (MUST match shaders.hpp kBunnyFragBody 1:1!)
+[[nodiscard]] inline float spine_x(float y, float sway_x = 1.0f) noexcept {
     const float dy_hip = (y - 0.85f) / 0.14f;
     const float dy_ch  = (y - 1.24f) / 0.12f;
-    return -0.022f * std::exp(-(dy_hip * dy_hip))
-         +  0.009f * std::exp(-(dy_ch * dy_ch));
+    return sway_x * (-0.022f * std::exp(-(dy_hip * dy_hip))
+                   +  0.009f * std::exp(-(dy_ch * dy_ch)));
 }
 
-[[nodiscard]] inline float spine_z(float y) noexcept {
+[[nodiscard]] inline float spine_z(float y, float sway_z = 1.0f) noexcept {
     const float dy_pel = (y - 0.84f) / 0.11f;
     const float dy_wst = (y - 1.04f) / 0.10f;
     const float dy_up  = (y - 1.30f) / 0.10f;
-    return -0.014f * std::exp(-(dy_pel * dy_pel))
-         +  0.012f * std::exp(-(dy_wst * dy_wst))
-         -  0.010f * std::exp(-(dy_up * dy_up));
+    return sway_z * (-0.014f * std::exp(-(dy_pel * dy_pel))
+                   +  0.012f * std::exp(-(dy_wst * dy_wst))
+                   -  0.010f * std::exp(-(dy_up * dy_up)));
+}
+
+[[nodiscard]] inline float spine_x_for(float y, const CharacterGeomParams& gp) noexcept {
+    return spine_x(y, gp.body.spine_sway_x);
+}
+
+[[nodiscard]] inline float spine_z_for(float y, const CharacterGeomParams& gp) noexcept {
+    return spine_z(y, gp.body.spine_sway_z);
 }
 
 [[nodiscard]] inline float smoothstep_f(float e0, float e1, float x) noexcept {
@@ -454,8 +464,8 @@ inline constexpr std::size_t kParametricArmVertCount = 2u * 27u * 21u;
     };
 
     const float yc = clamp_val(p.y, 0.740f, 1.446f);
-    const float sx = spine_x(yc);
-    const float sz = spine_z(yc);
+    const float sx = spine_x_for(yc, gp);
+    const float sz = spine_z_for(yc, gp);
     const float lx = p.x - sx;
     const float lz = p.z - sz;
 
@@ -512,8 +522,8 @@ inline constexpr std::size_t kParametricArmVertCount = 2u * 27u * 21u;
 
 // Smooth sloping trapezius & deltoid shoulder bridge (ZERO protruding clavicle capsules!)
 [[nodiscard]] inline float sd_shoulders_trapezius(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
-    const float sx_n = spine_x(1.36f);
-    const float sz_n = spine_z(1.36f);
+    const float sx_n = spine_x_for(1.36f, gp);
+    const float sz_n = spine_z_for(1.36f, gp);
     const float sw = gp.body.shoulder_width_scale;
     const Vec3 neck_l{sx_n - 0.028f, 1.372f, sz_n - 0.004f};
     const Vec3 neck_r{sx_n + 0.028f, 1.372f, sz_n - 0.004f};
@@ -559,8 +569,8 @@ inline constexpr std::size_t kParametricArmVertCount = 2u * 27u * 21u;
 //   - Hard min(left, right) + local 2-round chest subdivision (~2.9 mm edges) resolves
 //     a razor-crisp contact cleavage crease without pulling the bust apart!
 [[nodiscard]] inline float sd_teardrop_bust(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
-    const float cx = spine_x(1.20f);
-    const float cz = spine_z(1.20f);
+    const float cx = spine_x_for(1.20f, gp);
+    const float cz = spine_z_for(1.20f, gp);
 
     float d_left = 1e6f;
     float d_right = 1e6f;
@@ -584,8 +594,8 @@ inline constexpr std::size_t kParametricArmVertCount = 2u * 27u * 21u;
 
 // Plush Rounded Glutes & Side Hip Curves
 [[nodiscard]] inline float sd_plush_glutes(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
-    const float hx = spine_x(0.85f);
-    const float hz = spine_z(0.85f);
+    const float hx = spine_x_for(0.85f, gp);
+    const float hz = spine_z_for(0.85f, gp);
     const float hw = gp.body.hip_width_scale;
     const float hz_mul = lerp_f(1.0f, hw, 0.45f);
     const Vec3 gl_l{hx - 0.072f * hw, 0.854f, hz - 0.058f * hz_mul};
@@ -642,7 +652,12 @@ inline void sample_leg_spline(
     if (!gp.body.is_default()) {
         const float hw = gp.body.hip_width_scale;
         const float u_c = clamp_val(u, 0.0f, 1.0f);
-        const float sx = spine_x(out_c.y);
+        const float sway_dx = spine_x_for(out_c.y, gp) - spine_x(out_c.y, 1.0f);
+        const float sway_dz = spine_z_for(out_c.y, gp) - spine_z(out_c.y, 1.0f);
+        const float sway_w = 1.0f - smoothstep_f(0.0f, 0.55f, u_c);
+        out_c.x += sway_dx * sway_w;
+        out_c.z += sway_dz * sway_w;
+        const float sx = spine_x_for(out_c.y, gp);
         const float x_scale = lerp_f(hw, lerp_f(1.0f, hw, 0.32f), smoothstep_f(0.0f, 0.65f, u_c));
         out_c.x = sx + (out_c.x - sx) * x_scale;
         const float r_scale = lerp_f(lerp_f(1.0f, hw, 0.55f), 1.0f, smoothstep_f(0.0f, 0.45f, u_c));
@@ -681,7 +696,7 @@ inline void sample_leg_spline(
     d = smin_poly(d, sd_shoulders_trapezius(p, gp), 0.034f);
     // Attenuate chest-wall smin strictly along the narrow central meeting crease (|lx| < center_att_outer)
     // so close-together bust domes keep a crisp contact cleavage line while upper chest flows smoothly!
-    const float lx = p.x - spine_x(p.y);
+    const float lx = p.x - spine_x_for(p.y, gp);
     const float center_att = smoothstep_f(gp.center_att_inner, gp.center_att_outer, std::fabs(lx));
     const float upper_env  = smoothstep_f(gp.upper_env_y0, gp.upper_env_y1, p.y);
     const float eff_center_att = gp.gate_center_att_by_y ? lerp_f(center_att, 1.0f, upper_env) : center_att;
@@ -1014,10 +1029,12 @@ inline void append_3d_piping_loop(
 }
 
 // Analytical signed distance to bodysuit region (< 0 inside suit, == 0 on border, > 0 outside)
-[[nodiscard]] inline float eval_suit_signed_dist(Vec3 p, float arm_mask, BunnyOutfitCut cut) noexcept {
+[[nodiscard]] inline float eval_suit_signed_dist(
+    Vec3 p, float arm_mask, BunnyOutfitCut cut, const CharacterGeomParams& gp = {}) noexcept
+{
     if (arm_mask > 0.45f) return 0.10f;
-    const float sx = spine_x(p.y);
-    const float sz = spine_z(p.y);
+    const float sx = spine_x_for(p.y, gp);
+    const float sz = spine_z_for(p.y, gp);
     const float theta = std::atan2(p.x - sx, p.z - sz + 1e-6f);
     const float y_top = eval_bodysuit_y_top(theta, cut);
     const float y_bot = eval_bodysuit_y_bot(theta);
@@ -1031,13 +1048,13 @@ inline void append_bodysuit_shell_and_trim(
     const CharacterGeomParams& gp = {},
     const BunnyOutfitCustomParams& outfit_custom = {})
 {
-    const float shell_offset = clamp_val(outfit_custom.suit_shell_offset, 0.0012f, 0.010f);
-    const float pipe_top_r = clamp_val(outfit_custom.piping_radius, 0.0012f, 0.010f);
+    const float shell_offset = clamp_val(outfit_custom.suit_shell_offset, 0.0010f, 0.030f);
+    const float pipe_top_r = clamp_val(outfit_custom.piping_radius, 0.0010f, 0.030f);
     const float pipe_bot_r = pipe_top_r * (0.0038f / 0.0042f);
 
     // Helper: compute exact front-weight for vertical princess seam shading
-    auto calc_front_w = [](Vec3 p) noexcept -> float {
-        const float lz = p.z - spine_z(p.y);
+    auto calc_front_w = [&](Vec3 p) noexcept -> float {
+        const float lz = p.z - spine_z_for(p.y, gp);
         return smoothstep_f(-0.02f, 0.04f, lz);
     };
 
@@ -1055,7 +1072,7 @@ inline void append_bodysuit_shell_and_trim(
             const float tm = 0.5f * (t0 + t1);
             const Vec3 pm = lerp_v3(va.pos, vb.pos, tm);
             const float am = lerp_f(va.uv.y, vb.uv.y, tm);
-            const float fm = eval_suit_signed_dist(pm, am, recipe.cut);
+            const float fm = eval_suit_signed_dist(pm, am, recipe.cut, gp);
             if ((fm <= 0.0f) == (f0 <= 0.0f)) { t0 = tm; f0 = fm; }
             else                              { t1 = tm; }
         }
@@ -1112,9 +1129,9 @@ inline void append_bodysuit_shell_and_trim(
         if (v0.pos.y > 1.34f && v1.pos.y > 1.34f && v2.pos.y > 1.34f) continue;
 
         const float d[3] = {
-            eval_suit_signed_dist(v0.pos, v0.uv.y, recipe.cut),
-            eval_suit_signed_dist(v1.pos, v1.uv.y, recipe.cut),
-            eval_suit_signed_dist(v2.pos, v2.uv.y, recipe.cut)
+            eval_suit_signed_dist(v0.pos, v0.uv.y, recipe.cut, gp),
+            eval_suit_signed_dist(v1.pos, v1.uv.y, recipe.cut, gp),
+            eval_suit_signed_dist(v2.pos, v2.uv.y, recipe.cut, gp)
         };
         const bool in0 = (d[0] <= 0.0f);
         const bool in1 = (d[1] <= 0.0f);
@@ -1159,8 +1176,8 @@ inline void append_bodysuit_shell_and_trim(
     // 2. Clean underside pelvic gusset closing cleanly between front & back lower strap at y ~ 0.742
     {
         const std::size_t sg = m.vertices.size();
-        const float gx = spine_x(0.75f);
-        const float gz = spine_z(0.75f);
+        const float gx = spine_x_for(0.75f, gp);
+        const float gz = spine_z_for(0.75f, gp);
         m.add_ellipsoid({gx, 0.742f, gz}, {0.044f, 0.024f, 0.068f}, 6, 10, recipe.suit_black);
         for (std::size_t k = sg; k < m.vertices.size(); ++k) {
             m.vertices[k].uv = {3.0f, 0.5f};
@@ -1170,7 +1187,7 @@ inline void append_bodysuit_shell_and_trim(
     // 3. Real 3D Rolled Crimson Piping swept cleanly along top neckline (y_top) & bottom leg arch (y_bot)!
     static constexpr int kNPipe = 120;
     auto project_pipe_point = [&](float theta, float y, Vec3& out_pos, Vec3& out_nrm) noexcept {
-        const Vec3 c{spine_x(y), y, spine_z(y)};
+        const Vec3 c{spine_x_for(y, gp), y, spine_z_for(y, gp)};
         const Vec3 dir{std::sin(theta), 0.0f, std::cos(theta)};
         float r_hi = 0.250f * std::fmax(1.0f, std::fmax(gp.body.hip_width_scale, gp.body.shoulder_width_scale));
         float r_lo = 0.020f;
@@ -1237,14 +1254,14 @@ inline uint32_t subdivide_chest_patch_watertight(
         if (round == 0) {
             // Round 1 (11.5 mm -> 5.75 mm): entire front chest & bust patch
             if (p.y < 1.10f || p.y > gp.subdiv_r1_ymax) return false;
-            const float lx = p.x - spine_x(p.y);
-            const float lz = p.z - spine_z(p.y);
+            const float lx = p.x - spine_x_for(p.y, gp);
+            const float lz = p.z - spine_z_for(p.y, gp);
             return (std::fabs(lx) < 0.16f) && (lz > 0.02f);
         }
         // Round 2 (5.75 mm -> 2.88 mm): razor-crisp focus on inner bust curves & central cleavage crease!
         if (p.y < 1.125f || p.y > gp.subdiv_r2_ymax) return false;
-        const float lx = p.x - spine_x(p.y);
-        const float lz = p.z - spine_z(p.y);
+        const float lx = p.x - spine_x_for(p.y, gp);
+        const float lz = p.z - spine_z_for(p.y, gp);
         return (std::fabs(lx) < 0.056f) && (lz > 0.048f);
     };
     auto edge_key = [](uint32_t u, uint32_t v) noexcept -> uint64_t {
@@ -1639,8 +1656,8 @@ inline uint32_t subdivide_chest_patch_watertight(
             for (std::size_t v = 0; v < sdf_vcount; ++v) {
                 if (deg[v] > 0u) {
                     const Vec3& vp = m.vertices[v].pos;
-                    const float vlx = std::fabs(vp.x - spine_x(vp.y));
-                    const float vlz = vp.z - spine_z(vp.y);
+                    const float vlx = std::fabs(vp.x - spine_x_for(vp.y, gp));
+                    const float vlz = vp.z - spine_z_for(vp.y, gp);
                     // Exclude ONLY the narrow central contact cleavage line from Taubin flattening!
                     const float cleave_protect =
                         smoothstep_f(1.100f, 1.135f, vp.y) *
@@ -1705,8 +1722,8 @@ inline uint32_t subdivide_chest_patch_watertight(
             for (std::size_t v = 0; v < torso_vcount; ++v) {
                 if (n_deg[v] == 0u) continue;
                 const Vec3& p = m.vertices[v].pos;
-                const float lx = std::fabs(p.x - spine_x(p.y));
-                const float lz = p.z - spine_z(p.y);
+                const float lx = std::fabs(p.x - spine_x_for(p.y, gp));
+                const float lz = p.z - spine_z_for(p.y, gp);
                 const float raw_x_mask = smoothstep_f(
                     gp.normal_smooth_center_excl_x0, gp.normal_smooth_center_excl_x1, lx);
                 const float x_mask = gp.normal_smooth_include_upper_center
@@ -1790,9 +1807,9 @@ inline void append_torso_mounted_accessories(
     // 3. Fluffy Multi-Puff Pure White Bunny Tail (Lower Back right below deep open-back edge!)
     {
         const std::size_t s0 = m.vertices.size();
-        const float tx = spine_x(0.892f);
+        const float tx = spine_x_for(0.892f, gp);
         const float hz_mul = lerp_f(1.0f, gp.body.hip_width_scale, 0.45f);
-        const float tz = spine_z(0.892f) - 0.146f * hz_mul;
+        const float tz = spine_z_for(0.892f, gp) - 0.146f * hz_mul;
         const float ty = 0.892f;
         m.add_ellipsoid({tx,          ty,          tz         }, {0.056f, 0.054f, 0.052f}, 8, 10, white);
         m.add_ellipsoid({tx - 0.034f, ty + 0.016f, tz + 0.004f}, {0.032f, 0.032f, 0.032f}, 6, 8, white);
@@ -1807,8 +1824,8 @@ inline void append_torso_mounted_accessories(
     // 4. Expanded 360-deg Visible Snug Black Collar Choker & Dimensional 3D Bowtie
     {
         const float ny = 1.388f;
-        const float nx = spine_x(ny);
-        const float nz = spine_z(ny);
+        const float nx = spine_x_for(ny, gp);
+        const float nz = spine_z_for(ny, gp);
         const std::size_t s0 = m.vertices.size();
         // Clearly visible glossy black collar band wrapping 360 deg cleanly around neck base!
         m.add_tapered_limb({nx, 1.374f, nz}, {nx, 1.402f, nz}, 0.0560f, 0.0522f, 24, suit_blk, true);

@@ -99,8 +99,15 @@ inline void add_sports_playground(MeshData& m, float court_cz, float track_cz, f
         m.add_box({px - sx * 1.35f, 3.28f, court_cz}, {0.02f, 0.24f, 0.32f}, {0.88f, 0.22f, 0.18f, 1.0f});
         m.add_box({px - sx * 1.56f, 3.06f, court_cz}, {0.26f, 0.03f, 0.26f}, {0.96f, 0.44f, 0.12f, 1.0f});
     }
-    // Stray basketball resting on the court!
+    // Stray basketball resting on the court + sideline team benches & flip scoreboard!
     m.add_ellipsoid({2.4f, 0.18f, court_cz - 1.2f}, {0.15f, 0.15f, 0.15f}, 6, 10, {0.92f, 0.42f, 0.12f, 1.0f});
+    for (float bx : {-5.4f, 5.4f}) {
+        m.add_box({bx, 0.24f, court_cz - 7.55f}, {1.65f, 0.24f, 0.34f}, {0.64f, 0.44f, 0.24f, 1.0f});
+        m.add_box({bx, 0.50f, court_cz - 7.55f}, {1.70f, 0.04f, 0.38f}, {0.72f, 0.52f, 0.30f, 1.0f});
+    }
+    m.add_box({0.0f, 0.48f, court_cz - 7.55f}, {0.85f, 0.48f, 0.28f}, {0.26f, 0.32f, 0.36f, 1.0f});
+    m.add_box({-0.36f, 0.96f, court_cz - 7.55f}, {0.26f, 0.22f, 0.08f}, {0.88f, 0.20f, 0.18f, 1.0f});
+    m.add_box({ 0.36f, 0.96f, court_cz - 7.55f}, {0.26f, 0.22f, 0.08f}, {0.18f, 0.48f, 0.84f, 1.0f});
 
     // Red Rubberized Running Track & Green Infield Lawn
     m.add_box({0.0f, 0.025f, track_cz}, {21.5f, 0.025f, 9.6f}, track);
@@ -153,9 +160,14 @@ inline void add_tuck_shop_pavilion(MeshData& op, MeshData& sign_m, float cx, flo
         op.add_box({jx, 1.56f, cz - 0.50f}, {0.18f, 0.22f, 0.16f},
                    (j % 2 == 0) ? Vec4{0.96f, 0.58f, 0.16f, 1.0f} : Vec4{0.92f, 0.28f, 0.26f, 1.0f});
     }
-    // Textured Tuck Shop Signboard on front fascia!
+    // Textured Tuck Shop Signboard on front fascia + beverage crates & patio stool set!
     add_sign_quad_xy(sign_m, cx - 2.35f, cx + 2.35f, 2.02f, 2.66f, cz + 1.94f, false,
                      0.0f, 256.0f, 512.0f, 512.0f);
+    op.add_box({cx - 2.25f, 0.28f, cz + 1.75f}, {0.36f, 0.28f, 0.36f}, {0.94f, 0.56f, 0.14f, 1.0f});
+    op.add_box({cx - 2.25f, 0.68f, cz + 1.75f}, {0.34f, 0.14f, 0.34f}, {0.24f, 0.64f, 0.36f, 1.0f});
+    for (float sx : {cx - 0.9f, cx + 0.9f}) {
+        op.add_cylinder_y({sx, 0.0f, cz + 2.45f}, 0.20f, 0.18f, 0.46f, 8, red_a);
+    }
 }
 
 inline void add_school_room_interior(MeshData& op, MeshData& sign_m, const MegaRoomRecord& r, Pcg32& rng) {
@@ -261,17 +273,26 @@ inline void add_school_room_interior(MeshData& op, MeshData& sign_m, const MegaR
         }
         case MegaFacilityKind::Classroom:
         default: {
-            // Classic 90s Classroom: Green chalkboard + teacher's podium + student desks!
+            // Classic 90s Classroom: Green chalkboard + teacher's podium + denser student desks, chairs & backpacks!
             add_sign_quad_xy(sign_m, r.min_x + 0.9f, r.max_x - 0.9f, fy + 1.05f, fy + 2.25f,
                              r.min_z + 0.14f, false, 512.0f, 256.0f, 1024.0f, 512.0f);
             op.add_box({xm, fy + 0.48f, r.min_z + 0.85f}, {0.65f, 0.48f, 0.32f}, wood);
-            for (int r_i = 0; r_i < 2; ++r_i) {
-                const float dz = zm + 0.25f + static_cast<float>(r_i) * 1.15f;
+            op.add_box({xm, fy + 0.99f, r.min_z + 0.82f}, {0.24f, 0.04f, 0.16f}, {0.96f, 0.95f, 0.90f, 1.0f});
+            for (int r_i = 0; r_i < 3; ++r_i) {
+                const float dz = zm - 0.45f + static_cast<float>(r_i) * 1.05f;
                 if (dz > r.max_z - 0.65f) break;
-                op.add_box({xm - 0.85f, fy + 0.38f, dz}, {0.48f, 0.38f, 0.28f}, wood);
-                op.add_box({xm + 0.85f, fy + 0.38f, dz}, {0.48f, 0.38f, 0.28f}, wood);
-                if (rng.next_bool(0.65f)) {
-                    op.add_box({xm - 0.85f, fy + 0.79f, dz}, {0.16f, 0.03f, 0.14f}, {0.96f, 0.95f, 0.90f, 1.0f});
+                for (float dx : {-1.15f, 0.0f, 1.15f}) {
+                    if (xm + dx < r.min_x + 0.72f || xm + dx > r.max_x - 0.72f) continue;
+                    op.add_box({xm + dx, fy + 0.38f, dz}, {0.44f, 0.38f, 0.26f}, wood);
+                    op.add_box({xm + dx, fy + 0.24f, dz + 0.40f}, {0.22f, 0.24f, 0.20f}, {0.52f, 0.36f, 0.22f, 1.0f});
+                    op.add_box({xm + dx, fy + 0.56f, dz + 0.56f}, {0.22f, 0.18f, 0.04f}, {0.52f, 0.36f, 0.22f, 1.0f});
+                    if (rng.next_bool(0.68f)) {
+                        op.add_box({xm + dx - 0.08f, fy + 0.79f, dz}, {0.16f, 0.03f, 0.14f}, {0.96f, 0.95f, 0.90f, 1.0f});
+                    }
+                    if (rng.next_bool(0.35f)) {
+                        op.add_box({xm + dx + 0.26f, fy + 0.42f, dz + 0.42f}, {0.09f, 0.18f, 0.14f},
+                                   rng.next_bool(0.5f) ? Vec4{0.22f, 0.44f, 0.76f, 1.0f} : Vec4{0.82f, 0.26f, 0.24f, 1.0f});
+                    }
                 }
             }
             break;
@@ -371,12 +392,20 @@ MegaVenueBundle build_mega_school_meshes(const ExteriorVenueSpec& ev) {
         add_sports_playground(ch_campus.mesh, 29.0f, 47.0f, 13.0f, grass, track, court, line_w, concrete);
         add_tuck_shop_pavilion(ch_campus.mesh, ch_signs.mesh, -18.4f, 13.0f);
 
-        // Campus Bicycle Shed on East Courtyard
+        // Campus Bicycle Shed on East Courtyard (with stylized parked 90s bicycles!)
         ch_campus.mesh.add_box({18.5f, 2.35f, 12.75f}, {3.0f, 0.08f, 2.25f}, {0.24f, 0.54f, 0.78f, 1.0f});
         for (int p = -1; p <= 1; p += 2) {
             for (int q = -1; q <= 1; q += 2) {
                 ch_campus.mesh.add_cylinder_y({18.5f + p * 2.7f, 0.0f, 12.75f + q * 1.9f}, 0.06f, 0.06f, 2.35f, 6, rail_c);
             }
+        }
+        for (int bi = 0; bi < 4; ++bi) {
+            const float bx = 16.4f + static_cast<float>(bi) * 1.35f;
+            const Vec4 bike_c = (bi % 2 == 0) ? Vec4{0.16f, 0.42f, 0.34f, 1.0f} : Vec4{0.76f, 0.22f, 0.20f, 1.0f};
+            ch_campus.mesh.add_box({bx, 0.34f, 12.1f}, {0.06f, 0.34f, 0.34f}, {0.14f, 0.15f, 0.18f, 1.0f});
+            ch_campus.mesh.add_box({bx, 0.34f, 13.4f}, {0.06f, 0.34f, 0.34f}, {0.14f, 0.15f, 0.18f, 1.0f});
+            ch_campus.mesh.add_box({bx, 0.68f, 12.75f}, {0.05f, 0.05f, 0.65f}, bike_c);
+            ch_campus.mesh.add_box({bx, 0.94f, 12.15f}, {0.24f, 0.03f, 0.03f}, rail_c);
         }
 
         // South Corridor Restroom-Side Wall (0..11.4m, with 1F open restroom doorway!)
@@ -422,11 +451,28 @@ MegaVenueBundle build_mega_school_meshes(const ExteriorVenueSpec& ev) {
         ch_buildings.mesh.add_box({-26.0f, kF2 + 0.56f, 40.55f}, {5.8f, 0.56f, 0.10f}, dado_gr);
         ch_buildings.mesh.add_box({ 26.0f, kF2 + 0.56f, 40.55f}, {5.8f, 0.56f, 0.10f}, dado_gr);
 
-        // Red-Tiled 90s School Roof Cap & Overhanging Eaves along 3F!
-        const float y_roof = kF3 + kH + 0.25f;
-        ch_buildings.mesh.add_box({  0.0f, y_roof, 2.23f}, {34.6f, 0.35f, 2.8f}, roof_tile);
-        ch_buildings.mesh.add_box({-28.8f, y_roof, 16.5f}, { 6.0f, 0.35f, 13.0f}, roof_tile);
-        ch_buildings.mesh.add_box({ 28.8f, y_roof, 16.5f}, { 6.0f, 0.35f, 13.0f}, roof_tile);
+        // Red-Tiled 90s School Roof Cap raised cleanly & trimmed back from exterior staircases (>= 3.4m headroom!)
+        const float y_roof = kF3 + kH + 0.45f;
+        ch_buildings.mesh.add_box({  0.0f, y_roof, 2.23f}, {34.6f, 0.30f, 2.8f}, roof_tile);
+        ch_buildings.mesh.add_box({-28.8f, y_roof, 16.4f}, { 6.0f, 0.30f, 13.2f}, roof_tile);
+        ch_buildings.mesh.add_box({ 28.8f, y_roof, 16.4f}, { 6.0f, 0.30f, 13.2f}, roof_tile);
+
+        // Hallway Bulletin Boards, Potted Plants & Corridor Benches across 1F/2F/3F
+        for (int fl = 0; fl < 3; ++fl) {
+            const float fy = static_cast<float>(fl) * 3.80f;
+            for (float bx : {-15.0f, 15.0f}) {
+                ch_buildings.mesh.add_box({bx, fy + 1.55f, 0.22f}, {1.65f, 0.62f, 0.04f}, wood_tr);
+                ch_buildings.mesh.add_box({bx, fy + 1.55f, 0.26f}, {1.50f, 0.50f, 0.02f}, {0.22f, 0.44f, 0.34f, 1.0f});
+                ch_buildings.mesh.add_box({bx - 0.52f, fy + 1.62f, 0.28f}, {0.24f, 0.18f, 0.01f}, {0.97f, 0.96f, 0.90f, 1.0f});
+                ch_buildings.mesh.add_box({bx + 0.36f, fy + 1.50f, 0.28f}, {0.28f, 0.20f, 0.01f}, {0.98f, 0.88f, 0.42f, 1.0f});
+            }
+            if (fl >= 1) {
+                for (float px : {-11.0f, 11.0f}) {
+                    ch_buildings.mesh.add_cylinder_y({px, fy, 3.85f}, 0.20f, 0.16f, 0.38f, 7, brick);
+                    ch_buildings.mesh.add_ellipsoid({px, fy + 0.72f, 3.85f}, {0.32f, 0.34f, 0.32f}, 5, 7, l_md);
+                }
+            }
+        }
 
         // Prominent 3D Textured Signage Banners & Campus Directory!
         add_sign_quad_xy(ch_signs.mesh, -7.2f, 7.2f, 3.05f, 4.95f, 4.52f, false, 0.0f, 0.0f, 512.0f, 256.0f);
@@ -435,7 +481,8 @@ MegaVenueBundle build_mega_school_meshes(const ExteriorVenueSpec& ev) {
         add_sign_quad_xy(ch_signs.mesh, -9.8f, -6.2f, 1.15f, 2.65f, 0.22f, false, 512.0f, 512.0f, 1024.0f, 768.0f);
     } else {
         // School MegaB: Twin-Wing Skybridge Campus!
-        add_sports_playground(ch_campus.mesh, 49.8f, 54.0f, 26.0f, grass, track, court, line_w, concrete);
+        // Separate Basketball Court (z=43.2) & Running Track (z=56.5) cleanly on the North Playground!
+        add_sports_playground(ch_campus.mesh, 43.2f, 56.5f, 26.0f, grass, track, court, line_w, concrete);
         add_tuck_shop_pavilion(ch_campus.mesh, ch_signs.mesh, -24.8f, 46.0f);
 
         // Restroom-side South Entry Wall
@@ -478,18 +525,41 @@ MegaVenueBundle build_mega_school_meshes(const ExteriorVenueSpec& ev) {
         add_glass_railing_x(ch_buildings.mesh, ch_glass.mesh, -13.6f, 13.6f, kF2, 15.02f, 2.85f, steel_bl, glass_sky);
         add_glass_railing_x(ch_buildings.mesh, ch_glass.mesh, -13.6f, 13.6f, kF2, 20.98f, 2.85f, steel_bl, glass_sky);
 
-        // 2F & 3F Stair Landings
-        ch_buildings.mesh.add_box({-16.0f, kF2 - 0.14f, 40.8f}, {5.8f, 0.14f, 1.6f}, concrete);
-        ch_buildings.mesh.add_box({ 16.0f, kF2 - 0.14f, 40.8f}, {5.8f, 0.14f, 1.6f}, concrete);
-        ch_buildings.mesh.add_box({-11.9f, kF2 - 0.14f, 35.5f}, {1.7f, 0.14f, 3.9f}, concrete);
-        ch_buildings.mesh.add_box({ 11.9f, kF2 - 0.14f, 35.5f}, {1.7f, 0.14f, 3.9f}, concrete);
-        ch_buildings.mesh.add_box({-19.7f, kF3 - 0.14f, 32.8f}, {2.1f, 0.14f, 1.6f}, concrete);
-        ch_buildings.mesh.add_box({ 19.7f, kF3 - 0.14f, 32.8f}, {2.1f, 0.14f, 1.6f}, concrete);
+        // 2F & 3F Stair Landings (flush alignment: ZERO overhang over 2F->3F stairs, ZERO Z-fighting!)
+        ch_buildings.mesh.add_box({-16.0f, kF2 - 0.14f, 41.0f}, {5.8f, 0.14f, 1.6f}, concrete);
+        ch_buildings.mesh.add_box({ 16.0f, kF2 - 0.14f, 41.0f}, {5.8f, 0.14f, 1.6f}, concrete);
+        ch_buildings.mesh.add_box({-11.9f, kF2 - 0.14f, 35.6f}, {1.7f, 0.14f, 3.8f}, concrete);
+        ch_buildings.mesh.add_box({ 11.9f, kF2 - 0.14f, 35.6f}, {1.7f, 0.14f, 3.8f}, concrete);
+        // 3F top landings sit cleanly South of z=32.2 (z in [29.0, 32.2]) -> >= 3.4m unobstructed headroom above stairs!
+        ch_buildings.mesh.add_box({-19.7f, kF3 - 0.14f, 30.6f}, {2.1f, 0.14f, 1.6f}, concrete);
+        ch_buildings.mesh.add_box({ 19.7f, kF3 - 0.14f, 30.6f}, {2.1f, 0.14f, 1.6f}, concrete);
+        // Safety parapets around 2F North stair landings & 3F landing outer edges
+        ch_buildings.mesh.add_box({-16.0f, kF2 + 0.54f, 42.55f}, {5.8f, 0.54f, 0.10f}, dado_gr);
+        ch_buildings.mesh.add_box({-16.0f, kF2 + 1.12f, 42.55f}, {5.8f, 0.05f, 0.14f}, rail_c);
+        ch_buildings.mesh.add_box({ 16.0f, kF2 + 0.54f, 42.55f}, {5.8f, 0.54f, 0.10f}, dado_gr);
+        ch_buildings.mesh.add_box({ 16.0f, kF2 + 1.12f, 42.55f}, {5.8f, 0.05f, 0.14f}, rail_c);
+        ch_buildings.mesh.add_box({-21.75f, kF2 + 0.54f, 41.0f}, {0.10f, 0.54f, 1.6f}, dado_gr);
+        ch_buildings.mesh.add_box({ 21.75f, kF2 + 0.54f, 41.0f}, {0.10f, 0.54f, 1.6f}, dado_gr);
 
-        // Red-Tiled Roofs over West & East Academic Wings
-        const float y_roof = kF3 + kH + 0.25f;
-        ch_buildings.mesh.add_box({-19.0f, y_roof, 18.0f}, {6.2f, 0.35f, 14.8f}, roof_tile);
-        ch_buildings.mesh.add_box({ 19.0f, y_roof, 18.0f}, {6.2f, 0.35f, 14.8f}, roof_tile);
+        // Red-Tiled Roofs over West & East Academic Wings — raised & pulled back cleanly to z <= 31.8 (ZERO stair overhang!)
+        const float y_roof = kF3 + kH + 0.45f;
+        ch_buildings.mesh.add_box({-19.0f, y_roof, 17.5f}, {6.2f, 0.30f, 14.3f}, roof_tile);
+        ch_buildings.mesh.add_box({ 19.0f, y_roof, 17.5f}, {6.2f, 0.30f, 14.3f}, roof_tile);
+
+        // Corridor Bulletin Boards, Potted Plants & Courtyard Benches in Twin-Wing Campus
+        for (float pz : {8.5f, 14.5f, 22.5f, 29.5f}) {
+            ch_campus.mesh.add_box({-9.8f, 0.25f, pz}, {0.38f, 0.25f, 1.15f}, wood_tr);
+            ch_campus.mesh.add_box({ 9.8f, 0.25f, pz}, {0.38f, 0.25f, 1.15f}, wood_tr);
+            if (rng.next_bool(0.70f)) {
+                ch_campus.mesh.add_cylinder_y({-9.8f, 0.0f, pz + 1.65f}, 0.24f, 0.20f, 0.42f, 7, brick);
+                ch_campus.mesh.add_ellipsoid({-9.8f, 0.78f, pz + 1.65f}, {0.38f, 0.38f, 0.38f}, 5, 7, l_md);
+            }
+        }
+        // Skybridge indoor planters & student notice boards
+        for (float sx : {-8.5f, 0.0f, 8.5f}) {
+            ch_buildings.mesh.add_cylinder_y({sx, kF2, 15.55f}, 0.20f, 0.16f, 0.38f, 7, brick);
+            ch_buildings.mesh.add_ellipsoid({sx, kF2 + 0.72f, 15.55f}, {0.32f, 0.34f, 0.32f}, 5, 7, l_lt);
+        }
 
         // Giant Hero Banner mounted cleanly on BOTH faces of the 2F Glass Skybridge!
         add_sign_quad_xy(ch_signs.mesh, -7.8f, 7.8f, kF2 + kH - 0.10f, kF2 + kH + 1.85f, 14.82f, true,

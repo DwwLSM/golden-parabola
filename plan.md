@@ -1,113 +1,123 @@
-# `plan.md` — 《黄金抛物线》（Golden Parabola）动态工程计划（`v0.1.15.1` dev 预览：三大主题程序化大型版 + 全景天际线 Interior Mapping）
+# `plan.md` — Golden Parabola (`dev`) Engineering Plan: Mega-Venue Bugfix & Density + Spacebar Cleanup + Spine Sway & Skeletal Pose System + Kurenai Craft Polish
 
 > [!IMPORTANT]
-> **治理优先级与分支发布红线**
-> - 决策优先级：**Proposal（玩家体验与工艺意图）→ 真实代码库与工程事实 → `plan.md`（动态工作假设）**。
-> - **零降级红线**：完整保留既有 3 大主题的紧凑经典版（`Classic`）原貌，为 **90 年代校园 / 赛博夜店 / 机关办公楼** 各打造 **2 套建筑语汇完全独立的程序化大型原型（`MegaA` / `MegaB`）**，以严格确定性的 **1 : 2（1/3 Classic : 1/3 MegaA : 1/3 MegaB）** 概率生成，并配套 **零多边形开销的 Interior Mapping 全景城市天际线**。
-> - **拒绝伪复用**：不强行造一个“通用多层楼生成器”硬套三主题；只下沉极薄的底层原语（多层高程/楼梯导航、6 平面视锥裁剪、分块静态网格、Interior Mapping 视差着色器），让三个主题各自拥有独立 `.cpp` 模块与原汁原味的建筑拓扑。
-> - **STRICT `dev` ONLY**：版本号升至 `0.1.15.1`，仅提交并推送到 `dev` 分支；**严禁合入 `main`、严禁推送 `main`、严禁创建或推送 Release Tag**。
+> **Governance & Branch Discipline**
+> - Priority hierarchy: **Proposal (player intent & visual craft) → Actual Codebase Reality (verified facts) → `plan.md` (working plan)**.
+> - **STRICT `dev`-ONLY**: Synced on `dev@c88a380`. All commits push **ONLY to `dev`** — never merge to `main`, push to `main`, or create/tag any GitHub Release.
+> - **Local-First Character Studio**: Keep `/character/` served locally via `tools/serve_local.py` (`http://localhost:8080/character/`) and omitted from public GitHub Pages.
+> - **Zero-Regression Defaults**: Every existing character (`AnimeBunnyGirl`, `Mimi`, `Linglong`, `Suyue`) and classic venue keeps its verified baseline look at default parameters.
 
 ---
 
-## 1. 核心架构与数据契约设计
+## Codebase Fact Audit (Verified Before Coding)
 
-### 1.1 确定性 1:2（1/3 Classic : 1/3 MegaA : 1/3 MegaB）版本抽取
-- 在 `src/core/exterior_venue.hpp` 中新增：
-  - `enum class ExteriorEdition : uint8_t { Classic = 0, MegaA = 1, MegaB = 2 };`
-  - `enum class MegaFacilityKind : uint8_t`（覆盖校园教室/实验室/微机室/图书馆/音美室/教师办公室/医务室/小卖部；夜店鸡尾酒吧/复古街机角/香槟VIP包厢/DJ设备间/沙发休闲湾/霓虹拍照亭；写字楼开放工位/玻璃会议室/总监全景角办/闪烁机房/档案室/茶水间/文印室）。
-  - `struct MegaRoomRecord`（记录每个程序化房间的 `floor_index`, `wing_index`, `facility`, `bounds_xz`, `floor_y`, `door_x`, `door_z`），供 3D 渲染器、3D 标牌系统与 `gp_tests` 确定性断言共享。
-- 在 `src/core/run_generator.hpp` 中为 `School90s` / `Nightclub` / `Office` 引入独立种子流 `edition_rng`（基于 `seed ^ round_index ^ rule_version ^ theme_id`）：
-  - `next_bounded(3u)`：`0 -> Classic`（1/3）、`1 -> MegaA`（1/3）、`2 -> MegaB`（1/3），保证 `?v=1&seed=...` 跨平台 100% 比特级复现。
-  - 支持可选调试覆盖 `forced_venue_edition`（`-1` 为自动抽取，`0/1/2` 强制指定，用于 Playwright E2E 与单元测试验证）。
-  - `ComicCon` 保持既有 84m×82m 漫展主馆不变。
-
-### 1.2 薄底层：多楼层高程行走与平滑楼梯导航（`src/core/exterior_venue.hpp`）
-- **扩展 POD 几何原语（零热路径堆分配，总 `sizeof(ExteriorVenueSpec) ≈ 22 KiB`，Windows MSVC 栈安全）**：
-  - `ElevatedFloorZone { float min_x, max_x, min_z, max_z, floor_y, ceiling_y; }`（上限 44 块，Classic 仅用 1–3 块 `floor_y = 0`）。
-  - `StairRamp { float min_x, max_x, min_z, max_z, y_start, y_end; bool along_z; }`（上限 16 段）：玩家进入楼梯区域时沿 `along_z` 或 `X` 线性插值脚底高度 `floor_y`，并在上下楼口留 `0.65 m` 衔接容差，保证丝滑上下楼、零卡步、零瞬移。
-  - `SolidObstacle2D` 增补 `float y_min{0.0f}` 字段（默认 `0.0f` 兼容既有全部代码）：碰撞检测仅拦截与玩家当前垂直区间 `[floor_y + 0.08f, floor_y + 1.75f]` 重叠的障碍物，彻底隔离 1F / 2F / 3F / 屋顶各层碰撞体。
-  - `ExteriorVenueSpec::resolve_combined_walk_3d(fp, door_open, prev_world, desired_world, cur_floor_y, out_floor_y)`：
-    - 男厕室内（`dl.z <= 0.02f`）恒定 `floor_y = 0.0f`；
-    - 室外支持多楼层区域 + 门洞衔接 + 楼梯爬升 + 世界/局部轴平滑贴墙滑动；
-    - `GameSession` 维护 `snap_.player_floor_y`（`player_pos.y = player_floor_y + player_eye_height`），蹲下（`Shift`）与所有楼层、屋顶观景台无缝叠加；按 `R` 狂奔回男厕时自动平滑归零高程并导回门洞。
-  - 扩充 `ObstacleGrid2D`（`20×20` 网格，覆盖高达 `[-70, 70] × [0, 120]` 大尺幅场景，支持最多 240 个障碍物，`uint8_t` 索引零溢出）。
-
-### 1.3 零多边形深度：全景城市天际线 Interior Mapping 着色器管线
-- **RHI 扩充（严格遵守 OpenGL 3.3 Core / macOS 4.1 / WebGL 2 / GLES 3.0 公共子集）**：
-  - 在 `src/rhi/shaders.hpp` 新增 `kInteriorMapVertBody` + `kInteriorMapFragBody`：
-    - 输入复用标准 `Vertex3D`（`aPos`, `aNormal`, `aColor` = 外立面窗框色与 `a = seed/mood`, `aUv` = 窗户网格连续坐标 `(u_cell, v_cell)`）。
-    - 片元着色器执行真正的 **Ray-Box 视差求交（Interior Mapping）**：
-      1. 窗户边缘绘制金属幕墙竖梃与层间 spandrel，带天空菲涅尔反射；
-      2. 窗玻璃内根据 `V = normalize(vWorldPos - uCamPos)` 投射至窗面局部房间坐标系 `(T, B, -N)`，解析求解光线与内盒 5 面（背墙、左/右墙、天花、地板）的最近交点；
-      3. 按每扇窗的确定性哈希 `hash21(floor(vUv) + building_seed)` 随机分配 **亮灯/微光/暗室**、**暖金/冷白/赛博青品红光色**、**随机百叶窗遮挡高度** 与 **4 象限程序化室内贴图（开放工位/白板会议室/暖光书架休憩室/赛博机房霓虹店）**；
-      4. 叠加天花灯管、内角深度 AO 与外层玻璃菲涅尔天空反射。
-  - 在 `src/rhi/rhi.hpp` / `rhi_gl.hpp` 新增 `draw_interior_mapping_mesh(MeshHandle, TextureHandle atlas, const SceneUniforms&, Vec3 sky_tint, float night_mix)`。
-  - 在 `src/app/mega_venues/interior_mapping.hpp/.cpp` 内存程序化合成 `512×512` 4 象限室内贴图集（零外部 PNG），并提供通用低模天际线摩天楼群生成器（供写字楼 360° 壮丽全景天际线、赛博夜店后巷霓虹楼宇、校园远景教学/宿舍楼复用）。
-  - 相机远裁剪面从 `185.0f` 提升至 `360.0f`（`near = 0.07f`），保证百米外摩天楼群完整无裁切。
+| Area | Verified Root Cause in Current `dev@c88a380` | Exact File & Lines |
+| :--- | :--- | :--- |
+| **Stair Tread Z-Fighting** | `add_staircase_mesh()` places riser top at `sy_mid + sy_hh == sy_top` AND tread top at `(sy_top - 0.025f) + 0.025f == sy_top` (exact coplanar overlap on every step!), plus adjacent steps overlap by `+0.01..0.02 m` along run and neon nosing sits inside the tread front edge. | `src/app/mega_venues/mega_venue_types.hpp:78-115` |
+| **Office `[RF]` & MegaB Buried Stairwells** | `add_rooftop_deck_furniture()` emits a single solid slab covering the entire rooftop (`[-22,22]×[2,36]` in MegaA; `[-26,26]×[6,41.6]` in MegaB), burying Flight 3 (`[2.4,5.8]×[15.4,23.0]`) and North Glass Stair (`[-2.2,2.2]×[32.0,39.6]`). MegaA 2F/3F West/East slabs also overlap South/North slabs by `0.2 m` (`z = 15.2..15.4`, `23.0..23.2`). MegaB 2F/3F West/East wing slabs (`[-26,-6.4]`, `[6.4,26]`) completely bury all four atrium stairs (`1F→2F`, `2F→3F`). | `src/app/mega_venues/mega_office.cpp:176-178, 309-313, 332, 360-361, 389` |
+| **Nightclub `[2F]` Buried Stairwells** | MegaA 2F Mezzanine slabs (`[-19.4,-13.2]×[10.0,44.4]` and `[13.2,19.4]×[10.0,44.4]`) are solid continuous boxes burying both neon staircases (`[-19.0,-15.6]×[34.2,41.4]` and `[15.6,19.0]×[34.2,41.4]`). | `src/app/mega_venues/mega_nightclub.cpp:234-235` |
+| **School MegaB `2F` Stair Headroom** | In Twin-Wing Campus (`MegaB`), the `3F` top landing (`z ∈ [31.2, 34.4]`, `y = 7.46..7.60`) extends `2.2 m` North directly over the `2F→3F` staircase (`z ∈ [32.2, 39.4]`), crushing headroom while the HUD reads `[2F]`. The `2F` North landing (`z ∈ [39.2, 42.4]`) overlaps the `1F→2F` stair top (`z = 39.4`) by `0.2 m` and lacks perimeter guardrails. The red-tiled academic roof (`roof_tile`, `z ∈ [3.2, 32.8]`) overhangs the stair arrival (`z = 32.2`), and the basketball court (`court_cz = 49.8`) overlaps the running track (`track_cz = 54.0`). | `src/core/mega_venue_layout.hpp:233-234`, `src/app/mega_venues/mega_school.cpp:438, 482-492` |
+| **Sparse Mega Interiors** | Nightclub `2F` mezzanine has only 4 bare cylinders and 4 pink strips; Office `RF` has only 2 benches, 2 telescopes, and a helipad; Office/School corridors & rooms have minimal prop density. | `mega_nightclub.cpp:242-258`, `mega_office.cpp:175-218`, `mega_school.cpp:158-281` |
+| **Spacebar Restroom Rush** | `GameSession` triggers restroom rush on `in.rush_pressed \|\| pulse` in Lobby and accelerates Approach on `pulse \|\| in.rush_pressed`. Stale Space rush strings exist in `hud.rush` & `hud.lobby_controls` across 3 locales. | `src/core/game_session.hpp:2799, 2873`, `assets/i18n/{en-US,zh-CN,zh-TW}.json` |
+| **Hardcoded Spine Sway** | `spine_x(y)` & `spine_z(y)` are hardcoded in both `bunny_sdf_body.hpp` and `shaders.hpp` (`CHANNEL B` & `CHANNEL D`). | `src/app/bunny_sdf_body.hpp:264-278`, `src/rhi/shaders.hpp:674-676, 717-726` |
+| **Kurenai 5 Defects + Coupled Widths** | (1) Front/back/shoulder patches (`2a`/`2b`/`2c`) have mismatched crest endpoints; (2) `append_kunoichi_undershorts` filters raw SDF triangles by centroid (`yc <= 0.942`), producing a black sawtooth ring poking through the back skirt & tearing the side slit; (3) per-vertex color switches (`if (u_ord > 0.90f)`) on coarse grids cause linear GPU color bleed; (4) white `Eri` lapels extend down past obi top with proud offset, creating a dangling tongue & crossover gap; (5) `kote` guard interpolates linearly `keys[3]→keys[5]`, skipping forearm bend `keys[4]` so skin pokes through; (6) skirt uses coupled angular `side_slit_width` + A-line flare (trapezoid fan), bodice widths are hardcoded, and custom/proportion clamps are narrow (`fan_scale <= 1.5`). | `src/app/characters/kurenai_kunoichi.hpp:251-425, 612-675, 890-928, 955` |
 
 ---
 
-## 2. 三大主题程序化大型版空间蓝图（各自独立模块）
+## Phased Implementation Plan
 
-模块化目录 `src/app/mega_venues/`（增量编译快速，彻底避免继续膨胀 `exterior_mesh_builder.hpp` 与 `main.cpp`）：
-- `mega_venue_types.hpp`：共享分块结构 `MegaVenueMeshes`（含 opaque 分区块、translucent 玻璃/光束块、3D 纹理标牌块、Interior Mapping 天际线块）、AABB 与视锥裁剪、通用楼梯/围栏/灯具/家具微观原语。
-- `interior_mapping.hpp/.cpp`：`512×512` 室内视差图集 + 城市天际线建筑壳生成器。
-- `mega_venue_graphics.hpp/.cpp`：基于 `gp_ui_subset.ttf` 的程序化 3D 标牌图集（校园标语/楼层牌/科室牌、夜店霓虹灯箱/舞池屏幕/包厢门牌、写字楼大堂Logo墙/楼层导览/屋顶观景牌）。
-
-### 2.1 Mega 90 年代校园 (`src/app/mega_venues/mega_school.hpp/.cpp`) — 露天开阔完整校园
-- **环境气质**：真正开阔的露天天空（延续并强化 50% 午后暖阳 / 25% 雨天课间 / 25% 黄昏晚自习三种天色与光影）、围墙绿树、塑胶跑道操场、双篮架篮球场、升旗台与红旗、自行车棚、露天小卖部亭、多层半开放外廊教学楼。
-- **Archetype A (`MegaA` — U 型合围教学楼校园，`72 m × 68 m`)**：
-  - 1F (`y = 0.0`)：男厕出来直接步入主教学楼南连廊（保留经典走廊气息与储物柜），东西两翼合围中央广场，前方便是开阔中庭、升旗台、全尺寸篮球场、红白跑道操场与露天校园小卖部！
-  - 东西双楼梯间平滑爬升至 **2F (`y = 3.80 m`)** 与 **3F (`y = 7.60 m`)** 露天环廊，凭栏可俯瞰整座操场、球场与教学楼群；远景宿舍楼与实验楼立面使用 Interior Mapping 视差窗。
-- **Archetype B (`MegaB` — 双翼空中连廊校园，`74 m × 68 m`)**：
-  - 男厕出口直通宽阔中央过厅广场，左右分立 **东教学楼** 与 **西实验综合楼**（各 2–3 层），在 **2F (`y = 3.80 m`)** 横跨一座可自由行走的 **全景玻璃空中连廊（Skybridge）**，俯瞰下方林荫步道、操场看台、篮球场与小卖部。
-- **种子驱动随机化**：每层每翼随机生成 **3、4 或 5 间可进入功能室**，从 8 类校园设施池（经典教室、理化实验室、复古 CRT 微机室、校园图书馆、音乐美术教室、教师办公室、校医务室、小卖部/食堂）确定性抽取并布置专属家具、拾取物（8–10 个野味饮品+憋意道具）与校园 NPC（小卖部摊主、巡逻教导主任、教室补觉同学）。
-
-### 2.2 Mega 赛博夜店综合体 (`src/app/mega_venues/mega_nightclub.hpp/.cpp`) — 低层高、大横展霓虹综合体
-- **环境气质**：严格保持 **1–2 层低层高 + 超大水平展开** 的暗调霓虹室内巨型综合体（绝不做成多层写字楼堆叠），配重低音灯架、斜射半透明激光光束锥、霓虹灯带与 3 套随机霓虹主题色（赛博青品红 / 紫罗兰金 / 酸橙猩红）。
-- **Archetype A (`MegaA` — 下沉舞池中庭巨型夜店，`58 m × 54 m`, `1F + 2F 环绕夹层`)**：
-  - 男厕出口接入天鹅绒围栏衣帽间/迎宾玄关 → 豁然开朗的 **9.5 m 挑高巨型中央舞池主厅**（巨型 DJ 台、发光均衡器幕墙、重低音音箱阵列、钢桁架灯光与半透明激光束）。
-  - 东西双霓虹楼梯通向 **2F 环绕 VIP 夹层观景廊 (`y = 3.80 m`)**（高空酒水吧台、香槟皮沙发卡座、玻璃护栏俯瞰主舞池）。
-  - 1F 周边连通主吧台区与随机 **3–5 间侧翼酒廊/KTV VIP 包厢/复古街机角/DJ 设备间/霓虹拍照亭**；完整保留并高亮展示 15/15/34/34/2 兔女郎服务员 NPC！
-- **Archetype B (`MegaB` — 霓虹后巷与多翼夜店综合体，`62 m × 56 m`, `1F + 局部 VIP 观景台`)**：
-  - 男厕出口步入霓虹前厅，一条可自由穿行的 **湿漉漉赛博霓虹后巷中庭**（两侧高耸楼宇立面采用 **Interior Mapping** 视差亮窗 + 霓虹招牌 + 空调外机 + 路灯）将 **主电音舞池大厅**、**复古街机与鸡尾酒长吧翼**、**VIP 卡拉 OK 包厢长廊** 及 **高架 VIP 俯瞰台 (`y = 3.40 m`)** 串联为横向漫游迷宫。
-- **种子驱动随机化**：随机 3–5 间 VIP 包厢/功能区、随机设施组合、随机霓虹配色、8–10 个调酒/能量饮/续命道具、兔女郎 NPC 与氛围蹦迪/驻场角色。
-
-### 2.3 Mega 机关写字楼 (`src/app/mega_venues/mega_office.hpp/.cpp`) — 高耸多层垂直大楼 + 全景屋顶天际线
-- **环境气质**：气派又带一丝“一本正经荒诞感”的真正垂直多层办公大楼，大面积落地玻璃幕墙将楼外 **360° 壮丽城市天际线（Interior Mapping 视差亮灯摩天楼群）** 尽收眼底！
-- **Archetype A (`MegaA` — 核心筒全景写字楼大厦，`46 m × 44 m`, `1F 大堂 + 2F + 3F + 屋顶观景台 y = 11.40 m`)**：
-  - **1F (`y = 0.0`)**：宏伟石材大堂（刷卡安检闸机、前台总服务台、企业标语背景墙、4 部电梯厅、大堂咖啡亭），并可走出正门踏上 **露天城市入口广场** 抬头仰望四周百米摩天楼群！
-  - **中央核心筒步行楼梯间**：从 1F (`0.0 m`) → 2F (`3.80 m`) → 3F (`7.60 m`) → **屋顶全景露台与观景平台 (`11.40 m`)** 全程顺畅爬升。
-  - **2F / 3F 环绕全景幕墙走廊**：四周落地玻璃幕墙尽揽窗外 Interior Mapping 城市夜景/晨景，每层随机划分 **3–5 间功能区/部门**（开放式工位区、玻璃大会议室、落地窗角部总监办公室、红蓝闪烁服务器机房、堆满公文的档案室、茶水咖啡间、文印复印室）。
-  - **屋顶全景观景平台 (`y = 11.40 m`)**：玻璃安全护栏、停机坪标线、楼顶暖通机组、休闲长椅、观景望远镜与限定饮品，360° 无遮挡饱览千窗亮灯的 3D 视差城市天际线！
-- **Archetype B (`MegaB` — 政务中庭双翼机关大楼，`50 m × 46 m`, `1F 政务中庭 + 2F/3F 双翼 + 空中连廊屋顶观景台 y = 11.40 m`)**：
-  - 挑高 `11.4 m` 宏大政务中庭大厅（红毯仪式主楼梯、花岗岩立柱、行政服务台、大厅标语横幅、观光电梯井），向东西延展三层部门双翼（每翼随机 3–5 间科室）与顶部 **全景天台观景廊 (`y = 11.40 m`)**，同样被 360° Interior Mapping 都市摩天楼群环抱。
+### Phase 1 — Mega-Venue Structural Bugfixes & Spacebar Rush Removal [DONE]
+1. **Zero Z-Fighting Staircase Builder (`src/app/mega_venues/mega_venue_types.hpp`)**:
+   - Refactor `add_staircase_mesh()` so each step's riser terminates cleanly at `sy_top - 0.040f` (inset `0.015 m` horizontally from tread edges), each solid tread occupies `[sy_top - 0.040f, sy_top]` with exact non-overlapping run boundaries (`sz0..sz1` / `sx0..sx1`), and optional `neon_nosing` mounts cleanly proud of the front riser face (`>= 0.014 m` clear separation, never coplanar with tread top).
+2. **Exact Non-Overlapping Slab-With-Openings & Stairwell Guardrail Helpers (`src/app/mega_venues/mega_venue_types.hpp`)**:
+   - Add `SlabOpening { float x0, x1, z0, z1; uint8_t open_side; }` (`0=-Z, 1=+Z, 2=-X, 3=+X` indicating the stair arrival side left open).
+   - Add `add_slab_with_openings(...)` to recursively partition any slab rectangle around 1..N openings into strictly disjoint sub-rectangles (zero coplanar overlap anywhere).
+   - Add `add_stairwell_opening_guardrails(...)` to frame the 3 non-entry edges of each opening with matching glass/metal balustrades.
+3. **Cut Real Openings Across Office & Nightclub (`mega_office.cpp`, `mega_nightclub.cpp`)**:
+   - **Office MegaA**: Cut exact non-overlapping central core openings on `2F`/`3F` (`[-6.0, 6.0]×[15.4, 23.0]`, fixing existing `0.2 m` overlap) and cut Flight 3 opening (`[2.35, 5.85]×[15.35, 23.05]`, North open) in the `RF` Rooftop slab with 3-side glass guardrails.
+   - **Office MegaB**: Cut exact stairwell openings in `2F` & `3F` West/East wing slabs around all 4 atrium staircases (`1F→2F`, `2F→3F`) and cut the North Glass Stair opening (`[-2.25, 2.25]×[31.95, 39.65]`, North open) in the `RF` Rooftop slab with 3-side glass guardrails.
+   - **Nightclub MegaA (`Atrium Megaclub [2F]`)**: Cut exact stairwell openings (`[-19.05, -15.55]×[34.15, 41.45]` & `[15.55, 19.05]×[34.15, 41.45]`, North open) in West & East `2F` Mezzanine slabs and frame the 3 non-entry sides with neon-trimmed glass guardrails.
+   - **Nightclub MegaB**: Add clean edge guardrails along the `2F` Elevated Deck non-entry boundary (`z = 35.2` outside `[-22.2, -18.8]`).
+4. **Fix School `2F` Stair Headroom & Landings (`src/core/mega_venue_layout.hpp`, `src/app/mega_venues/mega_school.cpp`)**:
+   - Relocate `School MegaB` `3F` stair top landings from `z ∈ [31.2, 34.4]` to `z ∈ [29.0, 32.2]` (flush with `2F→3F` stair top at `z = 32.2`, zero overhang over the staircase!) and update the `3F` portal accordingly.
+   - Align `2F` North stair landings flush at `z ∈ [39.4, 42.6]` (zero `0.2 m` overlap with `1F→2F` stairs) and add waist-high safety parapets around the open landing perimeter.
+   - Raise red-tiled roof slabs cleanly (`y_roof = kF3 + kH + 0.45f = 11.50f`) and trim their north overhang cleanly back (`z <= 31.8` in MegaB; `z <= 29.8` in MegaA) so **every** stair step and landing has `>= 3.4 m` (`>> 2.8 m`) clear headroom.
+   - Separate `MegaB` basketball court (`court_cz = 43.2f`) and running track (`track_cz = 56.5f`) cleanly on the north playground.
+5. **Remove Spacebar "Rush to Restroom" Binding (`src/core/game_session.hpp`, `assets/i18n/{en-US,zh-CN,zh-TW}.json`)**:
+   - In `step_lobby()` (`game_session.hpp:2799`): change `if (in.rush_pressed || pulse)` → `if (in.rush_pressed)`.
+   - In `step_approach()` (`game_session.hpp:2873`): change `if (pulse || in.rush_pressed)` → `if (in.rush_pressed)` (also syncing `snap_.approach_rushing = true;`).
+   - Keep all other `pulse_pressed` interactions intact (Final Drop, cough, QTE, NPC/Coser dialogue, faucet/stealth-wash, door push, next-round/retry).
+   - Remove stale `Space` rush hints from `hud.rush` (`[R]` rush) and `hud.lobby_controls` in `en-US.json`, `zh-CN.json`, `zh-TW.json`; verified `tools/subset_fonts.py --verify-font` (`1917` glyphs, `0` missing).
 
 ---
 
-## 3. 分阶段实施与验证清单
+### Phase 2 — Mega-Venue Seed-Randomized Rich Interior & Rooftop Density [DONE]
+All dressing uses deterministic `Pcg32` seeded from `ev.mega_seed` while strictly respecting walkable paths and stairwells:
+1. **Mega Nightclub (`src/app/mega_venues/mega_nightclub.cpp`)**:
+   - **`2F` Mezzanine & Overlook Deck**: Replace the 4 bare cylinders with lush seed-varied zones along both West & East `2F` wings (L-shaped/curved velvet VIP lounge booths, glowing cocktail tables with bottles, glasses & ice buckets, brass velvet-rope stanchions, retro arcade cabinets with lit screens/marquees, compact neon side-bars with stools & backlit bottle shelves, glowing wall posters/light frames, speaker stacks, and overhead steel lighting trusses with angled colored spotlight cones).
+   - **Sky-Bar & `1F` Foyer/Alley**: Upgrade the `2F` South Sky-Bar with barstools, tiered glowing bottle racks, overhead hanging glass rack & neon frame; enrich `1F` dancefloor edges and `MegaB` neon back-alley with seed-varied tables, vending/poster clusters, and neon accents.
+2. **Mega Office (`src/app/mega_venues/mega_office.cpp`)**:
+   - **Furnished Rooftop Terrace (`RF`, MegaA & MegaB)**: Add twin detailed industrial HVAC chiller units with metallic ductwork & fan grilles, mechanical penthouse door/louvers, elevated rooftop water tower on steel legs, wooden perimeter planter boxes with stylized trees/shrubs, patio café table sets with angled sun umbrellas & chairs, rooftop vending/hydration station, warm bollard path lights, and seed-varied lounge/garden arrangements.
+   - **Dense Office Floors (`1F..3F`)**: Upgrade `add_office_department_props()` with seed-randomized desk/chair clusters, keyboard/mug/paper props, office chairs, tall potted plants, water coolers, conference projection screens/whiteboards, and hallway filing/bench/plant accents.
+3. **Mega School (`src/app/mega_venues/mega_school.cpp`)**:
+   - Enrich corridors & `2F`/`3F` balconies with bulletin/honor boards, potted hallway plants, trash cans, drinking fountains, and extra locker runs; enrich classrooms with denser desk/chair rows, book stacks, and seed-varied props; enrich courtyard & sports field with team benches, scoreboard board, parked bicycles under the shed, and tuck-shop patio tables/umbrellas.
 
-- [x] **Phase 0 — 同步 `dev@327ae3c`、代码审计、撰写本 `plan.md`**
-- [x] **Phase 1 — 核心层扩展（`src/core/exterior_venue.hpp`, `src/core/mega_venue_layout.hpp`, `src/core/run_generator.hpp`, `src/core/game_session.hpp`）**
-  - 新增 `ExteriorEdition` (`Classic`/`MegaA`/`MegaB`)、`ElevatedFloorZone`、`StairRamp`、`MegaRoomRecord`、`y_min` 分层碰撞与 `resolve_combined_walk_3d`；
-  - 完整实现 3 大主题 1/3 : 1/3 : 1/3 确定性抽取、6 套 Mega 原型布局规格与房间/设施/楼梯/拾取物/NPC 生成；
-  - `GameSession` 接入 `player_floor_y` 平滑上下楼、Mega 区域步速、跨楼层 Rush 归位与 HUD 信息同步。
-- [x] **Phase 2 — RHI Interior Mapping 全景天际线着色器与共享基础模块**
-  - `src/rhi/shaders.hpp` + `rhi.hpp` + `rhi_gl.hpp` 接入 `InteriorMap` 着色器管线；
-  - 新增 `src/app/mega_venues/mega_venue_types.hpp`、`interior_mapping.hpp/.cpp`（512×512 室内图集 + 城市天际线构建）、`mega_venue_graphics.hpp/.cpp`（3D 标牌图集）。
-- [x] **Phase 3 — 三大主题独立 Mega 3D 场景建造（各自 `.cpp`）**
-  - `src/app/mega_venues/mega_school.hpp/.cpp`（U 型合围校园 + 双翼连廊校园，露天操场/篮球场/升旗台/多层廊道/8 类功能室）；
-  - `src/app/mega_venues/mega_nightclub.hpp/.cpp`（下沉中庭巨型夜店 + 霓虹后巷综合体，1–2 层横展/VIP 夹层/舞池灯光/包厢街机）；
-  - `src/app/mega_venues/mega_office.hpp/.cpp`（核心筒全景大厦 + 政务中庭双翼大楼，1F–3F + 11.4m 屋顶观景台 + 360° Interior Mapping 天际线）。
-- [x] **Phase 4 — 应用渲染管线、UI/HUD、i18n 与字体子集重构**
-  - `CMakeLists.txt` 版本升至 `0.1.15.1` 并纳入新 `.cpp` 源文件；
-  - `src/app/main.cpp` 集成 Mega 分块视锥裁剪渲染、Interior Mapping 绘制、远裁剪面 `380.0f`、主题光影调优、Web 调试导出 `gp_web_force_venue_edition` / `gp_web_debug_move_door_frame_3d` 与 `gp_web_get_hud_json` 扩展字段；
-  - `web/index.html` 展示当前版本原型与楼层提示 (`1F/2F/3F/RF`)；
-  - 同步补齐 `assets/i18n/{en-US,zh-CN,zh-TW}.json` 并通过 `tools/subset_fonts.py` 重建与校验 `assets/fonts/gp_ui_subset.ttf`（1917 字形，0 缺失）。
-- [x] **Phase 5 — 确定性/分布/连通性单元测试 + E2E 多机位视觉自审与精修循环**
-  - 本地 45/45 单元测试（13,706,095 断言，0 失败，0 警告）通过 300 种子 1:2 (`1/3:1/3:1/3`) 分布检验、比特级确定性检验、6 套 Mega 原型全楼梯连续爬升与 11.4m 屋顶 Rush 检验；
-  - 首轮 9 机位 WebGL2 渲染帧视觉自审并完成精修：
-    - 为 Interior Mapping 片元着色器增加远距/掠射角抗闪烁滤波与高楼发光楼冠灯带，消除远景与陡角百叶窗摩尔纹；
-    - 畅通 Mega School A 2F/3F 中央观景柱廊视口，无遮挡俯瞰升旗台、篮球场与跑道；
-    - 丰富 Mega Nightclub A/B 两侧霓虹灯柱、2F 夹层鸡尾酒高脚桌与霓虹后巷竖向灯牌及湿路面反光条；
-    - 修正 Mega Office A 大堂总部 Logo 墙与楼梯交叠，补齐大堂灯带吊顶、大理石立柱、闸机玻璃门与 3F 办公显示器防 Z-fighting 偏移；校正 11.4m 屋顶观景台 E2E 机位并补拍 Mega Office B 中庭与屋顶全景帧。
+---
+
+### Phase 3 — Synchronized `spine_sway` + Lightweight Humanoid Pose Rig & Studio Controls [DONE]
+1. **Parameterized Spine Curvature (`bunny_sdf_body.hpp`, `rhi.hpp`, `rhi_gl.hpp`, `shaders.hpp`)**:
+   - Add `float spine_sway_x{1.0f};` and `float spine_sway_z{1.0f};` to `BodyProportionParams` (wide range `[-2.5f, 3.5f]`; `AnimeBunnyGirl` keeps `1.0f` default for zero visual regression; `Kurenai` defaults to `spine_sway_x = 0.0f`, `spine_sway_z = 0.0f` clean symmetric rest stance).
+   - Add `spine_x(y, sway_x)` / `spine_z(y, sway_z)` overloads (retaining 1-arg `spine_x(y)` / `spine_z(y)` at `1.0f` for backward compatibility) and thread active sway through SDF evaluation, body/limb/head/outfit builders (`bunny_sdf_body.hpp`, `bunny_head_hair.hpp`, `kurenai_kunoichi.hpp`, `comic_con_cosers.hpp`).
+   - Add `spine_sway_x` / `spine_sway_z` to `rhi::SceneUniforms` → `uSpineSwayX`, `uSpineSwayZ` uniforms in `kBunnyFragBody` (`CHANNEL B` & `CHANNEL D`) so bodysuit princess seams and fishnet stockings stay 1:1 synchronized at every sway value.
+2. **Lightweight POD Humanoid Pose Rig & Skinning Layer (`src/app/character_pose_rig.hpp` NEW)**:
+   - Define POD `CharacterPoseParams` (pelvis vertical offset + pitch/yaw/roll; spine, chest, neck, head pitch/yaw/roll; L/R shoulder, upper arm, elbow bend/twist, wrist, hip, knee bend, ankle rotations) with `is_identity()` fast-path and named preset table (`Straight Rest / A-Pose`, `Classic Contrapposto`, `Idle Breath`, `Wave`, `Hip-Hand`).
+   - Build a clean anatomical `HumanoidSkinCache` computed once per mesh build (assigning smooth normalized 4-bone weights from rest-pose vertex position + UV channel hints so body, bodice, skirt, obi, bow, arms, `kote`, fan, sandals, and hair deform cohesively together with zero drift or tearing).
+   - Provide fast CPU Linear-Blend Skinning (`apply_humanoid_pose()` + safe normal re-normalization + foot grounding option) running in `< 0.5 ms` per tweak/frame — **no SDF rebake needed** on pose edits or live Idle Animation!
+3. **Character Studio Controller & UI (`character_studio.hpp`, `main.cpp`, `CMakeLists.txt`, `web/character.html`)**:
+   - Cache `rest_mesh_` + `skin_cache_` inside `CharacterStudioController`; pose tweaks and optional live `Idle Animation Preview` deform `rest_mesh_` → `posed_mesh_` and update GPU buffers via `replace_static_mesh`.
+   - Export `_gp_studio_set_pose_params`, `_gp_studio_apply_pose_preset`, `_gp_studio_reset_pose` to WebAssembly; expose `pose` state in `stats_json()`.
+   - Add collapsible **"Pose & Action"** panel in `web/character.html` with one-click Pose Presets, Idle Animation toggle, grouped joint sliders with `default → current` click-to-reset diff pills, Copy C++ struct, JSON preset export/import (`gp_character_studio_v3`), and `window.gpStudio` pose methods.
+   - Increase Studio camera max zoom distance (`5.5 m → 15.0 m`) so extreme props (e.g. 3 m giant fan or tall scales) can be inspected comfortably.
+
+---
+
+### Phase 4 — Kurenai (`kurenai_kunoichi.hpp`) Mesh/Trim Polish, Independent Rectangular Skirt/Bodice Widths & Generous Ranges [DONE]
+1. **Fix All 5 Verified Defects in `src/app/characters/kurenai_kunoichi.hpp`**:
+   - **Connected Shoulder Straps**: Derive the top rings of front bodice panels (`2a`) and back panel (`2b`) and the front/back boundary curves of shoulder straps (`2c`) from one shared crest anchor helper (exact matching inner/outer X, Y, Z across any `front_bodice_width` / `back_bodice_width`), closing the bare-skin gap completely front and back.
+   - **Smooth Parametric Undershorts**: Replace raw centroid-filtered SDF triangles in `append_kunoichi_undershorts` with a smooth parametric SDF-sampled garment shell with a clean horizontal waist rim tucked strictly inside the obi/skirt clearance (`y_top = anc.y_bot - 0.012f`, tight `0.0018 m` body offset vs skirt's `>= 0.014 m` clearance), eliminating the black sawtooth triangle ring and right-hip side-slit tearing completely.
+   - **Hard-Edged Zero-Bleed Trim Borders**: Add crisp duplicated-boundary strip emission (`append_crisp_cloth_patch`) so Crimson → Gold → White transitions along bodice side cutouts, white `Eri` lapels, back panel, shoulder straps, skirt panels, back bow, and folding fan have razor-sharp hard edges with zero GPU vertex-color bleed halo.
+   - **Cleanly Tucked Front White `Eri` Lapel**: End both lapels cleanly inside the upper obi (`y_bot = obi_yc + 0.006f`) with smoothly tapered offset into the obi interior and flush left-over-right V-crossover overlap (zero dangling white tongue, zero red triangle gap).
+   - **Curved-Spline Forearm Guard (`Kote`) & Natural Left Hand**: Loft each `kote` directly along the curved Catmull-Rom forearm spline segments (sampling the exact `centers[r]` & `rads[r] + 0.0055f` clear of `keys[4]`) so zero skin pokes through; give the left hand natural gentle finger splay and ergonomic knuckle curl.
+2. **Independent Rectangular Front/Back Skirt Panels & Adjustable Bodice Widths**:
+   - Replace coupled `side_slit_width` with:
+     - `front_skirt_width` (physical half-width in meters, default `0.145f`)
+     - `back_skirt_width` (physical half-width in meters, default `0.155f`)
+     - `skirt_flare` (default `0.00f` — straight rectangular vertical drape maintaining only minimum SDF hip/glute clearance)
+     - `front_bodice_width` (default `1.00f` — independent front top fabric width multiplier)
+     - `back_bodice_width` (default `1.00f` — independent back top fabric width multiplier)
+   - Map `u ∈ [0, 1]` at each skirt ring `y` to physical horizontal half-width `hw(y) = target_hw + skirt_flare * v_down` converted cleanly to angle `asin(clamp(hw(y) / r_ring, ...))` so the side edges hang near-vertically as crisp rectangular kimono drapes rather than wide trapezoid fans.
+3. **Generously Widened Parameter Bounds Across Custom, Body & Pose Sliders**:
+   - Widen `kKurenaiCustomParams` (including `fan_scale ∈ [0.0, 15.0]` supporting a ~3 m comedic fan, `kimono_hem_length ∈ [0.05, 1.20]`, `cloth_thickness ∈ [0.001, 0.030]`, `collar_depth ∈ [0.01, 0.35]`, `front_skirt_width`/`back_skirt_width ∈ [0.04, 0.45]`, `skirt_flare ∈ [-0.08, 0.45]`, `front_bodice_width`/`back_bodice_width ∈ [0.35, 1.65]`, `obi_height ∈ [0.03, 0.38]`, `back_bow_scale ∈ [0.0, 4.5]`, `ponytail_length ∈ [0.20, 3.5]`), plus all other `CharacterParamDef` entries (`AnimeBunny`, `Linglong`, `Suyue`, `Mimi`), `BodyProportionParams` (`height_scale ∈ [0.35, 3.0]`, `spine_sway_x`/`z ∈ [-2.5, 3.5]`, limb/head/waist/hip scales `∈ [0.35, 2.8]`), and `CharacterPoseParams` (`[-180, 180]` deg) in `character_registry.hpp`, `character_studio.hpp`, builder headers, and `web/character.html`.
+   - Preserve exact tasteful defaults on load and keep safety guards against `NaN`/`Inf`, divide-by-zero, or inverted degenerate triangles.
+
+---
+
+### Phase 5 — Full Build, Unit Tests & Mandatory Visual Verification [IN PROGRESS]
+1. **Headless Unit Tests (`tests/test_core.cpp`, MSYS2 `g++ -std=c++23 -Werror`) [DONE — 47/47 cases, 19,898,000 assertions PASS]**:
+   - Spacebar (`pulse_pressed`) does NOT rush/teleport in `Lobby` or `Approach`, while `rush_pressed` (`R`) and all other contextual `pulse_pressed` actions still pass.
+   - `spine_sway_x = 0.0f` yields `spine_x(y, 0.0f) == 0.0f`; `1.0f` matches legacy baseline; `CharacterPoseParams` joint rotations produce finite coordinates & unit normals.
+   - Kurenai builds cleanly with defaults AND extreme values (`fan_scale = 14.0f` yielding ~3 m fan span, independent `front_skirt_width` / `back_skirt_width`, `front_bodice_width` / `back_bodice_width`) with zero `NaN`/`Inf` or zero-length normals.
+   - Mega-Venue stair treads have zero coplanar riser/tread overlap and School `2F` stair headroom is `>= 2.8 m`.
+2. **Font Charset & 4-Platform CI + Pages Verification [IN PROGRESS]**:
+   - Verified `tools/subset_fonts.py --verify-font assets/fonts/gp_ui_subset.ttf` (`1917` glyphs, `0` missing).
+   - Push to `dev` only; verify `CI — 4-Platform Build & Headless Tests` (4/4 green) and `Deploy WebAssembly to GitHub Pages` (2/2 green).
+3. **Mandatory Visual Re-Check (`tools/web_smoke_test.mjs` & `tools/character_studio_test.mjs`) [PENDING CI ARTIFACTS]**:
+   - Capture & inspect all 7 required visual verification suites from CI `visual-craft-frames`:
+     1. Office `2F` stairs (zero Z-fighting).
+     2. Office `RF` open stairwell & furnished rooftop.
+     3. Twin-Wing School `2F` stair landing clearance.
+     4. Nightclub `2F` open stairwell.
+     5. Nightclub `2F` furnished interior density.
+     6. Character Studio posing (`Straight Rest`, `Contrapposto`, `Wave`).
+     7. Kurenai front, back, side-slit close-ups + extreme showcase shot (giant ~3 m `fan_scale`).
+   - Re-stage updated `dev` Wasm + `web/character.html` into `build-web/` so the running `http://localhost:8080/character/` server serves the latest build immediately.

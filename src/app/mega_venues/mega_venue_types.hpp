@@ -19,6 +19,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -86,32 +87,50 @@ inline void add_staircase_mesh(
     const float hd = 0.5f * (z1 - z0);
     const float y_lo = std::fmin(sr.y0, sr.y1);
     const float dy = (sr.y1 - sr.y0) / static_cast<float>(step_count);
+    constexpr float kTreadThick = 0.040f; // Solid tread slab [sy_top - 0.040, sy_top]; riser strictly below!
 
     for (int i = 0; i < step_count; ++i) {
         const float t0 = static_cast<float>(i) / static_cast<float>(step_count);
         const float t1 = static_cast<float>(i + 1) / static_cast<float>(step_count);
         const float sy_top = sr.y0 + dy * (static_cast<float>(i) + (dy >= 0.0f ? 1.0f : 0.0f));
-        const float sy_bot = std::fmax(y_lo, sy_top - 0.34f);
-        const float sy_mid = 0.5f * (sy_top + sy_bot);
-        const float sy_hh  = std::fmax(0.06f, 0.5f * (sy_top - sy_bot));
+        const float riser_top = sy_top - kTreadThick;
+        const float sy_bot = std::fmax(y_lo, sy_top - 0.36f);
+        const float riser_h = riser_top - sy_bot;
+        const float tread_cy = sy_top - 0.5f * kTreadThick;
+
         if (sr.along_z) {
             const float sz0 = z0 + (z1 - z0) * t0;
             const float sz1 = z0 + (z1 - z0) * t1;
             const float szm = 0.5f * (sz0 + sz1);
-            const float szh = 0.5f * (sz1 - sz0);
-            m.add_box({xm, sy_mid, szm}, {hw - 0.06f, sy_hh, szh + 0.01f}, riser_col);
-            m.add_box({xm, sy_top - 0.025f, szm}, {hw - 0.04f, 0.025f, szh + 0.02f}, tread_col);
+            const float szh = std::fmax(0.02f, 0.5f * (sz1 - sz0) - 0.002f);
+            // Solid tread cap (strictly non-overlapping between adjacent steps and strictly above riser!)
+            m.add_box({xm, tread_cy, szm}, {hw - 0.04f, 0.5f * kTreadThick, szh}, tread_col);
+            // Supporting riser/carriage strictly below riser_top (ZERO coplanar top/side faces with tread!)
+            if (riser_h > 0.012f) {
+                const float r_cy = 0.5f * (sy_bot + riser_top);
+                m.add_box({xm, r_cy, szm}, {hw - 0.065f, 0.5f * riser_h, std::fmax(0.01f, szh - 0.012f)}, riser_col);
+            }
             if (neon_nosing) {
-                const float edge_z = (dy >= 0.0f) ? sz0 : sz1;
-                m.add_box({xm, sy_top - 0.015f, edge_z}, {hw - 0.08f, 0.014f, 0.018f}, neon_col);
+                // Mount neon strip cleanly proud of front riser edge (0.014m clear separation, never coplanar with tread top)
+                const float nose_dir = (dy >= 0.0f) ? -1.0f : 1.0f;
+                const float edge_z = ((dy >= 0.0f) ? sz0 : sz1) + nose_dir * 0.014f;
+                m.add_box({xm, sy_top - 0.022f, edge_z}, {hw - 0.07f, 0.012f, 0.010f}, neon_col);
             }
         } else {
             const float sx0 = x0 + (x1 - x0) * t0;
             const float sx1 = x0 + (x1 - x0) * t1;
             const float sxm = 0.5f * (sx0 + sx1);
-            const float sxh = 0.5f * (sx1 - sx0);
-            m.add_box({sxm, sy_mid, zm}, {sxh + 0.01f, sy_hh, hd - 0.06f}, riser_col);
-            m.add_box({sxm, sy_top - 0.025f, zm}, {sxh + 0.02f, 0.025f, hd - 0.04f}, tread_col);
+            const float sxh = std::fmax(0.02f, 0.5f * (sx1 - sx0) - 0.002f);
+            m.add_box({sxm, tread_cy, zm}, {sxh, 0.5f * kTreadThick, hd - 0.04f}, tread_col);
+            if (riser_h > 0.012f) {
+                const float r_cy = 0.5f * (sy_bot + riser_top);
+                m.add_box({sxm, r_cy, zm}, {std::fmax(0.01f, sxh - 0.012f), 0.5f * riser_h, hd - 0.065f}, riser_col);
+            }
+            if (neon_nosing) {
+                const float nose_dir = (dy >= 0.0f) ? -1.0f : 1.0f;
+                const float edge_x = ((dy >= 0.0f) ? sx0 : sx1) + nose_dir * 0.014f;
+                m.add_box({edge_x, sy_top - 0.022f, zm}, {0.010f, 0.012f, hd - 0.07f}, neon_col);
+            }
         }
     }
 
@@ -269,6 +288,84 @@ inline void add_glass_railing_z(MeshData& op, MeshData& tr, float x, float y, fl
         op.add_box({x, y + 0.5f * height, pz}, {0.035f, 0.5f * height, 0.035f}, post_c);
     }
     tr.add_box({x, y + 0.52f * height, zm}, {0.015f, 0.44f * height, hd - 0.03f}, glass_c);
+}
+
+// =============================================================================
+// Exact Non-Overlapping Slab-With-Openings Partitioner & 3-Side Guardrails
+//   Eliminates buried staircases AND slab-to-slab coplanar Z-fighting!
+// =============================================================================
+struct SlabOpening {
+    float x0{0.0f};
+    float x1{0.0f};
+    float z0{0.0f};
+    float z1{0.0f};
+    // Open arrival side left without guardrail: 0 = -Z, 1 = +Z, 2 = -X, 3 = +X, 4 = none (frame all 4)
+    uint8_t open_side{1u};
+};
+
+// Recursively partitions [x0, x1] x [z0, z1] into strictly disjoint rectangles omitting all holes
+inline void add_slab_with_openings(
+    MeshData& op,
+    float x0, float x1, float z0, float z1,
+    float y_top, float thick, Vec4 col,
+    std::span<const SlabOpening> holes)
+{
+    struct Rect { float x0, x1, z0, z1; };
+    std::vector<Rect> rects;
+    rects.push_back({x0, x1, z0, z1});
+    std::vector<Rect> next;
+
+    for (const auto& h : holes) {
+        next.clear();
+        for (const auto& r : rects) {
+            const float ix0 = std::fmax(r.x0, h.x0);
+            const float ix1 = std::fmin(r.x1, h.x1);
+            const float iz0 = std::fmax(r.z0, h.z0);
+            const float iz1 = std::fmin(r.z1, h.z1);
+            if (ix1 <= ix0 + 1e-4f || iz1 <= iz0 + 1e-4f) {
+                next.push_back(r);
+                continue;
+            }
+            // Split into up to 4 strictly disjoint perimeter rectangles around [ix0, ix1] x [iz0, iz1]
+            if (iz0 > r.z0 + 1e-3f) next.push_back({r.x0, r.x1, r.z0, iz0});   // South strip
+            if (iz1 < r.z1 - 1e-3f) next.push_back({r.x0, r.x1, iz1,  r.z1});  // North strip
+            if (ix0 > r.x0 + 1e-3f) next.push_back({r.x0, ix0,  iz0,  iz1});   // West middle strip
+            if (ix1 < r.x1 - 1e-3f) next.push_back({ix1,  r.x1, iz0,  iz1});   // East middle strip
+        }
+        rects.swap(next);
+    }
+
+    const float hh = 0.5f * thick;
+    const float yc = y_top - hh;
+    for (const auto& r : rects) {
+        const float hw = 0.5f * (r.x1 - r.x0);
+        const float hd = 0.5f * (r.z1 - r.z0);
+        if (hw < 0.02f || hd < 0.02f) continue;
+        op.add_box({0.5f * (r.x0 + r.x1), yc, 0.5f * (r.z0 + r.z1)}, {hw, hh, hd}, col);
+    }
+}
+
+// Frames the 3 non-entry edges of a rectangular stairwell opening with clean safety guardrails
+inline void add_stairwell_opening_guardrails(
+    MeshData& op, MeshData& tr,
+    const SlabOpening& h, float y_floor, float rail_h,
+    Vec4 post_c, Vec4 glass_c,
+    bool skip_neg_z = false, bool skip_pos_z = false,
+    bool skip_neg_x = false, bool skip_pos_x = false)
+{
+    constexpr float kPad = 0.05f;
+    if (h.open_side != 0u && !skip_neg_z) {
+        add_glass_railing_x(op, tr, h.x0 - kPad, h.x1 + kPad, y_floor, h.z0 - kPad, rail_h, post_c, glass_c);
+    }
+    if (h.open_side != 1u && !skip_pos_z) {
+        add_glass_railing_x(op, tr, h.x0 - kPad, h.x1 + kPad, y_floor, h.z1 + kPad, rail_h, post_c, glass_c);
+    }
+    if (h.open_side != 2u && !skip_neg_x) {
+        add_glass_railing_z(op, tr, h.x0 - kPad, y_floor, h.z0 - kPad, h.z1 + kPad, rail_h, post_c, glass_c);
+    }
+    if (h.open_side != 3u && !skip_pos_x) {
+        add_glass_railing_z(op, tr, h.x1 + kPad, y_floor, h.z0 - kPad, h.z1 + kPad, rail_h, post_c, glass_c);
+    }
 }
 
 // Forward declarations of theme-independent modular builders (.cpp files)

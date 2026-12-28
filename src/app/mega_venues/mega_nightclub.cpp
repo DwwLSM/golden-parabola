@@ -172,6 +172,7 @@ inline void add_club_booth_interior(MeshData& op, const MegaRoomRecord& r, const
 
 MegaVenueBundle build_mega_nightclub_meshes(const ExteriorVenueSpec& ev) {
     MegaVenueBundle bundle{};
+    Pcg32 rng(splitmix64(ev.mega_seed ^ 0xC7BE73E54ULL), 0x4E04D345ULL);
     const NeonPalette pal = get_neon_palette(ev.mega_accent_palette);
     bundle.sky_color = {0.09f, 0.07f, 0.18f};
     bundle.skyline_night_mix = 0.90f;
@@ -231,30 +232,146 @@ MegaVenueBundle build_mega_nightclub_meshes(const ExteriorVenueSpec& ev) {
         add_dj_stage_and_truss(ch_arena.mesh, ch_beams.mesh, ch_signs.mesh, 0.0f, 40.4f, kH, pal);
 
         // 2F Wrap-Around VIP Mezzanine Balconies + South Sky-Bar Overlook Bridge (y = 3.80)!
-        ch_wings.mesh.add_box({-16.3f, kF2 - 0.14f, 27.2f}, {3.1f, 0.14f, 17.2f}, {0.14f, 0.14f, 0.24f, 1.0f});
-        ch_wings.mesh.add_box({ 16.3f, kF2 - 0.14f, 27.2f}, {3.1f, 0.14f, 17.2f}, {0.14f, 0.14f, 0.24f, 1.0f});
-        ch_wings.mesh.add_box({  0.0f, kF2 - 0.14f, 12.0f}, {13.4f, 0.14f, 2.4f}, {0.14f, 0.14f, 0.24f, 1.0f});
+        // Cut TRUE rectangular stairwell openings around West & East staircases (ZERO buried stairs!)
+        const SlabOpening club_hole_w{-19.05f, -15.55f, 34.15f, 41.45f, 1u};
+        const SlabOpening club_hole_e{ 15.55f,  19.05f, 34.15f, 41.45f, 1u};
+        const Vec4 mezz_fl{0.14f, 0.14f, 0.24f, 1.0f};
+        // Extend outer VIP lounge floor platforms to the outer walls (+-27.0) for lush furnished wings!
+        add_slab_with_openings(ch_wings.mesh, -27.0f, -13.2f, 10.0f, 44.4f, kF2, 0.28f, mezz_fl,
+                               std::span<const SlabOpening>(&club_hole_w, 1u));
+        add_slab_with_openings(ch_wings.mesh,  13.2f,  27.0f, 10.0f, 44.4f, kF2, 0.28f, mezz_fl,
+                               std::span<const SlabOpening>(&club_hole_e, 1u));
+        ch_wings.mesh.add_box({  0.0f, kF2 - 0.14f, 12.0f}, {13.2f, 0.14f, 2.4f}, mezz_fl);
+        // Frame the 3 non-entry edges of both 2F stairwell openings with neon-accented glass guardrails!
+        add_stairwell_opening_guardrails(ch_wings.mesh, ch_beams.mesh, club_hole_w, kF2, 1.12f, pal.primary, glass_n);
+        add_stairwell_opening_guardrails(ch_wings.mesh, ch_beams.mesh, club_hole_e, kF2, 1.12f, pal.secondary, glass_n);
+
         // Glowing neon underside trim lining the entire 2F Mezzanine!
         ch_wings.mesh.add_box({-13.2f, kF2 - 0.18f, 27.2f}, {0.06f, 0.06f, 17.2f}, pal.primary);
         ch_wings.mesh.add_box({ 13.2f, kF2 - 0.18f, 27.2f}, {0.06f, 0.06f, 17.2f}, pal.primary);
         ch_wings.mesh.add_box({  0.0f, kF2 - 0.18f, 14.4f}, {13.2f, 0.06f, 0.06f}, pal.secondary);
-        // Vertical neon light pilasters & 2F mezzanine cocktail tables so side walls feel alive!
-        for (float mz = 18.0f; mz <= 36.0f; mz += 6.0f) {
-            ch_wings.mesh.add_box({-26.82f, 5.8f, mz}, {0.06f, 1.8f, 0.10f}, pal.primary);
-            ch_wings.mesh.add_box({ 26.82f, 5.8f, mz}, {0.06f, 1.8f, 0.10f}, pal.secondary);
-            ch_wings.mesh.add_cylinder_y({-15.6f, kF2, mz}, 0.42f, 0.42f, 0.92f, 8, {0.18f, 0.16f, 0.28f, 1.0f});
-            ch_wings.mesh.add_cylinder_y({-15.6f, kF2 + 0.92f, mz}, 0.46f, 0.46f, 0.04f, 8, pal.primary);
-            ch_wings.mesh.add_cylinder_y({ 15.6f, kF2, mz}, 0.42f, 0.42f, 0.92f, 8, {0.18f, 0.16f, 0.28f, 1.0f});
-            ch_wings.mesh.add_cylinder_y({ 15.6f, kF2 + 0.92f, mz}, 0.46f, 0.46f, 0.04f, 8, pal.secondary);
+
+        // --- Rich Seed-Randomized 2F VIP Mezzanine Furnishing (Zero Empty Dark Boxes!) ---
+        const Vec4 velvet_a{0.44f, 0.11f, 0.34f, 1.0f};
+        const Vec4 velvet_b{0.18f, 0.14f, 0.42f, 1.0f};
+        const Vec4 rope_red{0.82f, 0.14f, 0.26f, 1.0f};
+        const Vec4 dark_c{0.14f, 0.15f, 0.24f, 1.0f};
+
+        for (int side = -1; side <= 1; side += 2) {
+            const float sx = static_cast<float>(side);
+            const Vec4 accent = (side < 0) ? pal.primary : pal.secondary;
+            const Vec4 accent2 = (side < 0) ? pal.secondary : pal.primary;
+            const float wall_x = sx * 26.75f;
+            const float lounge_x = sx * 23.4f;
+            const float walkway_x = sx * 15.2f;
+
+            // Overhead steel lighting truss spanning each 2F wing + angled volumetric spotlights!
+            ch_wings.mesh.add_box({sx * 20.5f, kH - 1.25f, 26.0f}, {0.22f, 0.22f, 16.5f}, steel);
+            for (float tz = 14.0f; tz <= 38.0f; tz += 6.0f) {
+                ch_wings.mesh.add_box({sx * 20.5f, kH - 1.50f, tz}, {0.26f, 0.18f, 0.26f}, accent);
+                ch_beams.mesh.add_tapered_limb({sx * 20.5f, kH - 1.58f, tz},
+                                               {sx * 23.2f, kF2 + 0.15f, tz},
+                                               0.14f, 1.25f, 7, (side < 0) ? pal.beam_a : pal.beam_b, false);
+            }
+
+            // 4 Seed-Randomized VIP Lounge / Arcade / Cocktail Side-Bar Bays per Wing (z = 13..31)!
+            for (int bay = 0; bay < 4; ++bay) {
+                const float bz = 13.5f + static_cast<float>(bay) * 5.8f;
+                const uint32_t kind = rng.next_bounded(3u); // 0=VIP Booth, 1=Retro Arcade Corner, 2=Mini Neon Bar
+
+                // Framed glowing neon art poster + vertical LED strip on the outer wall!
+                ch_wings.mesh.add_box({wall_x, kF2 + 2.35f, bz}, {0.06f, 1.10f, 1.85f}, {0.16f, 0.12f, 0.28f, 1.0f});
+                ch_wings.mesh.add_box({wall_x - sx * 0.05f, kF2 + 2.35f, bz}, {0.03f, 0.94f, 1.65f},
+                                      (bay % 2 == 0) ? accent : accent2);
+                ch_wings.mesh.add_box({wall_x - sx * 0.08f, kF2 + 2.35f, bz}, {0.02f, 0.45f, 0.92f}, pal.gold);
+                ch_wings.mesh.add_box({wall_x - sx * 0.04f, kF2 + 2.6f, bz - 2.6f}, {0.06f, 2.2f, 0.10f}, accent);
+
+                if (kind == 0u) {
+                    // Plush U-Shaped Velvet VIP Sofa Booth + Glowing Cocktail Table + Bottles/Ice Bucket + Velvet Ropes!
+                    const Vec4 vcol = (bay % 2 == 0) ? velvet_a : velvet_b;
+                    ch_wings.mesh.add_box({sx * 25.4f, kF2 + 0.36f, bz}, {0.65f, 0.36f, 2.10f}, vcol);
+                    ch_wings.mesh.add_box({sx * 26.1f, kF2 + 0.78f, bz}, {0.18f, 0.44f, 2.10f}, vcol);
+                    ch_wings.mesh.add_box({sx * 23.8f, kF2 + 0.36f, bz - 1.85f}, {1.65f, 0.36f, 0.48f}, vcol);
+                    ch_wings.mesh.add_box({sx * 23.8f, kF2 + 0.36f, bz + 1.85f}, {1.65f, 0.36f, 0.48f}, vcol);
+                    // Glowing cocktail table with silver champagne ice bucket, gold bottle & neon glasses!
+                    ch_wings.mesh.add_box({lounge_x, kF2 + 0.32f, bz}, {0.68f, 0.32f, 1.05f}, dark_c);
+                    ch_wings.mesh.add_box({lounge_x, kF2 + 0.66f, bz}, {0.72f, 0.04f, 1.10f}, accent);
+                    ch_wings.mesh.add_cylinder_y({lounge_x, kF2 + 0.70f, bz}, 0.14f, 0.11f, 0.24f, 8, {0.86f, 0.88f, 0.96f, 1.0f});
+                    ch_wings.mesh.add_cylinder_y({lounge_x, kF2 + 0.90f, bz}, 0.045f, 0.025f, 0.28f, 7, pal.gold);
+                    ch_wings.mesh.add_cylinder_y({lounge_x - sx * 0.25f, kF2 + 0.70f, bz - 0.42f}, 0.045f, 0.03f, 0.14f, 6, accent2);
+                    ch_wings.mesh.add_cylinder_y({lounge_x - sx * 0.25f, kF2 + 0.70f, bz + 0.42f}, 0.045f, 0.03f, 0.14f, 6, pal.primary);
+                    // Brass stanchions & velvet rope flanking VIP booth entry!
+                    for (float rz : {bz - 1.45f, bz + 1.45f}) {
+                        ch_wings.mesh.add_cylinder_y({sx * 20.6f, kF2, rz}, 0.12f, 0.04f, 0.95f, 6, pal.gold);
+                        ch_wings.mesh.add_ellipsoid({sx * 20.6f, kF2 + 0.98f, rz}, {0.06f, 0.06f, 0.06f}, 4, 6, pal.gold);
+                    }
+                    ch_wings.mesh.add_box({sx * 20.6f, kF2 + 0.72f, bz - 0.85f}, {0.03f, 0.035f, 0.58f}, rope_red);
+                } else if (kind == 1u) {
+                    // Retro Glowing Arcade Cabinet Trio + High Stools!
+                    for (int a = -1; a <= 1; ++a) {
+                        const float az = bz + static_cast<float>(a) * 1.25f;
+                        ch_wings.mesh.add_box({sx * 25.4f, kF2 + 0.96f, az}, {0.58f, 0.96f, 0.46f}, dark_c);
+                        ch_wings.mesh.add_box({sx * 24.80f, kF2 + 1.26f, az}, {0.04f, 0.30f, 0.36f}, (a % 2 == 0) ? accent : accent2);
+                        ch_wings.mesh.add_box({sx * 24.80f, kF2 + 1.76f, az}, {0.06f, 0.11f, 0.40f}, pal.gold);
+                        ch_wings.mesh.add_cylinder_y({sx * 23.6f, kF2, az}, 0.18f, 0.05f, 0.68f, 6, steel);
+                        ch_wings.mesh.add_cylinder_y({sx * 23.6f, kF2 + 0.68f, az}, 0.22f, 0.22f, 0.06f, 8, velvet_a);
+                    }
+                } else {
+                    // Stocked 2F Side Neon Bar Counter + Barstools + Lit Multi-Tier Bottle Shelf!
+                    ch_wings.mesh.add_box({sx * 23.4f, kF2 + 0.54f, bz}, {0.55f, 0.54f, 2.05f}, dark_c);
+                    ch_wings.mesh.add_box({sx * 23.4f, kF2 + 1.10f, bz}, {0.62f, 0.045f, 2.12f}, accent);
+                    ch_wings.mesh.add_box({sx * 26.2f, kF2 + 1.25f, bz}, {0.32f, 0.95f, 2.05f}, {0.10f, 0.10f, 0.18f, 1.0f});
+                    for (int b = -3; b <= 3; ++b) {
+                        const float bzp = bz + static_cast<float>(b) * 0.48f;
+                        ch_wings.mesh.add_cylinder_y({sx * 25.95f, kF2 + 1.15f, bzp}, 0.055f, 0.03f, 0.26f, 6, (b % 2 == 0) ? pal.primary : pal.gold);
+                        ch_wings.mesh.add_cylinder_y({sx * 25.95f, kF2 + 1.65f, bzp}, 0.055f, 0.03f, 0.26f, 6, (b % 2 == 0) ? pal.secondary : pal.primary);
+                    }
+                    for (int s = -1; s <= 1; ++s) {
+                        const float szp = bz + static_cast<float>(s) * 1.10f;
+                        ch_wings.mesh.add_cylinder_y({sx * 22.1f, kF2, szp}, 0.16f, 0.045f, 0.76f, 6, steel);
+                        ch_wings.mesh.add_cylinder_y({sx * 22.1f, kF2 + 0.76f, szp}, 0.22f, 0.22f, 0.06f, 8, velvet_b);
+                    }
+                }
+
+                // Walkway cocktail high-top table near the glass balcony overlook (leaving wide clear path!)
+                if (bay < 3) {
+                    ch_wings.mesh.add_cylinder_y({walkway_x, kF2, bz + 2.2f}, 0.28f, 0.08f, 0.96f, 8, dark_c);
+                    ch_wings.mesh.add_cylinder_y({walkway_x, kF2 + 0.96f, bz + 2.2f}, 0.46f, 0.46f, 0.045f, 10, accent);
+                    ch_wings.mesh.add_cylinder_y({walkway_x - sx * 0.14f, kF2 + 1.01f, bz + 2.1f}, 0.04f, 0.025f, 0.16f, 6, pal.gold);
+                    ch_wings.mesh.add_cylinder_y({walkway_x + sx * 0.14f, kF2 + 1.01f, bz + 2.3f}, 0.045f, 0.03f, 0.14f, 6, accent2);
+                }
+            }
+
+            // North End 2F Speaker Stack & DJ Overlook Lounge Sofa (z = 42.8, behind stair arrival!)
+            ch_wings.mesh.add_box({sx * 24.8f, kF2 + 1.35f, 43.2f}, {1.05f, 1.35f, 0.85f}, {0.10f, 0.11f, 0.18f, 1.0f});
+            ch_wings.mesh.add_box({sx * 24.8f, kF2 + 2.05f, 42.32f}, {0.72f, 0.06f, 0.04f}, accent);
+            ch_wings.mesh.add_box({sx * 24.8f, kF2 + 1.15f, 42.32f}, {0.72f, 0.06f, 0.04f}, accent2);
         }
+
         // Glass balustrades along 2F Mezzanine overlooking the dancefloor
         add_glass_railing_z(ch_wings.mesh, ch_beams.mesh, -13.25f, kF2, 14.4f, 44.2f, 1.12f, steel, glass_n);
         add_glass_railing_z(ch_wings.mesh, ch_beams.mesh,  13.25f, kF2, 14.4f, 44.2f, 1.12f, steel, glass_n);
         add_glass_railing_x(ch_wings.mesh, ch_beams.mesh, -13.25f, 13.25f, kF2, 14.38f, 1.12f, steel, glass_n);
-        // 2F Sky-Bar Counter + Sign!
+
+        // Stocked 2F South Sky-Bar Counter + Barstools + Backlit Liquor Shelf + Overhead Glass Rack + Sign!
         ch_wings.mesh.add_box({0.0f, kF2 + 0.54f, 10.75f}, {3.5f, 0.54f, 0.58f}, {0.18f, 0.16f, 0.30f, 1.0f});
-        ch_wings.mesh.add_box({0.0f, kF2 + 1.10f, 10.75f}, {3.6f, 0.04f, 0.64f}, pal.gold);
-        add_sign_quad_xy(ch_signs.mesh, -4.4f, 4.4f, kF2 + 1.95f, kF2 + 3.45f, 8.22f, false, 0.0f, 540.0f, 512.0f, 760.0f);
+        ch_wings.mesh.add_box({0.0f, kF2 + 1.10f, 10.75f}, {3.6f, 0.045f, 0.64f}, pal.gold);
+        // 5 Barstools facing Sky-Bar
+        for (int s = -2; s <= 2; ++s) {
+            const float bx = static_cast<float>(s) * 1.25f;
+            ch_wings.mesh.add_cylinder_y({bx, kF2, 11.78f}, 0.18f, 0.05f, 0.74f, 6, steel);
+            ch_wings.mesh.add_cylinder_y({bx, kF2 + 0.74f, 11.78f}, 0.22f, 0.22f, 0.06f, 8, velvet_a);
+        }
+        // Backlit multi-tier bottle wall behind Sky-Bar (z = 8.95) & overhead neon canopy frame
+        ch_wings.mesh.add_box({0.0f, kF2 + 1.25f, 8.85f}, {3.8f, 1.05f, 0.28f}, {0.10f, 0.10f, 0.18f, 1.0f});
+        for (int b = -5; b <= 5; ++b) {
+            const float bx = static_cast<float>(b) * 0.62f;
+            ch_wings.mesh.add_cylinder_y({bx, kF2 + 1.12f, 9.05f}, 0.055f, 0.03f, 0.28f, 6, (b % 2 == 0) ? pal.primary : pal.gold);
+            ch_wings.mesh.add_cylinder_y({bx, kF2 + 1.66f, 9.05f}, 0.055f, 0.03f, 0.28f, 6, (b % 2 == 0) ? pal.secondary : pal.primary);
+        }
+        ch_wings.mesh.add_box({0.0f, kF2 + 2.72f, 10.75f}, {3.7f, 0.08f, 0.72f}, steel);
+        ch_wings.mesh.add_box({0.0f, kF2 + 2.66f, 11.45f}, {3.7f, 0.04f, 0.04f}, pal.primary);
+        add_sign_quad_xy(ch_signs.mesh, -4.4f, 4.4f, kF2 + 2.95f, kF2 + 4.35f, 8.22f, false, 0.0f, 540.0f, 512.0f, 760.0f);
 
         // West 1F Long Illuminated Cocktail Bar + Retro Arcade Hall!
         ch_wings.mesh.add_box({-23.8f, 0.54f, 20.5f}, {1.85f, 0.54f, 7.4f}, {0.16f, 0.16f, 0.28f, 1.0f});
@@ -328,10 +445,22 @@ MegaVenueBundle build_mega_nightclub_meshes(const ExteriorVenueSpec& ev) {
         ch_arena.mesh.add_box({ 24.0f, 0.5f * kH, 39.25f}, {0.16f, 0.5f * kH, 12.75f}, wall_dk);
         add_dj_stage_and_truss(ch_arena.mesh, ch_beams.mesh, ch_signs.mesh, 0.0f, 49.4f, kH, pal);
 
-        // Elevated VIP DJ Overlook Deck (y = 3.40m) on West Flank of Rave Hall!
+        // Elevated VIP DJ Overlook Deck (y = 3.40m) on West Flank of Rave Hall — richly furnished!
         ch_wings.mesh.add_box({-18.3f, kDeck - 0.14f, 41.6f}, {5.3f, 0.14f, 6.4f}, {0.16f, 0.14f, 0.26f, 1.0f});
         ch_wings.mesh.add_box({-13.0f, kDeck - 0.18f, 41.6f}, {0.06f, 0.06f, 6.4f}, pal.gold);
         add_glass_railing_z(ch_wings.mesh, ch_beams.mesh, -13.05f, kDeck, 35.2f, 48.0f, 1.12f, steel, glass_n);
+        add_glass_railing_x(ch_wings.mesh, ch_beams.mesh, -18.75f, -13.05f, kDeck, 35.25f, 1.12f, steel, glass_n);
+        add_glass_railing_x(ch_wings.mesh, ch_beams.mesh, -23.55f, -13.05f, kDeck, 47.95f, 1.12f, steel, glass_n);
+        // VIP Deck Velvet Sofa, Glowing Champagne Table, Speaker Stack & Overhead Truss Spotlight
+        ch_wings.mesh.add_box({-22.4f, kDeck + 0.38f, 42.0f}, {0.65f, 0.38f, 2.8f}, {0.44f, 0.12f, 0.34f, 1.0f});
+        ch_wings.mesh.add_box({-23.1f, kDeck + 0.80f, 42.0f}, {0.18f, 0.44f, 2.8f}, {0.44f, 0.12f, 0.34f, 1.0f});
+        ch_wings.mesh.add_box({-20.0f, kDeck + 0.34f, 42.0f}, {0.72f, 0.34f, 1.35f}, {0.14f, 0.15f, 0.24f, 1.0f});
+        ch_wings.mesh.add_box({-20.0f, kDeck + 0.70f, 42.0f}, {0.76f, 0.04f, 1.40f}, pal.primary);
+        ch_wings.mesh.add_cylinder_y({-20.0f, kDeck + 0.74f, 42.0f}, 0.14f, 0.11f, 0.24f, 8, {0.86f, 0.88f, 0.96f, 1.0f});
+        ch_wings.mesh.add_cylinder_y({-20.0f, kDeck + 0.94f, 42.0f}, 0.045f, 0.025f, 0.26f, 7, pal.gold);
+        ch_wings.mesh.add_box({-22.6f, kDeck + 1.25f, 46.8f}, {0.85f, 1.25f, 0.75f}, {0.10f, 0.11f, 0.18f, 1.0f});
+        ch_wings.mesh.add_box({-18.5f, kH - 1.15f, 41.6f}, {0.22f, 0.22f, 5.8f}, steel);
+        ch_beams.mesh.add_tapered_limb({-18.5f, kH - 1.35f, 42.0f}, {-20.0f, kDeck + 0.4f, 42.0f}, 0.14f, 1.15f, 7, pal.beam_a, false);
         add_sign_quad_zy(ch_signs.mesh, -23.75f, 38.0f, 45.2f, kDeck + 1.4f, kDeck + 3.0f, true, 0.0f, 540.0f, 512.0f, 760.0f);
     }
 

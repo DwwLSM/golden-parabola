@@ -534,6 +534,8 @@ uniform float uCleavageXOuter;
 uniform float uCleavageAoStrength;
 uniform float uUpperChestNormalBlend;
 uniform float uBodyYScale;
+uniform float uSpineSwayX;
+uniform float uSpineSwayZ;
 
 out vec4 FragColor;
 
@@ -673,7 +675,7 @@ void main() {
         float y = vLocalPos.y / max(uBodyYScale, 0.5);
         float dy_hip = (y - 0.85) / 0.14;
         float dy_ch  = (y - 1.24) / 0.12;
-        float sx = -0.022 * exp(-(dy_hip * dy_hip)) + 0.009 * exp(-(dy_ch * dy_ch));
+        float sx = uSpineSwayX * (-0.022 * exp(-(dy_hip * dy_hip)) + 0.009 * exp(-(dy_ch * dy_ch)));
         float ax = abs(vLocalPos.x - sx);
         float front_w = clamp(vUv.y, 0.0, 1.0);
 
@@ -716,14 +718,14 @@ void main() {
         float stock_dens = clamp((vUv.x - 0.55) / 0.45, 0.0, 2.0);
         float dy_hip = (y - 0.85) / 0.14;
         float dy_ch  = (y - 1.24) / 0.12;
-        float sx = -0.022 * exp(-(dy_hip * dy_hip)) + 0.009 * exp(-(dy_ch * dy_ch));
+        float sx = uSpineSwayX * (-0.022 * exp(-(dy_hip * dy_hip)) + 0.009 * exp(-(dy_ch * dy_ch)));
 
         float dy_pel = (y - 0.84) / 0.11;
         float dy_wst = (y - 1.04) / 0.10;
         float dy_up  = (y - 1.30) / 0.10;
-        float sz = -0.014 * exp(-(dy_pel * dy_pel))
-                 +  0.012 * exp(-(dy_wst * dy_wst))
-                 -  0.010 * exp(-(dy_up * dy_up));
+        float sz = uSpineSwayZ * (-0.014 * exp(-(dy_pel * dy_pel))
+                                +  0.012 * exp(-(dy_wst * dy_wst))
+                                -  0.010 * exp(-(dy_up * dy_up)));
 
         float lx = vLocalPos.x - sx;
         float lz = vLocalPos.z - sz;

@@ -2,27 +2,27 @@
 // =============================================================================
 // src/app/characters/kurenai_kunoichi.hpp — "Kurenai — Crimson Kunoichi"
 //   Original Comic-Con Showcase Coser Built Natively on Universal
-//   BodyProportionParams + Data-Driven Per-Character Custom Parameters!
+//   BodyProportionParams + Spine Sway + Data-Driven Wide-Range Custom Params!
 // =============================================================================
 // 1. State Invariants:
 //    - Emits ONE flat POD `MeshData` grounded cleanly at y = 0.0 m, facing +Z,
 //      with finite vertices, unit normals, and 100% outward-CCW winding.
-//    - Real 3D Layered Cloth Geometry (ZERO body paint!):
-//        * Sleeveless open-side crimson-and-white short kimono bodice with
-//          traditional left-over-right V-neck overlap, layered white silk
-//          collar lapels (`eri`), gold piping, and visible inner lining.
-//        * Layered front & back hanging short-kimono skirt panels with crisp
-//          open side slits, white/gold hem borders, and real wall thickness.
+//    - Real 3D Layered Cloth Geometry (ZERO body paint, ZERO trim color bleed!):
+//        * Shared-crest sleeveless crimson/white kimono bodice with independent
+//          `front_bodice_width` & `back_bodice_width`, seamlessly stitched
+//          shoulder straps, cleanly tucked left-over-right white `eri` lapels,
+//          and hard-edged duplicated-boundary Crimson/Gold/White trims.
+//        * Smooth parametric high-cut undershorts tucked cleanly below the obi
+//          and strictly inside skirt clearance (ZERO black sawtooth triangles!).
+//        * Independent rectangular front & back hanging kimono skirt panels
+//          (`front_skirt_width`, `back_skirt_width`, `skirt_flare`, `kimono_hem_length`)
+//          that drape straight vertically rather than fanning into trapezoids.
 //        * Wide SDF-conforming obi waist sash with gold obijime cord/clasp
 //          and a prominent sculpted 3D back ribbon bow + flowing tails.
-//        * Dedicated rigged kunoichi arms, wrist guards (`kote`), sculpted
-//          hands with individual 2-segment fingers, optional folding fan
-//          (`sensu`), heeled kunoichi sandals with shin lacing, and a lush
-//          12-strand high flowing ponytail with floral kanzashi hairpin.
-//    - Natively wired to ALL 14 universal `BodyProportionParams` AND 8
-//      character-specific custom sliders (`kimono_hem_length`, `cloth_thickness`,
-//      `collar_depth`, `side_slit_width`, `obi_height`, `back_bow_scale`,
-//      `ponytail_length`, `fan_scale`).
+//        * Dedicated rigged kunoichi arms, curved-spline `kote` wrist guards
+//          (ZERO forearm poke-through!), sculpted hands with natural splay &
+//          knuckle curl, folding fan (`sensu`, scales up to ~3m giant comedy fan!),
+//          grounded sandals with shin lacing, and 12-strand flowing ponytail.
 // 2. Ownership & Boundaries:
 //    - Pure C++23 header included by `character_registry.hpp` AFTER
 //      `CharacterBuildContext` is defined. Zero SDL/GL/audio dependencies.
@@ -41,14 +41,18 @@
 namespace gp::app::kurenai {
 
 struct KurenaiCustomParams {
-    float kimono_hem_length{0.275f}; // Skirt panel drop below obi bottom (m) [0.16 .. 0.42]
-    float cloth_thickness{0.0040f};  // Real double-sided kimono cloth thickness (m) [0.0018 .. 0.0080]
-    float collar_depth{0.105f};      // V-neck collar plunge depth below collarbone (m) [0.040 .. 0.175]
-    float side_slit_width{0.36f};    // Open side-slit angular width (rad) [0.18 .. 0.58]
-    float obi_height{0.112f};        // Wide obi waist sash vertical height (m) [0.065 .. 0.165]
-    float back_bow_scale{1.05f};     // Prominent sculpted 3D back ribbon bow scale [0.50 .. 1.65]
-    float ponytail_length{1.00f};    // High flowing ponytail length multiplier [0.55 .. 1.45]
-    float fan_scale{1.00f};          // Right-hand folding fan scale (0 = hidden) [0.00 .. 1.50]
+    float kimono_hem_length{0.275f};  // Skirt drop below obi bottom (m) [0.05 .. 1.20]
+    float cloth_thickness{0.0040f};   // Double-sided kimono cloth thickness (m) [0.001 .. 0.030]
+    float collar_depth{0.105f};       // V-neck collar plunge depth (m) [0.010 .. 0.350]
+    float front_bodice_width{1.00f};  // Front kimono top fabric width multiplier [0.35 .. 1.65]
+    float back_bodice_width{1.00f};   // Back kimono top fabric width multiplier [0.35 .. 1.65]
+    float front_skirt_width{0.145f};  // Front rectangular skirt half-width (m) [0.04 .. 0.45]
+    float back_skirt_width{0.155f};   // Back rectangular skirt half-width (m) [0.04 .. 0.45]
+    float skirt_flare{0.000f};        // Skirt bottom width expansion (m, 0 = straight vertical) [-0.08 .. 0.45]
+    float obi_height{0.112f};         // Wide obi waist sash vertical height (m) [0.030 .. 0.380]
+    float back_bow_scale{1.05f};      // Sculpted 3D back ribbon bow scale [0.00 .. 4.50]
+    float ponytail_length{1.00f};     // High flowing ponytail length multiplier [0.20 .. 3.50]
+    float fan_scale{1.00f};           // Right-hand folding fan scale (0 hides; ~14 => ~3m giant fan!) [0.00 .. 15.0]
 };
 
 namespace detail {
@@ -71,11 +75,17 @@ inline constexpr float kChSatin = 3.95f;
     return {c.x * k, c.y * k, c.z * k, c.w};
 }
 
-// Sample outermost radial distance from contrapposto spine to torso/bust/glute SDF
+[[nodiscard]] inline bool same_col(Vec4 a, Vec4 b) noexcept {
+    return std::fabs(a.x - b.x) < 1e-3f &&
+           std::fabs(a.y - b.y) < 1e-3f &&
+           std::fabs(a.z - b.z) < 1e-3f;
+}
+
+// Sample outermost radial distance from parameterized spine to torso/bust/glute SDF
 [[nodiscard]] inline float sample_torso_r(
     float theta, float y, const bunny_sdf::CharacterGeomParams& gp) noexcept
 {
-    const Vec3 c{bunny_sdf::spine_x(y), y, bunny_sdf::spine_z(y)};
+    const Vec3 c{bunny_sdf::spine_x_for(y, gp), y, bunny_sdf::spine_z_for(y, gp)};
     const Vec3 dir{std::sin(theta), 0.0f, std::cos(theta)};
     const float r_max = 0.28f * std::fmax(1.0f, std::fmax(gp.body.shoulder_width_scale, gp.body.hip_width_scale));
     float r_lo = 0.015f;
@@ -103,8 +113,8 @@ inline constexpr float kChSatin = 3.95f;
     float theta, float y, float r_init, float min_clear,
     const bunny_sdf::CharacterGeomParams& gp) noexcept
 {
-    const float sx = bunny_sdf::spine_x(y);
-    const float sz = bunny_sdf::spine_z(y);
+    const float sx = bunny_sdf::spine_x_for(y, gp);
+    const float sz = bunny_sdf::spine_z_for(y, gp);
     const float st = std::sin(theta), ct = std::cos(theta);
     float r = r_init;
     for (int it = 0; it < 5; ++it) {
@@ -115,16 +125,48 @@ inline constexpr float kChSatin = 3.95f;
     return r;
 }
 
-// Double-sided thick cloth patch with outward-CCW outer face, shaded inner lining,
-// and closed 4-edge thickness walls!
-template <typename PosFn, typename ColFn>
-inline void append_thick_cloth_patch(
+// Build sorted knot list inserting exact color-transition seams into a base uniform grid
+[[nodiscard]] inline std::vector<float> build_knot_grid(
+    int base_segs, std::initializer_list<float> exact_seams)
+{
+    std::vector<float> k;
+    k.reserve(static_cast<std::size_t>(base_segs) + 1u + exact_seams.size());
+    for (int i = 0; i <= base_segs; ++i) {
+        k.push_back(static_cast<float>(i) / static_cast<float>(base_segs));
+    }
+    for (float s : exact_seams) {
+        if (s > 1e-4f && s < 1.0f - 1e-4f) k.push_back(s);
+    }
+    std::sort(k.begin(), k.end());
+    std::vector<float> out;
+    out.reserve(k.size());
+    for (float v : k) {
+        if (out.empty() || (v - out.back()) > 2e-3f) {
+            out.push_back(v);
+        }
+    }
+    if (out.empty() || out.front() > 1e-4f) out.insert(out.begin(), 0.0f);
+    out.front() = 0.0f;
+    if (out.back() < 1.0f - 1e-4f) out.push_back(1.0f);
+    out.back() = 1.0f;
+    return out;
+}
+
+// =============================================================================
+// Double-Sided Thick Cloth Patch with Razor-Crisp Hard-Edged Color Borders!
+//   - Evaluates smooth analytical surface positions P & normals N at exact
+//     knot coordinates `u_knots` x `v_knots`.
+//   - Emits per-cell uniform color quads with duplicated vertices ONLY at
+//     color boundaries -> 100% smooth shading + ZERO GPU color-bleed halos!
+// =============================================================================
+template <typename PosFn, typename CellColFn>
+inline void append_crisp_cloth_patch(
     MeshData& m,
-    int nu,
-    int nv,
+    const std::vector<float>& u_knots,
+    const std::vector<float>& v_knots,
     float thick,
     PosFn&& pos_fn,
-    ColFn&& col_fn,
+    CellColFn&& cell_col_fn,
     Vec2 uv_out,
     Vec2 uv_in,
     bool close_u0 = true,
@@ -132,11 +174,13 @@ inline void append_thick_cloth_patch(
     bool close_v0 = true,
     bool close_v1 = true)
 {
-    const int su = nu + 1;
-    const int sv = nv + 1;
+    const int su = static_cast<int>(u_knots.size());
+    const int sv = static_cast<int>(v_knots.size());
+    if (su < 2 || sv < 2) return;
+    const int nu = su - 1;
+    const int nv = sv - 1;
     const std::size_t total = static_cast<std::size_t>(su) * static_cast<std::size_t>(sv);
     std::vector<Vec3> P(total), N(total);
-    std::vector<Vec4> C(total);
 
     auto at = [su](int iu, int iv) noexcept -> std::size_t {
         return static_cast<std::size_t>(iv) * static_cast<std::size_t>(su) + static_cast<std::size_t>(iu);
@@ -144,9 +188,9 @@ inline void append_thick_cloth_patch(
 
     const float eps = 1e-3f;
     for (int iv = 0; iv < sv; ++iv) {
-        const float v = static_cast<float>(iv) / static_cast<float>(nv);
+        const float v = v_knots[static_cast<std::size_t>(iv)];
         for (int iu = 0; iu < su; ++iu) {
-            const float u = static_cast<float>(iu) / static_cast<float>(nu);
+            const float u = u_knots[static_cast<std::size_t>(iu)];
             const Vec3 p = pos_fn(u, v);
             const Vec3 du = pos_fn(std::fmin(1.0f, u + eps), v) - pos_fn(std::fmax(0.0f, u - eps), v);
             const Vec3 dv = pos_fn(u, std::fmin(1.0f, v + eps)) - pos_fn(u, std::fmax(0.0f, v - eps));
@@ -154,45 +198,48 @@ inline void append_thick_cloth_patch(
             const std::size_t idx = at(iu, iv);
             P[idx] = p;
             N[idx] = n;
-            C[idx] = col_fn(u, v);
         }
     }
 
-    const uint32_t ob = static_cast<uint32_t>(m.vertices.size());
-    for (std::size_t i = 0; i < total; ++i) {
-        m.vertices.push_back({P[i], N[i], C[i], uv_out});
-    }
-    const uint32_t ib = static_cast<uint32_t>(m.vertices.size());
-    for (std::size_t i = 0; i < total; ++i) {
-        m.vertices.push_back({P[i] - N[i] * thick, N[i] * -1.0f, darken(C[i], 0.72f), uv_in});
-    }
-
+    // Emit crisp per-cell outer & inner quads with exact shared P/N and unblended cell color
     for (int iv = 0; iv < nv; ++iv) {
+        const float vm = 0.5f * (v_knots[static_cast<std::size_t>(iv)] + v_knots[static_cast<std::size_t>(iv + 1)]);
         for (int iu = 0; iu < nu; ++iu) {
-            const uint32_t a = ob + static_cast<uint32_t>(at(iu, iv));
-            const uint32_t b = ob + static_cast<uint32_t>(at(iu + 1, iv));
-            const uint32_t c = ob + static_cast<uint32_t>(at(iu, iv + 1));
-            const uint32_t d = ob + static_cast<uint32_t>(at(iu + 1, iv + 1));
-            m.indices.push_back(a); m.indices.push_back(b); m.indices.push_back(d);
-            m.indices.push_back(a); m.indices.push_back(d); m.indices.push_back(c);
+            const float um = 0.5f * (u_knots[static_cast<std::size_t>(iu)] + u_knots[static_cast<std::size_t>(iu + 1)]);
+            const Vec4 c_out = cell_col_fn(um, vm);
+            const Vec4 c_in  = darken(c_out, 0.72f);
 
-            const uint32_t ia = ib + static_cast<uint32_t>(at(iu, iv));
-            const uint32_t ib2 = ib + static_cast<uint32_t>(at(iu + 1, iv));
-            const uint32_t ic = ib + static_cast<uint32_t>(at(iu, iv + 1));
-            const uint32_t id = ib + static_cast<uint32_t>(at(iu + 1, iv + 1));
-            m.indices.push_back(ia); m.indices.push_back(id); m.indices.push_back(ib2);
-            m.indices.push_back(ia); m.indices.push_back(ic); m.indices.push_back(id);
+            const std::size_t i00 = at(iu,     iv);
+            const std::size_t i10 = at(iu + 1, iv);
+            const std::size_t i01 = at(iu,     iv + 1);
+            const std::size_t i11 = at(iu + 1, iv + 1);
+
+            const uint32_t ob = static_cast<uint32_t>(m.vertices.size());
+            m.vertices.push_back({P[i00], N[i00], c_out, uv_out});
+            m.vertices.push_back({P[i10], N[i10], c_out, uv_out});
+            m.vertices.push_back({P[i11], N[i11], c_out, uv_out});
+            m.vertices.push_back({P[i01], N[i01], c_out, uv_out});
+            m.indices.push_back(ob + 0u); m.indices.push_back(ob + 1u); m.indices.push_back(ob + 2u);
+            m.indices.push_back(ob + 0u); m.indices.push_back(ob + 2u); m.indices.push_back(ob + 3u);
+
+            const uint32_t ib = static_cast<uint32_t>(m.vertices.size());
+            m.vertices.push_back({P[i00] - N[i00] * thick, N[i00] * -1.0f, c_in, uv_in});
+            m.vertices.push_back({P[i10] - N[i10] * thick, N[i10] * -1.0f, c_in, uv_in});
+            m.vertices.push_back({P[i11] - N[i11] * thick, N[i11] * -1.0f, c_in, uv_in});
+            m.vertices.push_back({P[i01] - N[i01] * thick, N[i01] * -1.0f, c_in, uv_in});
+            m.indices.push_back(ib + 0u); m.indices.push_back(ib + 2u); m.indices.push_back(ib + 1u);
+            m.indices.push_back(ib + 0u); m.indices.push_back(ib + 3u); m.indices.push_back(ib + 2u);
         }
     }
 
-    auto emit_rim = [&](std::size_t ia, std::size_t ib2, bool flip_w) {
+    auto emit_rim = [&](std::size_t ia, std::size_t ib2, Vec4 cell_c, bool flip_w) {
         const Vec3 pa = P[ia], pb = P[ib2];
         const Vec3 pai = pa - N[ia] * thick;
         const Vec3 pbi = pb - N[ib2] * thick;
         const Vec3 e1 = flip_w ? (pai - pa) : (pb - pa);
         const Vec3 e2 = flip_w ? (pb - pa) : (pai - pa);
         const Vec3 rn = normalize_safe(cross(e1, e2), N[ia]);
-        const Vec4 rc = darken(C[ia], 0.92f);
+        const Vec4 rc = darken(cell_c, 0.92f);
         const uint32_t bi = static_cast<uint32_t>(m.vertices.size());
         m.vertices.push_back({pa,  rn, rc, uv_out});
         m.vertices.push_back({pb,  rn, rc, uv_out});
@@ -207,10 +254,34 @@ inline void append_thick_cloth_patch(
         }
     };
 
-    if (close_v0) { for (int iu = 0; iu < nu; ++iu) emit_rim(at(iu, 0), at(iu + 1, 0), true); }
-    if (close_v1) { for (int iu = 0; iu < nu; ++iu) emit_rim(at(iu, nv), at(iu + 1, nv), false); }
-    if (close_u0) { for (int iv = 0; iv < nv; ++iv) emit_rim(at(0, iv), at(0, iv + 1), false); }
-    if (close_u1) { for (int iv = 0; iv < nv; ++iv) emit_rim(at(nu, iv), at(nu, iv + 1), true); }
+    if (close_v0) {
+        const float vm = 0.5f * (v_knots[0] + v_knots[1]);
+        for (int iu = 0; iu < nu; ++iu) {
+            const float um = 0.5f * (u_knots[static_cast<std::size_t>(iu)] + u_knots[static_cast<std::size_t>(iu + 1)]);
+            emit_rim(at(iu, 0), at(iu + 1, 0), cell_col_fn(um, vm), true);
+        }
+    }
+    if (close_v1) {
+        const float vm = 0.5f * (v_knots[static_cast<std::size_t>(nv - 1)] + v_knots[static_cast<std::size_t>(nv)]);
+        for (int iu = 0; iu < nu; ++iu) {
+            const float um = 0.5f * (u_knots[static_cast<std::size_t>(iu)] + u_knots[static_cast<std::size_t>(iu + 1)]);
+            emit_rim(at(iu, nv), at(iu + 1, nv), cell_col_fn(um, vm), false);
+        }
+    }
+    if (close_u0) {
+        const float um = 0.5f * (u_knots[0] + u_knots[1]);
+        for (int iv = 0; iv < nv; ++iv) {
+            const float vm = 0.5f * (v_knots[static_cast<std::size_t>(iv)] + v_knots[static_cast<std::size_t>(iv + 1)]);
+            emit_rim(at(0, iv), at(0, iv + 1), cell_col_fn(um, vm), false);
+        }
+    }
+    if (close_u1) {
+        const float um = 0.5f * (u_knots[static_cast<std::size_t>(nu - 1)] + u_knots[static_cast<std::size_t>(nu)]);
+        for (int iv = 0; iv < nv; ++iv) {
+            const float vm = 0.5f * (v_knots[static_cast<std::size_t>(iv)] + v_knots[static_cast<std::size_t>(iv + 1)]);
+            emit_rim(at(nu, iv), at(nu, iv + 1), cell_col_fn(um, vm), true);
+        }
+    }
 }
 
 // Closed smooth 3D piping tube along a loop of points
@@ -246,190 +317,255 @@ inline void append_piping_loop(
 }
 
 // =============================================================================
-// 1. Tailored High-Cut Under-Shorts (Clean 360-deg Coverage Under Open Sides)
+// 1. Smooth Parametric High-Cut Under-Shorts (ZERO Sawtooth Ring, ZERO Skirt Clip!)
+//    Tucked safely below obi bottom and strictly inside skirt radial clearance!
 // =============================================================================
 inline void append_kunoichi_undershorts(
-    MeshData& m, const MeshData& base_body, const bunny_sdf::CharacterGeomParams& gp)
+    MeshData& m, const bunny_sdf::CharacterGeomParams& gp, float obi_y_bot)
 {
-    static constexpr float kOff = 0.0020f;
-    const std::size_t ic = base_body.indices.size();
-    for (std::size_t k = 0; k + 2u < ic; k += 3u) {
-        const auto& v0 = base_body.vertices[base_body.indices[k + 0u]];
-        const auto& v1 = base_body.vertices[base_body.indices[k + 1u]];
-        const auto& v2 = base_body.vertices[base_body.indices[k + 2u]];
-        if (v0.uv.x < 0.5f || v0.uv.y > 0.45f || v1.uv.y > 0.45f || v2.uv.y > 0.45f) continue;
-        const float yc = (v0.pos.y + v1.pos.y + v2.pos.y) * (1.0f / 3.0f);
-        if (yc < 0.72f || yc > 0.942f) continue;
-        const float cx = (v0.pos.x + v1.pos.x + v2.pos.x) * (1.0f / 3.0f) - bunny_sdf::spine_x(yc);
-        const float cz = (v0.pos.z + v1.pos.z + v2.pos.z) * (1.0f / 3.0f) - bunny_sdf::spine_z(yc);
-        const float th = std::atan2(cx, cz + 1e-6f);
-        const float y_bot = bunny_sdf::eval_bodysuit_y_bot(th) - 0.015f;
-        if (yc < y_bot) continue;
+    static constexpr int kSegs = 64;
+    static constexpr int kRings = 10;
+    static constexpr float kOff = 0.0018f; // Snug skin-hugging inner layer strictly under skirt (>= 0.015m)
+    const float y_top_rim = clamp_val(obi_y_bot - 0.008f, 0.870f, 0.935f);
 
-        const uint32_t b = static_cast<uint32_t>(m.vertices.size());
-        for (const auto* vp : {&v0, &v1, &v2}) {
-            const Vec3 n = normalize_safe(vp->normal, {0.0f, 0.0f, 1.0f});
-            m.vertices.push_back({vp->pos + n * kOff, n, kUnderCloth, {kChSatin, 0.40f}});
+    std::vector<Vec3> P(static_cast<std::size_t>((kRings + 1) * (kSegs + 1)));
+    std::vector<Vec3> N(static_cast<std::size_t>((kRings + 1) * (kSegs + 1)));
+    auto idx = [](int r, int s) noexcept -> std::size_t {
+        return static_cast<std::size_t>(r) * static_cast<std::size_t>(kSegs + 1) + static_cast<std::size_t>(s);
+    };
+
+    for (int s = 0; s <= kSegs; ++s) {
+        const float th = -kPi + kTwoPi * (static_cast<float>(s) / static_cast<float>(kSegs));
+        const float y_leg = clamp_val(bunny_sdf::eval_bodysuit_y_bot(th) - 0.012f, 0.732f, y_top_rim - 0.025f);
+        const float st = std::sin(th), ct = std::cos(th);
+        for (int r = 0; r <= kRings; ++r) {
+            const float v = static_cast<float>(r) / static_cast<float>(kRings);
+            const float y = lerp_f(y_leg, y_top_rim, v);
+            const float rad = sample_torso_r(th, y, gp) + kOff;
+            const Vec3 pos{bunny_sdf::spine_x_for(y, gp) + st * rad, y, bunny_sdf::spine_z_for(y, gp) + ct * rad};
+            const Vec3 nrm = normalize_safe(bunny_sdf::evaluate_torso_shell_grad(pos, gp), {st, 0.0f, ct});
+            P[idx(r, s)] = pos;
+            N[idx(r, s)] = nrm;
         }
-        m.indices.push_back(b + 0u); m.indices.push_back(b + 1u); m.indices.push_back(b + 2u);
     }
+
+    const uint32_t base = static_cast<uint32_t>(m.vertices.size());
+    for (std::size_t i = 0; i < P.size(); ++i) {
+        m.vertices.push_back({P[i], N[i], kUnderCloth, {kChSatin, 0.36f}});
+    }
+    const uint32_t stride = static_cast<uint32_t>(kSegs + 1);
+    for (int r = 0; r < kRings; ++r) {
+        for (int s = 0; s < kSegs; ++s) {
+            const uint32_t a = base + static_cast<uint32_t>(r) * stride + static_cast<uint32_t>(s);
+            const uint32_t b = a + 1u, c = a + stride, d = c + 1u;
+            m.indices.push_back(a); m.indices.push_back(b); m.indices.push_back(d);
+            m.indices.push_back(a); m.indices.push_back(d); m.indices.push_back(c);
+        }
+    }
+
+    // Smooth pelvic gusset underneath
     const std::size_t sg = m.vertices.size();
-    const float gx = bunny_sdf::spine_x(0.75f);
-    const float gz = bunny_sdf::spine_z(0.75f);
-    m.add_ellipsoid({gx, 0.742f, gz}, {0.045f * gp.body.hip_width_scale, 0.025f, 0.068f}, 6, 10, kUnderCloth);
-    for (std::size_t i = sg; i < m.vertices.size(); ++i) m.vertices[i].uv = {kChSatin, 0.40f};
+    const float gx = bunny_sdf::spine_x_for(0.75f, gp);
+    const float gz = bunny_sdf::spine_z_for(0.75f, gp);
+    m.add_ellipsoid({gx, 0.742f, gz}, {0.044f * gp.body.hip_width_scale, 0.024f, 0.066f}, 6, 10, kUnderCloth);
+    for (std::size_t i = sg; i < m.vertices.size(); ++i) m.vertices[i].uv = {kChSatin, 0.36f};
 }
 
 // =============================================================================
-// 2. Real 3D Sleeveless Open-Side Short-Kimono Bodice + White Collar Lapels (`Eri`)
-//    Traditional left-over-right V-neck overlap with visible fabric thickness!
+// 2. Real 3D Sleeveless Open-Side Short-Kimono Bodice + Connected Shoulder Straps
+//    + Cleanly Tucked White `Eri` Lapels + Hard-Edged Crisp Crimson/Gold/White Trim
 // =============================================================================
 inline void append_kimono_bodice_and_collar(
-    MeshData& m, const bunny_sdf::CharacterGeomParams& gp, const KurenaiCustomParams& kp)
+    MeshData& m, const bunny_sdf::CharacterGeomParams& gp, const KurenaiCustomParams& kp,
+    float obi_yc, float obi_y_top)
 {
-    const float thick = clamp_val(kp.cloth_thickness, 0.0018f, 0.0080f);
+    const float thick = clamp_val(kp.cloth_thickness, 0.0010f, 0.030f);
     const float base_off = std::fmax(0.0056f, thick + 0.0018f);
-    const float y_v_apex = clamp_val(1.318f - kp.collar_depth, 1.115f, 1.290f);
-    const float y_bot = 0.995f;
-    const float y_top = 1.356f;
+    const float y_bot = 0.992f;
+    const float y_top = 1.352f;
+    const float y_v_apex = clamp_val(1.318f - kp.collar_depth, 0.960f, 1.315f);
+    const float front_bw = clamp_val(kp.front_bodice_width, 0.35f, 1.65f);
+    const float back_bw  = clamp_val(kp.back_bodice_width,  0.35f, 1.65f);
 
     // Helper: evaluate SDF surface point at (theta, y) with smooth fabric bridging + strict clearance
     auto eval_bodice_pt = [&](float theta, float y, float extra_off) noexcept -> Vec3 {
         float r0 = sample_torso_r(theta, y, gp);
-        // Gentle fabric tension bridge across front cleavage & back spine groove
         const float r_l = sample_torso_r(theta - 0.24f, y, gp);
         const float r_r = sample_torso_r(theta + 0.24f, y, gp);
         const float r_bridge = std::fmax(r0, 0.5f * (r_l + r_r) * 0.975f);
         const float front_w = bunny_sdf::smoothstep_f(-0.20f, 0.35f, std::cos(theta));
         float r = lerp_f(r0, r_bridge, lerp_f(0.75f, 0.82f, front_w)) + base_off + extra_off;
         r = enforce_sdf_clear_r(theta, y, r, base_off + extra_off - 0.0004f, gp);
-        return {bunny_sdf::spine_x(y) + std::sin(theta) * r, y, bunny_sdf::spine_z(y) + std::cos(theta) * r};
+        return {bunny_sdf::spine_x_for(y, gp) + std::sin(theta) * r, y,
+                bunny_sdf::spine_z_for(y, gp) + std::cos(theta) * r};
     };
 
-    // --- 2a. Front Left-Over-Right Overlapping Kimono Bodice Panels (Sleeveless Open-Side!) ---
-    // side = +1 (right torso / under-lapel, crosses toward -X), side = -1 (left torso / over-lapel, crosses over +X!)
+    // Shared exact crest angles at y = y_top so front panels, shoulder straps & back panel stitch seamlessly!
+    const float crest_inner_abs = 0.42f;
+    const float crest_front_outer_abs = clamp_val(0.96f * front_bw, crest_inner_abs + 0.16f, 1.48f);
+    const float crest_back_outer_abs  = clamp_val(0.92f * back_bw,  crest_inner_abs + 0.16f, 1.48f);
+
+    // Shared front panel evaluation (used by BOTH front panel & front boundary of shoulder strap!)
+    auto eval_front_panel = [&](bool is_over, float u_ord, float v) noexcept -> Vec3 {
+        const float sgn = is_over ? -1.0f : 1.0f;
+        const float layer_off = is_over ? (thick + 0.0018f) : 0.0f;
+        const float y = lerp_f(y_bot, y_top, v);
+
+        const float above_v = clamp_val((y - y_v_apex) / std::fmax(y_top - y_v_apex, 0.03f), 0.0f, 1.0f);
+        const float below_v = clamp_val((y_v_apex - y) / std::fmax(y_v_apex - y_bot, 0.03f), 0.0f, 1.0f);
+        // Generous crossover below V-apex so there is ZERO red triangular gap at the chest crossover!
+        const float th_inner = sgn * (crest_inner_abs * std::pow(above_v, 0.92f) - 0.44f * below_v);
+
+        const float side_scoop = 0.22f * std::sin(clamp_val((v - 0.08f) / 0.72f, 0.0f, 1.0f) * kPi);
+        const float mid_outer  = clamp_val((1.16f - side_scoop) * front_bw, crest_inner_abs + 0.14f, 1.54f);
+        const float th_outer   = sgn * lerp_f(mid_outer, crest_front_outer_abs, bunny_sdf::smoothstep_f(0.76f, 1.0f, v));
+
+        const float th = lerp_f(th_inner, th_outer, u_ord);
+        return eval_bodice_pt(th, y, layer_off);
+    };
+
+    // Shared back panel evaluation (used by BOTH back panel & back boundary of shoulder strap!)
+    auto eval_back_panel = [&](float u_sym, float v) noexcept -> Vec3 {
+        // u_sym in [-1, 1]: -1 = character's right (+X), +1 = character's left (-X)
+        const float y = lerp_f(y_bot, y_top, v);
+        const float side_scoop = 0.22f * std::sin(clamp_val((v - 0.08f) / 0.72f, 0.0f, 1.0f) * kPi);
+        const float mid_back   = clamp_val((1.12f - side_scoop) * back_bw, crest_inner_abs + 0.14f, 1.54f);
+        const float half_back  = lerp_f(mid_back, crest_back_outer_abs, bunny_sdf::smoothstep_f(0.76f, 1.0f, v));
+        const float th = kPi + u_sym * half_back;
+        return eval_bodice_pt(th, y, 0.0f);
+    };
+
+    // --- 2a. Front Left-Over-Right Overlapping Kimono Bodice Panels (Crisp Hard-Edged Trim!) ---
+    const auto u_front_knots = build_knot_grid(20, {0.06f, 0.10f, 0.90f, 0.94f});
+    const auto v_front_knots = build_knot_grid(22, {});
+    const auto u_lapel_knots = build_knot_grid(8,  {0.18f, 0.82f});
+    const auto v_lapel_knots = build_knot_grid(20, {});
+
     for (int pass = 0; pass < 2; ++pass) {
         const bool is_over = (pass == 1);
-        const float sgn = is_over ? -1.0f : 1.0f; // Over-panel starts on -X (character's left) and crosses over +X!
+        const float sgn = is_over ? -1.0f : 1.0f;
         const float layer_off = is_over ? (thick + 0.0018f) : 0.0f;
 
-        // u in [0, 1]: inner V-neck edge -> outer sleeveless side-cutout edge
-        // v in [0, 1]: bottom tucked into obi (0.995) -> shoulder strap crest (1.356)
         auto panel_pos = [&](float u, float v) noexcept -> Vec3 {
-            // Re-orient u so cross(du, dv) always points OUTWARD (+Z/+X)!
             const float u_ord = is_over ? (1.0f - u) : u;
-            const float y = lerp_f(y_bot, y_top, v);
-
-            // Inner V-neck slant: crosses past center below y_v_apex, opens out toward neck base at y_top!
-            const float above_v = clamp_val((y - y_v_apex) / std::fmax(y_top - y_v_apex, 0.03f), 0.0f, 1.0f);
-            const float below_v = clamp_val((y_v_apex - y) / std::fmax(y_v_apex - y_bot, 0.03f), 0.0f, 1.0f);
-            const float th_inner = sgn * (0.44f * std::pow(above_v, 0.92f) - 0.34f * below_v);
-
-            // Outer sleeveless open-side silhouette: broad over shoulder & bust, curved inward cutout at ribs!
-            const float side_scoop = 0.24f * std::sin(clamp_val((v - 0.08f) / 0.72f, 0.0f, 1.0f) * kPi);
-            const float th_outer = sgn * (1.16f - side_scoop - 0.14f * bunny_sdf::smoothstep_f(0.80f, 1.0f, v));
-
-            const float th = lerp_f(th_inner, th_outer, u_ord);
-            return eval_bodice_pt(th, y, layer_off);
+            return eval_front_panel(is_over, u_ord, v);
         };
-
         auto panel_col = [&](float u, float) noexcept -> Vec4 {
             const float u_ord = is_over ? (1.0f - u) : u;
-            // Crisp white silk border trim along outer sleeveless side-cutout edge!
-            if (u_ord > 0.90f) return kWhiteSilk;
-            if (u_ord > 0.86f) return kGold;
+            if (u_ord > 0.94f) return kWhiteSilk;
+            if (u_ord > 0.90f) return kGold;
             return kCrimson;
         };
-
-        append_thick_cloth_patch(
-            m, 22, 24, thick, panel_pos, panel_col,
+        append_crisp_cloth_patch(
+            m, u_front_knots, v_front_knots, thick, panel_pos, panel_col,
             {kChSatin, 0.78f}, {kChSatin, 0.30f},
-            true, true, false, true);
+            true, true, false, false);
 
-        // --- Layered 3D White Silk Collar Lapel (`Eri`) standing proud along the V-neck edge! ---
+        // --- Layered 3D White Silk Collar Lapel (`Eri`) — Cleanly Tucked Inside Upper Obi! ---
+        // Terminates cleanly inside obi interior (y_lapel_bot > obi_y_bot) and tapers offset inward at obi rim
+        // so ZERO dangling white tongue protrudes over the black obi!
+        const float y_lapel_bot = clamp_val(obi_yc + 0.008f, y_bot + 0.015f, obi_y_top - 0.008f);
         auto lapel_pos = [&](float u, float v) noexcept -> Vec3 {
             const float u_ord = is_over ? (1.0f - u) : u;
-            const float y = lerp_f(y_bot + 0.02f, y_top + 0.006f, v);
+            const float y = lerp_f(y_lapel_bot, y_top + 0.003f, v);
             const float above_v = clamp_val((y - y_v_apex) / std::fmax(y_top - y_v_apex, 0.03f), 0.0f, 1.0f);
             const float below_v = clamp_val((y_v_apex - y) / std::fmax(y_v_apex - y_bot, 0.03f), 0.0f, 1.0f);
-            const float th_inner = sgn * (0.44f * std::pow(above_v, 0.92f) - 0.34f * below_v);
-            const float lapel_w = lerp_f(0.18f, 0.24f, v);
-            const float th = th_inner + sgn * (u_ord * lapel_w - 0.04f);
-            return eval_bodice_pt(th, y, layer_off + thick * 0.65f + 0.0018f);
+            const float th_inner = sgn * (crest_inner_abs * std::pow(above_v, 0.92f) - 0.44f * below_v);
+            const float lapel_w = lerp_f(0.17f, 0.23f, v);
+            const float th = th_inner + sgn * (u_ord * lapel_w - 0.032f);
+            // Smoothly tuck lapel flush inside upper obi near y <= obi_y_top + 0.014f
+            const float tuck_w = bunny_sdf::smoothstep_f(y_lapel_bot, obi_y_top + 0.016f, y);
+            const float proud_off = (layer_off + thick * 0.62f + 0.0018f) * tuck_w + layer_off * (1.0f - tuck_w) * 0.35f;
+            return eval_bodice_pt(th, y, proud_off);
         };
         auto lapel_col = [&](float u, float) noexcept -> Vec4 {
             const float u_ord = is_over ? (1.0f - u) : u;
             if (u_ord > 0.82f) return kGold;
             return kWhiteSilk;
         };
-        append_thick_cloth_patch(
-            m, 8, 22, thick * 0.85f, lapel_pos, lapel_col,
+        append_crisp_cloth_patch(
+            m, u_lapel_knots, v_lapel_knots, thick * 0.80f, lapel_pos, lapel_col,
             {kChSatin, 0.84f}, {kChSatin, 0.36f},
             true, true, false, true);
     }
 
-    // --- 2b. Back Sleeveless Kimono Bodice Panel + Back White Collar Band ---
+    // --- 2b. Back Sleeveless Kimono Bodice Panel (Hard-Edged White/Gold Collar & Side Borders!) ---
     {
+        const auto u_back_knots = build_knot_grid(24, {0.06f, 0.10f, 0.90f, 0.94f});
+        const auto v_back_knots = build_knot_grid(20, {0.84f, 0.88f});
         auto back_pos = [&](float u, float v) noexcept -> Vec3 {
-            // u in [0, 1] sweeps across back: (+pi - span) -> pi -> (+pi + span), du = -X at back, dv = +Y -> cross(du, dv) = -Z (OUTWARD!)
-            const float y = lerp_f(y_bot, y_top, v);
-            const float side_scoop = 0.24f * std::sin(clamp_val((v - 0.08f) / 0.72f, 0.0f, 1.0f) * kPi);
-            const float half_back = 1.12f - side_scoop - 0.26f * bunny_sdf::smoothstep_f(0.80f, 1.0f, v);
-            const float th = kPi + lerp_f(-half_back, half_back, u);
-            return eval_bodice_pt(th, y, 0.0f);
+            return eval_back_panel(lerp_f(-1.0f, 1.0f, u), v);
         };
         auto back_col = [](float u, float v) noexcept -> Vec4 {
-            if (v > 0.86f) return kWhiteSilk;
-            if (v > 0.83f) return kGold;
-            if (u < 0.08f || u > 0.92f) return kWhiteSilk;
+            if (v > 0.88f) return kWhiteSilk;
+            if (v > 0.84f) return kGold;
+            if (u < 0.06f || u > 0.94f) return kWhiteSilk;
+            if (u < 0.10f || u > 0.90f) return kGold;
             return kCrimson;
         };
-        append_thick_cloth_patch(
-            m, 26, 22, thick, back_pos, back_col,
+        append_crisp_cloth_patch(
+            m, u_back_knots, v_back_knots, thick, back_pos, back_col,
             {kChSatin, 0.76f}, {kChSatin, 0.30f},
-            true, true, false, true);
+            true, true, false, false);
     }
 
-    // --- 2c. Shoulder Caps Connecting Front & Back Kimono Straps Smoothly Over Collarbones ---
-    for (float sgn : {-1.0f, 1.0f}) {
+    // --- 2c. Continuously Stitched Shoulder Straps (EXACT Match to Front & Back Top Rings!) ---
+    const auto u_sh_knots = build_knot_grid(12, {0.20f, 0.25f, 0.88f, 0.92f});
+    const auto v_sh_knots = build_knot_grid(14, {});
+    for (int pass = 0; pass < 2; ++pass) {
+        const bool is_over = (pass == 1); // Left shoulder (-X) meets over-panel; right (+X) meets under-panel
+        const float sgn = is_over ? -1.0f : 1.0f;
+
         auto sh_pos = [&](float u, float v) noexcept -> Vec3 {
-            // u in [0, 1]: inner neck -> outer deltoid; v in [0, 1]: front -> back
+            // u_ord in [0, 1]: inner neck collar -> outer shoulder strap edge
+            // v in [0, 1]: EXACT front crest (v=0) -> arched shoulder crown -> EXACT back crest (v=1)
             const float u_ord = (sgn > 0.0f) ? u : (1.0f - u);
-            const float x_in  = bunny_sdf::spine_x(1.36f) + sgn * 0.048f;
-            const float x_out = sgn * (0.128f * gp.body.shoulder_width_scale);
-            const float x = lerp_f(x_in, x_out, u_ord);
-            const float ang = lerp_f(-0.92f, 0.92f, v); // front (+Z) -> crown -> back (-Z)
-            const float y_base = lerp_f(1.374f, 1.336f, u_ord);
-            const float y = y_base + 0.016f * std::cos(ang);
-            const float z = bunny_sdf::spine_z(y) + 0.056f * std::sin(-ang);
-            Vec3 p{x, y, z};
-            for (int it = 0; it < 4; ++it) {
-                const float d = bunny_sdf::evaluate_torso_shell_sdf(p, gp);
-                if (d >= base_off + 0.002f) break;
-                const Vec3 g = normalize_safe(bunny_sdf::evaluate_torso_shell_grad(p, gp), {0.0f, 1.0f, 0.0f});
-                p = p + g * (base_off + 0.0025f - d);
+            const Vec3 p_front = eval_front_panel(is_over, u_ord, 1.0f);
+            // Map inner..outer on this side to back panel's u_sym in [-1, 1]
+            const float back_u_inner = -sgn * (crest_inner_abs / std::fmax(crest_back_outer_abs, 0.45f));
+            const float back_u_outer = -sgn * 1.0f;
+            const Vec3 p_back = eval_back_panel(lerp_f(back_u_inner, back_u_outer, u_ord), 1.0f);
+
+            // Smooth quadratic arch rising cleanly over the trapezius/deltoid crown
+            const float arch = std::sin(v * kPi);
+            const float crown_lift = lerp_f(0.052f, 0.022f, u_ord) * arch;
+            Vec3 p = lerp_v3(p_front, p_back, v);
+            p.y += crown_lift;
+            // Push cleanly above torso SDF only on interior of strap (v in (0, 1)) so endpoints stay welded!
+            const float end_mask = bunny_sdf::smoothstep_f(0.0f, 0.14f, v) * (1.0f - bunny_sdf::smoothstep_f(0.86f, 1.0f, v));
+            if (end_mask > 1e-3f) {
+                for (int it = 0; it < 4; ++it) {
+                    const float d = bunny_sdf::evaluate_torso_shell_sdf(p, gp);
+                    const float req = base_off + 0.0022f;
+                    if (d >= req) break;
+                    const Vec3 g = normalize_safe(bunny_sdf::evaluate_torso_shell_grad(p, gp), {0.0f, 1.0f, 0.0f});
+                    p = p + g * ((req + 0.0005f - d) * end_mask);
+                }
             }
             return p;
         };
         auto sh_col = [&](float u, float) noexcept -> Vec4 {
             const float u_ord = (sgn > 0.0f) ? u : (1.0f - u);
-            if (u_ord < 0.24f) return kWhiteSilk;
-            if (u_ord > 0.86f) return kWhiteSilk;
+            if (u_ord < 0.20f) return kWhiteSilk;
+            if (u_ord < 0.25f) return kGold;
+            if (u_ord > 0.92f) return kWhiteSilk;
+            if (u_ord > 0.88f) return kGold;
             return kCrimson;
         };
-        append_thick_cloth_patch(
-            m, 10, 12, thick, sh_pos, sh_col,
+        append_crisp_cloth_patch(
+            m, u_sh_knots, v_sh_knots, thick, sh_pos, sh_col,
             {kChSatin, 0.78f}, {kChSatin, 0.32f},
             true, true, false, false);
     }
 }
 
 // =============================================================================
-// 3. Wide Sculpted Obi Waist Sash + Front Obijime Cord + Prominent 3D Back Bow
+// 3. Wide Sculpted Obi Waist Sash + Independent Rectangular Front/Back Skirt Panels
 // =============================================================================
 struct ObiAnchors {
     float y_bot{0.960f};
     float y_top{1.072f};
+    float y_mid{1.016f};
     Vec3 back_bow_pos{0.0f, 1.015f, -0.085f};
     Vec3 back_bow_nrm{0.0f, 0.0f, -1.0f};
     std::array<float, 16> back_panel_y{};
@@ -453,16 +589,16 @@ struct ObiAnchors {
     MeshData& m, const bunny_sdf::CharacterGeomParams& gp, const KurenaiCustomParams& kp)
 {
     ObiAnchors anc{};
-    const float obi_h = clamp_val(kp.obi_height, 0.065f, 0.165f);
-    const float obi_yc = 1.016f;
-    anc.y_bot = obi_yc - 0.5f * obi_h;
-    anc.y_top = obi_yc + 0.5f * obi_h;
+    const float obi_h = clamp_val(kp.obi_height, 0.030f, 0.380f);
+    anc.y_mid = 1.016f;
+    anc.y_bot = std::fmax(0.78f, anc.y_mid - 0.5f * obi_h);
+    anc.y_top = std::fmin(1.28f, anc.y_mid + 0.5f * obi_h);
 
-    const float thick = clamp_val(kp.cloth_thickness, 0.0018f, 0.0080f);
-    const float obi_off = std::fmax(0.0115f, thick * 2.2f + 0.0035f); // Proudly wraps over kimono bodice!
+    const float thick = clamp_val(kp.cloth_thickness, 0.0010f, 0.030f);
+    const float obi_off = std::fmax(0.0120f, thick * 2.1f + 0.0040f);
     const float obi_thick = thick + 0.0032f;
 
-    // --- 3a. 360-deg Wide Sculpted Obi Waistband (White + Deep Plum/Gold Brocade + Crimson Piping) ---
+    // --- 3a. 360-deg Wide Sculpted Obi Waistband (White + Deep Plum Brocade + Gold Piping) ---
     static constexpr int kOSegs = 96;
     static constexpr int kORings = 7;
     const float doth = kTwoPi / static_cast<float>(kOSegs);
@@ -472,8 +608,8 @@ struct ObiAnchors {
     for (int j = 0; j < kORings; ++j) {
         const float v = static_cast<float>(j) / static_cast<float>(kORings - 1);
         oY[j] = lerp_f(anc.y_bot, anc.y_top, v);
-        const float sx = bunny_sdf::spine_x(oY[j]);
-        const float sz = bunny_sdf::spine_z(oY[j]);
+        const float sx = bunny_sdf::spine_x_for(oY[j], gp);
+        const float sz = bunny_sdf::spine_z_for(oY[j], gp);
         oP_out[j].resize(static_cast<std::size_t>(kOSegs));
         oP_in[j].resize(static_cast<std::size_t>(kOSegs));
         oN_out[j].resize(static_cast<std::size_t>(kOSegs));
@@ -484,7 +620,6 @@ struct ObiAnchors {
             const float r0 = sample_torso_r(th, oY[j], gp);
             r_ring[static_cast<std::size_t>(i)] = enforce_sdf_clear_r(th, oY[j], r0 + obi_off, obi_off, gp);
         }
-        // 3 periodic smoothing passes so obi reads as a crisp structured brocade belt
         std::vector<float> tmp(static_cast<std::size_t>(kOSegs));
         for (int p = 0; p < 3; ++p) {
             for (int i = 0; i < kOSegs; ++i) {
@@ -518,7 +653,6 @@ struct ObiAnchors {
         }
     }
 
-    // Duplicated strip colors across obi height: White top trim -> Deep Plum-Black brocade -> White bottom trim
     const Vec4 obi_band_cols[kORings - 1] = {
         kWhiteSilk, kObiDark, kObiDark, kObiDark, kObiDark, kWhiteSilk
     };
@@ -552,7 +686,6 @@ struct ObiAnchors {
             m.indices.push_back(ia); m.indices.push_back(ic); m.indices.push_back(id);
         }
     }
-    // Top & bottom closed thickness rims + gold brocade piping + center gold obijime cord!
     auto emit_obi_cap = [&](int jr, bool is_top) {
         const uint32_t cb = static_cast<uint32_t>(m.vertices.size());
         const Vec3 ydir = is_top ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{0.0f, -1.0f, 0.0f};
@@ -578,7 +711,6 @@ struct ObiAnchors {
     emit_obi_cap(kORings - 1, true);
     emit_obi_cap(0, false);
 
-    // Gold border piping + central crimson/gold obijime cord & front obidome clasp
     std::vector<Vec3> p_top(kOSegs), p_bot(kOSegs), p_mid(kOSegs);
     for (int i = 0; i < kOSegs; ++i) {
         const std::size_t idx = static_cast<std::size_t>(i);
@@ -590,7 +722,6 @@ struct ObiAnchors {
     append_piping_loop(m, p_bot, oN_out[0],           0.0018f, kGold, {kChSatin, 0.90f}, 6);
     append_piping_loop(m, p_mid, oN_out[kORings / 2], 0.0036f, kCrimson, {kChSatin, 0.85f}, 8);
 
-    // Front gold floral obidome clasp on the obijime cord (theta = 0)
     {
         const Vec3 fc = p_mid[0] + oN_out[kORings / 2][0] * 0.004f;
         const std::size_t s0 = m.vertices.size();
@@ -600,76 +731,117 @@ struct ObiAnchors {
         bunny_sdf::tag_accessory_range(m, s0, 0.88f);
     }
 
-    // Back center anchor (theta = pi -> index kOSegs / 2) for prominent 3D back ribbon bow!
     const std::size_t back_idx = static_cast<std::size_t>(kOSegs / 2);
     anc.back_bow_pos = oP_out[kORings / 2][back_idx];
     anc.back_bow_nrm = normalize_safe(oN_out[kORings / 2][back_idx], {0.0f, 0.0f, -1.0f});
 
-    // --- 3b. Layered Front & Back Hanging Short-Kimono Skirt Panels (with Open Side Slits!) ---
-    const float hem_len = clamp_val(kp.kimono_hem_length, 0.160f, 0.420f);
-    const float y_sk_top = anc.y_bot + 0.022f;
-    const float y_sk_bot = std::fmax(0.42f, anc.y_bot - hem_len);
-    const float slit_rad = clamp_val(kp.side_slit_width, 0.18f, 0.58f);
-    const float half_span = clamp_val((kPi * 0.5f) - 0.5f * slit_rad, 0.55f, 1.44f);
-    const float sk_thick = clamp_val(thick * 0.92f, 0.0016f, 0.0072f);
+    // --- 3b. Independent Rectangular Front & Back Hanging Skirt Panels! ---
+    //     Physical half-width controls (`front_skirt_width`, `back_skirt_width`) keep
+    //     left/right edges straight vertical drapes (ZERO fan/trapezoid flare by default!).
+    const float hem_len = clamp_val(kp.kimono_hem_length, 0.050f, 1.200f);
+    const float y_sk_top = anc.y_bot + 0.018f;
+    const float y_sk_bot = std::fmax(0.04f, anc.y_bot - hem_len);
+    const float sk_thick = clamp_val(thick * 0.92f, 0.0010f, 0.025f);
+    const float sk_flare = clamp_val(kp.skirt_flare, -0.080f, 0.450f);
 
-    auto build_skirt_panel = [&](bool is_back) {
-        static constexpr int kNU = 32;
-        static constexpr int kNV = 18;
-        const float th_center = is_back ? kPi : 0.0f;
+    const auto u_sk_knots = build_knot_grid(26, {0.055f, 0.088f, 0.912f, 0.945f});
+    const auto v_sk_knots = build_knot_grid(18, {0.075f, 0.120f});
 
-        // Pre-sample & enforce monotonic outward hang over hips/glutes/thighs with zero skin poke-through!
-        std::array<std::array<float, kNU + 1>, kNV + 1> r_grid{};
-        for (int iv = 0; iv <= kNV; ++iv) {
-            const float v = static_cast<float>(iv) / static_cast<float>(kNV); // 0 = top, 1 = bottom hem
-            const float y = lerp_f(y_sk_top, y_sk_bot, v);
-            for (int iu = 0; iu <= kNU; ++iu) {
-                const float u = static_cast<float>(iu) / static_cast<float>(kNU);
-                const float th = th_center + lerp_f(-half_span, half_span, u);
-                const float r_sk = sample_torso_r(th, y, gp);
-                // Graceful A-line flare + subtle vertical silk drape undulations
-                const float drape = 0.0045f * std::sin((u * 4.0f - 2.0f) * kPi) * bunny_sdf::smoothstep_f(0.08f, 0.85f, v);
-                const float r_obi_base = sample_torso_r(th, anc.y_bot, gp) + obi_off - 0.002f;
-                const float flare = (is_back ? 0.088f : 0.072f) * std::pow(v, 1.08f);
-                float r = std::fmax(r_obi_base + flare, r_sk + 0.012f + 0.014f * v) + drape;
-                r = enforce_sdf_clear_r(th, y, r, 0.011f + 0.010f * v, gp);
-                if (iv > 0) {
-                    // Fabric hangs smoothly downward/outward under gravity
-                    r = std::fmax(r, r_grid[static_cast<std::size_t>(iv - 1)][static_cast<std::size_t>(iu)] + 0.0015f);
+    auto build_rect_skirt_panel = [&](bool is_back, float base_half_w) {
+        const float hw0 = clamp_val(base_half_w, 0.040f, 0.450f);
+        static constexpr int kGU = 32;
+        static constexpr int kGV = 20;
+        const float z_sgn = is_back ? -1.0f : 1.0f;
+
+        // Precompute clean straight rectangular 3D grid (sx +- hw(v), y, z_drape) with strict SDF clearance!
+        std::array<std::array<Vec3, kGU + 1>, kGV + 1> grid{};
+        for (int iv = 0; iv <= kGV; ++iv) {
+            const float v_down = static_cast<float>(iv) / static_cast<float>(kGV); // 0 = top, 1 = bottom hem
+            const float y = lerp_f(y_sk_top, y_sk_bot, v_down);
+            const float sx = bunny_sdf::spine_x_for(y, gp);
+            const float sz = bunny_sdf::spine_z_for(y, gp);
+            const float target_hw = std::fmax(0.028f, hw0 + sk_flare * v_down);
+
+            for (int iu = 0; iu <= kGU; ++iu) {
+                const float u = static_cast<float>(iu) / static_cast<float>(kGU);
+                // Orient u so du x (+Y) always points OUTWARD (+Z for front, -Z for back)!
+                const float u_signed = is_back ? (1.0f - 2.0f * u) : (2.0f * u - 1.0f);
+                const float x_off = u_signed * target_hw;
+
+                // Map horizontal physical width onto body curve cleanly without fanning!
+                const float r_body_mid = sample_torso_r(is_back ? kPi : 0.0f, y, gp);
+                const float r_wrap_ref = std::fmax(0.115f * gp.body.hip_width_scale, r_body_mid + 0.025f);
+                float th = is_back ? kPi : 0.0f;
+                float r_req = 0.0f;
+                if (std::fabs(x_off) <= r_wrap_ref * 0.90f) {
+                    const float sin_a = clamp_val(x_off / r_wrap_ref, -0.92f, 0.92f);
+                    const float a = std::asin(sin_a);
+                    th = is_back ? (kPi - a) : a;
+                    r_req = sample_torso_r(th, y, gp) + 0.0155f + std::fmax(0.0f, sk_flare) * 0.22f * v_down;
+                    r_req = enforce_sdf_clear_r(th, y, r_req, 0.0145f, gp);
+                    // Preserve exact physical X = sx + x_off while computing safe outward Z!
+                    const float z_cyl = std::sqrt(std::fmax(0.0025f, r_req * r_req - x_off * x_off));
+                    const float z_body_clear = sample_torso_r(th, y, gp) * std::fabs(std::cos(a)) + 0.0155f;
+                    float z_out = std::fmax(z_cyl, z_body_clear);
+                    // Subtle vertical silk drape ripple (keeps straight rectangular silhouette!)
+                    const float drape = 0.0028f * std::sin((u * 3.0f - 1.5f) * kPi) * bunny_sdf::smoothstep_f(0.10f, 0.85f, v_down);
+                    z_out += drape;
+                    Vec3 pt{sx + x_off, y, sz + z_sgn * z_out};
+                    // Gravity hang: never cave inward below hip/glute apex as fabric drops straight down!
+                    if (iv > 0) {
+                        const Vec3 prev = grid[static_cast<std::size_t>(iv - 1)][static_cast<std::size_t>(iu)];
+                        if (is_back) pt.z = std::fmin(pt.z, prev.z - std::fmax(0.0f, sk_flare) * 0.006f);
+                        else         pt.z = std::fmax(pt.z, prev.z + std::fmax(0.0f, sk_flare) * 0.006f);
+                    }
+                    // Final 3D SDF push strictly along outward Z if thigh protrudes forward
+                    for (int it = 0; it < 4; ++it) {
+                        const float d = bunny_sdf::evaluate_torso_shell_sdf(pt, gp);
+                        if (d >= 0.0140f) break;
+                        pt.z += z_sgn * (0.0148f - d);
+                    }
+                    grid[static_cast<std::size_t>(iv)][static_cast<std::size_t>(iu)] = pt;
+                } else {
+                    // Wide wrap-around mode when user cranks width beyond hip diameter
+                    const float a = clamp_val(x_off / r_wrap_ref, -1.52f, 1.52f);
+                    th = is_back ? (kPi - a) : a;
+                    float r = sample_torso_r(th, y, gp) + 0.016f + std::fmax(0.0f, sk_flare) * 0.35f * v_down;
+                    r = enforce_sdf_clear_r(th, y, r, 0.015f, gp);
+                    Vec3 pt{sx + std::sin(th) * r, y, sz + std::cos(th) * r};
+                    if (iv > 0) {
+                        const Vec3 prev = grid[static_cast<std::size_t>(iv - 1)][static_cast<std::size_t>(iu)];
+                        const float r_prev = std::hypot(prev.x - sx, prev.z - sz);
+                        if (r < r_prev) {
+                            pt.x = sx + std::sin(th) * r_prev;
+                            pt.z = sz + std::cos(th) * r_prev;
+                        }
+                    }
+                    grid[static_cast<std::size_t>(iv)][static_cast<std::size_t>(iu)] = pt;
                 }
-                r_grid[static_cast<std::size_t>(iv)][static_cast<std::size_t>(iu)] = r;
             }
         }
 
         auto panel_pos = [&](float u, float v) noexcept -> Vec3 {
-            // Note: v = 0 at BOTTOM, v = 1 at TOP so cross(du, dv) = (+tang) x (+Y) = OUTWARD!
+            // v = 0 at BOTTOM, v = 1 at TOP -> cross(du, dv) points OUTWARD!
             const float v_down = 1.0f - v;
-            const float y = lerp_f(y_sk_top, y_sk_bot, v_down);
-            const float th = th_center + lerp_f(-half_span, half_span, u);
-            const float fiv = clamp_val(v_down, 0.0f, 1.0f) * static_cast<float>(kNV);
-            const float fiu = clamp_val(u, 0.0f, 1.0f) * static_cast<float>(kNU);
-            const int iv0 = std::min(static_cast<int>(std::floor(fiv)), kNV - 1);
-            const int iu0 = std::min(static_cast<int>(std::floor(fiu)), kNU - 1);
+            const float fiv = clamp_val(v_down, 0.0f, 1.0f) * static_cast<float>(kGV);
+            const float fiu = clamp_val(u, 0.0f, 1.0f) * static_cast<float>(kGU);
+            const int iv0 = std::min(static_cast<int>(std::floor(fiv)), kGV - 1);
+            const int iu0 = std::min(static_cast<int>(std::floor(fiu)), kGU - 1);
             const float fv = fiv - static_cast<float>(iv0);
             const float fu = fiu - static_cast<float>(iu0);
-            const float r0 = lerp_f(r_grid[iv0][iu0], r_grid[iv0][iu0 + 1], fu);
-            const float r1 = lerp_f(r_grid[iv0 + 1][iu0], r_grid[iv0 + 1][iu0 + 1], fu);
-            const float r = lerp_f(r0, r1, fv);
-            // Slight rounded corners at the bottom slit edges for authentic kimono silhouette
-            const float edge_dist = std::fmin(u, 1.0f - u);
-            const float corner_lift = 0.016f * std::pow(1.0f - clamp_val(edge_dist / 0.16f, 0.0f, 1.0f), 2.0f) * v_down;
-            return {bunny_sdf::spine_x(y) + std::sin(th) * r, y + corner_lift, bunny_sdf::spine_z(y) + std::cos(th) * r};
+            const Vec3 p0 = lerp_v3(grid[iv0][iu0], grid[iv0][iu0 + 1], fu);
+            const Vec3 p1 = lerp_v3(grid[iv0 + 1][iu0], grid[iv0 + 1][iu0 + 1], fu);
+            return lerp_v3(p0, p1, fv);
         };
 
         auto panel_col = [](float u, float v) noexcept -> Vec4 {
-            // Crisp white silk outer edge & bottom hem + thin gold brocade accent stripe!
-            if (v < 0.08f || u < 0.055f || u > 0.945f) return kWhiteSilk;
-            if (v < 0.135f || (u < 0.085f || u > 0.915f)) return kGold;
+            if (v < 0.075f || u < 0.055f || u > 0.945f) return kWhiteSilk;
+            if (v < 0.120f || u < 0.088f || u > 0.912f) return kGold;
             return kCrimson;
         };
 
-        append_thick_cloth_patch(
-            m, kNU, kNV, sk_thick, panel_pos, panel_col,
+        append_crisp_cloth_patch(
+            m, u_sk_knots, v_sk_knots, sk_thick, panel_pos, panel_col,
             {kChSatin, 0.78f}, {kChSatin, 0.30f},
             true, true, true, false);
 
@@ -678,9 +850,9 @@ struct ObiAnchors {
                 const float v_down = static_cast<float>(k) / static_cast<float>(anc.back_panel_y.size() - 1u);
                 const float y = lerp_f(y_sk_top, y_sk_bot, v_down);
                 anc.back_panel_y[k] = y;
-                float min_z = bunny_sdf::spine_z(y) - 0.08f;
-                for (int iu = kNU / 4; iu <= (3 * kNU) / 4; ++iu) {
-                    const float u = static_cast<float>(iu) / static_cast<float>(kNU);
+                float min_z = bunny_sdf::spine_z_for(y, gp) - 0.08f;
+                for (int iu = kGU / 4; iu <= (3 * kGU) / 4; ++iu) {
+                    const float u = static_cast<float>(iu) / static_cast<float>(kGU);
                     min_z = std::fmin(min_z, panel_pos(u, 1.0f - v_down).z);
                 }
                 anc.back_panel_z[k] = min_z;
@@ -688,28 +860,30 @@ struct ObiAnchors {
         }
     };
 
-    build_skirt_panel(false);
-    build_skirt_panel(true);
+    build_rect_skirt_panel(false, kp.front_skirt_width);
+    build_rect_skirt_panel(true,  kp.back_skirt_width);
     return anc;
 }
 
 // =============================================================================
-// 4. Prominent Sculpted 3D Back Obi Ribbon Bow + Long Flowing Tails
+// 4. Prominent Sculpted 3D Back Obi Ribbon Bow + Long Flowing Tails (Crisp Trim!)
 // =============================================================================
 inline void append_back_obi_bow(
     MeshData& m, const ObiAnchors& anc, const KurenaiCustomParams& kp)
 {
-    const float s = clamp_val(kp.back_bow_scale, 0.50f, 1.65f);
-    const Vec3 W = normalize_safe(anc.back_bow_nrm, {0.0f, 0.0f, -1.0f}); // Points toward -Z (outward back!)
+    const float s = clamp_val(kp.back_bow_scale, 0.0f, 4.50f);
+    if (s < 0.04f) return;
+    const Vec3 W = normalize_safe(anc.back_bow_nrm, {0.0f, 0.0f, -1.0f});
     const Vec3 U = normalize_safe(cross({0.0f, 1.0f, 0.0f}, W), {-1.0f, 0.0f, 0.0f});
     const Vec3 V = normalize_safe(cross(W, U), {0.0f, 1.0f, 0.0f});
     const Vec3 C = anc.back_bow_pos + W * 0.004f;
 
-    const float bow_thick = clamp_val(kp.cloth_thickness * 0.90f, 0.0020f, 0.0065f);
+    const float bow_thick = clamp_val(kp.cloth_thickness * 0.90f, 0.0014f, 0.020f);
     const Vec2 uv_out{kChSatin, 0.82f};
     const Vec2 uv_in{kChSatin, 0.34f};
 
-    // 1. Two Prominent Dramatic Crimson & White Sculpted Bow Loops!
+    const auto u_loop = build_knot_grid(24, {});
+    const auto v_loop = build_knot_grid(10, {0.10f, 0.16f, 0.84f, 0.90f});
     for (float side : {-1.0f, 1.0f}) {
         auto loop_pos = [&](float u, float v) noexcept -> Vec3 {
             const float sp = (side > 0.0f) ? u : (1.0f - u);
@@ -729,14 +903,15 @@ inline void append_back_obi_bow(
         };
         auto loop_col = [](float, float v) noexcept -> Vec4 {
             if (v < 0.10f || v > 0.90f) return kWhiteSilk;
-            if (v < 0.15f || v > 0.85f) return kGold;
+            if (v < 0.16f || v > 0.84f) return kGold;
             return kCrimson;
         };
-        append_thick_cloth_patch(m, 26, 10, bow_thick, loop_pos, loop_col, uv_out, uv_in, false, false, true, true);
+        append_crisp_cloth_patch(m, u_loop, v_loop, bow_thick, loop_pos, loop_col, uv_out, uv_in, false, false, true, true);
     }
 
-    // 2. Sculpted Wrapped Center Knot + Gold Brocade Emblem
     {
+        const auto u_kn = build_knot_grid(10, {0.15f, 0.85f});
+        const auto v_kn = build_knot_grid(14, {});
         auto knot_pos = [&](float u, float v) noexcept -> Vec3 {
             const float uu = u * 2.0f - 1.0f;
             const float th = (v - 0.5f) * (kPi * 1.15f);
@@ -748,20 +923,20 @@ inline void append_back_obi_bow(
             return C + U * (uu * hw) + V * (st * rv) + W * ((0.020f * s) + ct * rw);
         };
         auto knot_col = [](float u, float) noexcept -> Vec4 {
-            if (u < 0.14f || u > 0.86f) return kGold;
+            if (u < 0.15f || u > 0.85f) return kGold;
             return kWhiteSilk;
         };
-        append_thick_cloth_patch(m, 10, 14, bow_thick, knot_pos, knot_col, {kChSatin, 0.86f}, uv_in, true, true, false, false);
+        append_crisp_cloth_patch(m, u_kn, v_kn, bow_thick, knot_pos, knot_col, {kChSatin, 0.86f}, uv_in, true, true, false, false);
     }
 
-    // 3. Two Long Sweeping Swallowtail Back Ribbon Tails (strictly clear behind back kimono skirt!)
+    const auto u_tl = build_knot_grid(18, {0.80f, 0.86f});
+    const auto v_tl = build_knot_grid(8,  {0.12f, 0.88f});
     for (float side : {-1.0f, 1.0f}) {
         const float tail_len = ((side < 0.0f) ? 0.34f : 0.31f) * s;
         const float y_start = C.y - 0.015f * s;
-        const float y_end = std::fmax(0.28f, y_start - tail_len);
+        const float y_end = std::fmax(0.05f, y_start - tail_len);
 
         auto tail_pos = [&](float u, float v) noexcept -> Vec3 {
-            // u in [0,1] top -> bottom (du = -Y), v in [0,1] along +U (-X): cross(-Y, -X) = -Z (OUTWARD BACK!)
             const float vv = v * 2.0f - 1.0f;
             const float notch = 0.026f * s * (1.0f - std::fabs(vv)) * bunny_sdf::smoothstep_f(0.78f, 1.0f, u);
             const float y = lerp_f(y_start, y_end, u) + notch;
@@ -779,13 +954,13 @@ inline void append_back_obi_bow(
             if (v < 0.12f || v > 0.88f) return kWhiteSilk;
             return kCrimson;
         };
-        append_thick_cloth_patch(m, 20, 8, bow_thick * 0.85f, tail_pos, tail_col, uv_out, uv_in, false, true, true, true);
+        append_crisp_cloth_patch(m, u_tl, v_tl, bow_thick * 0.85f, tail_pos, tail_col, uv_out, uv_in, false, true, true, true);
     }
 }
 
 // =============================================================================
-// 5. Dedicated Rigged Kunoichi Arms, Wrist Guards (`Kote`), Sculpted Slender
-//    Hands & Fingers (`hand_scale`, `finger_length_scale`) + Folding Fan (`Sensu`)!
+// 5. Dedicated Rigged Kunoichi Arms, Curved-Spline `Kote` Forearm Guards (ZERO
+//    Skin Poke-Through!), Natural Splayed Left Hand & Wide-Range Folding Fan!
 // =============================================================================
 inline void append_kunoichi_arms_hands_and_fan(
     MeshData& m, const bunny_sdf::CharacterGeomParams& gp, const KurenaiCustomParams& kp)
@@ -798,8 +973,6 @@ inline void append_kunoichi_arms_hands_and_fan(
     const float fl = gp.body.finger_length_scale;
 
     struct AKey { Vec3 c; float r; };
-    // Graceful kunoichi martial stance:
-    // Left arm poised gently down & slightly forward near hip; Right arm gracefully raised holding folding fan!
     const std::array<AKey, 6> kBaseL = {{
         {{-0.154f, 1.306f, -0.008f}, 0.034f},
         {{-0.172f, 1.262f, -0.010f}, 0.031f},
@@ -836,14 +1009,18 @@ inline void append_kunoichi_arms_hands_and_fan(
     const auto arm_l = rig_arm(kBaseL);
     const auto arm_r = rig_arm(kBaseR);
 
-    // 1. Sleek 20-segment smooth parametric arms (zero voxel stepping!)
+    // 1. Sleek 20-segment smooth parametric arms + Curved-Spline `Kote` Forearm Guards!
+    //    Lofting each kote directly along the exact Catmull-Rom forearm spline rings guarantees
+    //    100% uniform radial clearance over keys[4] -> ZERO forearm skin poke-through!
     static constexpr int kRadialSegs = 20;
     static constexpr int kRings = 26;
+
     for (int side = 0; side < 2; ++side) {
         const auto& keys = (side == 0) ? arm_l : arm_r;
-        const uint32_t base_v = static_cast<uint32_t>(m.vertices.size());
         std::array<Vec3, kRings + 1> centers{};
         std::array<float, kRings + 1> rads{};
+        std::array<Vec3, kRings + 1> frames_u{}, frames_v{};
+
         for (int r = 0; r <= kRings; ++r) {
             const float u = 1.0f + 4.0f * (static_cast<float>(r) / static_cast<float>(kRings));
             const int i1 = std::min(static_cast<int>(std::floor(u)), 4);
@@ -854,6 +1031,7 @@ inline void append_kunoichi_arms_hands_and_fan(
             centers[r] = bunny_sdf::catmull_rom(keys[i0].c, keys[i1].c, keys[i2].c, keys[i3].c, t);
             rads[r]    = bunny_sdf::catmull_rom_f(keys[i0].r, keys[i1].r, keys[i2].r, keys[i3].r, t);
         }
+
         Vec3 prev_t = normalize_safe(centers[1] - centers[0], {0.0f, -1.0f, 0.0f});
         Vec3 fu = normalize_safe(cross(prev_t, {0.0f, 0.0f, 1.0f}), {1.0f, 0.0f, 0.0f});
         if (length_sq(fu) < 0.01f) fu = {1.0f, 0.0f, 0.0f};
@@ -863,68 +1041,121 @@ inline void append_kunoichi_arms_hands_and_fan(
             fu = normalize_safe(fu - tang * dot(fu, tang), fu);
             fv = normalize_safe(cross(tang, fu), fv);
             prev_t = tang;
-            for (int s = 0; s <= kRadialSegs; ++s) {
-                const float ang = (static_cast<float>(s) / static_cast<float>(kRadialSegs)) * kTwoPi;
-                const Vec3 nrm = normalize_safe(fu * std::cos(ang) + fv * std::sin(ang), fu);
-                m.vertices.push_back({centers[r] + nrm * rads[r], nrm, kSkin, {1.0f, 1.0f}});
+            frames_u[r] = fu;
+            frames_v[r] = fv;
+        }
+
+        // Emit arm skin tube
+        {
+            const uint32_t base_v = static_cast<uint32_t>(m.vertices.size());
+            for (int r = 0; r <= kRings; ++r) {
+                for (int s = 0; s <= kRadialSegs; ++s) {
+                    const float ang = (static_cast<float>(s) / static_cast<float>(kRadialSegs)) * kTwoPi;
+                    const Vec3 nrm = normalize_safe(frames_u[r] * std::cos(ang) + frames_v[r] * std::sin(ang), frames_u[r]);
+                    m.vertices.push_back({centers[r] + nrm * rads[r], nrm, kSkin, {1.0f, 1.0f}});
+                }
+            }
+            const uint32_t stride = static_cast<uint32_t>(kRadialSegs + 1);
+            for (int r = 0; r < kRings; ++r) {
+                for (int s = 0; s < kRadialSegs; ++s) {
+                    const uint32_t a = base_v + static_cast<uint32_t>(r) * stride + static_cast<uint32_t>(s);
+                    const uint32_t b = a + 1u, c = a + stride, d = c + 1u;
+                    m.indices.push_back(a); m.indices.push_back(c); m.indices.push_back(d);
+                    m.indices.push_back(a); m.indices.push_back(d); m.indices.push_back(b);
+                }
             }
         }
-        const uint32_t stride = static_cast<uint32_t>(kRadialSegs + 1);
-        for (int r = 0; r < kRings; ++r) {
-            for (int s = 0; s < kRadialSegs; ++s) {
-                const uint32_t a = base_v + static_cast<uint32_t>(r) * stride + static_cast<uint32_t>(s);
-                const uint32_t b = a + 1u, c = a + stride, d = c + 1u;
-                m.indices.push_back(a); m.indices.push_back(c); m.indices.push_back(d);
-                m.indices.push_back(a); m.indices.push_back(d); m.indices.push_back(b);
+
+        // Emit Curved-Spline `Kote` Forearm Guard directly along rings [15..25] (crisp separate color sleeves!)
+        auto emit_spline_sleeve = [&](int r0, int r1, float rad_add, Vec4 col) {
+            const uint32_t base_v = static_cast<uint32_t>(m.vertices.size());
+            const int cnt = r1 - r0;
+            if (cnt <= 0) return;
+            for (int r = r0; r <= r1; ++r) {
+                for (int s = 0; s <= kRadialSegs; ++s) {
+                    const float ang = (static_cast<float>(s) / static_cast<float>(kRadialSegs)) * kTwoPi;
+                    const Vec3 nrm = normalize_safe(frames_u[r] * std::cos(ang) + frames_v[r] * std::sin(ang), frames_u[r]);
+                    m.vertices.push_back({centers[r] + nrm * (rads[r] + rad_add), nrm, col, {kChSatin, 0.78f}});
+                }
             }
-        }
+            const uint32_t stride = static_cast<uint32_t>(kRadialSegs + 1);
+            for (int r = 0; r < cnt; ++r) {
+                for (int s = 0; s < kRadialSegs; ++s) {
+                    const uint32_t a = base_v + static_cast<uint32_t>(r) * stride + static_cast<uint32_t>(s);
+                    const uint32_t b = a + 1u, c = a + stride, d = c + 1u;
+                    m.indices.push_back(a); m.indices.push_back(c); m.indices.push_back(d);
+                    m.indices.push_back(a); m.indices.push_back(d); m.indices.push_back(b);
+                }
+            }
+            // End-cap bevel rings closing the sleeve cleanly against the arm
+            for (int end_idx : {0, 1}) {
+                const int rr = (end_idx == 0) ? r0 : r1;
+                const Vec3 cap_n = normalize_safe(
+                    (end_idx == 0) ? (centers[rr] - centers[rr + 1]) : (centers[rr] - centers[rr - 1]),
+                    {0.0f, 1.0f, 0.0f});
+                const uint32_t cb = static_cast<uint32_t>(m.vertices.size());
+                for (int s = 0; s <= kRadialSegs; ++s) {
+                    const float ang = (static_cast<float>(s) / static_cast<float>(kRadialSegs)) * kTwoPi;
+                    const Vec3 nrm = normalize_safe(frames_u[rr] * std::cos(ang) + frames_v[rr] * std::sin(ang), frames_u[rr]);
+                    m.vertices.push_back({centers[rr] + nrm * (rads[rr] + rad_add), cap_n, col, {kChSatin, 0.72f}});
+                    m.vertices.push_back({centers[rr] + nrm * (rads[rr] - 0.0005f), cap_n, darken(col, 0.76f), {kChSatin, 0.35f}});
+                }
+                for (int s = 0; s < kRadialSegs; ++s) {
+                    const uint32_t a = cb + static_cast<uint32_t>(s * 2);
+                    const uint32_t b = a + 1u, c = a + 2u, d = a + 3u;
+                    if (end_idx == 0) {
+                        m.indices.push_back(a); m.indices.push_back(b); m.indices.push_back(d);
+                        m.indices.push_back(a); m.indices.push_back(d); m.indices.push_back(c);
+                    } else {
+                        m.indices.push_back(a); m.indices.push_back(d); m.indices.push_back(b);
+                        m.indices.push_back(a); m.indices.push_back(c); m.indices.push_back(d);
+                    }
+                }
+            }
+        };
+
+        emit_spline_sleeve(15, 16, 0.0068f, kWhiteSilk); // Upper white silk cuff
+        emit_spline_sleeve(16, 24, 0.0054f, kCrimson);   // Main curved crimson kote guard
+        emit_spline_sleeve(24, 25, 0.0068f, kWhiteSilk); // Lower white silk wrist cuff
     }
 
-    // 2. Crimson Silk Armbands (concealing deltoid-to-arm seam) & White/Crimson Kunoichi Forearm Guards (`Kote`)
+    // 2. Crimson Silk Upper Armbands (concealing deltoid-to-arm seam cleanly!)
     {
         const std::size_t sb = m.vertices.size();
         m.add_tapered_limb(lerp_v3(arm_l[0].c, arm_l[2].c, 0.36f), lerp_v3(arm_l[0].c, arm_l[2].c, 0.56f), 0.037f, 0.0355f, 18, kCrimson, true);
         m.add_tapered_limb(lerp_v3(arm_r[0].c, arm_r[2].c, 0.36f), lerp_v3(arm_r[0].c, arm_r[2].c, 0.56f), 0.037f, 0.0355f, 18, kCrimson, true);
         for (std::size_t i = sb; i < m.vertices.size(); ++i) m.vertices[i].uv = {kChSatin, 0.78f};
-
-        for (int side = 0; side < 2; ++side) {
-            const auto& keys = (side == 0) ? arm_l : arm_r;
-            const Vec3 g0 = lerp_v3(keys[3].c, keys[5].c, 0.36f);
-            const Vec3 g1 = lerp_v3(keys[3].c, keys[5].c, 0.96f);
-            const std::size_t sk = m.vertices.size();
-            m.add_tapered_limb(g0, g1, 0.0285f, 0.0245f, 16, kCrimson, true);
-            m.add_tapered_limb(g0, lerp_v3(g0, g1, 0.16f), 0.0305f, 0.0298f, 16, kWhiteSilk, true);
-            m.add_tapered_limb(lerp_v3(g0, g1, 0.84f), g1, 0.0262f, 0.0268f, 16, kWhiteSilk, true);
-            for (std::size_t i = sk; i < m.vertices.size(); ++i) m.vertices[i].uv = {kChSatin, 0.76f};
-        }
     }
 
-    // 3. Sculpted Slender Kunoichi Hands & 2-Segment Fingers (`hand_scale`, `finger_length_scale`)
+    // 3. Sculpted Slender Kunoichi Hands & 2-Segment Fingers (Natural Splay & Gentle Knuckle Curl!)
     const Vec3 l_wr = arm_l[5].c;
     const Vec3 r_wr = arm_r[5].c;
     const Vec3 rp_mid = r_wr + Vec3{-0.012f, 0.018f, 0.028f} * hs;
     {
         const std::size_t sh = m.vertices.size();
-        // Left relaxed martial hand
-        const Vec3 lp_mid = l_wr + Vec3{0.012f, -0.038f, 0.018f} * hs;
+        // Left graceful martial hand: natural finger splay + gentle progressive knuckle curl (reads cleanly from front!)
+        const Vec3 lp_mid = l_wr + Vec3{0.010f, -0.036f, 0.020f} * hs;
         m.add_tapered_limb(l_wr, lp_mid, 0.017f * hs, 0.015f * hs, 8, kSkin, true);
-        m.add_ellipsoid(lp_mid, {0.014f * hs, 0.032f * hs, 0.024f * hs}, 6, 8, kSkin, 0.25f, -0.26f, 0.28f);
-        const float lf_dz[4]  = {0.016f, 0.006f, -0.005f, -0.016f};
-        const float lf_len[4] = {0.052f, 0.058f,  0.053f,  0.042f};
-        const float lf_rad[4] = {0.0060f, 0.0062f, 0.0058f, 0.0050f};
+        m.add_ellipsoid(lp_mid, {0.016f * hs, 0.031f * hs, 0.024f * hs}, 6, 8, kSkin, 0.22f, -0.44f, 0.24f);
+        const float lf_dx[4]   = {-0.010f, -0.003f,  0.005f,  0.012f}; // Natural front-readable finger splay
+        const float lf_dz[4]   = { 0.017f,  0.006f, -0.005f, -0.016f};
+        const float lf_len[4]  = { 0.052f,  0.058f,  0.053f,  0.042f};
+        const float lf_rad[4]  = { 0.0058f, 0.0060f, 0.0056f, 0.0048f};
+        const float lf_curl[4] = { 0.22f,   0.32f,   0.44f,   0.56f};  // Progressive ergonomic curl index -> pinky!
         for (int fi = 0; fi < 4; ++fi) {
-            const Vec3 k0 = lp_mid + Vec3{0.006f, -0.026f, lf_dz[fi]} * hs;
-            const Vec3 k1 = k0 + Vec3{0.012f, -lf_len[fi] * 0.56f, 0.005f} * (hs * fl);
-            const Vec3 k2 = k0 + Vec3{0.021f, -lf_len[fi],         0.001f} * (hs * fl);
+            const float curl = lf_curl[fi];
+            const Vec3 k0 = lp_mid + Vec3{lf_dx[fi] * 0.65f, -0.025f, lf_dz[fi]} * hs;
+            const Vec3 k1 = k0 + Vec3{lf_dx[fi] * 0.55f + 0.014f * curl, -lf_len[fi] * 0.54f, 0.009f + 0.008f * (1.0f - curl)} * (hs * fl);
+            const Vec3 k2 = k1 + Vec3{0.022f * curl + 0.004f, -lf_len[fi] * (0.46f - 0.10f * curl), 0.006f - 0.012f * curl} * (hs * fl);
             m.add_tapered_limb(k0, k1, lf_rad[fi] * hs,         lf_rad[fi] * 0.80f * hs, 6, kSkin, true);
-            m.add_tapered_limb(k1, k2, lf_rad[fi] * 0.80f * hs, lf_rad[fi] * 0.50f * hs, 6, kSkin, true);
+            m.add_tapered_limb(k1, k2, lf_rad[fi] * 0.80f * hs, lf_rad[fi] * 0.48f * hs, 6, kSkin, true);
         }
         {
-            const Vec3 t0 = lp_mid + Vec3{0.002f, 0.006f, 0.014f} * hs;
-            const Vec3 t1 = t0 + Vec3{0.010f, -0.022f, 0.018f} * (hs * fl);
-            const Vec3 t2 = t0 + Vec3{0.018f, -0.036f, 0.024f} * (hs * fl);
-            m.add_tapered_limb(t0, t1, 0.0070f * hs, 0.0054f * hs, 6, kSkin, true);
-            m.add_tapered_limb(t1, t2, 0.0054f * hs, 0.0040f * hs, 6, kSkin, true);
+            const Vec3 t0 = lp_mid + Vec3{0.005f, 0.005f, 0.015f} * hs;
+            const Vec3 t1 = t0 + Vec3{0.014f, -0.019f, 0.020f} * (hs * fl);
+            const Vec3 t2 = t1 + Vec3{0.012f, -0.015f, 0.008f} * (hs * fl);
+            m.add_tapered_limb(t0, t1, 0.0068f * hs, 0.0052f * hs, 6, kSkin, true);
+            m.add_tapered_limb(t1, t2, 0.0052f * hs, 0.0038f * hs, 6, kSkin, true);
         }
 
         // Right fan-holding hand
@@ -949,46 +1180,44 @@ inline void append_kunoichi_arms_hands_and_fan(
         bunny_sdf::tag_accessory_range(m, sh, 0.16f);
     }
 
-    // 4. Optional Sculpted Japanese Folding Fan (`Sensu`) held in Right Hand (`fan_scale`, 0 hides!)
-    const float fs = clamp_val(kp.fan_scale, 0.0f, 1.50f);
+    // 4. Sculpted Japanese Folding Fan (`Sensu`) — Generous Wide Range up to ~3m Giant Comedy Fan!
+    const float fs = clamp_val(kp.fan_scale, 0.0f, 15.0f);
     if (fs > 0.04f) {
         const Vec3 pivot = rp_mid + Vec3{0.012f, 0.006f, 0.014f} * hs;
-        // Fan plane oriented gracefully outward-right so face stays 100% clear in Front & 3/4 views!
         const Vec3 fan_up = normalize_safe({0.42f, 0.89f, 0.18f}, {0.0f, 1.0f, 0.0f});
         const Vec3 fan_rt = normalize_safe(cross(fan_up, {-0.20f, -0.14f, 0.97f}), {1.0f, 0.0f, 0.0f});
         const Vec3 fan_n  = normalize_safe(cross(fan_rt, fan_up), {0.0f, 0.0f, 1.0f});
 
         const float r_inner = 0.070f * fs;
-        const float r_outer = 0.215f * fs;
-        const float arc_half = 1.05f; // 120-deg open fan sweep!
+        const float r_outer = 0.215f * fs; // At fs = 14.0 -> r_outer = 3.01 m (~3-meter giant fan!)
+        const float thick_scale = std::pow(fs, 0.62f); // Crisp structural thickness even at 3m scale!
+        const float arc_half = 1.05f;
 
-        // Gold bamboo ribs (11 ribs) + pivot pin + crimson tassel
         const std::size_t sf_acc = m.vertices.size();
-        m.add_ellipsoid(pivot, {0.007f * fs, 0.007f * fs, 0.007f * fs}, 5, 8, kGoldHi);
+        m.add_ellipsoid(pivot, {0.007f * thick_scale, 0.007f * thick_scale, 0.007f * thick_scale}, 5, 8, kGoldHi);
         for (int ri = 0; ri <= 10; ++ri) {
             const float a = lerp_f(-arc_half, arc_half, static_cast<float>(ri) / 10.0f);
             const Vec3 dir = fan_up * std::cos(a) + fan_rt * std::sin(a);
             const float rib_len = (ri == 0 || ri == 10) ? r_outer : (r_outer * 0.96f);
-            const float rib_r = (ri == 0 || ri == 10) ? (0.0036f * fs) : (0.0020f * fs);
+            const float rib_r = ((ri == 0 || ri == 10) ? 0.0036f : 0.0020f) * thick_scale;
             m.add_tapered_limb(pivot, pivot + dir * rib_len, rib_r, rib_r * 0.72f, 5, kGold, true);
         }
-        // Hanging crimson silk tassel from fan pivot
-        const Vec3 t_top = pivot + Vec3{0.0f, -0.014f * fs, 0.0f};
-        m.add_tapered_limb(pivot, t_top, 0.0022f * fs, 0.0022f * fs, 5, kGold, true);
-        m.add_tapered_limb(t_top, t_top + Vec3{0.004f * fs, -0.062f * fs, 0.004f * fs},
-                           0.0045f * fs, 0.0095f * fs, 8, kCrimson, true);
+        const Vec3 t_top = pivot + Vec3{0.0f, -0.014f * thick_scale, 0.0f};
+        m.add_tapered_limb(pivot, t_top, 0.0022f * thick_scale, 0.0022f * thick_scale, 5, kGold, true);
+        m.add_tapered_limb(t_top, t_top + Vec3{0.004f * thick_scale, -0.062f * thick_scale, 0.004f * thick_scale},
+                           0.0045f * thick_scale, 0.0095f * thick_scale, 8, kCrimson, true);
         bunny_sdf::tag_accessory_range(m, sf_acc, 0.84f);
 
-        // Pleated Double-Sided Silk Fan Leaf (White silk with Crimson outer arc & Gold sunburst trim!)
+        const auto u_fan = build_knot_grid(24, {});
+        const auto v_fan = build_knot_grid(10, {0.71f, 0.76f});
         auto fan_pos = [&](float u, float v) noexcept -> Vec3 {
             const float a = lerp_f(-arc_half, arc_half, u);
             const float r = lerp_f(r_inner, r_outer, v);
-            const float pleat = 0.0048f * fs * std::sin(u * 10.0f * kPi) * (0.4f + 0.6f * v);
+            const float pleat = 0.0048f * thick_scale * std::sin(u * 10.0f * kPi) * (0.4f + 0.6f * v);
             const Vec3 dir = fan_up * std::cos(a) + fan_rt * std::sin(a);
             return pivot + dir * r + fan_n * pleat;
         };
         auto fan_col = [](float u, float v) noexcept -> Vec4 {
-            // Crimson outer band + gold inner stripe + crimson rising-sun medallion at center!
             if (v > 0.76f) return kCrimson;
             if (v > 0.71f) return kGold;
             const float dx = (u - 0.50f) * 2.1f;
@@ -996,16 +1225,15 @@ inline void append_kunoichi_arms_hands_and_fan(
             if (dx * dx + dy * dy < 0.22f) return kCrimson;
             return kWhiteSilk;
         };
-        append_thick_cloth_patch(
-            m, 24, 8, 0.0020f * fs, fan_pos, fan_col,
+        append_crisp_cloth_patch(
+            m, u_fan, v_fan, 0.0020f * thick_scale, fan_pos, fan_col,
             {kChSatin, 0.80f}, {kChSatin, 0.45f},
             true, true, true, true);
     }
 }
 
 // =============================================================================
-// 6. Grounded Kunoichi Sandals (`Waraji` / Heeled Ninja Boots) + White Tabi +
-//    Crimson Criss-Cross Shin Lacing (Planted Squarely at y = 0.0 m!)
+// 6. Grounded Kunoichi Sandals + White Tabi + Crimson Criss-Cross Shin Lacing
 // =============================================================================
 inline void append_kunoichi_footwear(
     MeshData& m, const bunny_sdf::CharacterGeomParams& gp)
@@ -1026,21 +1254,18 @@ inline void append_kunoichi_footwear(
             return {base.x + loc.x * cy + loc.z * sy, base.y + loc.y, base.z - loc.x * sy + loc.z * cy};
         };
 
-        // Grounded black lacquer sandal sole + sleek low kunoichi heel (y = 0.0!)
         const std::size_t s_sole = m.vertices.size();
         m.add_box(tf({0.0f, 0.011f, 0.044f}), {0.036f, 0.011f, 0.090f}, kTabiBlack);
         m.add_tapered_limb(tf({0.0f, 0.001f, -0.026f}), tf({0.0f, 0.068f, -0.014f}), 0.010f, 0.016f, 8, kTabiBlack, true);
-        m.add_ellipsoid(tf({0.0f, 0.036f, 0.064f}), {0.032f, 0.024f, 0.064f}, 6, 10, kWhiteSilk, 0.12f, yaw, 0.0f); // White tabi toe!
+        m.add_ellipsoid(tf({0.0f, 0.036f, 0.064f}), {0.032f, 0.024f, 0.064f}, 6, 10, kWhiteSilk, 0.12f, yaw, 0.0f);
         m.add_ellipsoid(tf({0.0f, 0.072f, -0.010f}), {0.029f, 0.028f, 0.030f}, 6, 8, kWhiteSilk, 0.0f, yaw, 0.0f);
         bunny_sdf::tag_accessory_range(m, s_sole, 0.55f);
 
-        // White tabi ankle-to-midcalf shin wrap + crimson shin guard armor plate & criss-cross lacing!
         const Vec3 ankle_rig{ac.x, rig.map_y(ac.y), ac.z};
         const Vec3 midcalf_rig{kc.x, rig.map_y(kc.y), kc.z};
         const std::size_t s_wrap = m.vertices.size();
         m.add_tapered_limb(ankle_rig, lerp_v3(ankle_rig, midcalf_rig, 0.92f),
                            std::fmax(arx, arz) + 0.0045f, std::fmax(krx, krz) + 0.0045f, 20, kTabiBlack, false);
-        // Crimson & gold sandal straps & criss-cross shin cord bands
         m.add_tapered_limb(tf({-0.028f, 0.022f, 0.068f}), tf({0.000f, 0.046f, 0.095f}), 0.0055f, 0.0055f, 6, kCrimson, true);
         m.add_tapered_limb(tf({ 0.028f, 0.022f, 0.068f}), tf({0.000f, 0.046f, 0.095f}), 0.0055f, 0.0055f, 6, kCrimson, true);
         for (int b = 0; b < 4; ++b) {
@@ -1056,14 +1281,13 @@ inline void append_kunoichi_footwear(
 }
 
 // =============================================================================
-// 7. Anime Head + Dark Chestnut High Flowing Kunoichi Ponytail (`ponytail_length`)
-//    + White/Crimson Hair Tie + Sculpted Floral Kanzashi Hairpin!
+// 7. Anime Head + Dark Chestnut High Flowing Kunoichi Ponytail + Floral Kanzashi
 // =============================================================================
 inline void append_kunoichi_head_and_hair(
-    MeshData& m, const KurenaiCustomParams& kp)
+    MeshData& m, const bunny_sdf::CharacterGeomParams& gp, const KurenaiCustomParams& kp)
 {
-    const float hx = bunny_sdf::spine_x(1.44f);
-    const float hz = bunny_sdf::spine_z(1.44f);
+    const float hx = bunny_sdf::spine_x_for(1.44f, gp);
+    const float hz = bunny_sdf::spine_z_for(1.44f, gp);
     const Vec3 head_c{hx, 1.545f, hz + 0.008f};
 
     bunny_head::BunnyHeadRecipe hr{};
@@ -1073,7 +1297,6 @@ inline void append_kunoichi_head_and_hair(
     hr.hair_tip   = kHairTip;
     bunny_head::append_sculpted_anime_head(m, head_c, hr);
 
-    // Sleek dark chestnut hair crown cap
     {
         const std::size_t sc = m.vertices.size();
         m.add_ellipsoid({hx, 1.576f, hz - 0.008f}, {0.109f, 0.107f, 0.111f}, 10, 14, kHairRoot);
@@ -1083,7 +1306,6 @@ inline void append_kunoichi_head_and_hair(
         }
     }
 
-    // Staggered side-swept anime bangs (cleanly framing amber eyes with zero occlusion!)
     {
         struct Bang { float x0,y0,z0, x1,y1,z1, x2,y2,z2, x3,y3,z3, wr,wm,wt,th; };
         const Bang bangs[9] = {
@@ -1106,14 +1328,12 @@ inline void append_kunoichi_head_and_hair(
         }
     }
 
-    // White & Crimson Hair Tie + Sculpted Floral Kanzashi Hairpin + Gold Ornament at High Crown!
     const Vec3 tie_c{hx, 1.644f, hz - 0.102f};
     {
         const std::size_t st = m.vertices.size();
         m.add_ellipsoid(tie_c, {0.045f, 0.036f, 0.030f}, 7, 10, kWhiteSilk);
         m.add_ellipsoid(tie_c + Vec3{-0.036f, -0.004f, -0.018f}, {0.026f, 0.015f, 0.011f}, 6, 8, kCrimson, 0.0f, 0.0f, 0.36f);
         m.add_ellipsoid(tie_c + Vec3{ 0.036f, -0.004f, -0.018f}, {0.026f, 0.015f, 0.011f}, 6, 8, kCrimson, 0.0f, 0.0f, -0.36f);
-        // Sculpted crimson-and-gold floral kanzashi blossom perched on the right-side crown!
         const Vec3 fl_c{hx + 0.068f, 1.658f, hz - 0.068f};
         m.add_ellipsoid(fl_c, {0.010f, 0.010f, 0.010f}, 5, 8, kGoldHi);
         for (int p = 0; p < 5; ++p) {
@@ -1121,16 +1341,13 @@ inline void append_kunoichi_head_and_hair(
             const Vec3 off{std::cos(ang) * 0.016f, std::sin(ang) * 0.016f, -0.003f};
             m.add_ellipsoid(fl_c + off, {0.011f, 0.011f, 0.007f}, 5, 8, (p % 2 == 0) ? kCrimson : kWhiteSilk);
         }
-        // Long gold hairpin stick piercing diagonally through the high knot
         m.add_tapered_limb(tie_c + Vec3{-0.095f, -0.032f, -0.012f}, tie_c + Vec3{0.105f, 0.044f, -0.012f}, 0.0038f, 0.0026f, 6, kGold, true);
         m.add_ellipsoid(tie_c + Vec3{0.108f, 0.046f, -0.012f}, {0.009f, 0.009f, 0.009f}, 5, 8, kCrimson);
         bunny_sdf::tag_accessory_range(m, st, 0.78f);
     }
 
-    // Lush 12-Strand High Flowing Kunoichi Ponytail (scales cleanly via ponytail_length!)
-    // Sweeps proudly back & slightly aside (-Z <= -0.25) so the prominent back obi bow stays 100% unobstructed!
     {
-        const float pl = clamp_val(kp.ponytail_length, 0.55f, 1.45f);
+        const float pl = clamp_val(kp.ponytail_length, 0.20f, 3.50f);
         struct TStrand { Vec3 d1, d2, d3; float wr, wm, wt, th, ox, oz; };
         const TStrand strands[12] = {
             {{-0.018f, 0.022f, -0.105f}, {-0.072f, -0.220f, -0.175f}, {-0.068f, -0.580f, -0.165f}, 0.026f, 0.044f, 0.004f, 0.012f, -0.10f, -1.0f},
@@ -1148,9 +1365,10 @@ inline void append_kunoichi_head_and_hair(
         };
         const Vec3 p0 = tie_c + Vec3{0.0f, 0.004f, -0.008f};
         for (const auto& s : strands) {
+            const float spread = clamp_val(lerp_f(0.85f, 1.15f, pl - 0.5f), 0.72f, 1.45f);
             const Vec3 p1 = p0 + Vec3{s.d1.x, s.d1.y, s.d1.z};
-            const Vec3 p2 = p0 + Vec3{s.d2.x * lerp_f(0.85f, 1.10f, pl - 0.5f), s.d2.y * pl, s.d2.z};
-            const Vec3 p3 = p0 + Vec3{s.d3.x * lerp_f(0.82f, 1.12f, pl - 0.5f), s.d3.y * pl, s.d3.z};
+            const Vec3 p2 = p0 + Vec3{s.d2.x * spread, s.d2.y * pl, s.d2.z};
+            const Vec3 p3 = p0 + Vec3{s.d3.x * spread, s.d3.y * pl, s.d3.z};
             const Vec3 out_h = normalize_safe({s.ox, 0.14f, s.oz}, {0.0f, 0.0f, -1.0f});
             bunny_head::add_hair_ribbon(m, p0, p1, p2, p3, out_h, s.wr, s.wm, s.wt, s.th, 14, kHairRoot, kHairTip);
         }
@@ -1164,20 +1382,29 @@ inline void append_kunoichi_head_and_hair(
 // =============================================================================
 [[nodiscard]] inline MeshData build_kurenai_kunoichi(const CharacterBuildContext& ctx) {
     using namespace detail;
-    const bunny_sdf::CharacterGeomParams gp = ctx.geom ? *ctx.geom : bunny_sdf::CharacterGeomParams{};
+    bunny_sdf::CharacterGeomParams gp = ctx.geom ? *ctx.geom : bunny_sdf::CharacterGeomParams{};
+    if (!ctx.geom) {
+        // Standalone default Kurenai builds in clean symmetric straight rest pose!
+        gp.body.spine_sway_x = 0.0f;
+        gp.body.spine_sway_z = 0.0f;
+    }
     const bunny_sdf::BodyRigFrame rig = bunny_sdf::BodyRigFrame::from(gp.body);
 
     KurenaiCustomParams kp{};
-    kp.kimono_hem_length = ctx.custom_param("kimono_hem_length", 0.275f);
-    kp.cloth_thickness   = ctx.custom_param("cloth_thickness",   0.0040f);
-    kp.collar_depth      = ctx.custom_param("collar_depth",      0.105f);
-    kp.side_slit_width   = ctx.custom_param("side_slit_width",   0.36f);
-    kp.obi_height        = ctx.custom_param("obi_height",        0.112f);
-    kp.back_bow_scale    = ctx.custom_param("back_bow_scale",    1.05f);
-    kp.ponytail_length   = ctx.custom_param("ponytail_length",   1.00f);
-    kp.fan_scale         = ctx.custom_param("fan_scale",         1.00f);
+    kp.kimono_hem_length  = ctx.custom_param("kimono_hem_length",  0.275f);
+    kp.cloth_thickness    = ctx.custom_param("cloth_thickness",    0.0040f);
+    kp.collar_depth       = ctx.custom_param("collar_depth",       0.105f);
+    kp.front_bodice_width = ctx.custom_param("front_bodice_width", 1.00f);
+    kp.back_bodice_width  = ctx.custom_param("back_bodice_width",  1.00f);
+    kp.front_skirt_width  = ctx.custom_param("front_skirt_width",  0.145f);
+    kp.back_skirt_width   = ctx.custom_param("back_skirt_width",   0.155f);
+    kp.skirt_flare        = ctx.custom_param("skirt_flare",        0.000f);
+    kp.obi_height         = ctx.custom_param("obi_height",         0.112f);
+    kp.back_bow_scale     = ctx.custom_param("back_bow_scale",     1.05f);
+    kp.ponytail_length    = ctx.custom_param("ponytail_length",    1.00f);
+    kp.fan_scale          = ctx.custom_param("fan_scale",          1.00f);
 
-    // 1. Shared SDF base body (strip legacy bunny tray arms -> Kurenai builds her own rigged fan-holding arms!)
+    // 1. Shared SDF base body (strip legacy bunny tray arms -> Kurenai builds her own rigged arms!)
     const MeshData base_body = ctx.cached_sdf_base
         ? *ctx.cached_sdf_base
         : bunny_sdf::bake_body_surface_nets(ctx.out_bake_stats, gp);
@@ -1211,8 +1438,13 @@ inline void append_kunoichi_head_and_hair(
     }
 
     // 2. Real 3D Layered Kimono Outfit (built in canonical Y against canonical SDF!)
-    append_kunoichi_undershorts(m, base_body, gp);
-    append_kimono_bodice_and_collar(m, gp, kp);
+    const float obi_h = clamp_val(kp.obi_height, 0.030f, 0.380f);
+    const float obi_yc = 1.016f;
+    const float obi_y_bot = std::fmax(0.78f, obi_yc - 0.5f * obi_h);
+    const float obi_y_top = std::fmin(1.28f, obi_yc + 0.5f * obi_h);
+
+    append_kunoichi_undershorts(m, gp, obi_y_bot);
+    append_kimono_bodice_and_collar(m, gp, kp, obi_yc, obi_y_top);
     const ObiAnchors obi_anc = append_obi_and_skirt_panels(m, gp, kp);
     append_back_obi_bow(m, obi_anc, kp);
 
@@ -1221,7 +1453,7 @@ inline void append_kunoichi_head_and_hair(
         bunny_sdf::apply_vertical_rig_to_range(m, 0u, m.vertices.size(), rig);
     }
 
-    // 3. Dedicated Rigged Kunoichi Arms, Wrist Guards, Slender Hands/Fingers & Folding Fan
+    // 3. Dedicated Rigged Kunoichi Arms, Curved-Spline Kote, Natural Left Hand & Folding Fan
     append_kunoichi_arms_hands_and_fan(m, gp, kp);
 
     // 4. Grounded Kunoichi Footwear + Shin Wraps (y = 0.0 m!)
@@ -1229,9 +1461,9 @@ inline void append_kunoichi_head_and_hair(
 
     // 5. Sculpted Anime Head + High Flowing Ponytail + Kanzashi (isotropically rigged to neck seat!)
     const std::size_t head_start = m.vertices.size();
-    append_kunoichi_head_and_hair(m, kp);
+    append_kunoichi_head_and_hair(m, gp, kp);
     if (!gp.body.is_default()) {
-        const Vec3 head_c_canon{bunny_sdf::spine_x(1.44f), 1.545f, bunny_sdf::spine_z(1.44f) + 0.008f};
+        const Vec3 head_c_canon{bunny_sdf::spine_x_for(1.44f, gp), 1.545f, bunny_sdf::spine_z_for(1.44f, gp) + 0.008f};
         bunny_sdf::apply_head_rig_to_range(m, head_start, m.vertices.size(), head_c_canon, rig);
         bunny_sdf::apply_height_scale(m, gp.body.height_scale);
     }

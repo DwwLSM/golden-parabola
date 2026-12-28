@@ -1628,6 +1628,8 @@ try {
   await waitFrames(page, 4);
   await moveMega3D(0.0, 0.0, 4.5, 0.0, 0.14, '30_v01151_mega_school_b_skybridge.png');
   await moveMega3D(-2.0, 3.80, 18.0, 0.0, -0.08, '31_v01151_mega_school_b_on_bridge.png');
+  // Mandatory Visual Verification Shot #3: Twin-Wing School 2F stair landing & headroom clearance!
+  await moveMega3D(-19.6, 5.10, 36.8, Math.PI, 0.08, '42_mega_school_b_2f_stair_headroom.png');
 
   // 12b. Mega Cyber Nightclub — MegaA (Atrium Megaclub) & MegaB (Neon Back-Alley Complex)
   await forcePlan(page, 0, 5201, 'cyber_nightclub_v1', 'classic', 1);
@@ -1642,6 +1644,9 @@ try {
   }
   await moveMega3D(0.0, 3.80, 13.4, 0.0, -0.06, '32_v01151_mega_club_a_atrium.png');
   await moveMega3D(0.4, 0.0, 1.5, -0.28, -0.04, '33_v01151_mega_club_a_foyer_bunny.png');
+  // Mandatory Visual Verification Shots #4 & #5: Nightclub 2F open stairwell & furnished density!
+  await moveMega3D(-17.2, 3.80, 42.6, Math.PI, -0.22, '43_mega_club_2f_open_stairwell.png');
+  await moveMega3D(-15.8, 3.80, 15.0, -0.58, -0.04, '44_mega_club_2f_furnished_density.png');
 
   await forcePlan(page, 0, 5202, 'cyber_nightclub_v1', 'classic', 2);
   await waitFrames(page, 4);
@@ -1660,6 +1665,9 @@ try {
   }
   await moveMega3D(0.0, 0.0, 2.6, 0.0, 0.04, '35_v01151_mega_office_a_lobby.png');
   await moveMega3D(-14.5, 7.60, 24.0, 1.10, -0.02, '36_v01151_mega_office_a_f3_panoramic.png');
+  // Mandatory Visual Verification Shots #1 & #2: Office 2F stairs (zero Z-fighting) & RF open stairwell + furnished rooftop!
+  await moveMega3D(-2.0, 3.80, 24.6, Math.PI - 0.12, -0.26, '40_mega_office_2f_stairs.png');
+  await moveMega3D(4.2, 11.40, 25.4, Math.PI + 0.15, -0.28, '41_mega_office_rf_open_stairwell_and_deck.png');
   await moveMega3D(6.5, 11.40, 28.0, -0.35, 0.04, '37_v01151_mega_office_a_rooftop_skyline.png');
   const roofHud = await page.evaluate(() => ({
     fl: window.__gpLastHud?.floor_level,
@@ -1667,6 +1675,14 @@ try {
   }));
   if (roofHud.fl !== 4 || !roofHud.outside) {
     throw new Error('Expected Rooftop floor_level === 4 on Office MegaA, got ' + JSON.stringify(roofHud));
+  }
+
+  // Verify Spacebar in Lobby no longer triggers restroom Rush!
+  await page.keyboard.press('Space');
+  await waitFrames(page, 4);
+  const beatAfterSpace = await page.evaluate(() => window.__gpLastHud?.beat);
+  if (beatAfterSpace !== 0) {
+    throw new Error(`Pressing Space in Lobby unexpectedly triggered Rush (beat=${beatAfterSpace})!`);
   }
 
   await forcePlan(page, 0, 5302, 'institutional_office_v1', 'classic', 2);

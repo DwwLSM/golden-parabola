@@ -2796,7 +2796,7 @@ private:
             }
         }
 
-        if (in.rush_pressed || pulse) {
+        if (in.rush_pressed) {
             if (snap_.post_aim_phase) {
                 emit_banter("banter.post_aim_urinal.0", false);
                 return;
@@ -2869,8 +2869,12 @@ private:
     }
 
     void step_approach(float dt, const SemanticInputFrame& in, bool pulse, AudioCueEvents& cues) {
+        (void)pulse;
         step_dynamic_room_events(dt, cues);
-        if (pulse || in.rush_pressed) approach_rushing_ = true;
+        if (in.rush_pressed) {
+            approach_rushing_ = true;
+            snap_.approach_rushing = true;
+        }
         // Smoothly stand back up if approaching a urinal from crouched Lobby exploration
         snap_.player_crouching = false;
         snap_.player_eye_height = lerp_f(snap_.player_eye_height, 1.62f, 1.0f - std::exp(-dt * 12.0f));

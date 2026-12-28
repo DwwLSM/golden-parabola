@@ -1478,8 +1478,8 @@ inline void append_mimi_sculpted_waist_bow(
     mp.cloth_thickness = ctx.custom_param("cloth_thickness", 0.0038f);
     mp.skirt_length    = ctx.custom_param("skirt_length", 0.236f);
     mp.skirt_flare     = ctx.custom_param("skirt_flare", 0.152f);
-    mp.bow_scale       = clamp_val(ctx.custom_param("bow_scale", 1.00f), 0.50f, 1.60f);
-    mp.cat_ear_scale   = clamp_val(ctx.custom_param("cat_ear_scale", 1.00f), 0.50f, 1.60f);
+    mp.bow_scale       = clamp_val(ctx.custom_param("bow_scale", 1.00f), 0.00f, 4.50f);
+    mp.cat_ear_scale   = clamp_val(ctx.custom_param("cat_ear_scale", 1.00f), 0.00f, 5.00f);
 
     MeshData m = ctx.cached_sdf_base
         ? *ctx.cached_sdf_base
@@ -1663,16 +1663,18 @@ inline void append_mimi_sculpted_waist_bow(
     // 7. Cute Triangular Neko Cat-Ear Headband (satin & plush pink inner ear, scaled via cat_ear_scale!)
     const std::size_t ear_start = m.vertices.size();
     const float es = mp.cat_ear_scale;
-    for (float sx : {-1.0f, 1.0f}) {
-        const Vec3 eroot{hx + sx * 0.072f, 1.665f, hz + 0.010f};
-        const Vec3 etip = eroot + Vec3{sx * 0.040f, 0.100f, 0.010f} * es;
-        const Vec3 iroot{hx + sx * 0.074f, 1.672f, hz + 0.024f};
-        const Vec3 itip = iroot + Vec3{sx * 0.032f, 0.076f, 0.004f} * es;
-        m.add_tapered_limb(eroot, etip, 0.034f * es, 0.006f * es, 6, kIdolPink);
-        m.add_tapered_limb(iroot, itip, 0.020f * es, 0.004f * es, 6, kIdolWhite);
-    }
-    for (std::size_t i = ear_start; i < m.vertices.size(); ++i) {
-        m.vertices[i].uv = {kChSatin, 0.65f};
+    if (es > 0.04f) {
+        for (float sx : {-1.0f, 1.0f}) {
+            const Vec3 eroot{hx + sx * 0.072f, 1.665f, hz + 0.010f};
+            const Vec3 etip = eroot + Vec3{sx * 0.040f, 0.100f, 0.010f} * es;
+            const Vec3 iroot{hx + sx * 0.074f, 1.672f, hz + 0.024f};
+            const Vec3 itip = iroot + Vec3{sx * 0.032f, 0.076f, 0.004f} * es;
+            m.add_tapered_limb(eroot, etip, 0.034f * es, 0.006f * es, 6, kIdolPink);
+            m.add_tapered_limb(iroot, itip, 0.020f * es, 0.004f * es, 6, kIdolWhite);
+        }
+        for (std::size_t i = ear_start; i < m.vertices.size(); ++i) {
+            m.vertices[i].uv = {kChSatin, 0.65f};
+        }
     }
 
     // Apply isotropic head rig & overall height scale (no-op at default 1.0/0.0!)

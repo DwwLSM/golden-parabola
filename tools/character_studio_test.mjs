@@ -535,26 +535,39 @@ try {
     const st = window.gpStudio.getStats();
     const schema = window.gpStudio.getCustomSchema();
     const hasHemSlider = Boolean(document.getElementById('slider-custom-kimono_hem_length'));
+    const hasFrontSkirtSlider = Boolean(document.getElementById('slider-custom-front_skirt_width'));
+    const hasBackSkirtSlider = Boolean(document.getElementById('slider-custom-back_skirt_width'));
+    const hasFrontBodiceSlider = Boolean(document.getElementById('slider-custom-front_bodice_width'));
+    const hasBackBodiceSlider = Boolean(document.getElementById('slider-custom-back_bodice_width'));
     const hasObiSlider = Boolean(document.getElementById('slider-custom-obi_height'));
     const hasBowSlider = Boolean(document.getElementById('slider-custom-back_bow_scale'));
     const hasFanSlider = Boolean(document.getElementById('slider-custom-fan_scale'));
     const mimiGone = !document.getElementById('slider-custom-tube_top_y');
     const hasBodyHeight = Boolean(document.getElementById('slider-height_scale'));
+    const hasSpineSway = Boolean(document.getElementById('slider-spine_sway_x'));
     const hasBodyFingers = Boolean(document.getElementById('slider-finger_length_scale'));
+    const hasPosePanel = Boolean(document.getElementById('grp-pose-action'));
     return {
       id: st.character_id,
       verts: st.vertex_count,
       tris: st.triangle_count,
       schemaLen: schema.length,
-      hasHemSlider, hasObiSlider, hasBowSlider, hasFanSlider, mimiGone,
-      hasBodyHeight, hasBodyFingers,
+      spineSwayX: st.geom?.spine_sway_x,
+      hasHemSlider, hasFrontSkirtSlider, hasBackSkirtSlider,
+      hasFrontBodiceSlider, hasBackBodiceSlider,
+      hasObiSlider, hasBowSlider, hasFanSlider, mimiGone,
+      hasBodyHeight, hasSpineSway, hasBodyFingers, hasPosePanel,
     };
   });
   if (kurenaiAudit.id !== 'kurenai_kunoichi' || kurenaiAudit.verts < 12000 ||
-      kurenaiAudit.schemaLen !== 8 || !kurenaiAudit.hasHemSlider || !kurenaiAudit.hasObiSlider ||
-      !kurenaiAudit.hasBowSlider || !kurenaiAudit.hasFanSlider || !kurenaiAudit.mimiGone ||
-      !kurenaiAudit.hasBodyHeight || !kurenaiAudit.hasBodyFingers) {
-    throw new Error('Kurenai dynamic custom panel or body proportion UI check failed: ' + JSON.stringify(kurenaiAudit));
+      kurenaiAudit.schemaLen !== 12 || !kurenaiAudit.hasHemSlider ||
+      !kurenaiAudit.hasFrontSkirtSlider || !kurenaiAudit.hasBackSkirtSlider ||
+      !kurenaiAudit.hasFrontBodiceSlider || !kurenaiAudit.hasBackBodiceSlider ||
+      !kurenaiAudit.hasObiSlider || !kurenaiAudit.hasBowSlider || !kurenaiAudit.hasFanSlider ||
+      !kurenaiAudit.mimiGone || !kurenaiAudit.hasBodyHeight || !kurenaiAudit.hasSpineSway ||
+      !kurenaiAudit.hasBodyFingers || !kurenaiAudit.hasPosePanel ||
+      Math.abs(kurenaiAudit.spineSwayX) > 1e-4) {
+    throw new Error('Kurenai dynamic custom panel, spine sway, or pose UI check failed: ' + JSON.stringify(kurenaiAudit));
   }
 
   const bufKurenaiFront = await captureViewportPng(page, 'kurenai_01_full_front.png');
@@ -576,7 +589,18 @@ try {
   const bufKurenaiBack = await captureViewportPng(page, 'kurenai_03_back_bow.png');
   assertBuffersDistinct(bufKurenai3Q, bufKurenaiBack, 'Kurenai 3/4 vs Back Bow');
 
-  // Test live Full-Body Proportions + Custom Outfit Sliders on Kurenai + C++/JSON export + Reset
+  // Side-slit & right-hip / shoulder-strap / kote close-up verification
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('full');
+    window.gpStudio.orbit(-195, 6);
+    window.gpStudio.zoom(-5.2);
+    window.gpStudio.pan(0, 6);
+  });
+  await waitFrames(page, 4);
+  const bufKurenaiSideSlit = await captureViewportPng(page, 'kurenai_04_side_slit_closeup.png');
+  assertBuffersDistinct(bufKurenaiBack, bufKurenaiSideSlit, 'Kurenai Back vs Side-Slit Close-Up');
+
+  // Test live Full-Body Proportions + Independent Rectangular Skirt/Bodice Widths + Custom Outfit Sliders + Export
   await page.evaluate(() => {
     window.gpStudio.setCameraPreset('full');
     window.gpStudio.set({
@@ -584,6 +608,11 @@ try {
       shoulder_width_scale: 1.12,
       head_scale: 1.08,
       neck_y_offset: 0.015,
+      front_bodice_width: 1.20,
+      back_bodice_width: 0.85,
+      front_skirt_width: 0.115,
+      back_skirt_width: 0.210,
+      skirt_flare: 0.040,
       kimono_hem_length: 0.365,
       back_bow_scale: 1.45,
       ponytail_length: 1.30,
@@ -591,9 +620,27 @@ try {
     });
   });
   await waitFrames(page, 5);
-  const bufKurenaiTuned = await captureViewportPng(page, 'kurenai_04_custom_tuned.png');
+  const bufKurenaiTuned = await captureViewportPng(page, 'kurenai_05_custom_tuned.png');
   assertBuffersDistinct(bufKurenaiFront, bufKurenaiTuned, 'Kurenai Default vs Full-Body + Custom Tuned');
 
+  // Extreme showcase shot: Giant ~3m Comedy Folding Fan (`fan_scale: 13.5`)!
+  await page.evaluate(() => {
+    window.gpStudio.reset();
+    window.gpStudio.set({ fan_scale: 13.5 });
+    window.gpStudio.setCameraPreset('full');
+    window.gpStudio.zoom(12.0);
+    window.gpStudio.pan(-22, -26);
+  });
+  await waitFrames(page, 5);
+  const bufKurenaiGiantFan = await captureViewportPng(page, 'kurenai_06_giant_3m_fan.png');
+  assertBuffersDistinct(bufKurenaiFront, bufKurenaiGiantFan, 'Kurenai Default vs Giant 3m Fan');
+
+  // Re-verify C++/JSON export & reset on Kurenai
+  await page.evaluate(() => {
+    window.gpStudio.reset();
+    window.gpStudio.set({ height_scale: 1.10, kimono_hem_length: 0.365, back_bow_scale: 1.45 });
+  });
+  await waitFrames(page, 3);
   const kurenaiExportCheck = await page.evaluate(() => {
     const diff = window.gpStudio.getDiff();
     const cpp = window.gpStudio.exportCpp();
@@ -611,7 +658,37 @@ try {
   await waitFrames(page, 3);
   const kurenaiAfterReset = await page.evaluate(() => Object.keys(window.gpStudio.getDiff()).length);
   if (kurenaiAfterReset !== 0) throw new Error('Kurenai reset did not clear all modified body + custom params!');
-  console.log('[studio-e2e] 9. Verified full-body proportions, dynamic per-character custom panels & Kurenai captures');
+
+  // 10. Real-Time 60 FPS Humanoid Pose Rig Presets (`Straight Rest`, `Contrapposto`, `Wave`) + Zero SDF Rebake Check!
+  await page.evaluate(() => {
+    window.gpStudio.selectCharacter('anime_straight_drop');
+    window.gpStudio.set({ spine_sway_x: 0.0, spine_sway_z: 0.0 });
+    window.gpStudio.setCameraPreset('full');
+    window.gpStudio.applyPosePreset('straight_rest');
+  });
+  await waitFrames(page, 4);
+  const poseRc0 = await page.evaluate(() => window.gpStudio.getStats().rebuild_count);
+  const bufPoseRest = await captureViewportPng(page, 'pose_01_straight_rest.png');
+
+  await page.evaluate(() => {
+    window.gpStudio.applyPosePreset('contrapposto');
+  });
+  await waitFrames(page, 4);
+  const bufPoseContra = await captureViewportPng(page, 'pose_02_contrapposto.png');
+  assertBuffersDistinct(bufPoseRest, bufPoseContra, 'Pose Straight Rest vs Contrapposto');
+
+  await page.evaluate(() => {
+    window.gpStudio.applyPosePreset('wave');
+  });
+  await waitFrames(page, 4);
+  const poseRc1 = await page.evaluate(() => window.gpStudio.getStats().rebuild_count);
+  if (poseRc1 !== poseRc0) {
+    throw new Error(`Pose presets unexpectedly triggered SDF rebake! before=${poseRc0}, after=${poseRc1}`);
+  }
+  const bufPoseWave = await captureViewportPng(page, 'pose_03_wave.png');
+  assertBuffersDistinct(bufPoseContra, bufPoseWave, 'Pose Contrapposto vs Wave');
+  await page.evaluate(() => window.gpStudio.reset());
+  console.log('[studio-e2e] 9-10. Verified Kurenai polish, giant 3m fan & 60 FPS Pose Rig presets');
 
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s):\n' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s):\n' + consoleErrors.join('\n'));

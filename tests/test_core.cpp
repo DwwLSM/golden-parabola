@@ -5091,7 +5091,9 @@ TEST_CASE("Full-Body Proportion Params, Data-Driven Per-Character Custom Params 
         CHECK(kspec->render_path == CharacterRenderPath::StylizedAnimeNPR);
         CHECK(kspec->supports_geom_sliders);
         CHECK(kspec->supports_npr_shader);
-        CHECK(kspec->custom_params.size() == 8u);
+        CHECK(kspec->custom_params.size() == 12u);
+        CHECK(kspec->default_geom.body.spine_sway_x == doctest::Approx(0.0f));
+        CHECK(kspec->default_geom.body.spine_sway_z == doctest::Approx(0.0f));
 
         const MeshData kdef = CharacterRegistry::build_mesh(*kspec);
         float ymin = 0.0f, ymax = 0.0f, xspan = 0.0f, zspan = 0.0f;
@@ -5155,7 +5157,7 @@ TEST_CASE("Full-Body Proportion Params, Data-Driven Per-Character Custom Params 
             } else if (id == "coser_neko_idol") {
                 saw_mimi_schema = entry["custom_params"].is_array() && entry["custom_params"].size() == 8u;
             } else if (id == "kurenai_kunoichi") {
-                saw_kurenai_schema = entry["custom_params"].is_array() && entry["custom_params"].size() == 8u;
+                saw_kurenai_schema = entry["custom_params"].is_array() && entry["custom_params"].size() == 12u;
             }
         }
         CHECK(saw_bunny_schema);
@@ -5173,7 +5175,7 @@ TEST_CASE("Full-Body Proportion Params, Data-Driven Per-Character Custom Params 
         CHECK(st_k["geom"]["height_scale"].get<float>() == doctest::Approx(1.12f));
         CHECK(st_k["geom"]["shoulder_width_scale"].get<float>() == doctest::Approx(1.14f));
         CHECK(st_k["geom"]["finger_length_scale"].get<float>() == doctest::Approx(1.25f));
-        CHECK(st_k["custom_schema"].size() == 8u);
+        CHECK(st_k["custom_schema"].size() == 12u);
         CHECK(st_k["custom"]["kimono_hem_length"].get<float>() == doctest::Approx(0.36f));
         CHECK(st_k["custom"]["back_bow_scale"].get<float>() == doctest::Approx(1.45f));
         CHECK(st_k["custom"]["fan_scale"].get<float>() == doctest::Approx(0.0f));
@@ -5196,6 +5198,155 @@ TEST_CASE("Full-Body Proportion Params, Data-Driven Per-Character Custom Params 
         CHECK(st_m_reset["geom"]["height_scale"].get<float>() == doctest::Approx(1.0f));
         CHECK(st_m_reset["custom"]["tube_top_y"].get<float>() == doctest::Approx(1.210f));
         CHECK(st_m_reset["custom"]["bow_scale"].get<float>() == doctest::Approx(1.0f));
+    }
+}
+
+TEST_CASE("Spacebar Rush Removal, Parameterized Spine Sway, Humanoid Pose Rig, Kurenai Extreme Params & Mega Stairwell Fixes") {
+    // 1. Spacebar (`pulse_pressed`) must NOT trigger Rush in Lobby or accelerate Approach; `rush_pressed` (R) still works!
+    {
+        gp::GameConfig cfg = gp::make_default_config();
+        gp::PortalStubAdService ads(cfg.ads, false);
+        gp::GameSession session;
+        session.init(cfg, gp::SaveData{}, &ads);
+        REQUIRE(session.snapshot().beat == gp::GameBeat::Lobby);
+
+        gp::SemanticInputFrame in_space{};
+        in_space.pulse_pressed = true;
+        (void)session.update(1.0f / 60.0f, in_space);
+        CHECK(session.snapshot().beat == gp::GameBeat::Lobby);
+        CHECK(!session.snapshot().approach_rushing);
+
+        // Starting normal walk approach and pressing Space must NOT set approach_rushing
+        session.trigger_approach_urinal(session.current_round().safe_urinal_index, false);
+        CHECK(session.snapshot().beat == gp::GameBeat::Approach);
+        CHECK(!session.snapshot().approach_rushing);
+        (void)session.update(1.0f / 60.0f, in_space);
+        CHECK(!session.snapshot().approach_rushing);
+
+        // Explicit rush_pressed (R key) DOES accelerate Approach
+        gp::SemanticInputFrame in_rush{};
+        in_rush.rush_pressed = true;
+        (void)session.update(1.0f / 60.0f, in_rush);
+        CHECK(session.snapshot().approach_rushing);
+    }
+
+    // 2. Parameterized spine_sway_x / spine_sway_z C++ exactness & Humanoid Pose Rig deformation!
+    {
+        using namespace gp::app;
+        // 0.0 -> perfectly straight centerline; 1.0 -> exact legacy contrapposto curve
+        for (float y : {0.85f, 1.04f, 1.24f, 1.44f}) {
+            CHECK(bunny_sdf::spine_x(y, 0.0f) == doctest::Approx(0.0f));
+            CHECK(bunny_sdf::spine_z(y, 0.0f) == doctest::Approx(0.0f));
+            CHECK(bunny_sdf::spine_x(y, 1.0f) == doctest::Approx(bunny_sdf::spine_x(y)));
+            CHECK(bunny_sdf::spine_z(y, 1.0f) == doctest::Approx(bunny_sdf::spine_z(y)));
+            CHECK(bunny_sdf::spine_x(y, -1.0f) == doctest::Approx(-bunny_sdf::spine_x(y, 1.0f)));
+        }
+
+        // Real-time Pose Rig on CharacterStudioController: zero SDF rebake on pose tweaks + finite unit normals!
+        CharacterStudioController ctrl;
+        ctrl.rebuild_headless(true);
+        const uint32_t rc_before = ctrl.rebuild_count();
+        const MeshData rest_copy = ctrl.posed_mesh();
+
+        ctrl.apply_pose_preset(static_cast<int>(CharacterPosePreset::Wave), nullptr);
+        CHECK(ctrl.rebuild_count() == rc_before); // ZERO SDF rebake!
+        const MeshData& wave_mesh = ctrl.posed_mesh();
+        REQUIRE(wave_mesh.vertices.size() == rest_copy.vertices.size());
+
+        float max_disp = 0.0f;
+        for (std::size_t i = 0; i < wave_mesh.vertices.size(); ++i) {
+            const auto& v = wave_mesh.vertices[i];
+            CHECK(std::isfinite(v.pos.x));
+            CHECK(std::isfinite(v.pos.y));
+            CHECK(std::isfinite(v.pos.z));
+            CHECK(std::isfinite(v.normal.x));
+            CHECK(std::isfinite(v.normal.y));
+            CHECK(std::isfinite(v.normal.z));
+            const float nl = gp::length(v.normal);
+            CHECK(nl >= 0.94f);
+            CHECK(nl <= 1.06f);
+            max_disp = std::fmax(max_disp, gp::distance(v.pos, rest_copy.vertices[i].pos));
+        }
+        CHECK(max_disp > 0.15f); // Wave pose genuinely raises the right arm!
+
+        // Idle animation overlay produces smooth finite perturbation
+        const CharacterPoseParams anim = evaluate_idle_pose_overlay(ctrl.pose_params(), 0.75f);
+        CHECK(!(anim == ctrl.pose_params()));
+    }
+
+    // 3. Kurenai extreme parameters (giant ~3m folding fan, independent rectangular skirt & bodice widths!)
+    {
+        using namespace gp::app;
+        const CharacterSpec* kspec = CharacterRegistry::find("kurenai_kunoichi");
+        REQUIRE(kspec != nullptr);
+
+        // Extreme giant ~3m fan + wide/narrow asymmetric rectangular skirts + wide/narrow bodice!
+        const std::array<CharacterCustomParamValue, 9> extreme_params{{
+            {"fan_scale", 14.0f},           // r_outer = 0.215 * 14 = 3.01 m giant comedic fan!
+            {"front_skirt_width", 0.080f},
+            {"back_skirt_width",  0.340f},
+            {"skirt_flare",       0.120f},
+            {"front_bodice_width", 1.35f},
+            {"back_bodice_width",  0.75f},
+            {"kimono_hem_length",  0.78f},
+            {"back_bow_scale",     2.60f},
+            {"ponytail_length",    2.20f},
+        }};
+        CharacterBuildContext ctx{};
+        ctx.custom_params = extreme_params;
+        const MeshData k_ext = CharacterRegistry::build_mesh(*kspec, ctx);
+        REQUIRE(!k_ext.vertices.empty());
+        float x_min = 1e9f, x_max = -1e9f, y_min = 1e9f, y_max = -1e9f;
+        for (const auto& v : k_ext.vertices) {
+            CHECK(std::isfinite(v.pos.x));
+            CHECK(std::isfinite(v.pos.y));
+            CHECK(std::isfinite(v.pos.z));
+            const float nl = gp::length(v.normal);
+            CHECK(nl >= 0.94f);
+            CHECK(nl <= 1.06f);
+            x_min = std::fmin(x_min, v.pos.x);
+            x_max = std::fmax(x_max, v.pos.x);
+            y_min = std::fmin(y_min, v.pos.y);
+            y_max = std::fmax(y_max, v.pos.y);
+        }
+        // ~3m giant fan expands total span dramatically (> 2.5m reach)!
+        CHECK((x_max - x_min) > 2.5f);
+        CHECK((y_max - y_min) > 3.2f);
+    }
+
+    // 4. Mega-Venue Stairwell & School 2F Clearance Verification!
+    {
+        const gp::GameConfig cfg = gp::make_default_config();
+        const auto rnd_sb = gp::generate_round(cfg, 5102ULL, 1u, false, gp::kCurrentRuleVersion,
+                                               "retro_school_90s_v1", 0, 2);
+        const auto& ev = rnd_sb.exterior_venue;
+        // Confirm School MegaB 3F landings sit cleanly South of z=32.2 (zero overhang over 2F->3F stair z in [32.2, 39.4])
+        for (uint8_t zi = 0u; zi < ev.zone_count; ++zi) {
+            const auto& z = ev.zones[zi];
+            if (z.floor_y > 7.0f && (z.min_x < -17.8f || z.max_x > 17.8f)) {
+                CHECK(z.max_z <= 32.25f);
+            }
+        }
+        // Confirm stair builder produces non-empty finite meshes with zero coplanar riser/tread top faces
+        gp::app::MeshData sm{};
+        gp::StairRamp sr{-5.8f, -2.4f, 15.4f, 23.0f, 0.0f, 3.8f, true};
+        gp::app::mega_venues::add_staircase_mesh(sm, sr, 18,
+            {0.84f, 0.86f, 0.85f, 1.0f}, {0.34f, 0.38f, 0.42f, 1.0f},
+            {0.36f, 0.42f, 0.48f, 1.0f}, {0.88f, 0.72f, 0.34f, 1.0f});
+        CHECK(sm.vertices.size() > 400u);
+        // Count upward-facing vertices at exact step top heights: must ONLY have tread_col (never riser_col)!
+        int coplanar_riser_tops = 0;
+        const float dy = 3.8f / 18.0f;
+        for (const auto& v : sm.vertices) {
+            if (v.normal.y > 0.9f && v.color.x < 0.50f) { // riser_col has r=0.34
+                for (int i = 1; i <= 18; ++i) {
+                    if (std::fabs(v.pos.y - dy * static_cast<float>(i)) < 0.008f) {
+                        ++coplanar_riser_tops;
+                    }
+                }
+            }
+        }
+        CHECK(coplanar_riser_tops == 0);
     }
 }
 

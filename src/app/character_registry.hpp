@@ -165,47 +165,58 @@ struct CharacterSpec {
 namespace gp::app {
 
 // =============================================================================
-// Data-Driven Per-Character Custom Parameter Schemas (Zero Hardcoded UI!)
+// Data-Driven Per-Character Custom Parameter Schemas (Generous Wide Ranges!)
 // =============================================================================
 inline constexpr std::array<CharacterParamDef, 4> kAnimeBunnyCustomParams = {{
-    {"suit_shell_offset", "Bodysuit Thickness",  "Bodysuit & Stockings", 0.0015f, 0.0080f, 0.0002f, 0.0034f, "m", CharacterParamKind::Float},
-    {"piping_radius",     "Crimson Trim Piping", "Bodysuit & Stockings", 0.0015f, 0.0085f, 0.0002f, 0.0042f, "m", CharacterParamKind::Float},
+    {"suit_shell_offset", "Bodysuit Thickness",  "Bodysuit & Stockings", 0.0010f, 0.0250f, 0.0002f, 0.0034f, "m", CharacterParamKind::Float},
+    {"piping_radius",     "Crimson Trim Piping", "Bodysuit & Stockings", 0.0010f, 0.0250f, 0.0002f, 0.0042f, "m", CharacterParamKind::Float},
     {"stocking_enabled",  "Fishnet Stockings",   "Bodysuit & Stockings", 0.0f,    1.0f,    1.0f,    1.0f,    "",  CharacterParamKind::Bool},
-    {"stocking_density",  "Stocking Density",    "Bodysuit & Stockings", 0.0f,    1.8f,    0.05f,   1.0f,    "x", CharacterParamKind::Float},
+    {"stocking_density",  "Stocking Density",    "Bodysuit & Stockings", 0.0f,    2.0f,    0.05f,   1.0f,    "x", CharacterParamKind::Float},
 }};
 
 inline constexpr std::array<CharacterParamDef, 3> kLinglongCustomParams = {{
-    {"tulle_opacity", "Tulle Opacity", "Azure Tulle Gown", 0.20f, 1.00f, 0.02f, 0.82f, "",  CharacterParamKind::Float},
-    {"skirt_flare",   "Skirt Flare",   "Azure Tulle Gown", 0.70f, 1.45f, 0.02f, 1.00f, "x", CharacterParamKind::Float},
-    {"sleeve_volume", "Sleeve Volume", "Azure Tulle Gown", 0.70f, 1.45f, 0.02f, 1.00f, "x", CharacterParamKind::Float},
+    {"tulle_opacity", "Tulle Opacity", "Azure Tulle Gown", 0.05f, 1.00f, 0.02f, 0.82f, "",  CharacterParamKind::Float},
+    {"skirt_flare",   "Skirt Flare",   "Azure Tulle Gown", 0.40f, 3.00f, 0.02f, 1.00f, "x", CharacterParamKind::Float},
+    {"sleeve_volume", "Sleeve Volume", "Azure Tulle Gown", 0.40f, 3.00f, 0.02f, 1.00f, "x", CharacterParamKind::Float},
 }};
 
 inline constexpr std::array<CharacterParamDef, 2> kSuyueCustomParams = {{
-    {"tulle_opacity", "Tulle Opacity", "Sapphire Gown", 0.20f, 1.00f, 0.02f, 0.80f, "",  CharacterParamKind::Float},
-    {"sleeve_volume", "Sleeve Volume", "Sapphire Gown", 0.70f, 1.45f, 0.02f, 1.00f, "x", CharacterParamKind::Float},
+    {"tulle_opacity", "Tulle Opacity", "Sapphire Gown", 0.05f, 1.00f, 0.02f, 0.80f, "",  CharacterParamKind::Float},
+    {"sleeve_volume", "Sleeve Volume", "Sapphire Gown", 0.40f, 3.00f, 0.02f, 1.00f, "x", CharacterParamKind::Float},
 }};
 
 inline constexpr std::array<CharacterParamDef, 8> kMimiCustomParams = {{
-    {"tube_bot_y",      "Tube-Top Bottom Y", "Strapless Tube-Top",  1.060f,  1.135f,  0.002f,  1.110f,  "m", CharacterParamKind::Float},
-    {"tube_seam_y",     "White/Pink Seam Y", "Strapless Tube-Top",  1.120f,  1.195f,  0.002f,  1.150f,  "m", CharacterParamKind::Float},
-    {"tube_top_y",      "Tube-Top Top Y",    "Strapless Tube-Top",  1.180f,  1.265f,  0.002f,  1.210f,  "m", CharacterParamKind::Float},
-    {"cloth_thickness", "Cloth Thickness",   "Strapless Tube-Top",  0.0015f, 0.0080f, 0.0002f, 0.0038f, "m", CharacterParamKind::Float},
-    {"skirt_length",    "Skirt Length",      "Pleated Skirt & Bow", 0.160f,  0.340f,  0.004f,  0.236f,  "m", CharacterParamKind::Float},
-    {"skirt_flare",     "Skirt Flare",       "Pleated Skirt & Bow", 0.080f,  0.240f,  0.004f,  0.152f,  "m", CharacterParamKind::Float},
-    {"bow_scale",       "Waist Bow Scale",   "Pleated Skirt & Bow", 0.50f,   1.60f,   0.02f,   1.00f,   "x", CharacterParamKind::Float},
-    {"cat_ear_scale",   "Cat Ear Size",      "Accessories",         0.50f,   1.60f,   0.02f,   1.00f,   "x", CharacterParamKind::Float},
+    {"tube_bot_y",      "Tube-Top Bottom Y", "Strapless Tube-Top",  0.960f,  1.220f,  0.002f,  1.110f,  "m", CharacterParamKind::Float},
+    {"tube_seam_y",     "White/Pink Seam Y", "Strapless Tube-Top",  1.020f,  1.280f,  0.002f,  1.150f,  "m", CharacterParamKind::Float},
+    {"tube_top_y",      "Tube-Top Top Y",    "Strapless Tube-Top",  1.100f,  1.360f,  0.002f,  1.210f,  "m", CharacterParamKind::Float},
+    {"cloth_thickness", "Cloth Thickness",   "Strapless Tube-Top",  0.0010f, 0.0250f, 0.0002f, 0.0038f, "m", CharacterParamKind::Float},
+    {"skirt_length",    "Skirt Length",      "Pleated Skirt & Bow", 0.060f,  0.900f,  0.005f,  0.236f,  "m", CharacterParamKind::Float},
+    {"skirt_flare",     "Skirt Flare",       "Pleated Skirt & Bow", 0.020f,  0.650f,  0.005f,  0.152f,  "m", CharacterParamKind::Float},
+    {"bow_scale",       "Waist Bow Scale",   "Pleated Skirt & Bow", 0.00f,   4.50f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
+    {"cat_ear_scale",   "Cat Ear Size",      "Accessories",         0.00f,   5.00f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
 }};
 
-inline constexpr std::array<CharacterParamDef, 8> kKurenaiCustomParams = {{
-    {"kimono_hem_length", "Kimono Hem Length", "Kimono & Cut",    0.160f,  0.420f,  0.005f,  0.275f,  "m",   CharacterParamKind::Float},
-    {"cloth_thickness",   "Cloth Thickness",   "Kimono & Cut",    0.0018f, 0.0080f, 0.0002f, 0.0040f, "m",   CharacterParamKind::Float},
-    {"collar_depth",      "Collar V-Depth",    "Kimono & Cut",    0.040f,  0.175f,  0.002f,  0.105f,  "m",   CharacterParamKind::Float},
-    {"side_slit_width",   "Side Slit Width",   "Kimono & Cut",    0.18f,   0.58f,   0.02f,   0.36f,   "rad", CharacterParamKind::Float},
-    {"obi_height",        "Obi Sash Height",   "Obi & Back Bow",  0.065f,  0.165f,  0.002f,  0.112f,  "m",   CharacterParamKind::Float},
-    {"back_bow_scale",    "Back Bow Scale",    "Obi & Back Bow",  0.50f,   1.65f,   0.02f,   1.05f,   "x",   CharacterParamKind::Float},
-    {"ponytail_length",   "Ponytail Length",   "Hair & Fan Prop", 0.55f,   1.45f,   0.02f,   1.00f,   "x",   CharacterParamKind::Float},
-    {"fan_scale",         "Folding Fan Scale", "Hair & Fan Prop", 0.00f,   1.50f,   0.05f,   1.00f,   "x",   CharacterParamKind::Float},
+inline constexpr std::array<CharacterParamDef, 12> kKurenaiCustomParams = {{
+    {"front_bodice_width", "Front Bodice Width", "Kimono Top & Cut",  0.35f,   1.65f,   0.02f,   1.00f,   "x", CharacterParamKind::Float},
+    {"back_bodice_width",  "Back Bodice Width",  "Kimono Top & Cut",  0.35f,   1.65f,   0.02f,   1.00f,   "x", CharacterParamKind::Float},
+    {"collar_depth",       "Collar V-Depth",     "Kimono Top & Cut",  0.010f,  0.350f,  0.004f,  0.105f,  "m", CharacterParamKind::Float},
+    {"cloth_thickness",    "Cloth Thickness",    "Kimono Top & Cut",  0.0010f, 0.0300f, 0.0002f, 0.0040f, "m", CharacterParamKind::Float},
+    {"front_skirt_width",  "Front Skirt Width",  "Skirt & Obi",       0.040f,  0.450f,  0.005f,  0.145f,  "m", CharacterParamKind::Float},
+    {"back_skirt_width",   "Back Skirt Width",   "Skirt & Obi",       0.040f,  0.450f,  0.005f,  0.155f,  "m", CharacterParamKind::Float},
+    {"skirt_flare",        "Skirt Flare",        "Skirt & Obi",      -0.080f,  0.450f,  0.005f,  0.000f,  "m", CharacterParamKind::Float},
+    {"kimono_hem_length",  "Kimono Hem Length",  "Skirt & Obi",       0.050f,  1.200f,  0.010f,  0.275f,  "m", CharacterParamKind::Float},
+    {"obi_height",         "Obi Sash Height",    "Skirt & Obi",       0.030f,  0.380f,  0.004f,  0.112f,  "m", CharacterParamKind::Float},
+    {"back_bow_scale",     "Back Bow Scale",     "Skirt & Obi",       0.00f,   4.50f,   0.05f,   1.05f,   "x", CharacterParamKind::Float},
+    {"ponytail_length",    "Ponytail Length",    "Hair & Fan Prop",   0.20f,   3.50f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
+    {"fan_scale",          "Folding Fan Scale",  "Hair & Fan Prop",   0.00f,   15.00f,  0.10f,   1.00f,   "x", CharacterParamKind::Float},
 }};
+
+[[nodiscard]] constexpr bunny_sdf::CharacterGeomParams make_kurenai_default_geom() noexcept {
+    bunny_sdf::CharacterGeomParams g{};
+    g.body.spine_sway_x = 0.0f;
+    g.body.spine_sway_z = 0.0f;
+    return g;
+}
 
 // =============================================================================
 // Built-in Character Mesh Builders (All emit identical flat POD `MeshData`)
@@ -494,7 +505,7 @@ inline constexpr std::array<CharacterSpec, 13> kCharacterRegistry = {{
         true,
         false,
         CharacterRenderPath::StylizedAnimeNPR,
-        bunny_sdf::CharacterGeomParams{},
+        make_kurenai_default_geom(),
         rhi::CharacterShaderParams{},
         &kurenai::build_kurenai_kunoichi,
         1,

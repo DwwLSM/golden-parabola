@@ -217,9 +217,9 @@ inline void populate_mega_school_layout(ExteriorVenueSpec& v, ExteriorEdition ed
         v.add_zone(-17.8f, -13.6f,  4.00f, 32.00f, kF2, kF2 + kH); // 2F West Veranda
         v.add_zone( 13.6f,  17.8f,  4.00f, 32.00f, kF2, kF2 + kH); // 2F East Veranda
         v.add_zone(-13.6f,  13.6f, 15.00f, 21.00f, kF2, kF2 + kH); // 2F HERO PANORAMIC GLASS SKYBRIDGE!
-        v.add_zone(-21.8f, -10.2f, 39.20f, 42.40f, kF2, kF2 + kH); // 2F West North Stair Landing
+        v.add_zone(-21.8f, -10.2f, 39.40f, 42.60f, kF2, kF2 + kH); // 2F West North Stair Landing (flush at z=39.4)
         v.add_zone(-13.6f, -10.2f, 31.60f, 39.40f, kF2, kF2 + kH); // 2F West Bypass
-        v.add_zone( 10.2f,  21.8f, 39.20f, 42.40f, kF2, kF2 + kH); // 2F East North Stair Landing
+        v.add_zone( 10.2f,  21.8f, 39.40f, 42.60f, kF2, kF2 + kH); // 2F East North Stair Landing (flush at z=39.4)
         v.add_zone( 10.2f,  13.6f, 31.60f, 39.40f, kF2, kF2 + kH); // 2F East Bypass
         v.add_portal(-14.2f, -13.0f, 15.60f, 20.40f, kF2, kF2 + kH); // West -> Skybridge
         v.add_portal( 13.0f,  14.2f, 15.60f, 20.40f, kF2, kF2 + kH); // Skybridge -> East
@@ -228,13 +228,13 @@ inline void populate_mega_school_layout(ExteriorVenueSpec& v, ExteriorEdition ed
         v.add_portal(-14.2f, -10.6f, 38.80f, 40.00f, kF2, kF2 + kH);
         v.add_portal( 10.6f,  14.2f, 38.80f, 40.00f, kF2, kF2 + kH);
 
-        // 3F West & East Panorama Corridors
+        // 3F West & East Panorama Corridors (3F stair landing sits cleanly South of z=32.2 — ZERO stair overhang!)
         v.add_zone(-17.8f, -13.6f,  4.00f, 32.40f, kF3, kF3 + kH);
         v.add_zone( 13.6f,  17.8f,  4.00f, 32.40f, kF3, kF3 + kH);
-        v.add_zone(-21.8f, -17.6f, 31.20f, 34.40f, kF3, kF3 + kH);
-        v.add_zone( 17.6f,  21.8f, 31.20f, 34.40f, kF3, kF3 + kH);
-        v.add_portal(-18.4f, -17.0f, 31.40f, 32.60f, kF3, kF3 + kH);
-        v.add_portal( 17.0f,  18.4f, 31.40f, 32.60f, kF3, kF3 + kH);
+        v.add_zone(-21.8f, -17.6f, 29.00f, 32.20f, kF3, kF3 + kH);
+        v.add_zone( 17.6f,  21.8f, 29.00f, 32.20f, kF3, kF3 + kH);
+        v.add_portal(-18.4f, -17.0f, 29.40f, 32.00f, kF3, kF3 + kH);
+        v.add_portal( 17.0f,  18.4f, 29.40f, 32.00f, kF3, kF3 + kH);
 
         // Dual Walkable Staircases (1F -> 2F -> 3F) at north ends of West & East Wings
         v.add_stair(-17.6f, -14.0f, 32.00f, 39.40f, kF1, kF2, true);

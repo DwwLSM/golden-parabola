@@ -957,9 +957,12 @@ inline void append_sculpted_anime_head(MeshData& m, Vec3 head_c, const BunnyHead
 // =============================================================================
 // 5. Complete Part 2 Head, Bezier Hair Ribbons, Flowing Ponytail & Smooth Ears!
 // =============================================================================
-inline void append_anime_head_hair_and_ears(MeshData& m, const BunnyHeadRecipe& recipe) {
-    const float hx = bunny_sdf::spine_x(1.44f);
-    const float hz = bunny_sdf::spine_z(1.44f);
+inline void append_anime_head_hair_and_ears(
+    MeshData& m, const BunnyHeadRecipe& recipe,
+    const bunny_sdf::CharacterGeomParams& gp = {})
+{
+    const float hx = bunny_sdf::spine_x_for(1.44f, gp);
+    const float hz = bunny_sdf::spine_z_for(1.44f, gp);
     const Vec3 head_c{hx, 1.545f, hz + 0.008f};
 
     // 1. Sculpted Anime Head (90% Procedural 2D Face Texture / 10% Legacy Classic Face)
@@ -1230,9 +1233,9 @@ inline void ensure_outward_ccw_winding(MeshData& m) noexcept {
 
     // Append head, hair, ponytail & ears around canonical head_c, then isotropically rig to neck seat!
     const std::size_t head_start = m.vertices.size();
-    append_anime_head_hair_and_ears(m, recipe.head);
+    append_anime_head_hair_and_ears(m, recipe.head, gp);
     if (!gp.body.is_default()) {
-        const Vec3 head_c_canon{bunny_sdf::spine_x(1.44f), 1.545f, bunny_sdf::spine_z(1.44f) + 0.008f};
+        const Vec3 head_c_canon{bunny_sdf::spine_x_for(1.44f, gp), 1.545f, bunny_sdf::spine_z_for(1.44f, gp) + 0.008f};
         bunny_sdf::apply_head_rig_to_range(m, head_start, m.vertices.size(), head_c_canon, rig);
         bunny_sdf::apply_height_scale(m, gp.body.height_scale);
     }

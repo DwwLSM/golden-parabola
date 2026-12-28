@@ -1453,6 +1453,8 @@ void render_scene(AppState& app, int w, int h, float dt) {
                 u.highlight_boost = chov ? (pulse_hl * 0.65f) : 0.0f;
                 if (spec->render_path == gp::app::CharacterRenderPath::StylizedAnimeNPR) {
                     u.glossiness = 0.52f;
+                    u.spine_sway_x = spec->default_geom.body.spine_sway_x;
+                    u.spine_sway_z = spec->default_geom.body.spine_sway_z;
                     gp::rhi::TextureHandle ftex = app.tex_bunny_face;
                     if (spec->face_variant == 1u && app.tex_studio_alt_face.valid()) ftex = app.tex_studio_alt_face;
                     else if (spec->face_variant == 2u && app.tex_studio_face2.valid()) ftex = app.tex_studio_face2;
@@ -1462,6 +1464,8 @@ void render_scene(AppState& app, int w, int h, float dt) {
                     app.rhi.draw_scene_mesh(app.mesh_registry_chars[ridx], u);
                 }
             }
+            u.spine_sway_x = 1.0f;
+            u.spine_sway_z = 1.0f;
             u.model = door_frame_mat;
             u.highlight_boost = 0.0f;
         } else {
@@ -3255,6 +3259,21 @@ EMSCRIPTEN_KEEPALIVE void gp_studio_reset_custom_params() {
     g_app->studio.reset_custom_params(&g_app->rhi);
     const double ms = static_cast<double>(SDL_GetTicksNS() - t0) * 1e-6;
     g_app->studio.set_rebuild_ms(ms);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_studio_set_pose_params(const char* json_str) {
+    if (!g_app || !json_str) return;
+    g_app->studio.set_pose_params_json(json_str, &g_app->rhi);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_studio_apply_pose_preset(int preset_id) {
+    if (!g_app) return;
+    g_app->studio.apply_pose_preset(preset_id, &g_app->rhi);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_studio_reset_pose() {
+    if (!g_app) return;
+    g_app->studio.reset_pose(&g_app->rhi);
 }
 
 EMSCRIPTEN_KEEPALIVE void gp_studio_set_shader_params(const char* json_str) {

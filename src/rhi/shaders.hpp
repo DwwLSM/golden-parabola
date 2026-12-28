@@ -1088,6 +1088,180 @@ void main() {
 )GLSL";
 
 // -----------------------------------------------------------------------------
+// 4e. Panoramic Skyline Interior Mapping Shader (v0.1.15.1 — Zero-Poly 3D Depth)
+//     - GLSL 330 Core / 300 ES Common Subset (WebGL 2 + Desktop OpenGL)
+//     - Real-time fragment-shader ray-box parallax inside every skyscraper window
+//       using a single procedural 512x512 4-quadrant room atlas + per-window
+//       deterministic lighting, Venetian blinds, ceiling strips & Fresnel glass!
+// -----------------------------------------------------------------------------
+inline constexpr const char* kInteriorMapVertBody = R"GLSL(
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 aColor;
+layout(location = 3) in vec2 aUv;
+
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+
+out vec3 vWorldPos;
+out vec3 vNormal;
+out vec4 vColor;
+out vec2 vUv;
+
+void main() {
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    vNormal = normalize(mat3(uModel) * aNormal);
+    vColor = aColor;
+    vUv = aUv;
+    gl_Position = uViewProj * wp;
+}
+)GLSL";
+
+inline constexpr const char* kInteriorMapFragBody = R"GLSL(
+in vec3 vWorldPos;
+in vec3 vNormal;
+in vec4 vColor;
+in vec2 vUv;
+
+uniform sampler2D uAtlasTex;
+uniform vec3 uCamPos;
+uniform vec3 uLightDir;
+uniform vec3 uLightColor;
+uniform vec3 uAmbientColor;
+uniform vec3 uSkyColor;
+uniform float uNightMix;
+uniform float uLightLevel;
+uniform float uTime;
+
+out vec4 FragColor;
+
+float im_hash(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+
+void main() {
+    vec3 N = normalize(vNormal);
+    vec3 L = normalize(uLightDir);
+    vec3 view_vec = vWorldPos - uCamPos;
+    float cam_dist = length(view_vec);
+    vec3 V = view_vec / max(cam_dist, 1e-4); // Ray FROM camera TO facade pixel
+
+    float ndl = max(dot(N, L), 0.0);
+    float cel = mix(0.42, 1.00, smoothstep(0.18, 0.72, ndl));
+    float aerial = clamp((cam_dist - 85.0) / 230.0, 0.0, 0.52);
+
+    // Non-window architectural roofs, ledges & solid cores (abs(N.y) > 0.65)
+    if (abs(N.y) > 0.65 || vUv.x < -0.5) {
+        vec3 base_lit = vColor.rgb * (uAmbientColor * 0.78 + uLightColor * (cel * 0.68));
+        base_lit = mix(base_lit, uSkyColor * 0.92, aerial);
+        FragColor = vec4(base_lit * clamp(uLightLevel, 0.25, 1.0), 1.0);
+        return;
+    }
+
+    // Facade local orthonormal basis (T = horizontal along wall, B = vertical up, -N = inward into room)
+    vec3 B = vec3(0.0, 1.0, 0.0);
+    vec3 T = normalize(cross(B, N));
+
+    vec2 cell_id = floor(vUv);
+    vec2 cell_uv = fract(vUv);
+
+    // Sleek curtain-wall mullions & floor spandrel bands
+    float fres = pow(1.0 - clamp(dot(N, -V), 0.0, 1.0), 3.0);
+    if (cell_uv.x < 0.075 || cell_uv.x > 0.925 || cell_uv.y < 0.145 || cell_uv.y > 0.925) {
+        vec3 mullion = vColor.rgb * (uAmbientColor * 0.72 + uLightColor * (cel * 0.62));
+        vec3 spandrel = mix(mullion, uSkyColor * 0.85, 0.18 + fres * 0.36);
+        vec3 out_m = mix(spandrel, uSkyColor * 0.94, aerial);
+        FragColor = vec4(out_m * clamp(uLightLevel, 0.25, 1.0), 1.0);
+        return;
+    }
+
+    // Per-window deterministic seed combining integer cell + building ID (vColor.a)
+    vec2 wseed = cell_id + vec2(vColor.a * 113.7, vColor.a * 57.3);
+    float h1 = im_hash(wseed);
+    float h2 = im_hash(wseed + vec2(19.3, 41.9));
+    float h3 = im_hash(wseed + vec2(73.1, 11.7));
+
+    vec2 pane_uv = vec2((cell_uv.x - 0.075) / 0.850, (cell_uv.y - 0.145) / 0.780);
+
+    // Ray-Box Interior Mapping: intersect view ray against unit room box [-1,1] x [-1,1] x [0, depth]
+    float depth = mix(0.95, 1.55, h2);
+    vec3 rd = vec3(dot(V, T), dot(V, B), max(dot(V, -N), 0.10));
+    vec3 p0 = vec3(pane_uv * 2.0 - 1.0, 0.0);
+
+    float tx = ((rd.x >= 0.0 ? 1.0 : -1.0) - p0.x) / (abs(rd.x) > 1e-4 ? rd.x : 1e-4);
+    float ty = ((rd.y >= 0.0 ? 1.0 : -1.0) - p0.y) / (abs(rd.y) > 1e-4 ? rd.y : 1e-4);
+    float tz = depth / rd.z;
+    float t_hit = min(min(tx, ty), tz);
+    vec3 hp = p0 + rd * t_hit;
+
+    // Select 1 of 4 procedural room archetypes from 2x2 atlas quadrant
+    float q_idx = floor(h1 * 4.0);
+    vec2 q_off = vec2(mod(q_idx, 2.0) * 0.5, floor(q_idx * 0.5) * 0.5);
+
+    vec3 room_rgb = vec3(0.45);
+    float depth_ao = mix(1.00, 0.56, clamp(hp.z / depth, 0.0, 1.0));
+
+    if (tz <= tx && tz <= ty) {
+        // Back wall: sample rich procedural room atlas (cubicles / conference / executive / cyber)
+        vec2 buv = clamp(hp.xy * 0.5 + 0.5, vec2(0.02), vec2(0.98));
+        room_rgb = texture(uAtlasTex, q_off + buv * 0.5).rgb * depth_ao;
+    } else if (ty <= tx && ty <= tz) {
+        if (rd.y > 0.0) {
+            // Ceiling plane with glowing recessed LED office light panels!
+            float strip = step(abs(hp.x), 0.54) * step(0.28, fract(hp.z * 1.45));
+            vec3 ceil_base = vec3(0.76, 0.78, 0.82) * depth_ao;
+            room_rgb = mix(ceil_base, vec3(1.18, 1.15, 1.06), strip * 0.88);
+        } else {
+            // Floor plane with subtle carpet/desk-bay tone
+            float desk_grid = 0.86 + 0.14 * step(0.18, fract((hp.x + 1.0) * 1.5)) * step(0.18, fract(hp.z * 1.3));
+            room_rgb = vec3(0.36, 0.38, 0.43) * desk_grid * depth_ao;
+        }
+    } else {
+        // Left/Right side walls: warm/cool interior wall + subtle framed wall panel
+        vec2 suv = clamp(vec2(hp.z / depth, hp.y * 0.5 + 0.5), vec2(0.02), vec2(0.98));
+        vec3 side_tex = texture(uAtlasTex, q_off + vec2(0.08 + suv.x * 0.16, suv.y) * 0.5).rgb;
+        room_rgb = side_tex * 0.86 * depth_ao;
+    }
+
+    // Per-window illumination: lively mix of bright lit rooms, warm crunch offices & dark unlit rooms!
+    float lit_prob = mix(0.74, 0.62, uNightMix);
+    float is_lit = step(1.0 - lit_prob, h3);
+    // Subtle occasional elevator/monitor pulse on a tiny fraction of rooms
+    float pulse = (h3 > 0.96) ? (0.90 + 0.10 * sin(uTime * 3.5 + h1 * 18.0)) : 1.0;
+
+    vec3 light_tint = vec3(0.96, 0.94, 0.88);
+    if (h1 < 0.34)      light_tint = vec3(1.00, 0.87, 0.64); // Warm tungsten / late-night overtime
+    else if (h1 < 0.68) light_tint = vec3(0.84, 0.94, 1.00); // Crisp cool fluorescent office
+    else if (h1 < 0.86) light_tint = vec3(1.00, 0.76, 0.54); // Golden lounge / executive suite
+    else                light_tint = mix(vec3(0.82, 0.95, 1.00), vec3(0.46, 0.92, 1.00), uNightMix); // Cyber accent
+
+    float lit_gain = mix(mix(0.42, 0.18, uNightMix), mix(1.06, 1.24, uNightMix), is_lit) * pulse;
+    vec3 interior_lit = room_rgb * light_tint * lit_gain;
+
+    // Procedural Venetian blinds pulled down randomly at the top of ~40% of windows
+    float blind_cov = (h2 > 0.58) ? mix(0.14, 0.42, fract(h2 * 7.31)) : 0.0;
+    if (pane_uv.y > 1.0 - blind_cov) {
+        float slat = 0.76 + 0.24 * sin(pane_uv.y * 120.0);
+        vec3 blind_col = vec3(0.74, 0.76, 0.78) * slat * (0.35 + 0.65 * lit_gain * 0.65);
+        interior_lit = mix(interior_lit, blind_col, 0.86);
+    }
+
+    // Crisp outer glass Fresnel reflection of the sky + subtle sun glint
+    vec3 H = normalize(L - V);
+    float glass_spec = pow(max(dot(N, H), 0.0), 42.0) * 0.38;
+    float refl_amt = mix(0.24, 0.14, uNightMix) + fres * mix(0.50, 0.34, uNightMix);
+    vec3 glass_rgb = mix(interior_lit, uSkyColor * (0.90 + 0.15 * ndl), clamp(refl_amt, 0.0, 0.76))
+                   + uLightColor * glass_spec;
+
+    vec3 final_rgb = mix(glass_rgb, uSkyColor * 0.95, aerial);
+    FragColor = vec4(final_rgb * clamp(uLightLevel, 0.25, 1.0), 1.0);
+}
+)GLSL";
+
+// -----------------------------------------------------------------------------
 // 3. Minimal 2D Solid HUD / Safe-Frame Overlay Shader
 // -----------------------------------------------------------------------------
 inline constexpr const char* kHudVertBody = R"GLSL(

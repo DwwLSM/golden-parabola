@@ -180,6 +180,10 @@ public:
         if (!p9) return Result<void>::err(p9.error());
         prog_tex3d_ = p9.value();
 
+        auto p10 = build_program("InteriorMap", shaders::kInteriorMapVertBody, shaders::kInteriorMapFragBody);
+        if (!p10) return Result<void>::err(p10.error());
+        prog_interior_map_ = p10.value();
+
         u_scene_vp_ = get_loc(prog_scene_, "uViewProj");
         u_scene_model_ = get_loc(prog_scene_, "uModel");
         u_scene_ldir_ = get_loc(prog_scene_, "uLightDir");
@@ -265,6 +269,18 @@ public:
         u_tex3d_hl_ = get_loc(prog_tex3d_, "uHighlightBoost");
         u_tex3d_tex_ = get_loc(prog_tex3d_, "uTex");
 
+        u_im_vp_ = get_loc(prog_interior_map_, "uViewProj");
+        u_im_model_ = get_loc(prog_interior_map_, "uModel");
+        u_im_cam_ = get_loc(prog_interior_map_, "uCamPos");
+        u_im_ldir_ = get_loc(prog_interior_map_, "uLightDir");
+        u_im_lcol_ = get_loc(prog_interior_map_, "uLightColor");
+        u_im_amb_ = get_loc(prog_interior_map_, "uAmbientColor");
+        u_im_sky_ = get_loc(prog_interior_map_, "uSkyColor");
+        u_im_night_ = get_loc(prog_interior_map_, "uNightMix");
+        u_im_llvl_ = get_loc(prog_interior_map_, "uLightLevel");
+        u_im_time_ = get_loc(prog_interior_map_, "uTime");
+        u_im_atlas_ = get_loc(prog_interior_map_, "uAtlasTex");
+
         u_hud_vp_ = get_loc(prog_hud_, "uViewport");
         u_tex2d_vp_ = get_loc(prog_tex2d_, "uViewport");
         u_tex2d_tex_ = get_loc(prog_tex2d_, "uTex");
@@ -323,6 +339,7 @@ public:
         if (prog_bunny_outline_) { gl_del_prog(prog_bunny_outline_); prog_bunny_outline_ = 0; }
         if (prog_wireframe_) { gl_del_prog(prog_wireframe_); prog_wireframe_ = 0; }
         if (prog_tex3d_) { gl_del_prog(prog_tex3d_); prog_tex3d_ = 0; }
+        if (prog_interior_map_) { gl_del_prog(prog_interior_map_); prog_interior_map_ = 0; }
         if (prog_hud_) { gl_del_prog(prog_hud_); prog_hud_ = 0; }
         if (prog_tex2d_) { gl_del_prog(prog_tex2d_); prog_tex2d_ = 0; }
         initialized_ = false;
@@ -482,6 +499,45 @@ public:
         if (transparent) {
             glDepthMask(GL_TRUE);
             glDisable(GL_BLEND);
+        }
+    }
+
+    void draw_interior_mapping_mesh(
+        MeshHandle handle, TextureHandle atlas_tex, const SceneUniforms& u,
+        Vec3 sky_color, float night_mix) noexcept override
+    {
+        if (!handle.valid() || handle.id > meshes_.size() || !prog_interior_map_) return;
+        const auto& gm = meshes_[handle.id - 1u];
+        if (gm.index_count <= 0) return;
+
+        glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_CULL_FACE);
+
+        gl_use_prog(prog_interior_map_);
+        gl_uni_mat4(u_im_vp_, u.view_proj.m);
+        gl_uni_mat4(u_im_model_, u.model.m);
+        gl_uni_3f(u_im_cam_, u.cam_pos.x, u.cam_pos.y, u.cam_pos.z);
+        gl_uni_3f(u_im_ldir_, u.light_dir.x, u.light_dir.y, u.light_dir.z);
+        gl_uni_3f(u_im_lcol_, u.light_color.x, u.light_color.y, u.light_color.z);
+        gl_uni_3f(u_im_amb_, u.ambient_color.x, u.ambient_color.y, u.ambient_color.z);
+        gl_uni_3f(u_im_sky_, sky_color.x, sky_color.y, sky_color.z);
+        gl_uni_1f(u_im_night_, night_mix);
+        gl_uni_1f(u_im_llvl_, u.light_level);
+        gl_uni_1f(u_im_time_, u.time_sec);
+
+        if (atlas_tex.valid() && atlas_tex.id <= textures_.size()) {
+            gl_active_tex(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, textures_[atlas_tex.id - 1u].gl_id);
+            gl_uni_1i(u_im_atlas_, 0);
+        }
+
+        gl_bind_vao(gm.vao);
+        glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
+        gl_bind_vao(0);
+
+        if (atlas_tex.valid() && atlas_tex.id <= textures_.size()) {
+            glBindTexture(GL_TEXTURE_2D, 0);
         }
     }
 
@@ -753,6 +809,45 @@ public:
         }
     }
 
+    void draw_interior_mapping_mesh(
+        MeshHandle handle, TextureHandle atlas_tex, const SceneUniforms& u,
+        Vec3 sky_color, float night_mix) noexcept override
+    {
+        if (!handle.valid() || handle.id > meshes_.size() || !prog_interior_map_) return;
+        const auto& gm = meshes_[handle.id - 1u];
+        if (gm.index_count <= 0) return;
+
+        glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_CULL_FACE);
+
+        gl_use_prog(prog_interior_map_);
+        gl_uni_mat4(u_im_vp_, u.view_proj.m);
+        gl_uni_mat4(u_im_model_, u.model.m);
+        gl_uni_3f(u_im_cam_, u.cam_pos.x, u.cam_pos.y, u.cam_pos.z);
+        gl_uni_3f(u_im_ldir_, u.light_dir.x, u.light_dir.y, u.light_dir.z);
+        gl_uni_3f(u_im_lcol_, u.light_color.x, u.light_color.y, u.light_color.z);
+        gl_uni_3f(u_im_amb_, u.ambient_color.x, u.ambient_color.y, u.ambient_color.z);
+        gl_uni_3f(u_im_sky_, sky_color.x, sky_color.y, sky_color.z);
+        gl_uni_1f(u_im_night_, night_mix);
+        gl_uni_1f(u_im_llvl_, u.light_level);
+        gl_uni_1f(u_im_time_, u.time_sec);
+
+        if (atlas_tex.valid() && atlas_tex.id <= textures_.size()) {
+            gl_active_tex(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, textures_[atlas_tex.id - 1u].gl_id);
+            gl_uni_1i(u_im_atlas_, 0);
+        }
+
+        gl_bind_vao(gm.vao);
+        glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
+        gl_bind_vao(0);
+
+        if (atlas_tex.valid() && atlas_tex.id <= textures_.size()) {
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+    }
+
     void draw_hud_triangles(std::span<const Vertex2D> vertices, int viewport_w, int viewport_h) noexcept override {
         if (vertices.empty()) return;
         glDisable(GL_DEPTH_TEST);
@@ -972,6 +1067,7 @@ private:
     GLuint prog_bunny_outline_{0};
     GLuint prog_wireframe_{0};
     GLuint prog_tex3d_{0};
+    GLuint prog_interior_map_{0};
     GLuint prog_hud_{0};
     GLuint prog_tex2d_{0};
     GLuint hud_vao_{0}, hud_vbo_{0};
@@ -994,6 +1090,7 @@ private:
     GLint u_bout_width_{-1}, u_bout_mask_fc_{-1};
     GLint u_wire_vp_{-1}, u_wire_model_{-1}, u_wire_time_{-1}, u_wire_anim_{-1}, u_wire_col_{-1};
     GLint u_tex3d_vp_{-1}, u_tex3d_model_{-1}, u_tex3d_ldir_{-1}, u_tex3d_lcol_{-1}, u_tex3d_amb_{-1}, u_tex3d_llvl_{-1}, u_tex3d_hl_{-1}, u_tex3d_tex_{-1};
+    GLint u_im_vp_{-1}, u_im_model_{-1}, u_im_cam_{-1}, u_im_ldir_{-1}, u_im_lcol_{-1}, u_im_amb_{-1}, u_im_sky_{-1}, u_im_night_{-1}, u_im_llvl_{-1}, u_im_time_{-1}, u_im_atlas_{-1};
     GLint u_hud_vp_{-1}, u_tex2d_vp_{-1}, u_tex2d_tex_{-1};
 
     std::vector<GpuMesh> meshes_;

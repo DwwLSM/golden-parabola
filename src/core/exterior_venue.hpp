@@ -30,6 +30,7 @@
 #include "data_models.hpp"
 #include "floor_plan.hpp"
 #include "math.hpp"
+#include "prng.hpp"
 
 #include <array>
 #include <cmath>
@@ -43,6 +44,140 @@ enum class ExteriorVenueKind : uint8_t {
     School90s,
     Nightclub,
     ComicCon
+};
+
+enum class ExteriorEdition : uint8_t {
+    Classic = 0, // 1/3 — Original compact v0.1.9-v0.1.14 exterior untouched
+    MegaA,       // 1/3 — First large procedural Mega archetype
+    MegaB        // 1/3 — Second distinct large procedural Mega archetype
+};
+
+[[nodiscard]] constexpr const char* exterior_edition_id(ExteriorEdition e) noexcept {
+    switch (e) {
+        case ExteriorEdition::MegaA: return "mega_a";
+        case ExteriorEdition::MegaB: return "mega_b";
+        case ExteriorEdition::Classic:
+        default:                     return "classic";
+    }
+}
+
+[[nodiscard]] constexpr const char* exterior_edition_loc_key(ExteriorVenueKind k, ExteriorEdition e) noexcept {
+    if (k == ExteriorVenueKind::ComicCon) return "venue.comic_con.mega";
+    if (k == ExteriorVenueKind::School90s) {
+        if (e == ExteriorEdition::MegaA) return "venue.school.mega_a";
+        if (e == ExteriorEdition::MegaB) return "venue.school.mega_b";
+        return "venue.school.classic";
+    }
+    if (k == ExteriorVenueKind::Nightclub) {
+        if (e == ExteriorEdition::MegaA) return "venue.nightclub.mega_a";
+        if (e == ExteriorEdition::MegaB) return "venue.nightclub.mega_b";
+        return "venue.nightclub.classic";
+    }
+    if (e == ExteriorEdition::MegaA) return "venue.office.mega_a";
+    if (e == ExteriorEdition::MegaB) return "venue.office.mega_b";
+    return "venue.office.classic";
+}
+
+enum class MegaFacilityKind : uint8_t {
+    None = 0,
+    // Mega 90s School campus rooms
+    Classroom,
+    ScienceLab,
+    ComputerRoom,
+    Library,
+    MusicArtRoom,
+    TeachersOffice,
+    Infirmary,
+    CampusCanteen,
+    // Mega Cyber Nightclub lounges/booths
+    CocktailBar,
+    RetroArcade,
+    ChampagneVip,
+    DjGearRoom,
+    ChilloutSofa,
+    NeonPhotoBooth,
+    // Mega Institutional Office departments
+    OpenCubicles,
+    GlassConference,
+    DirectorOffice,
+    ServerRoom,
+    ArchiveRoom,
+    OfficePantry,
+    PrintCopyRoom
+};
+
+[[nodiscard]] constexpr const char* mega_facility_id(MegaFacilityKind f) noexcept {
+    switch (f) {
+        case MegaFacilityKind::Classroom:       return "classroom";
+        case MegaFacilityKind::ScienceLab:      return "science_lab";
+        case MegaFacilityKind::ComputerRoom:    return "computer_room";
+        case MegaFacilityKind::Library:         return "library";
+        case MegaFacilityKind::MusicArtRoom:    return "music_art_room";
+        case MegaFacilityKind::TeachersOffice:  return "teachers_office";
+        case MegaFacilityKind::Infirmary:       return "infirmary";
+        case MegaFacilityKind::CampusCanteen:   return "campus_canteen";
+        case MegaFacilityKind::CocktailBar:     return "cocktail_bar";
+        case MegaFacilityKind::RetroArcade:     return "retro_arcade";
+        case MegaFacilityKind::ChampagneVip:    return "champagne_vip";
+        case MegaFacilityKind::DjGearRoom:      return "dj_gear_room";
+        case MegaFacilityKind::ChilloutSofa:    return "chillout_sofa";
+        case MegaFacilityKind::NeonPhotoBooth:  return "neon_photo_booth";
+        case MegaFacilityKind::OpenCubicles:    return "open_cubicles";
+        case MegaFacilityKind::GlassConference: return "glass_conference";
+        case MegaFacilityKind::DirectorOffice:  return "director_office";
+        case MegaFacilityKind::ServerRoom:      return "server_room";
+        case MegaFacilityKind::ArchiveRoom:     return "archive_room";
+        case MegaFacilityKind::OfficePantry:    return "office_pantry";
+        case MegaFacilityKind::PrintCopyRoom:   return "print_copy_room";
+        case MegaFacilityKind::None:
+        default:                                return "none";
+    }
+}
+
+struct StairRamp {
+    float min_x{0.0f};
+    float max_x{0.0f};
+    float min_z{0.0f};
+    float max_z{0.0f};
+    float y0{0.0f}; // Elevation at min_z (if along_z) or min_x (if !along_z)
+    float y1{3.8f}; // Elevation at max_z (if along_z) or max_x (if !along_z)
+    bool along_z{true};
+
+    [[nodiscard]] constexpr float sample_t(float lx, float lz) const noexcept {
+        const float span = along_z ? (max_z - min_z) : (max_x - min_x);
+        if (span <= 1e-4f) return 0.0f;
+        return clamp_val((along_z ? (lz - min_z) : (lx - min_x)) / span, 0.0f, 1.0f);
+    }
+
+    [[nodiscard]] constexpr float sample_y(float lx, float lz) const noexcept {
+        return y0 + (y1 - y0) * sample_t(lx, lz);
+    }
+
+    [[nodiscard]] constexpr bool contains_xz(
+        float lx, float lz, float end_pad = 0.28f, float side_margin = 0.18f) const noexcept
+    {
+        if (along_z) {
+            return lx >= (min_x + side_margin) && lx <= (max_x - side_margin) &&
+                   lz >= (min_z - end_pad) && lz <= (max_z + end_pad);
+        }
+        return lx >= (min_x - end_pad) && lx <= (max_x + end_pad) &&
+               lz >= (min_z + side_margin) && lz <= (max_z - side_margin);
+    }
+};
+
+struct MegaRoomRecord {
+    float min_x{0.0f};
+    float max_x{0.0f};
+    float min_z{0.0f};
+    float max_z{0.0f};
+    float floor_y{0.0f};
+    float ceiling_y{3.5f};
+    float door_x{0.0f};
+    float door_z{0.0f};
+    uint8_t door_side{0};    // 0=-Z, 1=+Z, 2=-X, 3=+X
+    uint8_t floor_index{0};  // 0=1F, 1=2F, 2=3F
+    uint8_t wing_index{0};   // 0=West, 1=East, 2=North/South
+    MegaFacilityKind facility{MegaFacilityKind::None};
 };
 
 enum class CoserZoneId : uint8_t {
@@ -299,20 +434,22 @@ struct ExteriorWallBox {
 
 // Fixed-capacity 2D Uniform Spatial Grid for O(1) collision queries in mega-scale venues
 struct ObstacleGrid2D {
-    static constexpr int kCellsX = 16;
-    static constexpr int kCellsZ = 16;
-    static constexpr int kCellCap = 12;
+    static constexpr int kCellsX = 20;
+    static constexpr int kCellsZ = 20;
+    static constexpr int kCellCap = 16;
 
     float min_x{-44.0f};
     float min_z{0.0f};
     float inv_cell_x{static_cast<float>(kCellsX) / 88.0f};
     float inv_cell_z{static_cast<float>(kCellsZ) / 84.0f};
     bool built{false};
+    bool overflowed{false};
     std::array<uint8_t, static_cast<std::size_t>(kCellsX * kCellsZ)> counts{};
     std::array<uint8_t, static_cast<std::size_t>(kCellsX * kCellsZ * kCellCap)> indices{};
 
     void clear() noexcept {
         built = false;
+        overflowed = false;
         counts.fill(0u);
     }
 
@@ -337,6 +474,8 @@ struct ObstacleGrid2D {
                 if (counts[cid] < kCellCap) {
                     indices[cid * kCellCap + counts[cid]] = obs_idx;
                     ++counts[cid];
+                } else {
+                    overflowed = true;
                 }
             }
         }
@@ -344,12 +483,14 @@ struct ObstacleGrid2D {
 };
 
 struct ExteriorVenueSpec {
-    static constexpr std::size_t kMaxZones = 6;
-    static constexpr std::size_t kMaxPortals = 6;
-    static constexpr std::size_t kMaxObstacles = 96;
-    static constexpr std::size_t kMaxWallBoxes = 48;
-    static constexpr std::size_t kMaxPickups = 14;
+    static constexpr std::size_t kMaxZones = 48;
+    static constexpr std::size_t kMaxPortals = 48;
+    static constexpr std::size_t kMaxStairs = 16;
+    static constexpr std::size_t kMaxObstacles = 240;
+    static constexpr std::size_t kMaxWallBoxes = 160;
+    static constexpr std::size_t kMaxPickups = 16;
     static constexpr std::size_t kMaxCoserSlots = 16;
+    static constexpr std::size_t kMaxRooms = 40;
     static constexpr std::size_t kSchoolLockerCount = 7;
 
     [[nodiscard]] static constexpr float school_locker_center_x(uint8_t idx) noexcept {
@@ -361,17 +502,26 @@ struct ExteriorVenueSpec {
     }
 
     ExteriorVenueKind kind{ExteriorVenueKind::Office};
+    ExteriorEdition edition{ExteriorEdition::Classic};
+    uint64_t mega_seed{0};
+    uint8_t mega_accent_palette{0}; // 0..2 neon palette / office sky lighting mood
+    uint8_t mega_floor_count{1};
+    uint8_t mega_rooms_per_wing{3}; // 3, 4, or 5 rolled deterministically per seed
     float ceiling_y{3.0f};
 
-    // Multi-AABB walkable zones in door_pose local XZ (z >= 0.06)
+    // Multi-AABB walkable zones in door_pose local XZ (with per-zone floor_y & ceiling_y!)
     std::array<FloorZone, kMaxZones> zones{};
     uint8_t zone_count{0};
 
-    // Open interior portal strips connecting adjacent zones cleanly (e.g. School Classroom doorway)
+    // Open interior portal strips connecting adjacent zones cleanly at matching floor_y
     std::array<FloorZone, kMaxPortals> portals{};
     uint8_t portal_count{0};
 
-    // Solid furniture/fixture obstacles in door_pose local XZ
+    // Walkable multi-floor stair ramps connecting floor levels smoothly
+    std::array<StairRamp, kMaxStairs> stairs{};
+    uint8_t stair_count{0};
+
+    // Solid furniture/fixture obstacles in door_pose local XZ + vertical [y_min, y_max]
     std::array<SolidObstacle2D, kMaxObstacles> obstacles{};
     uint8_t obstacle_count{0};
 
@@ -386,6 +536,10 @@ struct ExteriorVenueSpec {
     // v0.1.15.0 Data-driven Comic-Con CoserSlot table (zero-coupling CharacterRegistry IDs!)
     std::array<CoserSlotSpec, kMaxCoserSlots> coser_slots{};
     uint8_t coser_slot_count{0};
+
+    // v0.1.15.1 Seed-driven procedural Mega room / facility table (single source of truth for 3D + tests!)
+    std::array<MegaRoomRecord, kMaxRooms> rooms{};
+    uint8_t room_count{0};
 
     // Fixed-capacity 2D spatial grid accelerating obstacle collision queries for mega-scale venues
     ObstacleGrid2D obstacle_grid{};
@@ -424,19 +578,32 @@ struct ExteriorVenueSpec {
     // v0.1.14.1 90s School 7 Openable Interactive Hallway Lockers (x in [-5.05, -1.55])
     std::array<SchoolLockerSpec, kSchoolLockerCount> school_lockers{};
 
-    void add_zone(float min_x, float max_x, float min_z, float max_z) noexcept {
+    [[nodiscard]] bool is_mega_edition() const noexcept {
+        return kind != ExteriorVenueKind::ComicCon && edition != ExteriorEdition::Classic;
+    }
+
+    void add_zone(float min_x, float max_x, float min_z, float max_z,
+                  float floor_y = 0.0f, float ceil_y = 3.5f) noexcept {
         if (zone_count >= kMaxZones) return;
-        zones[zone_count++] = FloorZone{min_x, max_x, min_z, max_z};
+        zones[zone_count++] = FloorZone{min_x, max_x, min_z, max_z, floor_y, ceil_y};
     }
 
-    void add_portal(float min_x, float max_x, float min_z, float max_z) noexcept {
+    void add_portal(float min_x, float max_x, float min_z, float max_z,
+                    float floor_y = 0.0f, float ceil_y = 3.5f) noexcept {
         if (portal_count >= kMaxPortals) return;
-        portals[portal_count++] = FloorZone{min_x, max_x, min_z, max_z};
+        portals[portal_count++] = FloorZone{min_x, max_x, min_z, max_z, floor_y, ceil_y};
     }
 
-    void add_obstacle(float min_x, float max_x, float min_z, float max_z, float y_max = 1.2f) noexcept {
+    void add_stair(float min_x, float max_x, float min_z, float max_z,
+                   float y0, float y1, bool along_z = true) noexcept {
+        if (stair_count >= kMaxStairs) return;
+        stairs[stair_count++] = StairRamp{min_x, max_x, min_z, max_z, y0, y1, along_z};
+    }
+
+    void add_obstacle(float min_x, float max_x, float min_z, float max_z,
+                      float y_max = 1.2f, float y_min = 0.0f) noexcept {
         if (obstacle_count >= kMaxObstacles) return;
-        obstacles[obstacle_count++] = SolidObstacle2D{min_x, max_x, min_z, max_z, y_max, false};
+        obstacles[obstacle_count++] = SolidObstacle2D{min_x, max_x, min_z, max_z, y_max, false, y_min};
     }
 
     void add_wall_box(Vec3 bmin, Vec3 bmax) noexcept {
@@ -454,6 +621,11 @@ struct ExteriorVenueSpec {
         coser_slots[coser_slot_count++] = slot;
     }
 
+    void add_room(const MegaRoomRecord& r) noexcept {
+        if (room_count >= kMaxRooms) return;
+        rooms[room_count++] = r;
+    }
+
     void finalize_spatial_grid() noexcept {
         obstacle_grid.clear();
         if (obstacle_count == 0u || zone_count == 0u) return;
@@ -465,6 +637,12 @@ struct ExteriorVenueSpec {
             bz0 = std::fmin(bz0, zones[i].min_z);
             bz1 = std::fmax(bz1, zones[i].max_z);
         }
+        for (uint8_t i = 0u; i < stair_count; ++i) {
+            bx0 = std::fmin(bx0, stairs[i].min_x);
+            bx1 = std::fmax(bx1, stairs[i].max_x);
+            bz0 = std::fmin(bz0, stairs[i].min_z);
+            bz1 = std::fmax(bz1, stairs[i].max_z);
+        }
         const float span_x = std::fmax(4.0f, (bx1 - bx0) + 2.0f);
         const float span_z = std::fmax(4.0f, (bz1 - bz0) + 2.0f);
         obstacle_grid.min_x = bx0 - 1.0f;
@@ -474,27 +652,72 @@ struct ExteriorVenueSpec {
         for (uint8_t i = 0u; i < obstacle_count; ++i) {
             obstacle_grid.insert(i, obstacles[i], 0.36f);
         }
-        obstacle_grid.built = true;
+        obstacle_grid.built = !obstacle_grid.overflowed;
     }
 
-    // Check walkability strictly in door_pose local XZ coordinates
-    [[nodiscard]] bool is_local_walkable(float lx, float lz, float wall_margin = 0.34f, float obs_pad = 0.22f) const noexcept {
-        bool in_area = false;
-        for (uint8_t i = 0; i < zone_count; ++i) {
-            if (zones[i].contains_xz(lx, lz, wall_margin)) {
-                in_area = true;
-                break;
-            }
-        }
-        if (!in_area) {
-            for (uint8_t i = 0; i < portal_count; ++i) {
-                if (portals[i].contains_xz(lx, lz, 0.0f)) {
-                    in_area = true;
-                    break;
+    // Multi-elevation 3D walkability query in door_pose local coordinates (supports floors & smooth stairs!)
+    [[nodiscard]] bool query_local_floor_y(
+        float lx, float lz, float cur_floor_y, float& out_floor_y,
+        float wall_margin = 0.34f, float obs_pad = 0.22f) const noexcept
+    {
+        bool found = false;
+        float best_y = cur_floor_y;
+        float best_diff = 1e9f;
+        bool on_active_stair = false;
+
+        // 1. Walkable stair ramps (takes precedence when strictly inside ramp span within step tolerance!)
+        for (uint8_t i = 0u; i < stair_count; ++i) {
+            const auto& st = stairs[i];
+            if (!st.contains_xz(lx, lz, 0.30f, 0.18f)) continue;
+            const float sy = st.sample_y(lx, lz);
+            const float diff = std::fabs(sy - cur_floor_y);
+            if (diff <= 0.92f) {
+                const float t = st.sample_t(lx, lz);
+                const bool interior_ramp = (t > 0.005f && t < 0.995f);
+                if (!found || (interior_ramp && !on_active_stair) ||
+                    (interior_ramp == on_active_stair && diff < best_diff)) {
+                    found = true;
+                    best_y = sy;
+                    best_diff = diff;
+                    on_active_stair = interior_ramp;
                 }
             }
         }
-        if (!in_area) return false;
+
+        // 2. Elevated floor zones & connecting doorway portals
+        if (!on_active_stair) {
+            for (uint8_t i = 0u; i < zone_count; ++i) {
+                const auto& z = zones[i];
+                if (!z.contains_xz(lx, lz, wall_margin)) continue;
+                const float diff = std::fabs(z.floor_y - cur_floor_y);
+                if (diff <= 0.78f && (!found || diff < best_diff)) {
+                    found = true;
+                    best_y = z.floor_y;
+                    best_diff = diff;
+                }
+            }
+            for (uint8_t i = 0u; i < portal_count; ++i) {
+                const auto& p = portals[i];
+                if (!p.contains_xz(lx, lz, 0.0f)) continue;
+                const float diff = std::fabs(p.floor_y - cur_floor_y);
+                if (diff <= 0.78f && (!found || diff < best_diff)) {
+                    found = true;
+                    best_y = p.floor_y;
+                    best_diff = diff;
+                }
+            }
+        }
+
+        if (!found) return false;
+
+        // 3. Vertical-band obstacle check (obstacles on Floor 2 never block Floor 1!)
+        const float ply_lo = best_y + 0.08f;
+        const float ply_hi = best_y + 1.75f;
+        auto blocks = [&](const SolidObstacle2D& ob) noexcept -> bool {
+            if (ob.y_max <= ply_lo || ob.y_min >= ply_hi) return false;
+            return lx > ob.min_x - obs_pad && lx < ob.max_x + obs_pad &&
+                   lz > ob.min_z - obs_pad && lz < ob.max_z + obs_pad;
+        };
 
         if (obstacle_grid.built && obs_pad <= 0.36f) {
             const int cx = obstacle_grid.cell_x(lx);
@@ -503,26 +726,67 @@ struct ExteriorVenueSpec {
             const uint8_t cnt = obstacle_grid.counts[cid];
             const std::size_t base = cid * ObstacleGrid2D::kCellCap;
             for (uint8_t k = 0u; k < cnt; ++k) {
-                const auto& ob = obstacles[obstacle_grid.indices[base + k]];
-                if (lx > ob.min_x - obs_pad && lx < ob.max_x + obs_pad &&
-                    lz > ob.min_z - obs_pad && lz < ob.max_z + obs_pad) {
-                    return false;
-                }
+                if (blocks(obstacles[obstacle_grid.indices[base + k]])) return false;
             }
+            out_floor_y = best_y;
             return true;
         }
 
-        for (uint8_t i = 0; i < obstacle_count; ++i) {
-            const auto& ob = obstacles[i];
-            if (lx > ob.min_x - obs_pad && lx < ob.max_x + obs_pad &&
-                lz > ob.min_z - obs_pad && lz < ob.max_z + obs_pad) {
-                return false;
-            }
+        for (uint8_t i = 0u; i < obstacle_count; ++i) {
+            if (blocks(obstacles[i])) return false;
         }
+        out_floor_y = best_y;
         return true;
     }
 
-    // Check if world XZ point is walkable across (Restroom Interior) U (Open Doorway Bridge) U (Exterior Venue)
+    // Backward-compatible 2D check at ground floor (y = 0)
+    [[nodiscard]] bool is_local_walkable(float lx, float lz, float wall_margin = 0.34f, float obs_pad = 0.22f) const noexcept {
+        float dummy_y = 0.0f;
+        return query_local_floor_y(lx, lz, 0.0f, dummy_y, wall_margin, obs_pad);
+    }
+
+    // Multi-elevation world check across (Restroom Interior y=0) U (Open Doorway Bridge) U (Multi-Floor Exterior)
+    [[nodiscard]] bool is_world_walkable_3d(
+        const FloorPlanSpec& fp,
+        bool door_open,
+        float wx,
+        float wz,
+        float cur_floor_y,
+        float& out_floor_y,
+        float wall_margin = 0.36f,
+        float obs_pad = 0.24f) const noexcept
+    {
+        const Vec3 dl = fp.door_pose.to_local({wx, 0.0f, wz});
+
+        // 1. Inside restroom side (dl.z <= 0.02): strictly ground floor (y = 0)
+        if (dl.z <= 0.02f) {
+            if (std::fabs(cur_floor_y) > 0.78f) return false;
+            if (fp.is_point_walkable(wx, wz, wall_margin, obs_pad)) {
+                out_floor_y = 0.0f;
+                return true;
+            }
+            if (door_open && std::fabs(dl.x) <= 0.36f && dl.z >= -0.58f) {
+                for (uint8_t i = 0; i < fp.obstacle_count; ++i) {
+                    const auto& ob = fp.obstacles[i];
+                    if (wx > ob.min_x - obs_pad && wx < ob.max_x + obs_pad &&
+                        wz > ob.min_z - obs_pad && wz < ob.max_z + obs_pad) {
+                        return false;
+                    }
+                }
+                out_floor_y = 0.0f;
+                return true;
+            }
+            return false;
+        }
+
+        // 2. Exterior venue side (dl.z > 0.02): doorway bridge on 1F + multi-floor exterior
+        if (door_open && std::fabs(cur_floor_y) <= 0.60f && std::fabs(dl.x) <= 0.36f && dl.z <= 0.56f) {
+            out_floor_y = 0.0f;
+            return true;
+        }
+        return query_local_floor_y(dl.x, dl.z, cur_floor_y, out_floor_y, 0.34f, 0.22f);
+    }
+
     [[nodiscard]] bool is_world_walkable(
         const FloorPlanSpec& fp,
         bool door_open,
@@ -531,36 +795,69 @@ struct ExteriorVenueSpec {
         float wall_margin = 0.36f,
         float obs_pad = 0.24f) const noexcept
     {
-        const Vec3 dl = fp.door_pose.to_local({wx, 0.0f, wz});
-
-        // 1. Inside restroom side (dl.z <= 0.02): use FloorPlanSpec, plus doorway threshold if door is open!
-        if (dl.z <= 0.02f) {
-            if (fp.is_point_walkable(wx, wz, wall_margin, obs_pad)) {
-                return true;
-            }
-            if (door_open && std::fabs(dl.x) <= 0.36f && dl.z >= -0.58f) {
-                // Verify no interior obstacle sits right in front of the doorway
-                for (uint8_t i = 0; i < fp.obstacle_count; ++i) {
-                    const auto& ob = fp.obstacles[i];
-                    if (wx > ob.min_x - obs_pad && wx < ob.max_x + obs_pad &&
-                        wz > ob.min_z - obs_pad && wz < ob.max_z + obs_pad) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-            return false;
-        }
-
-        // 2. Exterior venue side (dl.z > 0.02):
-        //    Portal strip right outside the doorway (only passable when door is open!)
-        if (door_open && std::fabs(dl.x) <= 0.36f && dl.z <= 0.56f) {
-            return true;
-        }
-        return is_local_walkable(dl.x, dl.z, 0.34f, 0.22f);
+        float dummy_y = 0.0f;
+        return is_world_walkable_3d(fp, door_open, wx, wz, 0.0f, dummy_y, wall_margin, obs_pad);
     }
 
-    // Smooth sliding collision across restroom + open doorway + exterior venue (works identically under any rotation!)
+    // Smooth 3D sliding collision across restroom + open doorway + multi-floor exterior + stairs!
+    [[nodiscard]] Vec3 resolve_combined_walk_3d(
+        const FloorPlanSpec& fp,
+        bool door_open,
+        Vec3 prev,
+        Vec3 desired,
+        float cur_floor_y,
+        float& out_floor_y,
+        float wall_margin = 0.38f,
+        float obs_pad = 0.24f) const noexcept
+    {
+        out_floor_y = cur_floor_y;
+        const Vec3 dl_prev = fp.door_pose.to_local(prev);
+        const Vec3 dl_des  = fp.door_pose.to_local(desired);
+        if (!door_open && std::fabs(cur_floor_y) <= 0.65f &&
+            ((dl_prev.z <= 0.02f && dl_des.z > 0.02f) ||
+             (dl_prev.z > 0.02f && dl_des.z <= 0.02f))) {
+            const Vec3 slide_local{dl_des.x, desired.y, dl_prev.z};
+            const Vec3 slide_world = fp.door_pose.to_world(slide_local);
+            float fy = cur_floor_y;
+            if (is_world_walkable_3d(fp, door_open, slide_world.x, slide_world.z, cur_floor_y, fy, wall_margin, obs_pad)) {
+                out_floor_y = fy;
+                return {slide_world.x, desired.y, slide_world.z};
+            }
+            return prev;
+        }
+
+        float fy = cur_floor_y;
+        if (is_world_walkable_3d(fp, door_open, desired.x, desired.z, cur_floor_y, fy, wall_margin, obs_pad)) {
+            out_floor_y = fy;
+            return desired;
+        }
+        if (is_world_walkable_3d(fp, door_open, desired.x, prev.z, cur_floor_y, fy, wall_margin, obs_pad)) {
+            out_floor_y = fy;
+            return {desired.x, desired.y, prev.z};
+        }
+        if (is_world_walkable_3d(fp, door_open, prev.x, desired.z, cur_floor_y, fy, wall_margin, obs_pad)) {
+            out_floor_y = fy;
+            return {prev.x, desired.y, desired.z};
+        }
+        const Vec3 slide_lx = fp.door_pose.to_world({dl_des.x, desired.y, dl_prev.z});
+        if (is_world_walkable_3d(fp, door_open, slide_lx.x, slide_lx.z, cur_floor_y, fy, wall_margin, obs_pad)) {
+            out_floor_y = fy;
+            return {slide_lx.x, desired.y, slide_lx.z};
+        }
+        const Vec3 slide_lz = fp.door_pose.to_world({dl_prev.x, desired.y, dl_des.z});
+        if (is_world_walkable_3d(fp, door_open, slide_lz.x, slide_lz.z, cur_floor_y, fy, wall_margin, obs_pad)) {
+            out_floor_y = fy;
+            return {slide_lz.x, desired.y, slide_lz.z};
+        }
+        if (is_world_walkable_3d(fp, door_open, prev.x, prev.z, cur_floor_y, fy, wall_margin, obs_pad)) {
+            out_floor_y = fy;
+            return prev;
+        }
+        out_floor_y = 0.0f;
+        return {fp.spawn_pos.x, desired.y, fp.spawn_pos.z};
+    }
+
+    // Backward-compatible 2D wrapper
     [[nodiscard]] Vec3 resolve_combined_walk(
         const FloorPlanSpec& fp,
         bool door_open,
@@ -569,50 +866,45 @@ struct ExteriorVenueSpec {
         float wall_margin = 0.38f,
         float obs_pad = 0.24f) const noexcept
     {
-        // Strictly block crossing doorway threshold z=0 whenever the door is closed!
-        const Vec3 dl_prev = fp.door_pose.to_local(prev);
-        const Vec3 dl_des  = fp.door_pose.to_local(desired);
-        if (!door_open && ((dl_prev.z <= 0.02f && dl_des.z > 0.02f) ||
-                           (dl_prev.z > 0.02f && dl_des.z <= 0.02f))) {
-            // Slide purely along doorway wall tangent (local X) while clamping local Z on same side
-            const Vec3 slide_local{dl_des.x, desired.y, dl_prev.z};
-            const Vec3 slide_world = fp.door_pose.to_world(slide_local);
-            if (is_world_walkable(fp, door_open, slide_world.x, slide_world.z, wall_margin, obs_pad)) {
-                return {slide_world.x, desired.y, slide_world.z};
-            }
-            return prev;
-        }
-
-        if (is_world_walkable(fp, door_open, desired.x, desired.z, wall_margin, obs_pad)) {
-            return desired;
-        }
-        // Try world-axis sliding first
-        if (is_world_walkable(fp, door_open, desired.x, prev.z, wall_margin, obs_pad)) {
-            return {desired.x, desired.y, prev.z};
-        }
-        if (is_world_walkable(fp, door_open, prev.x, desired.z, wall_margin, obs_pad)) {
-            return {prev.x, desired.y, desired.z};
-        }
-        // Also try door-local axis sliding (crucial for crisp wall gliding in rotated rooms!)
-        const Vec3 slide_lx = fp.door_pose.to_world({dl_des.x, desired.y, dl_prev.z});
-        if (is_world_walkable(fp, door_open, slide_lx.x, slide_lx.z, wall_margin, obs_pad)) {
-            return {slide_lx.x, desired.y, slide_lx.z};
-        }
-        const Vec3 slide_lz = fp.door_pose.to_world({dl_prev.x, desired.y, dl_des.z});
-        if (is_world_walkable(fp, door_open, slide_lz.x, slide_lz.z, wall_margin, obs_pad)) {
-            return {slide_lz.x, desired.y, slide_lz.z};
-        }
-        if (is_world_walkable(fp, door_open, prev.x, prev.z, wall_margin, obs_pad)) {
-            return prev;
-        }
-        return {fp.spawn_pos.x, desired.y, fp.spawn_pos.z};
+        float dummy_y = 0.0f;
+        return resolve_combined_walk_3d(fp, door_open, prev, desired, 0.0f, dummy_y, wall_margin, obs_pad);
     }
 };
 
-// Build complete, collision-verified ExteriorVenueSpec for any of the 3 themes!
-[[nodiscard]] inline ExteriorVenueSpec build_exterior_venue_spec(std::string_view theme_id) noexcept {
+// Build complete, collision-verified ExteriorVenueSpec for any theme & edition!
+// (Classic preserves original compact exterior untouched; MegaA/MegaB build procedural mega layouts!)
+[[nodiscard]] inline ExteriorVenueSpec build_exterior_venue_spec(
+    std::string_view theme_id,
+    ExteriorEdition edition = ExteriorEdition::Classic,
+    uint64_t mega_seed = 0ULL) noexcept;
+
+} // namespace gp
+
+#include "mega_venue_layout.hpp"
+
+namespace gp {
+
+[[nodiscard]] inline ExteriorVenueSpec build_exterior_venue_spec(
+    std::string_view theme_id,
+    ExteriorEdition edition,
+    uint64_t mega_seed) noexcept
+{
     ExteriorVenueSpec v{};
     v.kind = exterior_venue_for_theme(theme_id);
+    v.edition = (v.kind == ExteriorVenueKind::ComicCon) ? ExteriorEdition::Classic : edition;
+    v.mega_seed = mega_seed;
+
+    if (v.kind != ExteriorVenueKind::ComicCon && edition != ExteriorEdition::Classic) {
+        if (v.kind == ExteriorVenueKind::School90s) {
+            detail_mega_layout::populate_mega_school_layout(v, edition, mega_seed);
+        } else if (v.kind == ExteriorVenueKind::Nightclub) {
+            detail_mega_layout::populate_mega_nightclub_layout(v, edition, mega_seed);
+        } else {
+            detail_mega_layout::populate_mega_office_layout(v, edition, mega_seed);
+        }
+        v.finalize_spatial_grid();
+        return v;
+    }
 
     switch (v.kind) {
         case ExteriorVenueKind::School90s: {

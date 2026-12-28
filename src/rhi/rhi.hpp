@@ -125,6 +125,9 @@ public:
     virtual void draw_wireframe_lines(
         MeshHandle handle, const SceneUniforms& u, Vec4 line_color, bool animate_breathing = false) noexcept = 0;
     virtual void draw_textured_3d_mesh(MeshHandle handle, TextureHandle tex, const SceneUniforms& u, bool transparent = false) noexcept = 0;
+    virtual void draw_interior_mapping_mesh(
+        MeshHandle handle, TextureHandle atlas_tex, const SceneUniforms& u,
+        Vec3 sky_color, float night_mix) noexcept = 0;
 
     // 2D HUD / Safe-Frame & Textured Overlay (Font Atlas / Exhibition Art Card) passes
     virtual void draw_hud_triangles(std::span<const Vertex2D> vertices, int viewport_w, int viewport_h) noexcept = 0;

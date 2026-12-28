@@ -259,14 +259,34 @@ namespace detail {
 inline void populate_round_environment(
     GeneratedRound& round,
     const GameConfig& cfg,
-    std::string_view theme_id = "")
+    std::string_view theme_id = "",
+    int forced_venue_edition = -1)
 {
     const std::string resolved_id = resolve_round_theme_id(
         cfg, theme_id, round.seed, round.round_index, round.rule_version);
     const RestroomTheme* th = cfg.find_theme(resolved_id);
     const ThemeEnvironmentWeights w = th ? th->env_weights : ThemeEnvironmentWeights{};
     round.theme_id = th ? th->id : std::string("institutional_office_v1");
-    round.exterior_venue = build_exterior_venue_spec(round.theme_id);
+
+    // v0.1.15.1 Deterministic 1:2 Classic-to-Mega spawn ratio (exact 1/3 Classic, 1/3 MegaA, 1/3 MegaB)
+    const ExteriorVenueKind vk = exterior_venue_for_theme(round.theme_id);
+    const uint64_t ed_seed = splitmix64(
+        round.seed ^
+        (static_cast<uint64_t>(round.round_index) * 0xD6E8FEB86659FD93ULL) ^
+        (static_cast<uint64_t>(round.rule_version) << 44U) ^
+        hash_theme_id_fnv1a(round.theme_id) ^
+        0x3E6A12000115ULL);
+    Pcg32 ed_rng(ed_seed, 0x1151ED17ULL);
+    ExteriorEdition edition = ExteriorEdition::Classic;
+    if (vk != ExteriorVenueKind::ComicCon) {
+        if (forced_venue_edition >= 0 && forced_venue_edition <= 2) {
+            edition = static_cast<ExteriorEdition>(forced_venue_edition);
+        } else {
+            edition = static_cast<ExteriorEdition>(ed_rng.next_bounded(3u));
+        }
+    }
+    const uint64_t mega_seed = splitmix64(ed_seed ^ ed_rng.next_u64());
+    round.exterior_venue = build_exterior_venue_spec(round.theme_id, edition, mega_seed);
     {
         // Deterministic 15/15/34/34/2 Nightclub Bunny Server variant, 90/10 face style & 50/50 ear pose
         const uint64_t bseed = splitmix64(
@@ -329,30 +349,32 @@ inline void populate_round_environment(
         const bool spawn_dean = sch_rng.next_bool(0.72f);
         const bool spawn_mate = sch_rng.next_bool(0.72f) || !spawn_dean;
         round.exterior_venue.school_has_dean = spawn_dean;
-        round.exterior_venue.school_dean_at_window = sch_rng.next_bool(0.65f);
-        if (round.exterior_venue.school_dean_at_window) {
-            // Classic high-school horror-comedy: peering right through the newly open interior window!
-            round.exterior_venue.school_dean_local_pos = {-0.60f, 0.0f, 3.18f};
-            round.exterior_venue.school_dean_default_yaw = kPi;
-        } else {
-            // Standing sternly in the hallway near lockers
-            round.exterior_venue.school_dean_local_pos = {-3.95f, 0.0f, 1.55f};
-            round.exterior_venue.school_dean_default_yaw = kHalfPi;
-        }
-
         round.exterior_venue.school_has_classmate = spawn_mate;
-        // Pick a desk that doesn't collide with the comic book (0) or math quiz (3) if possible, or any of the 6!
-        static constexpr uint8_t kSafeMateDesks[4] = {1u, 2u, 4u, 5u};
-        const uint8_t desk_idx = kSafeMateDesks[sch_rng.next_bounded(4u)];
-        round.exterior_venue.school_classmate_desk = desk_idx;
-        static constexpr Vec3 kDeskCenters[6] = {
-            {-2.85f, 0.0f, 4.02f}, {-0.95f, 0.0f, 4.02f},
-            {-2.85f, 0.0f, 5.32f}, {-0.95f, 0.0f, 5.32f},
-            {-2.85f, 0.0f, 6.62f}, {-0.95f, 0.0f, 6.62f}
-        };
-        const Vec3 dc = kDeskCenters[desk_idx];
-        round.exterior_venue.school_classmate_local_pos = {dc.x + 0.30f, 0.0f, dc.z};
-        round.exterior_venue.school_classmate_default_yaw = -kHalfPi;
+        round.exterior_venue.school_dean_at_window = sch_rng.next_bool(0.65f);
+        if (round.exterior_venue.edition == ExteriorEdition::Classic) {
+            if (round.exterior_venue.school_dean_at_window) {
+                // Classic high-school horror-comedy: peering right through the newly open interior window!
+                round.exterior_venue.school_dean_local_pos = {-0.60f, 0.0f, 3.18f};
+                round.exterior_venue.school_dean_default_yaw = kPi;
+            } else {
+                // Standing sternly in the hallway near lockers
+                round.exterior_venue.school_dean_local_pos = {-3.95f, 0.0f, 1.55f};
+                round.exterior_venue.school_dean_default_yaw = kHalfPi;
+            }
+
+            // Pick a desk that doesn't collide with the comic book (0) or math quiz (3) if possible, or any of the 6!
+            static constexpr uint8_t kSafeMateDesks[4] = {1u, 2u, 4u, 5u};
+            const uint8_t desk_idx = kSafeMateDesks[sch_rng.next_bounded(4u)];
+            round.exterior_venue.school_classmate_desk = desk_idx;
+            static constexpr Vec3 kDeskCenters[6] = {
+                {-2.85f, 0.0f, 4.02f}, {-0.95f, 0.0f, 4.02f},
+                {-2.85f, 0.0f, 5.32f}, {-0.95f, 0.0f, 5.32f},
+                {-2.85f, 0.0f, 6.62f}, {-0.95f, 0.0f, 6.62f}
+            };
+            const Vec3 dc = kDeskCenters[desk_idx];
+            round.exterior_venue.school_classmate_local_pos = {dc.x + 0.30f, 0.0f, dc.z};
+            round.exterior_venue.school_classmate_default_yaw = -kHalfPi;
+        }
 
         // v0.1.14.1 Deterministically populate all 7 Hallway Lockers with 1-2 useful pickups,
         // 3 comedic inspectable 90s-school props, 1 jammed locker, and 1-2 empty lockers!
@@ -618,7 +640,8 @@ inline void populate_round_environment(
     bool daily_challenge = false,
     uint32_t rule_version = kCurrentRuleVersion,
     std::string_view theme_id = "",
-    int forced_floor_plan = -1)
+    int forced_floor_plan = -1,
+    int forced_venue_edition = -1)
 {
     GeneratedRound round{};
     round.rule_version = rule_version;
@@ -751,7 +774,7 @@ inline void populate_round_environment(
         }
     }
 
-    populate_round_environment(round, cfg, theme_id);
+    populate_round_environment(round, cfg, theme_id, forced_venue_edition);
     return round;
 }
 

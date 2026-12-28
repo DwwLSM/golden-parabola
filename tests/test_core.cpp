@@ -6,6 +6,9 @@
 #include "app/comic_con/comic_con_types.hpp"
 #include "app/exterior_mesh_builder.hpp"
 #include "app/hud_renderer.hpp"
+#include "app/mega_venues/interior_mapping.hpp"
+#include "app/mega_venues/mega_venue_graphics.hpp"
+#include "app/mega_venues/mega_venue_types.hpp"
 #include "app/mesh_builder.hpp"
 #include "app/particle_system.hpp"
 #include "app/school_graphics.hpp"
@@ -4784,5 +4787,204 @@ TEST_CASE("v0.1.15.0 Mega Comic-Con Exhibition Theme, Spatial Grid, 8 Chunks, Si
         CHECK(bow_cyan_v > 400u);              // Real sculpted 3D bow loops & knot (not 2 raw boxes!)
     }
 }
+
+TEST_CASE("v0.1.15.1 Procedural Mega-Scale Editions: 1:2 Classic-to-Mega Ratio, Determinism, Multi-Floor Stairs & Interior Mapping") {
+    const gp::GameConfig cfg = gp::make_default_config();
+    const char* themes[3] = {
+        "retro_school_90s_v1",
+        "cyber_nightclub_v1",
+        "institutional_office_v1"
+    };
+
+    // 1. Verify exact ~1:2 Classic-to-Mega (1/3 Classic, 1/3 MegaA, 1/3 MegaB) across 300 seeds per theme!
+    for (const char* th : themes) {
+        int counts[3] = {0, 0, 0};
+        for (uint64_t s = 1000ULL; s < 1300ULL; ++s) {
+            const auto r = gp::generate_round(cfg, s, 1u, false, gp::kCurrentRuleVersion, th);
+            const int ei = static_cast<int>(r.exterior_venue.edition);
+            REQUIRE(ei >= 0);
+            REQUIRE(ei <= 2);
+            counts[ei]++;
+        }
+        for (int b = 0; b < 3; ++b) {
+            CHECK(counts[b] >= 70);
+            CHECK(counts[b] <= 130);
+        }
+        const float mega_to_classic = static_cast<float>(counts[1] + counts[2]) / static_cast<float>(counts[0]);
+        CHECK(mega_to_classic >= 1.55f);
+        CHECK(mega_to_classic <= 2.55f);
+    }
+
+    // 2. Verify bit-exact seed reproducibility & genuine procedural room-count / facility variation across all 6 Mega archetypes!
+    for (const char* th : themes) {
+        for (int ed_i = 1; ed_i <= 2; ++ed_i) {
+            const auto ed = static_cast<gp::ExteriorEdition>(ed_i);
+            const auto r1 = gp::generate_round(cfg, 424242ULL, 1u, false, gp::kCurrentRuleVersion, th, -1, ed_i);
+            const auto r2 = gp::generate_round(cfg, 424242ULL, 1u, false, gp::kCurrentRuleVersion, th, -1, ed_i);
+            CHECK(r1.exterior_venue.edition == ed);
+            CHECK(r1.exterior_venue.mega_seed == r2.exterior_venue.mega_seed);
+            CHECK(r1.exterior_venue.mega_rooms_per_wing == r2.exterior_venue.mega_rooms_per_wing);
+            CHECK(r1.exterior_venue.room_count == r2.exterior_venue.room_count);
+            for (uint8_t ri = 0u; ri < r1.exterior_venue.room_count; ++ri) {
+                CHECK(r1.exterior_venue.rooms[ri].facility == r2.exterior_venue.rooms[ri].facility);
+            }
+
+            std::set<uint8_t> seen_room_counts;
+            std::set<uint8_t> seen_palettes;
+            std::set<int> seen_facilities;
+            for (uint64_t s = 100ULL; s < 140ULL; ++s) {
+                const auto rx = gp::generate_round(cfg, s, 1u, false, gp::kCurrentRuleVersion, th, -1, ed_i);
+                seen_room_counts.insert(rx.exterior_venue.mega_rooms_per_wing);
+                seen_palettes.insert(rx.exterior_venue.mega_accent_palette);
+                for (uint8_t ri = 0u; ri < rx.exterior_venue.room_count; ++ri) {
+                    seen_facilities.insert(static_cast<int>(rx.exterior_venue.rooms[ri].facility));
+                }
+            }
+            CHECK(seen_room_counts.size() == 3u); // Genuinely varies 3, 4, and 5 rooms per wing!
+            CHECK(seen_palettes.size() == 3u);
+            CHECK(seen_facilities.size() >= 5u);
+        }
+    }
+
+    // 3. Verify smooth multi-floor stair climbing, reachability & 3D mesh integrity for ALL 6 Mega archetypes!
+    auto check_bundle = [&](const gp::app::mega_venues::MegaVenueBundle& bundle) {
+        CHECK(bundle.chunks.size() >= 6u);
+        std::size_t total_tris = 0u;
+        bool has_skyline = false;
+        bool has_signs = false;
+        for (const auto& ch : bundle.chunks) {
+            CHECK(ch.mesh.indices.size() % 3u == 0u);
+            total_tris += ch.mesh.indices.size() / 3u;
+            if (ch.pass == gp::app::mega_venues::MegaChunkPass::InteriorMappingSkyline) {
+                has_skyline = !ch.mesh.indices.empty();
+            }
+            if (ch.pass == gp::app::mega_venues::MegaChunkPass::TexturedSignage) {
+                has_signs = !ch.mesh.indices.empty();
+            }
+            if (!ch.mesh.vertices.empty()) {
+                CHECK(ch.local_aabb.valid());
+            }
+            for (const auto& v : ch.mesh.vertices) {
+                CHECK(std::isfinite(v.pos.x));
+                CHECK(std::isfinite(v.pos.y));
+                CHECK(std::isfinite(v.pos.z));
+                CHECK(std::isfinite(v.normal.x));
+                CHECK(std::isfinite(v.normal.y));
+                CHECK(std::isfinite(v.normal.z));
+                CHECK(std::isfinite(v.uv.x));
+                CHECK(std::isfinite(v.uv.y));
+            }
+        }
+        CHECK(total_tris > 1500u);
+        CHECK(has_skyline);
+        CHECK(has_signs);
+    };
+
+    for (const char* th : themes) {
+        for (int ed_i = 1; ed_i <= 2; ++ed_i) {
+            const auto rnd = gp::generate_round(cfg, 88421ULL + static_cast<uint64_t>(ed_i), 1u, false,
+                                                gp::kCurrentRuleVersion, th,
+                                                static_cast<int>(gp::FloorPlanKind::SideDoorRightUrinals), ed_i);
+            const auto& ev = rnd.exterior_venue;
+            const auto& fp = rnd.floor_plan;
+            CHECK(ev.is_mega_edition());
+            CHECK(ev.stair_count >= 1u);
+            CHECK(ev.pickup_count >= 8u);
+
+            // Doorway arrival on rotated floor plan
+            const gp::Vec3 out_w = fp.door_pose.to_world({0.0f, 1.62f, 1.25f});
+            float fy = 0.0f;
+            CHECK(ev.is_world_walkable_3d(fp, true, out_w.x, out_w.z, 0.0f, fy));
+            CHECK(fy == doctest::Approx(0.0f));
+
+            // Walk continuously up EVERY StairRamp from start to end and confirm smooth elevation gain!
+            for (uint8_t si = 0u; si < ev.stair_count; ++si) {
+                const auto& st = ev.stairs[si];
+                const float xm = 0.5f * (st.min_x + st.max_x);
+                const float zm = 0.5f * (st.min_z + st.max_z);
+                float cur_y = st.y0;
+                for (int step = 0; step <= 20; ++step) {
+                    const float t = static_cast<float>(step) / 20.0f;
+                    const float lx = st.along_z ? xm : (st.min_x + (st.max_x - st.min_x) * t);
+                    const float lz = st.along_z ? (st.min_z + (st.max_z - st.min_z) * t) : zm;
+                    float next_y = cur_y;
+                    CHECK(ev.query_local_floor_y(lx, lz, cur_y, next_y));
+                    cur_y = next_y;
+                }
+                CHECK(cur_y == doctest::Approx(st.y1).epsilon(0.08f));
+            }
+
+            // Theme-specific signature spatial checks!
+            if (ev.kind == gp::ExteriorVenueKind::School90s) {
+                CHECK(ev.mega_floor_count == 3u);
+                float y2 = 3.80f;
+                if (ev.edition == gp::ExteriorEdition::MegaB) {
+                    CHECK(ev.query_local_floor_y(0.0f, 18.0f, 3.80f, y2)); // Hero 2F Glass Skybridge walkable!
+                    CHECK(y2 == doctest::Approx(3.80f));
+                }
+                check_bundle(gp::app::mega_venues::build_mega_school_meshes(ev));
+            } else if (ev.kind == gp::ExteriorVenueKind::Nightclub) {
+                CHECK(ev.mega_floor_count == 2u); // Strictly low verticality (1-2 levels)!
+                CHECK(ev.has_bunny_girl);
+                check_bundle(gp::app::mega_venues::build_mega_nightclub_meshes(ev));
+            } else {
+                CHECK(ev.mega_floor_count == 4u); // 1F + 2F + 3F + 11.4m Rooftop Deck!
+                float y_roof = 11.40f;
+                CHECK(ev.query_local_floor_y(12.0f, 32.0f, 11.40f, y_roof));
+                CHECK(y_roof == doctest::Approx(11.40f));
+                check_bundle(gp::app::mega_venues::build_mega_office_meshes(ev));
+            }
+        }
+    }
+
+    // 4. Verify Rush back to urinal from Mega Office 11.4m Rooftop completes cleanly to Aiming!
+    {
+        gp::GameSession sess;
+        sess.init(cfg, gp::SaveData{});
+        sess.set_forced_venue_edition(1); // MegaA
+        sess.select_theme("institutional_office_v1");
+        sess.start_new_run(99001ULL, 1u, false, gp::kCurrentRuleVersion,
+                           static_cast<int>(gp::FloorPlanKind::SideDoorRightUrinals), 1);
+        CHECK(sess.snapshot().exterior_edition == gp::ExteriorEdition::MegaA);
+        sess.debug_move_in_door_frame(10.0f, 30.0f, 0.0f, 0.0f, true, 11.40f);
+        CHECK(sess.snapshot().player_floor_level == 4);
+        CHECK(sess.snapshot().player_outside_restroom);
+        CHECK(sess.trigger_approach_urinal(sess.current_round().safe_urinal_index, true));
+        for (int i = 0; i < 720 && sess.snapshot().beat != gp::GameBeat::Aiming; ++i) {
+            (void)sess.update(1.0f / 60.0f, gp::SemanticInputFrame{});
+        }
+        CHECK(sess.snapshot().beat == gp::GameBeat::Aiming);
+        CHECK(sess.snapshot().player_floor_y == doctest::Approx(0.0f));
+        CHECK(!sess.snapshot().player_outside_restroom);
+    }
+
+    // 5. Verify procedural Interior Mapping 512x512 atlas & all 3 Mega signage 1024x1024 atlases + i18n keys!
+    {
+        const auto im = gp::app::mega_venues::generate_interior_mapping_atlas();
+        CHECK(im.width == 512u);
+        CHECK(im.height == 512u);
+        CHECK(im.pixels.size() == 512u * 512u * 4u);
+
+        const std::string font_path = std::string(GP_ASSETS_DIR) + "/fonts/gp_ui_subset.ttf";
+        for (auto vk : {gp::ExteriorVenueKind::School90s, gp::ExteriorVenueKind::Nightclub, gp::ExteriorVenueKind::Office}) {
+            const auto st = gp::app::mega_venues::generate_mega_venue_signage_atlas(vk, 0u, font_path);
+            CHECK(st.width == 1024u);
+            CHECK(st.height == 1024u);
+            CHECK(st.pixels.size() == 1024u * 1024u * 4u);
+        }
+
+        for (const char* loc_id : {"en-US", "zh-CN", "zh-TW"}) {
+            auto lr = gp::load_localization(GP_ASSETS_DIR, loc_id);
+            REQUIRE(lr.has_value());
+            for (const char* k : {"venue.school.classic", "venue.school.mega_a", "venue.school.mega_b",
+                                  "venue.nightclub.classic", "venue.nightclub.mega_a", "venue.nightclub.mega_b",
+                                  "venue.office.classic", "venue.office.mega_a", "venue.office.mega_b"}) {
+                CHECK(!lr.value().get(k).empty());
+                CHECK(lr.value().get(k) != k);
+            }
+        }
+    }
+}
+
 
 

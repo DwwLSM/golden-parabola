@@ -300,6 +300,12 @@ struct SessionSnapshot {
 
     // v0.1.9 Explorable Exterior Venues, Wild Drinks, Hold-It Extension Pickups & Bunny Girl NPC
     ExteriorVenueKind exterior_venue_kind{ExteriorVenueKind::Office};
+    ExteriorEdition exterior_edition{ExteriorEdition::Classic};
+    uint8_t exterior_floor_count{1};
+    uint8_t exterior_rooms_per_wing{0};
+    uint8_t exterior_accent_palette{0};
+    float player_floor_y{0.0f};
+    int8_t player_floor_level{1}; // 1=1F, 2=2F, 3=3F, 4=Rooftop
     bool player_outside_restroom{false};
     int8_t hovered_pickup_index{-1};
     float ext_duration_bonus{0.0f};
@@ -407,7 +413,7 @@ public:
         if (!round_.urinals.empty() &&
             (snap_.beat == GameBeat::Lobby || snap_.beat == GameBeat::MirrorSettings ||
              snap_.beat == GameBeat::HygieneBoard || snap_.beat == GameBeat::VendingMachine)) {
-            populate_round_environment(round_, cfg_, save_.settings.equipped_theme_id);
+            populate_round_environment(round_, cfg_, save_.settings.equipped_theme_id, forced_venue_edition_);
             snap_.open_door_active = round_.open_door_event;
             snap_.lobby_door_open = round_.open_door_event;
             snap_.auntie_active = round_.mopping_auntie_event;
@@ -451,13 +457,17 @@ public:
         uint32_t round_index = 1u,
         bool daily = false,
         uint32_t rule_ver = kCurrentRuleVersion,
-        int forced_floor_plan = -1)
+        int forced_floor_plan = -1,
+        int forced_venue_edition = -2)
     {
+        if (forced_venue_edition >= -1 && forced_venue_edition <= 2) {
+            forced_venue_edition_ = forced_venue_edition;
+        }
         base_seed_ = seed;
         rule_version_ = rule_ver;
         daily_challenge_ = daily;
         round_ = generate_round(cfg_, base_seed_, round_index, daily_challenge_, rule_version_,
-                                save_.settings.equipped_theme_id, forced_floor_plan);
+                                save_.settings.equipped_theme_id, forced_floor_plan, forced_venue_edition_);
         rng_.reseed(seed ^ (static_cast<uint64_t>(round_index) * 0x517CC1B727220A95ULL), 0x100B1E55ULL);
 
         const auto& fp = round_.floor_plan;
@@ -1010,15 +1020,26 @@ public:
     }
 
     // Deterministic helper for tests & visual frame capture: opens door & moves player into door_pose local coords
-    void debug_move_in_door_frame(float lx, float lz, float yaw_from_door_outward, float pitch = 0.0f, bool open_door = true) noexcept {
+    void debug_move_in_door_frame(
+        float lx, float lz, float yaw_from_door_outward, float pitch = 0.0f,
+        bool open_door = true, float local_floor_y = 0.0f) noexcept
+    {
         if (open_door) snap_.lobby_door_open = true;
         const auto& fp = round_.floor_plan;
-        snap_.player_pos = fp.door_pose.to_world({lx, snap_.player_eye_height, lz});
+        snap_.player_floor_y = local_floor_y;
+        snap_.player_floor_level = (local_floor_y >= 10.2f) ? 4 :
+                                   ((local_floor_y >= 6.4f) ? 3 :
+                                   ((local_floor_y >= 2.6f) ? 2 : 1));
+        snap_.player_pos = fp.door_pose.to_world({lx, local_floor_y + snap_.player_eye_height, lz});
         // player_yaw = -fp.door_pose.yaw faces local -Z (into restroom); adding kPi faces local +Z (outward into venue!)
         snap_.player_yaw = -fp.door_pose.yaw + kPi + yaw_from_door_outward;
         snap_.player_pitch = clamp_val(pitch, -1.15f, 1.25f);
         snap_.player_outside_restroom = (lz > 0.06f);
         update_lobby_raycast();
+    }
+
+    void set_forced_venue_edition(int ed) noexcept {
+        forced_venue_edition_ = (ed >= -1 && ed <= 2) ? ed : -1;
     }
 
     // Deterministic helper for tests & visual inspection of Bunny Server variants, face styles & ear poses
@@ -1942,23 +1963,22 @@ private:
                 const Vec3 lo = fp.door_pose.to_local(origin);
                 const Vec3 ld = fp.door_pose.dir_to_local(dir);
                 if (std::fabs(ld.y) > 1e-6f) {
-                    const float tf = (0.0f - lo.y) / ld.y;
-                    if (tf >= 0.12f && tf < best_t) {
-                        const Vec3 lp = lo + ld * tf;
-                        for (uint8_t zi = 0; zi < ev.zone_count; ++zi) {
-                            if (ev.zones[zi].contains_xz(lp.x, lp.z, -0.04f)) {
+                    for (uint8_t zi = 0; zi < ev.zone_count; ++zi) {
+                        const auto& zn = ev.zones[zi];
+                        const float tf = (zn.floor_y - lo.y) / ld.y;
+                        if (tf >= 0.12f && tf < best_t) {
+                            const Vec3 lp = lo + ld * tf;
+                            if (zn.contains_xz(lp.x, lp.z, -0.04f)) {
                                 best_t = tf; best_n = {0.0f, 1.0f, 0.0f}; best_door = -1; found = true;
-                                break;
                             }
                         }
-                    }
-                    const float tc = (ev.ceiling_y - lo.y) / ld.y;
-                    if (tc >= 0.12f && tc < best_t) {
-                        const Vec3 lp = lo + ld * tc;
-                        for (uint8_t zi = 0; zi < ev.zone_count; ++zi) {
-                            if (ev.zones[zi].contains_xz(lp.x, lp.z, -0.04f)) {
-                                best_t = tc; best_n = {0.0f, -1.0f, 0.0f}; best_door = -1; found = true;
-                                break;
+                        if (zn.ceiling_y < 20.0f) {
+                            const float tc = (zn.ceiling_y - lo.y) / ld.y;
+                            if (tc >= 0.12f && tc < best_t) {
+                                const Vec3 lp = lo + ld * tc;
+                                if (zn.contains_xz(lp.x, lp.z, -0.04f)) {
+                                    best_t = tc; best_n = {0.0f, -1.0f, 0.0f}; best_door = -1; found = true;
+                                }
                             }
                         }
                     }
@@ -1968,7 +1988,7 @@ private:
                 }
                 for (uint8_t oi = 0; oi < ev.obstacle_count; ++oi) {
                     const auto& ob = ev.obstacles[oi];
-                    test_box_oriented(fp.door_pose, {ob.min_x, 0.0f, ob.min_z}, {ob.max_x, ob.y_max, ob.max_z});
+                    test_box_oriented(fp.door_pose, {ob.min_x, ob.y_min, ob.min_z}, {ob.max_x, ob.y_max, ob.max_z});
                 }
             }
         }
@@ -2557,7 +2577,8 @@ private:
 
         const auto& fp = round_.floor_plan;
         const float crouch_t = clamp_val((kStandEyeY - snap_.player_eye_height) / (kStandEyeY - kCrouchEyeY), 0.0f, 1.0f);
-        const bool in_mega_hall = (snap_.exterior_venue_kind == ExteriorVenueKind::ComicCon &&
+        const bool in_mega_hall = ((snap_.exterior_venue_kind == ExteriorVenueKind::ComicCon ||
+                                    snap_.exterior_edition != ExteriorEdition::Classic) &&
                                    snap_.player_outside_restroom);
         const float walk_speed = in_mega_hall ? lerp_f(5.4f, 2.20f, crouch_t) : lerp_f(2.6f, 1.50f, crouch_t);
         const float sy = std::sin(snap_.player_yaw);
@@ -2565,9 +2586,18 @@ private:
         const Vec3 fwd{sy, 0.0f, -cy};
         const Vec3 right{cy, 0.0f, sy};
         const Vec3 desired_pos = snap_.player_pos + (fwd * in.move_forward + right * in.move_strafe) * (walk_speed * dt);
-        snap_.player_pos = round_.exterior_venue.resolve_combined_walk(
-            fp, snap_.lobby_door_open, snap_.player_pos, desired_pos);
-        snap_.player_pos.y = snap_.player_eye_height;
+        float target_floor_y = snap_.player_floor_y;
+        snap_.player_pos = round_.exterior_venue.resolve_combined_walk_3d(
+            fp, snap_.lobby_door_open, snap_.player_pos, desired_pos, snap_.player_floor_y, target_floor_y);
+        const float elev_ease = 1.0f - std::exp(-dt * 24.0f);
+        snap_.player_floor_y = lerp_f(snap_.player_floor_y, target_floor_y, elev_ease);
+        if (std::fabs(snap_.player_floor_y - target_floor_y) < 0.002f) {
+            snap_.player_floor_y = target_floor_y;
+        }
+        snap_.player_floor_level = (snap_.player_floor_y >= 10.2f) ? 4 :
+                                   ((snap_.player_floor_y >= 6.4f) ? 3 :
+                                   ((snap_.player_floor_y >= 2.6f) ? 2 : 1));
+        snap_.player_pos.y = snap_.player_floor_y + snap_.player_eye_height;
         const Vec3 door_local = fp.door_pose.to_local(snap_.player_pos);
         snap_.player_outside_restroom = (door_local.z > 0.06f);
         // Trigger retro 90s School PA bell/announcement subtitle once when first stepping into the school hallway
@@ -2854,17 +2884,21 @@ private:
         const Vec3 dl = fp.door_pose.to_local(snap_.player_pos);
         if (dl.z > -0.15f) {
             snap_.lobby_door_open = true;
+            const float rush_mult = (round_.exterior_venue.is_mega_edition() ||
+                                     round_.exterior_venue.kind == ExteriorVenueKind::ComicCon) ? 2.4f : 1.0f;
             Vec3 door_way = (dl.z > 0.35f)
                 ? fp.door_pose.to_world({0.0f, 1.62f, 0.15f})
                 : fp.door_pose.to_world({0.0f, 1.62f, -0.45f});
-            if (round_.exterior_venue.kind == ExteriorVenueKind::School90s && dl.z > 2.95f) {
+            if (round_.exterior_venue.kind == ExteriorVenueKind::School90s &&
+                round_.exterior_venue.edition == ExteriorEdition::Classic && dl.z > 2.95f) {
                 door_way = fp.door_pose.to_world({-2.75f, 1.62f, 2.45f});
             }
             const Vec3 d = door_way - snap_.player_pos;
             const float dd = length(d);
             if (dd > 0.05f) {
-                const Vec3 step_v = normalize_safe(d) * std::fmin(dd, speed * dt);
+                const Vec3 step_v = normalize_safe(d) * std::fmin(dd, speed * rush_mult * dt);
                 snap_.player_pos += step_v;
+                snap_.player_floor_y = std::fmax(0.0f, snap_.player_pos.y - snap_.player_eye_height);
                 snap_.player_outside_restroom = (fp.door_pose.to_local(snap_.player_pos).z > 0.06f);
                 const float wyaw = std::atan2(d.x, -d.z);
                 float dyaw = wyaw - snap_.player_yaw;
@@ -2874,6 +2908,8 @@ private:
                 return;
             }
         }
+        snap_.player_floor_y = 0.0f;
+        snap_.player_floor_level = 1;
         snap_.player_outside_restroom = false;
 
         const Vec3 target = fp.urinal_stand_pos(snap_.selected_urinal, 0.28f, 1.62f);
@@ -3937,6 +3973,12 @@ private:
         const auto& fp = round_.floor_plan;
         const auto& ev = round_.exterior_venue;
         snap_.exterior_venue_kind = ev.kind;
+        snap_.exterior_edition = ev.edition;
+        snap_.exterior_floor_count = ev.mega_floor_count;
+        snap_.exterior_rooms_per_wing = ev.mega_rooms_per_wing;
+        snap_.exterior_accent_palette = ev.mega_accent_palette;
+        snap_.player_floor_y = 0.0f;
+        snap_.player_floor_level = 1;
         snap_.player_outside_restroom = (fp.door_pose.to_local(snap_.player_pos).z > 0.06f);
         snap_.hovered_pickup_index = -1;
         snap_.ext_duration_bonus = 0.0f;
@@ -4190,6 +4232,7 @@ private:
     RgbaImage last_card_{};
     ExhibitionArtMeta last_art_meta_{};
     bool card_ready_{false};
+    int forced_venue_edition_{-1};
 };
 
 } // namespace gp

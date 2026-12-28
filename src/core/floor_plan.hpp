@@ -42,6 +42,8 @@ struct FloorZone {
     float max_x{ 3.40f};
     float min_z{-0.60f};
     float max_z{ 3.60f};
+    float floor_y{0.0f};
+    float ceiling_y{3.0f};
 
     [[nodiscard]] constexpr bool contains_xz(float x, float z, float margin = 0.0f) const noexcept {
         return x >= (min_x + margin) && x <= (max_x - margin) &&
@@ -56,6 +58,7 @@ struct SolidObstacle2D {
     float max_z{0.0f};
     float y_max{2.0f};
     bool is_island{false};
+    float y_min{0.0f};
 };
 
 enum class WallOpeningKind : uint8_t {

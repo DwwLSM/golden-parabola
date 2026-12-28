@@ -220,14 +220,17 @@ async function waitFrames(page, n = 2) {
   }), n);
 }
 
-async function forcePlan(page, planKind, seed, themeId = '', expectedId = '') {
-  await page.evaluate(({ k, s, t }) => {
+async function forcePlan(page, planKind, seed, themeId = '', expectedId = '', edition = 0) {
+  await page.evaluate(({ k, s, t, ed }) => {
     if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
+    if (window.Module && window.Module._gp_web_force_venue_edition) {
+      window.Module._gp_web_force_venue_edition(ed);
+    }
     if (t && window.Module) {
       window.Module.ccall('gp_web_set_theme', null, ['string'], [t]);
     }
     window.Module._gp_web_force_floor_plan(k, s);
-  }, { k: planKind, s: seed, t: themeId });
+  }, { k: planKind, s: seed, t: themeId, ed: edition });
   await page.waitForFunction(
     ({ s, exp, th }) => {
       const h = window.__gpLastHud;
@@ -1596,11 +1599,92 @@ try {
   await moveComicCon(0.0, 56.2, 0.0, -0.02, '28_v0115_comic_con_coser_stage_trio.png');
   console.log('[smoke] 11. Mega Comic-Con Exhibition Theme, CoserSlots & 9 Multi-Zone Captures PASSED!', JSON.stringify(ccInit));
 
+  // =========================================================================
+  // 12. v0.1.15.1 Procedural Mega-Scale Editions (School, Nightclub, Office)
+  //     + Multi-Floor Elevation + Interior Mapping 360 Panoramic City Skyline!
+  // =========================================================================
+  const moveMega3D = async (lx, ly, lz, yaw, pitch, fname) => {
+    await page.evaluate(({ x, y, z, yw, pt }) => {
+      window.Module._gp_web_debug_move_door_frame_3d(x, y, z, yw, pt);
+    }, { x: lx, y: ly, z: lz, yw: yaw, pt: pitch });
+    await waitFrames(page, 4);
+    await maybeCapture(page, fname);
+  };
+
+  // 12a. Mega 90s School — MegaA (U-Shape Courtyard Campus) & MegaB (Twin-Wing Skybridge Campus)
+  await forcePlan(page, 0, 5101, 'retro_school_90s_v1', 'classic', 1);
+  await waitFrames(page, 4);
+  const schA = await page.evaluate(() => ({
+    ed: window.__gpLastHud?.exterior_edition,
+    floors: window.__gpLastHud?.floor_count,
+    rooms: window.__gpLastHud?.room_count,
+  }));
+  if (schA.ed !== 'mega_a' || schA.floors !== 3 || schA.rooms < 12) {
+    throw new Error('Mega School A failed to initialize: ' + JSON.stringify(schA));
+  }
+  await moveMega3D(0.0, 3.80, 3.6, 0.0, -0.14, '29_v01151_mega_school_a_courtyard.png');
+
+  await forcePlan(page, 0, 5102, 'retro_school_90s_v1', 'classic', 2);
+  await waitFrames(page, 4);
+  await moveMega3D(0.0, 0.0, 4.5, 0.0, 0.14, '30_v01151_mega_school_b_skybridge.png');
+  await moveMega3D(-2.0, 3.80, 18.0, 0.0, -0.08, '31_v01151_mega_school_b_on_bridge.png');
+
+  // 12b. Mega Cyber Nightclub — MegaA (Atrium Megaclub) & MegaB (Neon Back-Alley Complex)
+  await forcePlan(page, 0, 5201, 'cyber_nightclub_v1', 'classic', 1);
+  await waitFrames(page, 4);
+  const clubA = await page.evaluate(() => ({
+    ed: window.__gpLastHud?.exterior_edition,
+    floors: window.__gpLastHud?.floor_count,
+    bunny: window.__gpLastHud?.bunny_present,
+  }));
+  if (clubA.ed !== 'mega_a' || clubA.floors !== 2 || !clubA.bunny) {
+    throw new Error('Mega Nightclub A failed to initialize: ' + JSON.stringify(clubA));
+  }
+  await moveMega3D(0.0, 3.80, 13.4, 0.0, -0.06, '32_v01151_mega_club_a_atrium.png');
+  await moveMega3D(0.4, 0.0, 1.5, -0.28, -0.04, '33_v01151_mega_club_a_foyer_bunny.png');
+
+  await forcePlan(page, 0, 5202, 'cyber_nightclub_v1', 'classic', 2);
+  await waitFrames(page, 4);
+  await moveMega3D(0.0, 0.0, 8.8, 0.0, 0.14, '34_v01151_mega_club_b_neon_alley.png');
+
+  // 12c. Mega Institutional Office — MegaA (Central-Core Skyscraper + 11.4m Rooftop Skyline) & MegaB (Atrium Tower)
+  await forcePlan(page, 0, 5301, 'institutional_office_v1', 'classic', 1);
+  await waitFrames(page, 4);
+  const offA = await page.evaluate(() => ({
+    ed: window.__gpLastHud?.exterior_edition,
+    floors: window.__gpLastHud?.floor_count,
+    rooms: window.__gpLastHud?.room_count,
+  }));
+  if (offA.ed !== 'mega_a' || offA.floors !== 4 || offA.rooms < 12) {
+    throw new Error('Mega Office A failed to initialize: ' + JSON.stringify(offA));
+  }
+  await moveMega3D(0.0, 0.0, 2.6, 0.0, 0.04, '35_v01151_mega_office_a_lobby.png');
+  await moveMega3D(-14.5, 7.60, 24.0, 1.10, -0.02, '36_v01151_mega_office_a_f3_panoramic.png');
+  await moveMega3D(-4.0, 11.40, 22.0, -0.35, 0.04, '37_v01151_mega_office_a_rooftop_skyline.png');
+  const roofHud = await page.evaluate(() => ({
+    fl: window.__gpLastHud?.floor_level,
+    outside: window.__gpLastHud?.player_outside,
+  }));
+  if (roofHud.fl !== 4 || !roofHud.outside) {
+    throw new Error('Expected Rooftop floor_level === 4 on Office MegaA, got ' + JSON.stringify(roofHud));
+  }
+
+  await forcePlan(page, 0, 5302, 'institutional_office_v1', 'classic', 2);
+  await waitFrames(page, 4);
+  await moveMega3D(0.0, 0.0, 4.5, 0.0, 0.16, '38_v01151_mega_office_b_atrium.png');
+  await moveMega3D(0.0, 11.40, 32.0, 0.25, 0.02, '39_v01151_mega_office_b_rooftop.png');
+
+  // Reset forced edition to automatic (-1) and confirm clean zero-error run!
+  await page.evaluate(() => {
+    window.Module._gp_web_force_venue_edition(-1);
+  });
+  console.log('[smoke] 12. v0.1.15.1 Mega School / Nightclub / Office Editions & Interior Mapping Skyline PASSED!');
+
   if (badResponses.length > 0) throw new Error('HTTP errors detected: ' + badResponses.join('; '));
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s): ' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s): ' + consoleErrors.join('\n'));
 
-  console.log('[smoke] ALL v0.1.15.0 MEGA COMIC-CON & CORE REGRESSION CHECKS PASSED WITH 0 ERRORS!');
+  console.log('[smoke] ALL v0.1.15.1 MEGA EDITIONS, INTERIOR MAPPING & CORE REGRESSION CHECKS PASSED WITH 0 ERRORS!');
 } finally {
   if (browser) await browser.close();
   if (server) server.close();

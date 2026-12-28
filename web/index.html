@@ -1200,10 +1200,13 @@
             syncLocaleLabels(data.locale);
           }
 
-          // Localized HUD Pills (uses floor_plan_name + drink_name, never raw ID!)
+          // Localized HUD Pills (uses floor_plan_name + exterior edition/floor when outside, never raw ID!)
           const fpTag = data.floor_plan_name ? ` · ${data.floor_plan_name}` : '';
+          const flTag = (data.player_outside && data.exterior_edition && data.exterior_edition !== 'classic')
+            ? ` · ${data.exterior_edition_name || ''}${(data.floor_count || 1) > 1 ? ` [${data.floor_level >= 4 ? 'RF' : `${data.floor_level || 1}F`}]` : ''}`
+            : '';
           document.getElementById('hud-left').textContent =
-            `R${data.round}${fpTag} · ${data.drink_name} · ${s.score} ${data.score} · ${s.coins} ${data.dignity_coins} · ${s.codex} ${data.codex_count}/15`;
+            `R${data.round}${fpTag}${flTag} · ${data.drink_name} · ${s.score} ${data.score} · ${s.coins} ${data.dignity_coins} · ${s.codex} ${data.codex_count}/15`;
           document.getElementById('hud-right').textContent =
             `${Math.round(data.pen_db)} dB (${s.raw} ${Math.round(data.raw_db)} dB)`;
 

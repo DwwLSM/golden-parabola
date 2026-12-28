@@ -18,6 +18,9 @@
 #include "app/comic_con/comic_con_types.hpp"
 #include "app/exterior_mesh_builder.hpp"
 #include "app/hud_renderer.hpp"
+#include "app/mega_venues/interior_mapping.hpp"
+#include "app/mega_venues/mega_venue_graphics.hpp"
+#include "app/mega_venues/mega_venue_types.hpp"
 #include "app/mesh_builder.hpp"
 #include "app/particle_system.hpp"
 #include "app/platform_bridge.hpp"
@@ -97,6 +100,22 @@ struct AppState {
     std::array<float, gp::app::comic_con::kChunkCount> comic_con_chunk_gloss{};
     std::array<gp::rhi::MeshHandle, gp::app::CharacterRegistry::count()> mesh_registry_chars{};
     bool comic_con_built{false};
+    // v0.1.15.1 Procedural Mega Editions (School / Nightclub / Office) + Interior Mapping Skyline
+    static constexpr std::size_t kMaxMegaChunks = 8;
+    std::array<gp::rhi::MeshHandle, kMaxMegaChunks> mesh_mega_chunks{};
+    std::array<gp::app::mega_venues::Aabb3, kMaxMegaChunks> mega_chunk_aabbs{};
+    std::array<float, kMaxMegaChunks> mega_chunk_gloss{};
+    std::array<gp::app::mega_venues::MegaChunkPass, kMaxMegaChunks> mega_chunk_pass{};
+    std::size_t mega_chunk_count{0};
+    gp::Vec3 mega_sky_color{0.58f, 0.78f, 0.96f};
+    float mega_skyline_night_mix{0.20f};
+    gp::rhi::TextureHandle tex_interior_map_atlas{};
+    gp::rhi::TextureHandle tex_mega_signage_atlas{};
+    bool cached_mega_built{false};
+    gp::ExteriorVenueKind cached_mega_kind{gp::ExteriorVenueKind::Office};
+    gp::ExteriorEdition cached_mega_edition{gp::ExteriorEdition::Classic};
+    uint64_t cached_mega_seed{0ULL};
+    gp::SchoolTimeMood cached_mega_school_mood{gp::SchoolTimeMood::SunlitAfternoon};
     gp::rhi::MeshHandle mesh_school_panels{};
     gp::rhi::MeshHandle mesh_school_glass{};
     gp::rhi::MeshHandle mesh_school_fan{};
@@ -407,6 +426,61 @@ void ensure_comic_con_assets(AppState& app) {
     app.comic_con_built = true;
 }
 
+void ensure_mega_venue_assets(AppState& app, const gp::ExteriorVenueSpec& ev) {
+    if (!ev.is_mega_edition()) return;
+    if (app.cached_mega_built &&
+        app.cached_mega_kind == ev.kind &&
+        app.cached_mega_edition == ev.edition &&
+        app.cached_mega_seed == ev.mega_seed &&
+        (ev.kind != gp::ExteriorVenueKind::School90s || app.cached_mega_school_mood == ev.school_mood)) {
+        return;
+    }
+
+    if (!app.tex_interior_map_atlas.valid()) {
+        const auto im = gp::app::mega_venues::generate_interior_mapping_atlas();
+        app.tex_interior_map_atlas = app.rhi.create_texture_rgba8(im.width, im.height, im.pixels.data(), true);
+    }
+
+    gp::app::mega_venues::MegaVenueBundle bundle{};
+    if (ev.kind == gp::ExteriorVenueKind::School90s) {
+        bundle = gp::app::mega_venues::build_mega_school_meshes(ev);
+    } else if (ev.kind == gp::ExteriorVenueKind::Nightclub) {
+        bundle = gp::app::mega_venues::build_mega_nightclub_meshes(ev);
+    } else {
+        bundle = gp::app::mega_venues::build_mega_office_meshes(ev);
+    }
+
+    app.mega_sky_color = bundle.sky_color;
+    app.mega_skyline_night_mix = bundle.skyline_night_mix;
+    app.mega_chunk_count = std::min(bundle.chunks.size(), AppState::kMaxMegaChunks);
+    for (std::size_t ci = 0; ci < app.mega_chunk_count; ++ci) {
+        const auto& ch = bundle.chunks[ci];
+        app.mega_chunk_aabbs[ci] = ch.local_aabb;
+        app.mega_chunk_gloss[ci] = ch.glossiness;
+        app.mega_chunk_pass[ci] = ch.pass;
+        if (ch.mesh.indices.empty()) continue;
+        if (app.mesh_mega_chunks[ci].valid()) {
+            app.rhi.replace_static_mesh(app.mesh_mega_chunks[ci], ch.mesh.vertices, ch.mesh.indices);
+        } else {
+            app.mesh_mega_chunks[ci] = app.rhi.create_static_mesh(ch.mesh.vertices, ch.mesh.indices);
+        }
+    }
+
+    const auto sign_tex = gp::app::mega_venues::generate_mega_venue_signage_atlas(
+        ev.kind, ev.mega_accent_palette, app.assets_dir + "/fonts/gp_ui_subset.ttf");
+    if (app.tex_mega_signage_atlas.valid()) {
+        app.rhi.update_texture_rgba8(app.tex_mega_signage_atlas, sign_tex.width, sign_tex.height, sign_tex.pixels.data());
+    } else {
+        app.tex_mega_signage_atlas = app.rhi.create_texture_rgba8(sign_tex.width, sign_tex.height, sign_tex.pixels.data(), true);
+    }
+
+    app.cached_mega_built = true;
+    app.cached_mega_kind = ev.kind;
+    app.cached_mega_edition = ev.edition;
+    app.cached_mega_seed = ev.mega_seed;
+    app.cached_mega_school_mood = ev.school_mood;
+}
+
 void apply_active_theme(AppState& app) {
     const auto& theme = app.session.current_theme();
     const auto& rnd = app.session.current_round();
@@ -420,13 +494,20 @@ void apply_active_theme(AppState& app) {
         app.cached_school_motto != ev_cur.school_motto_variant ||
         app.cached_school_flavor != ev_cur.school_hallway_flavor ||
         app.cached_school_prop_seed != ev_cur.school_prop_seed);
+    const bool mega_changed = ev_cur.is_mega_edition() && (
+        !app.cached_mega_built ||
+        app.cached_mega_kind != ev_cur.kind ||
+        app.cached_mega_edition != ev_cur.edition ||
+        app.cached_mega_seed != ev_cur.mega_seed ||
+        (ev_cur.kind == gp::ExteriorVenueKind::School90s && app.cached_mega_school_mood != ev_cur.school_mood));
     if (app.active_theme_id == theme.id &&
         app.active_has_window == fp.has_window &&
         app.active_stall_count == fp.stall_count &&
         app.active_floor_plan == fp.kind &&
         app.active_room_seed == rnd.seed &&
         app.active_room_round == rnd.round_index &&
-        !school_changed) {
+        !school_changed &&
+        !mega_changed) {
         return;
     }
     const bool room_switched = (app.active_floor_plan != fp.kind ||
@@ -451,35 +532,39 @@ void apply_active_theme(AppState& app) {
     if (fp.stall_count > 0u) {
         replace(app.mesh_stall_enclosure, gp::app::build_stall_enclosure_mesh(theme, fp.stall_count));
     }
-    if (theme_changed || school_changed) {
+    if (theme_changed || school_changed || mega_changed) {
         app.school_locker_angle_smooth.fill(0.0f);
-        replace(app.mesh_exterior_venue, gp::app::build_exterior_venue_mesh(rnd.exterior_venue));
-        if (ev_cur.kind == gp::ExteriorVenueKind::ComicCon) {
-            ensure_comic_con_assets(app);
-        } else if (ev_cur.kind == gp::ExteriorVenueKind::School90s) {
-            replace(app.mesh_school_glass, gp::app::build_school_glass_mesh(ev_cur.school_mood));
-            const auto atlas = gp::app::school_gfx::generate_school_atlas(
-                ev_cur.school_mood, ev_cur.school_chalkboard, ev_cur.school_motto_variant,
-                app.assets_dir + "/fonts/gp_ui_subset.ttf");
-            if (app.tex_school_atlas.valid()) {
-                app.rhi.update_texture_rgba8(app.tex_school_atlas, atlas.width, atlas.height, atlas.pixels.data());
-            } else {
-                app.tex_school_atlas = app.rhi.create_texture_rgba8(atlas.width, atlas.height, atlas.pixels.data(), true);
+        if (ev_cur.is_mega_edition()) {
+            ensure_mega_venue_assets(app, ev_cur);
+        } else {
+            replace(app.mesh_exterior_venue, gp::app::build_exterior_venue_mesh(rnd.exterior_venue));
+            if (ev_cur.kind == gp::ExteriorVenueKind::ComicCon) {
+                ensure_comic_con_assets(app);
+            } else if (ev_cur.kind == gp::ExteriorVenueKind::School90s) {
+                replace(app.mesh_school_glass, gp::app::build_school_glass_mesh(ev_cur.school_mood));
+                const auto atlas = gp::app::school_gfx::generate_school_atlas(
+                    ev_cur.school_mood, ev_cur.school_chalkboard, ev_cur.school_motto_variant,
+                    app.assets_dir + "/fonts/gp_ui_subset.ttf");
+                if (app.tex_school_atlas.valid()) {
+                    app.rhi.update_texture_rgba8(app.tex_school_atlas, atlas.width, atlas.height, atlas.pixels.data());
+                } else {
+                    app.tex_school_atlas = app.rhi.create_texture_rgba8(atlas.width, atlas.height, atlas.pixels.data(), true);
+                }
+                app.cached_school_mood = ev_cur.school_mood;
+                app.cached_school_chalk = ev_cur.school_chalkboard;
+                app.cached_school_motto = ev_cur.school_motto_variant;
+                app.cached_school_flavor = ev_cur.school_hallway_flavor;
+                app.cached_school_prop_seed = ev_cur.school_prop_seed;
+                app.cached_school_built = true;
             }
-            app.cached_school_mood = ev_cur.school_mood;
-            app.cached_school_chalk = ev_cur.school_chalkboard;
-            app.cached_school_motto = ev_cur.school_motto_variant;
-            app.cached_school_flavor = ev_cur.school_hallway_flavor;
-            app.cached_school_prop_seed = ev_cur.school_prop_seed;
-            app.cached_school_built = true;
         }
-    }
-    if (theme_changed) {
         for (uint8_t pi = 0; pi < rnd.exterior_venue.pickup_count && pi < gp::ExteriorVenueSpec::kMaxPickups; ++pi) {
             const auto& pk = rnd.exterior_venue.pickups[pi];
             replace(app.mesh_ext_pickups[pi],
                     gp::app::build_exterior_pickup_mesh(pk.mesh_kind, pk.primary_color, pk.accent_color));
         }
+    }
+    if (theme_changed) {
         replace(app.mesh_stall_door, gp::app::build_stall_door_mesh(theme));
         replace(app.mesh_toilet, gp::app::build_toilet_mesh(theme));
         replace(app.mesh_tissue_dispenser, gp::app::build_tissue_dispenser_mesh(theme));
@@ -1211,7 +1296,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
     const gp::Vec3 cam_up = gp::normalize_safe(gp::cross(cam_right, cam_fwd), {0.0f, 1.0f, 0.0f});
 
     const float aspect = static_cast<float>(w) / static_cast<float>(h > 0 ? h : 1);
-    const gp::Mat4 proj = gp::Mat4::perspective(app.fov_deg_smooth * gp::kDegToRad, aspect, 0.06f, 185.0f);
+    const gp::Mat4 proj = gp::Mat4::perspective(app.fov_deg_smooth * gp::kDegToRad, aspect, 0.07f, 380.0f);
     const gp::Mat4 view = gp::Mat4::look_at(app.cam_eye_smooth, app.cam_target_smooth, {0.0f, 1.0f, 0.0f});
 
     gp::rhi::SceneUniforms u{};
@@ -1273,15 +1358,56 @@ void render_scene(AppState& app, int w, int h, float dt) {
             u.light_level = 1.0f;
             u.glossiness = 0.28f;
         } else {
-            u.ambient_color = {0.38f, 0.41f, 0.40f};
-            u.light_color = {0.96f, 0.99f, 1.00f};
+            if (ev.is_mega_edition() && ev.mega_accent_palette == 0u) {
+                // Twilight Blue-Hour Skyscraper Mood
+                u.light_dir = fp.door_pose.dir_to_world(gp::normalize_safe({0.35f, 0.82f, -0.45f}, {0.0f, 1.0f, 0.0f}));
+                u.ambient_color = {0.36f, 0.42f, 0.54f};
+                u.light_color = {0.88f, 0.94f, 1.00f};
+            } else if (ev.is_mega_edition() && ev.mega_accent_palette == 1u) {
+                // Golden Sunset Skyscraper Mood
+                u.light_dir = fp.door_pose.dir_to_world(gp::normalize_safe({0.55f, 0.65f, -0.52f}, {0.0f, 1.0f, 0.0f}));
+                u.ambient_color = {0.46f, 0.40f, 0.38f};
+                u.light_color = {1.00f, 0.88f, 0.72f};
+            } else {
+                u.ambient_color = {0.40f, 0.43f, 0.44f};
+                u.light_color = {0.96f, 0.99f, 1.00f};
+            }
             u.light_level = 1.0f;
-            u.glossiness = 0.20f;
+            u.glossiness = 0.24f;
         }
         const gp::Mat4 door_frame_mat = fp.door_pose.to_mat4();
         u.model = door_frame_mat;
         u.highlight_boost = 0.0f;
-        if (ev.kind == gp::ExteriorVenueKind::ComicCon) {
+        if (ev.is_mega_edition()) {
+            ensure_mega_venue_assets(app, ev);
+            const auto frustum = gp::app::mega_venues::Frustum6::extract(u.view_proj);
+            // 1. Opaque per-zone chunks with 6-plane AABB frustum culling
+            for (std::size_t ci = 0; ci < app.mega_chunk_count; ++ci) {
+                if (app.mega_chunk_pass[ci] != gp::app::mega_venues::MegaChunkPass::OpaqueScene) continue;
+                if (!app.mesh_mega_chunks[ci].valid()) continue;
+                const auto wb = app.mega_chunk_aabbs[ci].transformed(fp.door_pose);
+                if (!frustum.intersects_aabb(wb, 2.0f)) continue;
+                u.glossiness = app.mega_chunk_gloss[ci];
+                app.rhi.draw_scene_mesh(app.mesh_mega_chunks[ci], u);
+            }
+            // 2. Zero-Poly Interior Mapping Panoramic Skyscraper Skyline Pass!
+            for (std::size_t ci = 0; ci < app.mega_chunk_count; ++ci) {
+                if (app.mega_chunk_pass[ci] != gp::app::mega_venues::MegaChunkPass::InteriorMappingSkyline) continue;
+                if (!app.mesh_mega_chunks[ci].valid() || !app.tex_interior_map_atlas.valid()) continue;
+                app.rhi.draw_interior_mapping_mesh(
+                    app.mesh_mega_chunks[ci], app.tex_interior_map_atlas, u,
+                    app.mega_sky_color, app.mega_skyline_night_mix);
+            }
+            // 3. Textured 3D Signage Pass
+            for (std::size_t ci = 0; ci < app.mega_chunk_count; ++ci) {
+                if (app.mega_chunk_pass[ci] != gp::app::mega_venues::MegaChunkPass::TexturedSignage) continue;
+                if (!app.mesh_mega_chunks[ci].valid() || !app.tex_mega_signage_atlas.valid()) continue;
+                const auto wb = app.mega_chunk_aabbs[ci].transformed(fp.door_pose);
+                if (!frustum.intersects_aabb(wb, 2.0f)) continue;
+                u.glossiness = 0.16f;
+                app.rhi.draw_textured_3d_mesh(app.mesh_mega_chunks[ci], app.tex_mega_signage_atlas, u);
+            }
+        } else if (ev.kind == gp::ExteriorVenueKind::ComicCon) {
             ensure_comic_con_assets(app);
             const auto frustum = gp::app::comic_con::Frustum6::extract(u.view_proj);
             // 1. Opaque per-zone chunks (0..5) with O(1) 6-plane AABB frustum culling!
@@ -1344,7 +1470,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
 
         // 90s School Procedural Textured Chalkboard/Plaques/Motto/Bulletin/Clock + Rotating Ceiling Fans + Interactive NPCs!
         if (ev.kind == gp::ExteriorVenueKind::School90s) {
-            if (app.mesh_school_panels.valid() && app.tex_school_atlas.valid()) {
+            if (!ev.is_mega_edition() && app.mesh_school_panels.valid() && app.tex_school_atlas.valid()) {
                 u.model = door_frame_mat;
                 u.highlight_boost = 0.0f;
                 app.rhi.draw_textured_3d_mesh(app.mesh_school_panels, app.tex_school_atlas, u);
@@ -1385,8 +1511,8 @@ void render_scene(AppState& app, int w, int h, float dt) {
             }
             u.highlight_boost = 0.0f;
 
-            // 2 Slowly Rotating Retro Classroom Ceiling Fans
-            if (app.mesh_school_fan.valid()) {
+            // 2 Slowly Rotating Retro Classroom Ceiling Fans (Classic School Classroom)
+            if (!ev.is_mega_edition() && app.mesh_school_fan.valid()) {
                 u.glossiness = 0.30f;
                 const gp::Vec3 fan_pos[2] = {{-3.15f, 3.0f, 4.65f}, {-1.25f, 3.0f, 6.05f}};
                 for (int fi = 0; fi < 2; ++fi) {
@@ -1450,8 +1576,17 @@ void render_scene(AppState& app, int w, int h, float dt) {
         }
         u.highlight_boost = 0.0f;
 
-        // Translucent 90s School Window Glass Panes OR Mega Comic-Con Stage Spotlights & Vitrine Glass!
-        if (ev.kind == gp::ExteriorVenueKind::School90s && app.mesh_school_glass.valid()) {
+        // Translucent Mega Curtain-Wall Glass / Laser Cones / Classic School Glass / Comic-Con Spotlights!
+        if (ev.is_mega_edition()) {
+            u.model = door_frame_mat;
+            u.glossiness = 0.78f;
+            u.highlight_boost = 0.0f;
+            for (std::size_t ci = 0; ci < app.mega_chunk_count; ++ci) {
+                if (app.mega_chunk_pass[ci] != gp::app::mega_venues::MegaChunkPass::TranslucentScene) continue;
+                if (!app.mesh_mega_chunks[ci].valid()) continue;
+                app.rhi.draw_scene_mesh(app.mesh_mega_chunks[ci], u, true);
+            }
+        } else if (ev.kind == gp::ExteriorVenueKind::School90s && app.mesh_school_glass.valid()) {
             u.model = door_frame_mat;
             u.glossiness = 0.88f;
             u.highlight_boost = 0.0f;
@@ -2579,6 +2714,19 @@ EMSCRIPTEN_KEEPALIVE void gp_web_set_hud_top_inset(float css_bottom_px) {
     }
 }
 
+EMSCRIPTEN_KEEPALIVE void gp_web_force_venue_edition(int ed) {
+    if (!g_app) return;
+    g_app->session.set_forced_venue_edition(ed);
+    g_app->session.select_theme(g_app->session.theme_preference());
+    apply_active_theme(*g_app);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_debug_move_door_frame_3d(float lx, float ly, float lz, float yaw_from_door_outward, float pitch) {
+    if (!g_app) return;
+    g_app->session.debug_move_in_door_frame(lx, lz, yaw_from_door_outward, pitch, true, ly);
+    g_app->cam_initialized = false;
+}
+
 EMSCRIPTEN_KEEPALIVE void gp_web_force_bunny_config(int variant, int ear_pose, int face_style) {
     if (!g_app) return;
     gp::BunnyServerVariant v = gp::BunnyServerVariant::ClassicDeadpan;
@@ -3009,6 +3157,12 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"piano_lane_flash", {sn.piano_lane_flash[0], sn.piano_lane_flash[1], sn.piano_lane_flash[2], sn.piano_lane_flash[3]}},
         {"piano_notes", piano_notes_arr},
         {"exterior_venue", gp::exterior_venue_id(sn.exterior_venue_kind)},
+        {"exterior_edition", gp::exterior_edition_id(sn.exterior_edition)},
+        {"exterior_edition_name", std::string(loc.get(gp::exterior_edition_loc_key(sn.exterior_venue_kind, sn.exterior_edition)))},
+        {"floor_level", sn.player_floor_level},
+        {"floor_count", sn.exterior_floor_count},
+        {"rooms_per_wing", sn.exterior_rooms_per_wing},
+        {"room_count", ev_j.room_count},
         {"player_outside", sn.player_outside_restroom},
         {"hovered_pickup", sn.hovered_pickup_index},
         {"ext_duration_bonus", sn.ext_duration_bonus},
@@ -3381,6 +3535,8 @@ int main(int argc, char* argv[]) {
     }
     if (init_rnd.exterior_venue.kind == gp::ExteriorVenueKind::ComicCon) {
         ensure_comic_con_assets(app);
+    } else if (init_rnd.exterior_venue.is_mega_edition()) {
+        ensure_mega_venue_assets(app, init_rnd.exterior_venue);
     }
     for (uint8_t pi = 0; pi < gp::ExteriorVenueSpec::kMaxPickups; ++pi) {
         if (pi < init_rnd.exterior_venue.pickup_count) {

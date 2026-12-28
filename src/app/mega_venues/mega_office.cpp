@@ -1,0 +1,407 @@
+// =============================================================================
+// src/app/mega_venues/mega_office.cpp — Procedural Mega Institutional Office Tower
+//   Vertical Multi-Story Complex (1F + 2F + 3F + 11.4m Rooftop Observation Deck)
+//   Surrounded by 360-Degree Interior-Mapped Urban Skyscraper City Skyline!
+//   MegaA: Central-Core Office Tower | MegaB: Bureaucratic Atrium Wing Complex
+// =============================================================================
+
+#include "app/mega_venues/interior_mapping.hpp"
+#include "app/mega_venues/mega_venue_types.hpp"
+
+#include <cmath>
+#include <cstdint>
+
+namespace gp::app::mega_venues {
+
+namespace {
+
+inline void add_office_sky_backdrop(MeshData& m, uint8_t mood) {
+    Vec4 sky_lo{0.18f, 0.28f, 0.48f, 1.0f}, sky_hi{0.06f, 0.09f, 0.22f, 1.0f};
+    if (mood == 1u) {
+        sky_lo = {0.96f, 0.54f, 0.32f, 1.0f};
+        sky_hi = {0.22f, 0.24f, 0.52f, 1.0f};
+    } else if (mood == 2u) {
+        sky_lo = {0.66f, 0.84f, 0.98f, 1.0f};
+        sky_hi = {0.30f, 0.58f, 0.92f, 1.0f};
+    }
+    const float R = 215.0f;
+    const float yb = -5.0f, ym = 42.0f, yt = 148.0f;
+    auto wall = [&](Vec3 a, Vec3 b) {
+        m.add_quad({a.x, yb, a.z}, {b.x, yb, b.z}, {b.x, ym, b.z}, {a.x, ym, a.z}, sky_lo);
+        m.add_quad({a.x, ym, a.z}, {b.x, ym, b.z}, {b.x, yt, b.z}, {a.x, yt, a.z}, sky_hi);
+    };
+    wall({ R, 0.0f,  R + 20.0f}, {-R, 0.0f,  R + 20.0f});
+    wall({-R, 0.0f, -R + 20.0f}, { R, 0.0f, -R + 20.0f});
+    wall({-R, 0.0f,  R + 20.0f}, {-R, 0.0f, -R + 20.0f});
+    wall({ R, 0.0f, -R + 20.0f}, { R, 0.0f,  R + 20.0f});
+    m.add_quad({-R, yt, -R + 20.0f}, {R, yt, -R + 20.0f}, {R, yt, R + 20.0f}, {-R, yt, R + 20.0f}, sky_hi);
+}
+
+inline void add_curtain_wall_x(MeshData& op, MeshData& tr, float x0, float x1, float z, float y0, float y1,
+                               Vec4 mullion_c, Vec4 glass_c, float bay = 4.0f)
+{
+    const float xm = 0.5f * (x0 + x1);
+    const float hw = 0.5f * (x1 - x0);
+    const float h = y1 - y0;
+    op.add_box({xm, y0 + 0.14f, z}, {hw, 0.14f, 0.12f}, mullion_c); // Low spandrel sill
+    op.add_box({xm, y1 - 0.12f, z}, {hw, 0.12f, 0.12f}, mullion_c); // Top header transom
+    const int n = std::max(2, static_cast<int>(std::round((x1 - x0) / bay)) + 1);
+    for (int i = 0; i < n; ++i) {
+        const float px = x0 + (x1 - x0) * (static_cast<float>(i) / static_cast<float>(n - 1));
+        op.add_box({px, y0 + 0.5f * h, z}, {0.06f, 0.5f * h, 0.10f}, mullion_c);
+    }
+    tr.add_box({xm, y0 + 0.5f * h, z}, {hw - 0.05f, 0.44f * h, 0.02f}, glass_c);
+}
+
+inline void add_curtain_wall_z(MeshData& op, MeshData& tr, float x, float z0, float z1, float y0, float y1,
+                               Vec4 mullion_c, Vec4 glass_c, float bay = 4.0f)
+{
+    const float zm = 0.5f * (z0 + z1);
+    const float hd = 0.5f * (z1 - z0);
+    const float h = y1 - y0;
+    op.add_box({x, y0 + 0.14f, zm}, {0.12f, 0.14f, hd}, mullion_c);
+    op.add_box({x, y1 - 0.12f, zm}, {0.12f, 0.12f, hd}, mullion_c);
+    const int n = std::max(2, static_cast<int>(std::round((z1 - z0) / bay)) + 1);
+    for (int i = 0; i < n; ++i) {
+        const float pz = z0 + (z1 - z0) * (static_cast<float>(i) / static_cast<float>(n - 1));
+        op.add_box({x, y0 + 0.5f * h, pz}, {0.10f, 0.5f * h, 0.06f}, mullion_c);
+    }
+    tr.add_box({x, y0 + 0.5f * h, zm}, {0.02f, 0.44f * h, hd - 0.05f}, glass_c);
+}
+
+inline void add_office_department_props(MeshData& op, MeshData& tr, const MegaRoomRecord& r) {
+    const float xm = 0.5f * (r.min_x + r.max_x);
+    const float zm = 0.5f * (r.min_z + r.max_z);
+    const float fy = r.floor_y;
+    const Vec4 glass_part{0.72f, 0.88f, 0.96f, 0.18f};
+    const Vec4 alum{0.34f, 0.38f, 0.44f, 1.0f};
+    const Vec4 desk_w{0.84f, 0.80f, 0.72f, 1.0f};
+    const Vec4 mahog{0.44f, 0.24f, 0.14f, 1.0f};
+    const Vec4 dark_m{0.16f, 0.18f, 0.22f, 1.0f};
+    const Vec4 scr_bl{0.36f, 0.78f, 0.98f, 1.0f};
+
+    // Light glass partition dividers along room North/South edges (preserving panoramic skyline views!)
+    op.add_box({xm, fy + 0.45f, r.min_z}, {0.42f * (r.max_x - r.min_x), 0.45f, 0.05f}, {0.72f, 0.75f, 0.78f, 1.0f});
+    tr.add_box({xm, fy + 1.65f, r.min_z}, {0.42f * (r.max_x - r.min_x), 0.75f, 0.02f}, glass_part);
+    op.add_box({xm, fy + 2.42f, r.min_z}, {0.42f * (r.max_x - r.min_x), 0.04f, 0.06f}, alum);
+
+    // Overhead recessed fluorescent office light bar
+    op.add_box({xm, r.ceiling_y - 0.05f, zm}, {1.20f, 0.03f, 0.18f}, {0.96f, 0.99f, 1.00f, 1.0f});
+
+    switch (r.facility) {
+        case MegaFacilityKind::DirectorOffice: {
+            // Panoramic Corner Director's Office: Grand mahogany desk, leather chair, guest sofa!
+            op.add_box({xm, fy + 0.40f, zm}, {1.35f, 0.40f, 0.65f}, mahog);
+            op.add_box({xm, fy + 0.82f, zm}, {1.42f, 0.04f, 0.72f}, {0.56f, 0.32f, 0.18f, 1.0f});
+            op.add_box({xm - 0.35f, fy + 1.04f, zm}, {0.26f, 0.18f, 0.04f}, dark_m);
+            op.add_box({xm - 0.35f, fy + 1.04f, zm - 0.03f}, {0.23f, 0.15f, 0.01f}, scr_bl);
+            // Executive leather high-back chair & leather guest sofa
+            op.add_box({xm, fy + 0.58f, zm + 0.78f}, {0.34f, 0.58f, 0.28f}, {0.22f, 0.16f, 0.14f, 1.0f});
+            op.add_box({xm, fy + 0.36f, zm - 1.55f}, {1.15f, 0.36f, 0.42f}, {0.26f, 0.20f, 0.18f, 1.0f});
+            break;
+        }
+        case MegaFacilityKind::GlassConference: {
+            // Long executive boardroom table + chairs + glowing chart display!
+            op.add_box({xm, fy + 0.39f, zm}, {1.65f, 0.39f, 0.85f}, {0.54f, 0.38f, 0.24f, 1.0f});
+            for (int c = -1; c <= 1; ++c) {
+                op.add_box({xm + c * 0.95f, fy + 0.45f, zm - 1.15f}, {0.24f, 0.45f, 0.24f}, dark_m);
+                op.add_box({xm + c * 0.95f, fy + 0.45f, zm + 1.15f}, {0.24f, 0.45f, 0.24f}, dark_m);
+            }
+            break;
+        }
+        case MegaFacilityKind::ServerRoom: {
+            // Blinking 42U Data-Center Server Racks with bright cyan & green LED rows!
+            for (int s = -1; s <= 1; s += 2) {
+                const float sx = xm + static_cast<float>(s) * 1.45f;
+                op.add_box({sx, fy + 1.15f, zm}, {0.55f, 1.15f, 1.45f}, {0.14f, 0.16f, 0.22f, 1.0f});
+                for (int led = 0; led < 5; ++led) {
+                    const float ly = fy + 0.45f + static_cast<float>(led) * 0.36f;
+                    const Vec4 lc = (led % 2 == 0) ? Vec4{0.18f, 0.92f, 1.00f, 1.0f} : Vec4{0.24f, 0.96f, 0.46f, 1.0f};
+                    op.add_box({sx - s * 0.56f, ly, zm}, {0.03f, 0.04f, 1.15f}, lc);
+                }
+            }
+            break;
+        }
+        case MegaFacilityKind::ArchiveRoom: {
+            // Towering steel filing cabinets & stacked banker boxes!
+            for (int a = -1; a <= 1; ++a) {
+                const float ax = xm + static_cast<float>(a) * 1.35f;
+                op.add_box({ax, fy + 0.98f, zm - 1.15f}, {0.42f, 0.98f, 0.38f}, {0.52f, 0.56f, 0.58f, 1.0f});
+                op.add_box({ax, fy + 0.36f, zm + 1.15f}, {0.40f, 0.36f, 0.35f}, {0.82f, 0.72f, 0.54f, 1.0f});
+            }
+            break;
+        }
+        case MegaFacilityKind::OfficePantry: {
+            // Coffee bar counter, glowing water cooler & round break table
+            op.add_box({xm, fy + 0.46f, zm - 1.25f}, {1.65f, 0.46f, 0.42f}, {0.82f, 0.84f, 0.82f, 1.0f});
+            op.add_box({xm - 0.85f, fy + 1.12f, zm - 1.25f}, {0.26f, 0.22f, 0.24f}, dark_m); // Espresso machine
+            op.add_cylinder_y({xm + 1.25f, fy + 1.05f, zm - 1.25f}, 0.16f, 0.15f, 0.44f, 8, {0.46f, 0.82f, 0.98f, 1.0f}); // Water jug
+            op.add_cylinder_y({xm, fy + 0.0f, zm + 0.95f}, 0.58f, 0.58f, 0.76f, 10, desk_w);
+            break;
+        }
+        case MegaFacilityKind::PrintCopyRoom: {
+            // Chunky institutional photocopiers & stacked white A4 paper reams
+            op.add_box({xm - 0.95f, fy + 0.55f, zm}, {0.58f, 0.55f, 0.52f}, {0.84f, 0.86f, 0.88f, 1.0f});
+            op.add_box({xm - 0.95f, fy + 1.12f, zm}, {0.52f, 0.06f, 0.44f}, dark_m);
+            op.add_box({xm + 0.95f, fy + 0.40f, zm}, {0.65f, 0.40f, 0.48f}, desk_w);
+            op.add_box({xm + 0.85f, fy + 0.94f, zm}, {0.22f, 0.14f, 0.18f}, {0.98f, 0.98f, 0.96f, 1.0f});
+            break;
+        }
+        case MegaFacilityKind::OpenCubicles:
+        default: {
+            // Corporate cubicle desks with dual glowing monitors & low grey partitions
+            for (int r_i = -1; r_i <= 1; r_i += 2) {
+                const float dz = zm + static_cast<float>(r_i) * 1.15f;
+                op.add_box({xm, fy + 0.39f, dz}, {1.65f, 0.39f, 0.42f}, desk_w);
+                op.add_box({xm, fy + 0.68f, dz - 0.40f}, {1.65f, 0.68f, 0.05f}, {0.58f, 0.64f, 0.62f, 1.0f});
+                op.add_box({xm - 0.65f, fy + 0.98f, dz - 0.10f}, {0.26f, 0.17f, 0.04f}, dark_m);
+                op.add_box({xm - 0.65f, fy + 0.98f, dz - 0.07f}, {0.23f, 0.14f, 0.01f}, scr_bl);
+                op.add_box({xm + 0.65f, fy + 0.98f, dz - 0.10f}, {0.26f, 0.17f, 0.04f}, dark_m);
+                op.add_box({xm + 0.65f, fy + 0.98f, dz - 0.07f}, {0.23f, 0.14f, 0.01f}, scr_bl);
+            }
+            break;
+        }
+    }
+}
+
+inline void add_rooftop_deck_furniture(MeshData& op, MeshData& tr, MeshData& sign_m,
+                                       float x0, float x1, float z0, float z1, float y_roof, bool has_helipad)
+{
+    const Vec4 deck_c{0.46f, 0.49f, 0.52f, 1.0f};
+    const Vec4 rail_c{0.76f, 0.80f, 0.86f, 1.0f};
+    const Vec4 glass_r{0.68f, 0.86f, 0.98f, 0.16f};
+    const Vec4 wood_b{0.62f, 0.42f, 0.24f, 1.0f};
+    const Vec4 brass{0.90f, 0.74f, 0.30f, 1.0f};
+
+    // Main rooftop terrace paver deck
+    op.add_box({0.5f * (x0 + x1), y_roof - 0.18f, 0.5f * (z0 + z1)},
+               {0.5f * (x1 - x0), 0.18f, 0.5f * (z1 - z0)}, deck_c);
+
+    // 360-degree unobstructed frameless glass safety balustrades!
+    add_glass_railing_x(op, tr, x0, x1, y_roof, z0 + 0.08f, 1.24f, rail_c, glass_r);
+    add_glass_railing_x(op, tr, x0, x1, y_roof, z1 - 0.08f, 1.24f, rail_c, glass_r);
+    add_glass_railing_z(op, tr, x0 + 0.08f, y_roof, z0, z1, 1.24f, rail_c, glass_r);
+    add_glass_railing_z(op, tr, x1 - 0.08f, y_roof, z0, z1, 1.24f, rail_c, glass_r);
+
+    // Corner red aircraft warning beacons on parapet corners
+    for (float bx : {x0 + 0.2f, x1 - 0.2f}) {
+        for (float bz : {z0 + 0.2f, z1 - 0.2f}) {
+            op.add_cylinder_y({bx, y_roof + 1.24f, bz}, 0.06f, 0.06f, 0.35f, 6, rail_c);
+            op.add_ellipsoid({bx, y_roof + 1.65f, bz}, {0.10f, 0.10f, 0.10f}, 5, 8, {0.98f, 0.22f, 0.18f, 1.0f});
+        }
+    }
+
+    // Painted Rooftop "H" Helipad (MegaA) or Twin Sky-Lounge Patios!
+    if (has_helipad) {
+        const float hx = 13.5f, hz = 25.0f;
+        op.add_cylinder_y({hx, y_roof + 0.015f, hz}, 5.6f, 5.6f, 0.02f, 20, {0.96f, 0.80f, 0.18f, 1.0f});
+        op.add_cylinder_y({hx, y_roof + 0.024f, hz}, 5.1f, 5.1f, 0.02f, 20, {0.34f, 0.37f, 0.42f, 1.0f});
+        op.add_box({hx - 1.5f, y_roof + 0.036f, hz}, {0.38f, 0.01f, 2.5f}, {0.96f, 0.96f, 0.94f, 1.0f});
+        op.add_box({hx + 1.5f, y_roof + 0.036f, hz}, {0.38f, 0.01f, 2.5f}, {0.96f, 0.96f, 0.94f, 1.0f});
+        op.add_box({hx,        y_roof + 0.036f, hz}, {1.50f, 0.01f, 0.38f}, {0.96f, 0.96f, 0.94f, 1.0f});
+    }
+
+    // Wooden Sky-Terrace Lounge Benches & Brass Panoramic Observation Telescopes!
+    const float north_b = z1 - 2.6f;
+    for (float bx : {-9.5f, 9.5f}) {
+        op.add_box({bx, y_roof + 0.26f, north_b}, {1.55f, 0.26f, 0.42f}, wood_b);
+        op.add_box({bx, y_roof + 0.62f, north_b - 0.36f}, {1.55f, 0.22f, 0.06f}, wood_b);
+    }
+    // Dual Brass Sightseeing Telescopes pointed straight out over the panoramic city skyline!
+    for (float tx : {-3.6f, 3.6f}) {
+        op.add_cylinder_y({tx, y_roof, z1 - 1.25f}, 0.12f, 0.08f, 1.28f, 8, rail_c);
+        op.add_box({tx, y_roof + 1.38f, z1 - 1.15f}, {0.10f, 0.10f, 0.38f}, brass);
+    }
+
+    // Rooftop Observation Deck Signboard
+    add_sign_quad_xy(sign_m, -3.2f, 3.2f, y_roof + 1.65f, y_roof + 3.05f, z0 + 1.4f, false,
+                     0.0f, 540.0f, 512.0f, 760.0f);
+}
+
+} // namespace
+
+MegaVenueBundle build_mega_office_meshes(const ExteriorVenueSpec& ev) {
+    MegaVenueBundle bundle{};
+    if (ev.mega_accent_palette == 0u) {
+        // Dramatic Blue-Hour Twilight City Lights!
+        bundle.sky_color = {0.18f, 0.26f, 0.46f};
+        bundle.skyline_night_mix = 0.78f;
+    } else if (ev.mega_accent_palette == 1u) {
+        // Golden Sunset Horizon!
+        bundle.sky_color = {0.86f, 0.52f, 0.36f};
+        bundle.skyline_night_mix = 0.44f;
+    } else {
+        // Crisp Corporate Metropolis Daylight!
+        bundle.sky_color = {0.58f, 0.78f, 0.96f};
+        bundle.skyline_night_mix = 0.14f;
+    }
+
+    const Vec4 marble_lt{0.84f, 0.86f, 0.85f, 1.0f};
+    const Vec4 marble_dk{0.34f, 0.38f, 0.42f, 1.0f};
+    const Vec4 wall_off{0.86f, 0.88f, 0.86f, 1.0f};
+    const Vec4 steel{0.36f, 0.42f, 0.48f, 1.0f};
+    const Vec4 brass{0.88f, 0.72f, 0.34f, 1.0f};
+    const Vec4 glass_cw{0.62f, 0.82f, 0.96f, 0.15f};
+    const Vec4 carpet{0.44f, 0.49f, 0.54f, 1.0f};
+
+    MegaChunkData ch_lobby{};   ch_lobby.glossiness = 0.42f;   ch_lobby.pass = MegaChunkPass::OpaqueScene;
+    MegaChunkData ch_floors{};  ch_floors.glossiness = 0.24f;  ch_floors.pass = MegaChunkPass::OpaqueScene;
+    MegaChunkData ch_rooftop{}; ch_rooftop.glossiness = 0.22f; ch_rooftop.pass = MegaChunkPass::OpaqueScene;
+    MegaChunkData ch_glass{};   ch_glass.glossiness = 0.65f;   ch_glass.pass = MegaChunkPass::TranslucentScene;
+    MegaChunkData ch_signs{};   ch_signs.glossiness = 0.16f;   ch_signs.pass = MegaChunkPass::TexturedSignage;
+    MegaChunkData ch_skyline{}; ch_skyline.glossiness = 0.28f; ch_skyline.pass = MegaChunkPass::InteriorMappingSkyline;
+
+    // 1. Open Sky Dome Backdrop + 360-Degree Interior-Mapped Urban Skyscraper City Skyline!
+    add_office_sky_backdrop(ch_lobby.mesh, ev.mega_accent_palette);
+    append_office_panoramic_skyline(ch_skyline.mesh, ev.mega_seed, ev.mega_accent_palette);
+
+    constexpr float kF1 = 0.0f, kF3 = 7.60f, kRoof = 11.40f, kH = 3.45f;
+
+    if (ev.edition == ExteriorEdition::MegaA) {
+        // ---------------------------------------------------------------------
+        // Office MegaA: CENTRAL-CORE SKYSCRAPER TOWER (48m x 46m + 11.4m Rooftop!)
+        // ---------------------------------------------------------------------
+        // 1F Grand Lobby Floor + Outdoor City Entry Plaza (z in [36, 46])
+        ch_lobby.mesh.add_box({0.0f, -0.14f, 18.03f}, {22.2f, 0.14f, 18.03f}, marble_lt);
+        ch_lobby.mesh.add_box({0.0f, -0.14f, 41.00f}, {22.4f, 0.14f, 5.20f}, {0.64f, 0.65f, 0.66f, 1.0f});
+        // Decorative marble inlay runway
+        ch_lobby.mesh.add_box({0.0f, 0.015f, 7.6f}, {2.4f, 0.015f, 7.2f}, marble_dk);
+        add_wall_with_door_x(ch_lobby.mesh, -22.0f, 22.0f, 0.06f, kF1, kF1 + kH, 0.0f, 0.58f, 2.24f, 0.14f, wall_off, steel);
+
+        // 1F Security Turnstiles (Left & Right banks leaving wide 4.4m center VIP aisle!)
+        for (int s = -1; s <= 1; s += 2) {
+            for (int k = 0; k < 3; ++k) {
+                const float tx = static_cast<float>(s) * (2.6f + static_cast<float>(k) * 1.65f);
+                ch_lobby.mesh.add_box({tx, 0.52f, 7.70f}, {0.16f, 0.52f, 0.72f}, steel);
+                ch_lobby.mesh.add_box({tx, 1.06f, 7.70f}, {0.18f, 0.03f, 0.24f}, {0.18f, 0.94f, 0.42f, 1.0f});
+            }
+        }
+        // 1F Grand Reception Desk + Lobby Coffee Kiosk + 4-Car Stainless Elevator Bank!
+        ch_lobby.mesh.add_box({-14.0f, 0.55f, 11.3f}, {2.4f, 0.55f, 0.95f}, {0.42f, 0.28f, 0.18f, 1.0f});
+        ch_lobby.mesh.add_box({-14.0f, 1.12f, 11.3f}, {2.48f, 0.04f, 1.02f}, marble_lt);
+        ch_lobby.mesh.add_box({ 14.7f, 0.54f, 11.4f}, {2.6f, 0.54f, 1.25f}, {0.36f, 0.44f, 0.42f, 1.0f});
+        ch_lobby.mesh.add_box({ 14.7f, 1.10f, 11.4f}, {2.68f, 0.05f, 1.32f}, brass);
+
+        // Central Core Elevator Bank (z = 23.2..26.6 on 1F)
+        ch_lobby.mesh.add_box({0.0f, 1.75f, 24.9f}, {6.1f, 1.75f, 1.65f}, marble_dk);
+        for (int e = -1; e <= 2; ++e) {
+            const float ex = -4.2f + static_cast<float>(e + 1) * 2.8f;
+            ch_lobby.mesh.add_box({ex, 1.18f, 26.60f}, {0.95f, 1.18f, 0.06f}, {0.74f, 0.78f, 0.82f, 1.0f});
+            ch_lobby.mesh.add_box({ex, 2.52f, 26.62f}, {0.42f, 0.14f, 0.04f}, {0.16f, 0.92f, 0.62f, 1.0f});
+        }
+        // Outdoor Entry Plaza Stone Planters & Bollard Lamps!
+        for (float px : {-16.0f, -8.5f, 8.5f, 16.0f}) {
+            ch_lobby.mesh.add_box({px, 0.42f, 42.5f}, {1.6f, 0.42f, 1.1f}, marble_dk);
+            ch_lobby.mesh.add_ellipsoid({px, 1.45f, 42.5f}, {1.15f, 0.85f, 0.95f}, 5, 8, {0.22f, 0.56f, 0.28f, 1.0f});
+        }
+
+        // 2F & 3F Panoramic Floor Slabs (with clean central stair core opening x in [-6.0, 6.0], z in [15.4, 23.0])!
+        for (int fl = 1; fl <= 2; ++fl) {
+            const float fy = static_cast<float>(fl) * 3.80f;
+            // South, North, West & East slab quadrants around the stair core!
+            ch_floors.mesh.add_box({  0.0f, fy - 0.14f,  8.7f}, {22.2f, 0.14f, 6.7f}, carpet);
+            ch_floors.mesh.add_box({  0.0f, fy - 0.14f, 29.5f}, {22.2f, 0.14f, 6.5f}, carpet);
+            ch_floors.mesh.add_box({-14.1f, fy - 0.14f, 19.2f}, { 8.1f, 0.14f, 4.0f}, carpet);
+            ch_floors.mesh.add_box({ 14.1f, fy - 0.14f, 19.2f}, { 8.1f, 0.14f, 4.0f}, carpet);
+            // Perimeter floor-to-ceiling panoramic glass curtain walls (West, East, North & South!)
+            add_curtain_wall_z(ch_floors.mesh, ch_glass.mesh, -22.0f, 2.0f, 36.0f, fy, fy + kH, steel, glass_cw, 4.2f);
+            add_curtain_wall_z(ch_floors.mesh, ch_glass.mesh,  22.0f, 2.0f, 36.0f, fy, fy + kH, steel, glass_cw, 4.2f);
+            add_curtain_wall_x(ch_floors.mesh, ch_glass.mesh, -22.0f, 22.0f, 36.0f, fy, fy + kH, steel, glass_cw, 4.4f);
+            add_curtain_wall_x(ch_floors.mesh, ch_glass.mesh, -22.0f, 22.0f,  2.0f, fy, fy + kH, steel, glass_cw, 4.4f);
+        }
+        // 1F Perimeter Glass Curtain Walls (leaving North central plaza doors x in [-5, 5] wide open!)
+        add_curtain_wall_z(ch_lobby.mesh, ch_glass.mesh, -22.0f, 0.06f, 36.0f, kF1, kF1 + kH, steel, glass_cw, 4.2f);
+        add_curtain_wall_z(ch_lobby.mesh, ch_glass.mesh,  22.0f, 0.06f, 36.0f, kF1, kF1 + kH, steel, glass_cw, 4.2f);
+        add_curtain_wall_x(ch_lobby.mesh, ch_glass.mesh, -22.0f, -5.0f, 36.0f, kF1, kF1 + kH, steel, glass_cw, 4.2f);
+        add_curtain_wall_x(ch_lobby.mesh, ch_glass.mesh,   5.0f, 22.0f, 36.0f, kF1, kF1 + kH, steel, glass_cw, 4.2f);
+
+        // Rooftop 11.4m Deck (with stair exit opening at x in [2.4, 5.8], z in [15.4, 23.0]) + Mechanical Penthouse!
+        add_rooftop_deck_furniture(ch_rooftop.mesh, ch_glass.mesh, ch_signs.mesh, -22.0f, 22.0f, 2.0f, 36.0f, kRoof, true);
+        ch_rooftop.mesh.add_box({-2.0f, kRoof + 1.55f, 19.0f}, {3.8f, 1.55f, 3.6f}, {0.58f, 0.62f, 0.66f, 1.0f});
+        ch_rooftop.mesh.add_box({-16.2f, kRoof + 0.85f, 30.0f}, {2.1f, 0.85f, 1.8f}, steel); // HVAC Chiller
+
+        // Textured 3D Signage: Corporate Marble Logo Wall + Floor Directory!
+        add_sign_quad_xy(ch_signs.mesh, -5.6f, 5.6f, 1.35f, 3.25f, 23.16f, true, 0.0f, 0.0f, 1024.0f, 320.0f);
+        add_sign_quad_xy(ch_signs.mesh, -10.8f, -7.2f, 1.05f, 2.75f, 0.22f, false, 0.0f, 320.0f, 512.0f, 540.0f);
+        add_sign_quad_xy(ch_signs.mesh,   7.2f, 10.8f, 1.05f, 2.75f, 0.22f, false, 512.0f, 540.0f, 1024.0f, 760.0f);
+    } else {
+        // ---------------------------------------------------------------------
+        // Office MegaB: BUREAUCRATIC ATRIUM WING COMPLEX (54m x 46m + 11.4m Rooftop!)
+        // ---------------------------------------------------------------------
+        // 1F Grand 11.4m Skylight Atrium Floor + Red Carpet + Administrative Counter!
+        ch_lobby.mesh.add_box({0.0f, -0.14f, 18.03f}, {26.2f, 0.14f, 18.03f}, marble_lt);
+        ch_lobby.mesh.add_box({0.0f, 0.018f, 12.5f}, {3.0f, 0.018f, 11.8f}, {0.76f, 0.16f, 0.18f, 1.0f}); // Ceremonial red carpet!
+        add_wall_with_door_x(ch_lobby.mesh, -10.0f, 10.0f, 0.06f, kF1, kF1 + kH, 0.0f, 0.58f, 2.24f, 0.14f, wall_off, brass);
+        // Monumental Atrium Marble Pilasters rising 11.4m!
+        for (float pz : {6.2f, 14.0f, 22.0f, 30.0f, 35.8f}) {
+            ch_lobby.mesh.add_box({-9.8f, 5.7f, pz}, {0.42f, 5.7f, 0.42f}, marble_lt);
+            ch_lobby.mesh.add_box({ 9.8f, 5.7f, pz}, {0.42f, 5.7f, 0.42f}, marble_lt);
+        }
+        // Grand Administrative Service Counter + Planters
+        ch_lobby.mesh.add_box({0.0f, 0.58f, 26.0f}, {4.0f, 0.58f, 1.35f}, {0.44f, 0.24f, 0.16f, 1.0f});
+        ch_lobby.mesh.add_box({0.0f, 1.18f, 26.0f}, {4.1f, 0.05f, 1.42f}, marble_lt);
+        for (float px : {-4.5f, 4.5f}) {
+            ch_lobby.mesh.add_box({px, 0.45f, 7.8f}, {0.9f, 0.45f, 0.9f}, marble_dk);
+            ch_lobby.mesh.add_ellipsoid({px, 1.55f, 7.8f}, {0.85f, 0.85f, 0.85f}, 5, 8, {0.20f, 0.54f, 0.28f, 1.0f});
+        }
+
+        // 2F & 3F West/East Departmental Wings + Atrium Overlook Galleries & Bridges!
+        for (int fl = 1; fl <= 2; ++fl) {
+            const float fy = static_cast<float>(fl) * 3.80f;
+            ch_floors.mesh.add_box({-16.2f, fy - 0.14f, 20.0f}, {9.8f, 0.14f, 14.0f}, carpet);
+            ch_floors.mesh.add_box({ 16.2f, fy - 0.14f, 20.0f}, {9.8f, 0.14f, 14.0f}, carpet);
+            if (fl == 1) {
+                ch_floors.mesh.add_box({0.0f, fy - 0.14f, 8.1f}, {6.6f, 0.14f, 2.1f}, marble_lt); // 2F South Bridge
+                add_glass_railing_x(ch_floors.mesh, ch_glass.mesh, -6.4f, 6.4f, fy, 10.15f, 1.12f, brass, glass_cw);
+            } else {
+                ch_floors.mesh.add_box({0.0f, fy - 0.14f, 31.0f}, {6.6f, 0.14f, 3.0f}, marble_lt); // 3F North Bridge
+                add_glass_railing_x(ch_floors.mesh, ch_glass.mesh, -6.4f, 6.4f, fy, 28.05f, 1.12f, brass, glass_cw);
+            }
+            // Atrium overlook glass railings along x = +-6.4
+            add_glass_railing_z(ch_floors.mesh, ch_glass.mesh, -6.45f, fy, 10.2f, 28.0f, 1.12f, brass, glass_cw);
+            add_glass_railing_z(ch_floors.mesh, ch_glass.mesh,  6.45f, fy, 10.2f, 28.0f, 1.12f, brass, glass_cw);
+
+            // Outer floor-to-ceiling panoramic glass curtain walls (West x=-26, East x=+26, North z=34)
+            add_curtain_wall_z(ch_floors.mesh, ch_glass.mesh, -26.0f, 6.0f, 34.0f, fy, fy + kH, steel, glass_cw, 4.2f);
+            add_curtain_wall_z(ch_floors.mesh, ch_glass.mesh,  26.0f, 6.0f, 34.0f, fy, fy + kH, steel, glass_cw, 4.2f);
+            add_curtain_wall_x(ch_floors.mesh, ch_glass.mesh, -26.0f, -6.4f, 34.0f, fy, fy + kH, steel, glass_cw, 4.2f);
+            add_curtain_wall_x(ch_floors.mesh, ch_glass.mesh,   6.4f, 26.0f, 34.0f, fy, fy + kH, steel, glass_cw, 4.2f);
+        }
+        // 1F Outer Panoramic Glass Curtain Walls + North Atrium Grand Glass Wall (3 stories tall!)
+        add_curtain_wall_z(ch_lobby.mesh, ch_glass.mesh, -26.0f, 6.0f, 34.0f, kF1, kF1 + kH, steel, glass_cw, 4.2f);
+        add_curtain_wall_z(ch_lobby.mesh, ch_glass.mesh,  26.0f, 6.0f, 34.0f, kF1, kF1 + kH, steel, glass_cw, 4.2f);
+        add_curtain_wall_x(ch_lobby.mesh, ch_glass.mesh, -10.0f, 10.0f, 36.0f, kF1, kF3, steel, glass_cw, 4.0f);
+
+        // Rooftop Panoramic Sky-Bridge Observation Terrace (y = 11.40m) + Central Atrium Skylight Dome!
+        add_rooftop_deck_furniture(ch_rooftop.mesh, ch_glass.mesh, ch_signs.mesh, -26.0f, 26.0f, 6.0f, 41.6f, kRoof, false);
+        ch_rooftop.mesh.add_box({0.0f, kRoof + 0.55f, 19.5f}, {8.4f, 0.55f, 6.4f}, steel); // Skylight curb
+        ch_glass.mesh.add_box({0.0f, kRoof + 1.15f, 19.5f}, {8.1f, 0.12f, 6.1f}, {0.68f, 0.88f, 1.00f, 0.24f});
+
+        // Bureaucratic Atrium Slogan Banner + Corporate Wall + Directory!
+        add_sign_quad_xy(ch_signs.mesh, -6.4f, 6.4f, 5.20f, 7.35f, 35.6f, true, 512.0f, 320.0f, 1024.0f, 540.0f);
+        add_sign_quad_xy(ch_signs.mesh, -5.4f, 5.4f, 1.85f, 3.55f, 27.6f, true, 0.0f, 0.0f, 1024.0f, 320.0f);
+        add_sign_quad_xy(ch_signs.mesh, -8.8f, -5.2f, 1.05f, 2.75f, 0.22f, false, 0.0f, 320.0f, 512.0f, 540.0f);
+    }
+
+    // Walkable Multi-Floor Staircases (exact 1:1 StairRamp match!)
+    for (uint8_t si = 0u; si < ev.stair_count; ++si) {
+        add_staircase_mesh(ch_floors.mesh, ev.stairs[si], 18,
+                           marble_lt, marble_dk, steel, brass);
+    }
+
+    // All Seed-Driven Procedural Office Departments across 2F & 3F!
+    for (uint8_t ri = 0u; ri < ev.room_count; ++ri) {
+        add_office_department_props(ch_floors.mesh, ch_glass.mesh, ev.rooms[ri]);
+    }
+
+    bundle.chunks.push_back(std::move(ch_lobby));
+    bundle.chunks.push_back(std::move(ch_floors));
+    bundle.chunks.push_back(std::move(ch_rooftop));
+    bundle.chunks.push_back(std::move(ch_glass));
+    bundle.chunks.push_back(std::move(ch_signs));
+    bundle.chunks.push_back(std::move(ch_skyline));
+    bundle.finalize_all();
+    return bundle;
+}
+
+} // namespace gp::app::mega_venues

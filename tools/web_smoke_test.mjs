@@ -1660,7 +1660,7 @@ try {
   }
   await moveMega3D(0.0, 0.0, 2.6, 0.0, 0.04, '35_v01151_mega_office_a_lobby.png');
   await moveMega3D(-14.5, 7.60, 24.0, 1.10, -0.02, '36_v01151_mega_office_a_f3_panoramic.png');
-  await moveMega3D(-4.0, 11.40, 22.0, -0.35, 0.04, '37_v01151_mega_office_a_rooftop_skyline.png');
+  await moveMega3D(6.5, 11.40, 28.0, -0.35, 0.04, '37_v01151_mega_office_a_rooftop_skyline.png');
   const roofHud = await page.evaluate(() => ({
     fl: window.__gpLastHud?.floor_level,
     outside: window.__gpLastHud?.player_outside,

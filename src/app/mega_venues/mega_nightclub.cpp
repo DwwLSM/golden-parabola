@@ -238,6 +238,15 @@ MegaVenueBundle build_mega_nightclub_meshes(const ExteriorVenueSpec& ev) {
         ch_wings.mesh.add_box({-13.2f, kF2 - 0.18f, 27.2f}, {0.06f, 0.06f, 17.2f}, pal.primary);
         ch_wings.mesh.add_box({ 13.2f, kF2 - 0.18f, 27.2f}, {0.06f, 0.06f, 17.2f}, pal.primary);
         ch_wings.mesh.add_box({  0.0f, kF2 - 0.18f, 14.4f}, {13.2f, 0.06f, 0.06f}, pal.secondary);
+        // Vertical neon light pilasters & 2F mezzanine cocktail tables so side walls feel alive!
+        for (float mz = 18.0f; mz <= 36.0f; mz += 6.0f) {
+            ch_wings.mesh.add_box({-26.82f, 5.8f, mz}, {0.06f, 1.8f, 0.10f}, pal.primary);
+            ch_wings.mesh.add_box({ 26.82f, 5.8f, mz}, {0.06f, 1.8f, 0.10f}, pal.secondary);
+            ch_wings.mesh.add_cylinder_y({-15.6f, kF2, mz}, 0.42f, 0.42f, 0.92f, 8, {0.18f, 0.16f, 0.28f, 1.0f});
+            ch_wings.mesh.add_cylinder_y({-15.6f, kF2 + 0.92f, mz}, 0.46f, 0.46f, 0.04f, 8, pal.primary);
+            ch_wings.mesh.add_cylinder_y({ 15.6f, kF2, mz}, 0.42f, 0.42f, 0.92f, 8, {0.18f, 0.16f, 0.28f, 1.0f});
+            ch_wings.mesh.add_cylinder_y({ 15.6f, kF2 + 0.92f, mz}, 0.46f, 0.46f, 0.04f, 8, pal.secondary);
+        }
         // Glass balustrades along 2F Mezzanine overlooking the dancefloor
         add_glass_railing_z(ch_wings.mesh, ch_beams.mesh, -13.25f, kF2, 14.4f, 44.2f, 1.12f, steel, glass_n);
         add_glass_railing_z(ch_wings.mesh, ch_beams.mesh,  13.25f, kF2, 14.4f, 44.2f, 1.12f, steel, glass_n);
@@ -280,9 +289,17 @@ MegaVenueBundle build_mega_nightclub_meshes(const ExteriorVenueSpec& ev) {
 
         // Wet Asphalt Neon Back-Alley Floor (z in [7.0, 26.5], open to night sky!)
         ch_arch.mesh.add_box({0.0f, -0.10f, 16.75f}, {9.2f, 0.10f, 9.75f}, {0.07f, 0.08f, 0.13f, 1.0f});
-        // Glowing neon curb stripes, overhead cable poles & alley vending machines
+        // Glowing neon curb stripes, reflective wet neon lane strips, vertical blade signs & alley vending machines
         ch_arch.mesh.add_box({-8.7f, 0.04f, 16.75f}, {0.14f, 0.04f, 9.5f}, pal.primary);
         ch_arch.mesh.add_box({ 8.7f, 0.04f, 16.75f}, {0.14f, 0.04f, 9.5f}, pal.secondary);
+        ch_arch.mesh.add_box({-3.6f, 0.012f, 16.75f}, {0.10f, 0.012f, 8.8f}, {pal.primary.x * 0.45f, pal.primary.y * 0.45f, pal.primary.z * 0.45f, 1.0f});
+        ch_arch.mesh.add_box({ 3.6f, 0.012f, 16.75f}, {0.10f, 0.012f, 8.8f}, {pal.secondary.x * 0.45f, pal.secondary.y * 0.45f, pal.secondary.z * 0.45f, 1.0f});
+        for (float bz : {11.0f, 16.5f, 22.0f}) {
+            ch_arch.mesh.add_box({-8.4f, 3.2f, bz}, {0.55f, 1.15f, 0.10f}, {0.12f, 0.10f, 0.24f, 1.0f});
+            ch_arch.mesh.add_box({-8.4f, 3.2f, bz - 0.06f}, {0.48f, 1.05f, 0.03f}, pal.primary);
+            ch_arch.mesh.add_box({ 8.4f, 3.2f, bz}, {0.55f, 1.15f, 0.10f}, {0.12f, 0.10f, 0.24f, 1.0f});
+            ch_arch.mesh.add_box({ 8.4f, 3.2f, bz - 0.06f}, {0.48f, 1.05f, 0.03f}, pal.secondary);
+        }
         ch_arch.mesh.add_box({-7.7f, 1.05f, 16.0f}, {0.82f, 1.05f, 1.85f}, {0.18f, 0.22f, 0.36f, 1.0f});
         ch_arch.mesh.add_box({-6.86f, 1.25f, 16.0f}, {0.04f, 0.65f, 1.45f}, pal.primary);
         // Overhead Neon Alley Gantry Sign!

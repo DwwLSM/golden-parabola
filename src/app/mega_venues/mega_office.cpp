@@ -94,7 +94,7 @@ inline void add_office_department_props(MeshData& op, MeshData& tr, const MegaRo
             op.add_box({xm, fy + 0.40f, zm}, {1.35f, 0.40f, 0.65f}, mahog);
             op.add_box({xm, fy + 0.82f, zm}, {1.42f, 0.04f, 0.72f}, {0.56f, 0.32f, 0.18f, 1.0f});
             op.add_box({xm - 0.35f, fy + 1.04f, zm}, {0.26f, 0.18f, 0.04f}, dark_m);
-            op.add_box({xm - 0.35f, fy + 1.04f, zm - 0.03f}, {0.23f, 0.15f, 0.01f}, scr_bl);
+            op.add_box({xm - 0.35f, fy + 1.04f, zm - 0.052f}, {0.23f, 0.15f, 0.008f}, scr_bl);
             // Executive leather high-back chair & leather guest sofa
             op.add_box({xm, fy + 0.58f, zm + 0.78f}, {0.34f, 0.58f, 0.28f}, {0.22f, 0.16f, 0.14f, 1.0f});
             op.add_box({xm, fy + 0.36f, zm - 1.55f}, {1.15f, 0.36f, 0.42f}, {0.26f, 0.20f, 0.18f, 1.0f});
@@ -155,9 +155,9 @@ inline void add_office_department_props(MeshData& op, MeshData& tr, const MegaRo
                 op.add_box({xm, fy + 0.39f, dz}, {1.65f, 0.39f, 0.42f}, desk_w);
                 op.add_box({xm, fy + 0.68f, dz - 0.40f}, {1.65f, 0.68f, 0.05f}, {0.58f, 0.64f, 0.62f, 1.0f});
                 op.add_box({xm - 0.65f, fy + 0.98f, dz - 0.10f}, {0.26f, 0.17f, 0.04f}, dark_m);
-                op.add_box({xm - 0.65f, fy + 0.98f, dz - 0.07f}, {0.23f, 0.14f, 0.01f}, scr_bl);
+                op.add_box({xm - 0.65f, fy + 0.98f, dz - 0.048f}, {0.23f, 0.14f, 0.008f}, scr_bl);
                 op.add_box({xm + 0.65f, fy + 0.98f, dz - 0.10f}, {0.26f, 0.17f, 0.04f}, dark_m);
-                op.add_box({xm + 0.65f, fy + 0.98f, dz - 0.07f}, {0.23f, 0.14f, 0.01f}, scr_bl);
+                op.add_box({xm + 0.65f, fy + 0.98f, dz - 0.048f}, {0.23f, 0.14f, 0.008f}, scr_bl);
             }
             break;
         }
@@ -268,12 +268,25 @@ MegaVenueBundle build_mega_office_meshes(const ExteriorVenueSpec& ev) {
         ch_lobby.mesh.add_box({0.0f, 0.015f, 7.6f}, {2.4f, 0.015f, 7.2f}, marble_dk);
         add_wall_with_door_x(ch_lobby.mesh, -22.0f, 22.0f, 0.06f, kF1, kF1 + kH, 0.0f, 0.58f, 2.24f, 0.14f, wall_off, steel);
 
+        // 1F Grand Lobby Recessed LED Ceiling Strips & Marble Structural Columns!
+        for (float lx : {-12.0f, -4.5f, 4.5f, 12.0f}) {
+            ch_lobby.mesh.add_box({lx, kF1 + kH + 0.10f, 8.2f}, {0.24f, 0.04f, 6.2f}, {0.95f, 0.98f, 1.00f, 1.0f});
+        }
+        for (float cx : {-10.0f, 10.0f}) {
+            for (float cz : {7.5f, 14.5f, 28.5f}) {
+                ch_lobby.mesh.add_box({cx, 1.78f, cz}, {0.36f, 1.78f, 0.36f}, marble_lt);
+                ch_lobby.mesh.add_box({cx, 0.25f, cz}, {0.42f, 0.25f, 0.42f}, brass);
+            }
+        }
         // 1F Security Turnstiles (Left & Right banks leaving wide 4.4m center VIP aisle!)
         for (int s = -1; s <= 1; s += 2) {
             for (int k = 0; k < 3; ++k) {
                 const float tx = static_cast<float>(s) * (2.6f + static_cast<float>(k) * 1.65f);
                 ch_lobby.mesh.add_box({tx, 0.52f, 7.70f}, {0.16f, 0.52f, 0.72f}, steel);
                 ch_lobby.mesh.add_box({tx, 1.06f, 7.70f}, {0.18f, 0.03f, 0.24f}, {0.18f, 0.94f, 0.42f, 1.0f});
+                if (k < 2) {
+                    ch_glass.mesh.add_box({tx + static_cast<float>(s) * 0.82f, 0.65f, 7.70f}, {0.62f, 0.28f, 0.02f}, glass_cw);
+                }
             }
         }
         // 1F Grand Reception Desk + Lobby Coffee Kiosk + 4-Car Stainless Elevator Bank!
@@ -320,8 +333,8 @@ MegaVenueBundle build_mega_office_meshes(const ExteriorVenueSpec& ev) {
         ch_rooftop.mesh.add_box({-2.0f, kRoof + 1.55f, 19.0f}, {3.8f, 1.55f, 3.6f}, {0.58f, 0.62f, 0.66f, 1.0f});
         ch_rooftop.mesh.add_box({-16.2f, kRoof + 0.85f, 30.0f}, {2.1f, 0.85f, 1.8f}, steel); // HVAC Chiller
 
-        // Textured 3D Signage: Corporate Marble Logo Wall + Floor Directory!
-        add_sign_quad_xy(ch_signs.mesh, -5.6f, 5.6f, 1.35f, 3.25f, 23.16f, true, 0.0f, 0.0f, 1024.0f, 320.0f);
+        // Textured 3D Signage: Corporate Marble Logo Wall centered cleanly to the right of Flight 1 (x in [-1.5, 6.0])!
+        add_sign_quad_xy(ch_signs.mesh, -1.6f, 6.0f, 1.35f, 3.25f, 23.14f, true, 0.0f, 0.0f, 1024.0f, 320.0f);
         add_sign_quad_xy(ch_signs.mesh, -10.8f, -7.2f, 1.05f, 2.75f, 0.22f, false, 0.0f, 320.0f, 512.0f, 540.0f);
         add_sign_quad_xy(ch_signs.mesh,   7.2f, 10.8f, 1.05f, 2.75f, 0.22f, false, 512.0f, 540.0f, 1024.0f, 760.0f);
     } else {

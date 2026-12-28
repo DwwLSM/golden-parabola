@@ -1241,13 +1241,20 @@ void main() {
     float lit_gain = mix(mix(0.42, 0.18, uNightMix), mix(1.06, 1.24, uNightMix), is_lit) * pulse;
     vec3 interior_lit = room_rgb * light_tint * lit_gain;
 
-    // Procedural Venetian blinds pulled down randomly at the top of ~40% of windows
+    // Procedural Venetian blinds pulled down randomly at the top of ~40% of windows (distance-filtered: zero shimmer!)
     float blind_cov = (h2 > 0.58) ? mix(0.14, 0.42, fract(h2 * 7.31)) : 0.0;
     if (pane_uv.y > 1.0 - blind_cov) {
-        float slat = 0.76 + 0.24 * sin(pane_uv.y * 120.0);
+        float slat_fade = 1.0 - smoothstep(18.0, 56.0, cam_dist);
+        float slat = 0.88 + 0.12 * slat_fade * sin(pane_uv.y * 84.0);
         vec3 blind_col = vec3(0.74, 0.76, 0.78) * slat * (0.35 + 0.65 * lit_gain * 0.65);
-        interior_lit = mix(interior_lit, blind_col, 0.86);
+        interior_lit = mix(interior_lit, blind_col, 0.84);
     }
+
+    // Distance/grazing-angle anti-aliasing: smoothly blend tiny distant rooms toward clean warm/cool interior glow
+    float grazing = 1.0 - clamp(dot(N, -V), 0.0, 1.0);
+    float aa_mix = clamp(smoothstep(48.0, 145.0, cam_dist) * 0.58 + smoothstep(0.62, 0.92, grazing) * 0.52, 0.0, 0.78);
+    vec3 avg_room = light_tint * lit_gain * vec3(0.74, 0.76, 0.80);
+    interior_lit = mix(interior_lit, avg_room, aa_mix);
 
     // Crisp outer glass Fresnel reflection of the sky + subtle sun glint
     vec3 H = normalize(L - V);

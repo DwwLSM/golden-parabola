@@ -200,9 +200,17 @@ void add_interior_mapped_tower(
         const float ch = std::fmin(5.5f, height_y * 0.11f);
         const float cw = width_x * 0.52f;
         const float cd = depth_z * 0.52f;
+        const std::size_t v0 = m.vertices.size();
         m.add_box({cx, y1 + 0.5f * ch, cz}, {0.5f * cw, 0.5f * ch, 0.5f * cd}, roof_c);
+        // Subtle architectural illuminated crown band on tall landmark towers
+        if (height_y > 46.0f) {
+            const Vec4 crown_glow = (building_seed > 0.5f)
+                ? Vec4{0.58f, 0.88f, 1.00f, 1.0f}
+                : Vec4{1.00f, 0.86f, 0.56f, 1.0f};
+            m.add_box({cx, y1 + ch + 0.28f, cz}, {0.5f * cw + 0.18f, 0.24f, 0.5f * cd + 0.18f}, crown_glow);
+        }
         // Set every crown vertex uv.x = -1 so fragment shader shades it as solid architectural parapet!
-        for (std::size_t i = m.vertices.size() - 24u; i < m.vertices.size(); ++i) {
+        for (std::size_t i = v0; i < m.vertices.size(); ++i) {
             m.vertices[i].uv = {-1.0f, -1.0f};
         }
     }

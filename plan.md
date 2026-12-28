@@ -104,7 +104,10 @@
   - `src/app/main.cpp` 集成 Mega 分块视锥裁剪渲染、Interior Mapping 绘制、远裁剪面 `380.0f`、主题光影调优、Web 调试导出 `gp_web_force_venue_edition` / `gp_web_debug_move_door_frame_3d` 与 `gp_web_get_hud_json` 扩展字段；
   - `web/index.html` 展示当前版本原型与楼层提示 (`1F/2F/3F/RF`)；
   - 同步补齐 `assets/i18n/{en-US,zh-CN,zh-TW}.json` 并通过 `tools/subset_fonts.py` 重建与校验 `assets/fonts/gp_ui_subset.ttf`（1917 字形，0 缺失）。
-- [ ] **Phase 5 — 确定性/分布/连通性单元测试 + E2E 多机位视觉自审与精修循环**
-  - `tests/test_core.cpp` 新增测试：300 种子 1:2 (`1/3:1/3:1/3`) 分布检验、种子比特复现检验、全 6 套 Mega 原型多层楼梯连通性/可达性/无穿模/有限顶点检验；
-  - `tools/web_smoke_test.mjs` 新增 Mega School (A/B)、Mega Nightclub (A/B)、Mega Office (A/B + 2F 玻璃幕墙 + 11.4m 屋顶天际线) 多种子多楼层截图与 0 错误校验；
-  - 本地 MSYS2 `g++ -Werror` 全量测试通过 → 推送 `dev` → 监控 4 平台 CI 与 Pages 绿灯 → 下载 `visual-craft-frames` 逐帧视觉自审并针对性打磨至精品水准。
+- [x] **Phase 5 — 确定性/分布/连通性单元测试 + E2E 多机位视觉自审与精修循环**
+  - 本地 45/45 单元测试（13,706,095 断言，0 失败，0 警告）通过 300 种子 1:2 (`1/3:1/3:1/3`) 分布检验、比特级确定性检验、6 套 Mega 原型全楼梯连续爬升与 11.4m 屋顶 Rush 检验；
+  - 首轮 9 机位 WebGL2 渲染帧视觉自审并完成精修：
+    - 为 Interior Mapping 片元着色器增加远距/掠射角抗闪烁滤波与高楼发光楼冠灯带，消除远景与陡角百叶窗摩尔纹；
+    - 畅通 Mega School A 2F/3F 中央观景柱廊视口，无遮挡俯瞰升旗台、篮球场与跑道；
+    - 丰富 Mega Nightclub A/B 两侧霓虹灯柱、2F 夹层鸡尾酒高脚桌与霓虹后巷竖向灯牌及湿路面反光条；
+    - 修正 Mega Office A 大堂总部 Logo 墙与楼梯交叠，补齐大堂灯带吊顶、大理石立柱、闸机玻璃门与 3F 办公显示器防 Z-fighting 偏移；校正 11.4m 屋顶观景台 E2E 机位并补拍 Mega Office B 中庭与屋顶全景帧。

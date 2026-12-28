@@ -392,9 +392,9 @@ MegaVenueBundle build_mega_school_meshes(const ExteriorVenueSpec& ev) {
             ch_buildings.mesh.add_box({0.0f, fy - 0.14f, 2.23f}, {28.2f, 0.14f, 2.23f}, slab_c);
             ch_buildings.mesh.add_box({-25.8f, fy - 0.14f, 17.4f}, {2.2f, 0.14f, 13.2f}, slab_c);
             ch_buildings.mesh.add_box({ 25.8f, fy - 0.14f, 17.4f}, {2.2f, 0.14f, 13.2f}, slab_c);
-            // Corridor columns along courtyard edge
+            // Corridor columns along courtyard edge (keep center x=0 wide open on all 3 floors!)
             for (float cx = -24.0f; cx <= 24.0f; cx += 6.0f) {
-                if (fl == 0 && std::fabs(cx) < 4.5f) continue; // Keep Grand South Courtyard Arch wide open!
+                if (std::fabs(cx) < 4.5f) continue;
                 ch_buildings.mesh.add_box({cx, fy + 0.5f * kH, 4.35f}, {0.22f, 0.5f * kH, 0.22f}, facade_cr);
             }
             for (float cz = 8.0f; cz <= 28.0f; cz += 5.0f) {

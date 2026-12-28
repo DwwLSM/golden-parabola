@@ -142,7 +142,8 @@ inline void append_tube(
     const uint32_t base = static_cast<uint32_t>(m.vertices.size());
 
     for (std::size_t i = 0; i < n; ++i) {
-        const Vec3 tang = nrm3(pts[std::min(n - 1u, i + 1u)] - pts[std::max<std::size_t>(0u, i - 1u)], t0);
+        const std::size_t prev_i = (i > 0u) ? (i - 1u) : 0u;
+        const Vec3 tang = nrm3(pts[std::min(n - 1u, i + 1u)] - pts[prev_i], t0);
         fu = nrm3(fu - tang * dot(fu, tang), fu);
         fv = nrm3(cross(tang, fu), fv);
         t0 = tang;

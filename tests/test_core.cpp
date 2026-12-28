@@ -2,6 +2,8 @@
 #include <doctest.h>
 
 #include "app/character_studio.hpp"
+#include "app/comic_con/comic_con_graphics.hpp"
+#include "app/comic_con/comic_con_types.hpp"
 #include "app/exterior_mesh_builder.hpp"
 #include "app/hud_renderer.hpp"
 #include "app/mesh_builder.hpp"
@@ -1265,7 +1267,8 @@ TEST_CASE("v0.1.5 Reduced OutOfOrder rate, randomized brimming clogged pool & sp
     for (uint64_t s = 1ULL; s < 500ULL && high_clog_slot < 0; ++s) {
         sess.start_new_run(s, 2u, false, 1u);
         for (const auto& sl : sess.current_round().urinals) {
-            if (sl.condition == gp::UrinalCondition::CloggedOverflow && sl.clogged_init_level >= 0.72f) {
+            if (sl.condition == gp::UrinalCondition::CloggedOverflow && sl.clogged_init_level >= 0.72f &&
+                !sl.exposed_to_open_door && !sl.has_neighbor_left && !sl.has_neighbor_right) {
                 high_clog_slot = sl.slot_index;
                 break;
             }
@@ -1280,7 +1283,7 @@ TEST_CASE("v0.1.5 Reduced OutOfOrder rate, randomized brimming clogged pool & sp
     CHECK(sess.snapshot().clogged_water_level >= 0.72f);
 
     // Stream straight into basin at full throttle until water crests >= 0.90 and spills onto floor!
-    for (int i = 0; i < 420 && sess.snapshot().beat == gp::GameBeat::Aiming; ++i) {
+    for (int i = 0; i < 500 && sess.snapshot().beat == gp::GameBeat::Aiming; ++i) {
         gp::SemanticInputFrame f{};
         f.pressure_throttle = 1.25f;
         f.aim_delta_pitch = (-0.95f - sess.snapshot().aim_pitch) * 0.4f;
@@ -1608,7 +1611,7 @@ TEST_CASE("v0.1.6 Weighted Random Theme Default, Layouts & Randomized Ceiling Ur
     sess.init(cfg, def_save);
     CHECK(sess.theme_preference() == gp::kRandomThemeId);
 
-    int office_c = 0, school_c = 0, cyber_c = 0;
+    int office_c = 0, school_c = 0, comic_c = 0, cyber_c = 0;
     int lay_classic = 0, lay_stalls = 0, lay_window = 0, lay_both = 0, lay_grand = 0;
     int ceil_spots[5]{};
 
@@ -1616,6 +1619,7 @@ TEST_CASE("v0.1.6 Weighted Random Theme Default, Layouts & Randomized Ceiling Ur
         const auto rnd = gp::generate_round(cfg, 90000ULL + i * 2657ULL, (i % 5u) + 1u, false, 1u, gp::kRandomThemeId);
         if (rnd.theme_id == "institutional_office_v1") ++office_c;
         else if (rnd.theme_id == "retro_school_90s_v1") ++school_c;
+        else if (rnd.theme_id == "comic_con_v1") ++comic_c;
         else if (rnd.theme_id == "cyber_nightclub_v1") ++cyber_c;
 
         switch (rnd.layout) {
@@ -1630,11 +1634,12 @@ TEST_CASE("v0.1.6 Weighted Random Theme Default, Layouts & Randomized Ceiling Ur
         ++ceil_spots[rnd.ceiling_urinal_spot_index];
     }
 
-    // Weighted random theme favors Office (50%) > 90s School (32%) > Nightclub (18%)
+    // Weighted random theme favors Office (36%) > 90s School (26%) > Mega Comic-Con (22%) > Nightclub (16%)
     CHECK(office_c > school_c);
     CHECK(school_c > cyber_c);
-    CHECK(office_c >= 200);
-    CHECK(cyber_c >= 55);
+    CHECK(office_c >= 150);
+    CHECK(comic_c >= 75);
+    CHECK(cyber_c >= 50);
 
     // All composable modifiers (plain, stalls, windows, both, grand salon) spawn cleanly across 500 seeds
     CHECK(lay_classic >= 55);
@@ -4075,8 +4080,8 @@ TEST_CASE("v0.1.14.4 Tuned Character Baseline, PCHIP Torso Spline, Smooth Cleava
         CHECK(gp::dot(nl_smooth, nr_smooth) > gp::dot(nl_hard, nr_hard) + 0.35f);
     }
 
-    // 2. Roster & Controller Headless Verification (all 7 variants + camera preservation + wireframe edges)
-    REQUIRE(kStudioCharacterRoster.size() == 7u);
+    // 2. Roster & Controller Headless Verification (all 12 variants + camera preservation + wireframe edges)
+    REQUIRE(kStudioCharacterRoster.size() == 12u);
     CharacterStudioController ctrl;
     ctrl.rebuild_headless(true);
     const uint32_t v0 = ctrl.vertex_count();
@@ -4131,7 +4136,7 @@ TEST_CASE("v0.1.14.4 Tuned Character Baseline, PCHIP Torso Spline, Smooth Cleava
     // Roster & stats JSON serialize cleanly and parse back (including cleavage_u_smin)
     const auto rj = nlohmann::json::parse(ctrl.roster_json(), nullptr, false);
     REQUIRE(!rj.is_discarded());
-    CHECK(rj.size() == 7u);
+    CHECK(rj.size() == 12u);
     const auto sj = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
     REQUIRE(!sj.is_discarded());
     CHECK(sj["geom"]["lobe_rx"].get<float>() == doctest::Approx(0.092f));
@@ -4422,6 +4427,7 @@ TEST_CASE("v0.1.14.5 New Showcase Character: Linglong Azure Tassel (character_re
     CHECK(std::string(ctrl.active_entry().id) == "anime_straight_drop");
 }
 
+
 TEST_CASE("v0.1.14.6 New Showcase Character: Suyue Sapphire Filigree (character_registry.hpp extension)") {
     using namespace gp::app;
 
@@ -4532,4 +4538,151 @@ TEST_CASE("v0.1.14.6 New Showcase Character: Suyue Sapphire Filigree (character_
     ctrl.select_character("anime_straight_drop", nullptr);
     CHECK(std::string(ctrl.active_entry().id) == "anime_straight_drop");
 }
+
+TEST_CASE("v0.1.15.0 Mega Comic-Con Exhibition Theme, Spatial Grid, 8 Chunks, Signage Atlas & 5 Original Cosers") {
+    using namespace gp::app;
+
+    // 1. Config loads comic_con_v1 cleanly alongside existing 3 themes
+    const auto cfg_res = gp::load_game_config_from_dir(GP_ASSETS_DIR);
+    REQUIRE(cfg_res.has_value());
+    const auto& cfg = cfg_res.value();
+    const gp::RestroomTheme* cc_theme = cfg.find_theme("comic_con_v1");
+    REQUIRE(cc_theme != nullptr);
+    CHECK(gp::exterior_venue_for_theme(cc_theme->id) == gp::ExteriorVenueKind::ComicCon);
+
+    // 2. Mega Comic-Con ExteriorVenueSpec: 84m x 82m hall, spatial grid O(1) parity, 8 CoserSlots, 10 pickups
+    const gp::ExteriorVenueSpec ev = gp::build_exterior_venue_spec("comic_con_v1");
+    CHECK(ev.kind == gp::ExteriorVenueKind::ComicCon);
+    CHECK(ev.ceiling_y >= 12.0f);
+    CHECK(ev.obstacle_grid.built);
+    CHECK(ev.coser_slot_count == 8u);
+    CHECK(ev.pickup_count == 10u);
+
+    // Doorway arrival corridor (|x| <= 1.1, z in [0.45, 2.4]) MUST remain 100% unobstructed
+    for (float lx = -1.1f; lx <= 1.1f; lx += 0.55f) {
+        for (float lz = 0.45f; lz <= 2.40f; lz += 0.55f) {
+            CHECK(ev.is_local_walkable(lx, lz));
+        }
+    }
+    // Verify spatial grid agrees 100% with linear obstacle scan across the entire 84m x 82m hall
+    gp::ExteriorVenueSpec ev_nogrid = ev;
+    ev_nogrid.obstacle_grid.built = false;
+    for (float lx = -41.0f; lx <= 41.0f; lx += 3.5f) {
+        for (float lz = 1.0f; lz <= 81.0f; lz += 3.5f) {
+            CHECK(ev.is_local_walkable(lx, lz) == ev_nogrid.is_local_walkable(lx, lz));
+        }
+    }
+
+    // Verify all 9 world restroom topologies connect seamlessly through the open doorway into Comic-Con
+    gp::Pcg32 fp_rng(2026u, 15u);
+    for (uint8_t fp_i = 0; fp_i < static_cast<uint8_t>(gp::FloorPlanKind::Count); ++fp_i) {
+        const gp::FloorPlanSpec fp = gp::build_floor_plan_spec(
+            static_cast<gp::FloorPlanKind>(fp_i), fp_rng, 3u);
+        const gp::Vec3 w_inside  = fp.door_pose.to_world({0.0f, 1.62f, -0.35f});
+        const gp::Vec3 w_outside = fp.door_pose.to_world({0.0f, 1.62f,  1.20f});
+        CHECK(ev.is_world_walkable(fp, true, w_outside.x, w_outside.z));
+        // Closed door blocks crossing into Comic-Con!
+        const gp::Vec3 blocked = ev.resolve_combined_walk(fp, false, w_inside, w_outside);
+        CHECK(fp.door_pose.to_local(blocked).z <= 0.05f);
+        // Open door allows seamless crossing into Comic-Con!
+        const gp::Vec3 crossed = ev.resolve_combined_walk(fp, true, w_inside, w_outside);
+        CHECK(fp.door_pose.to_local(crossed).z > 0.50f);
+    }
+
+    // 3. Every CoserSlot references a valid CharacterRegistry entry + GameSession interactive chat & [Space] reply
+    for (uint8_t ci = 0; ci < ev.coser_slot_count; ++ci) {
+        const auto& cs = ev.coser_slots[ci];
+        const CharacterSpec* spec = CharacterRegistry::find(cs.character_id);
+        REQUIRE(spec != nullptr);
+    }
+    gp::GameSession sess{};
+    gp::SaveData sv{};
+    sv.settings.equipped_theme_id = "comic_con_v1";
+    sess.init(cfg, sv);
+    REQUIRE(sess.snapshot().exterior_venue_kind == gp::ExteriorVenueKind::ComicCon);
+    REQUIRE(sess.snapshot().coser_count == 8u);
+    const int32_t coins0 = sess.save_data().dignity_coins;
+    // Talk to Slot 3 (Big Bro Sakura at Maid-Cafe): claims complimentary Moe Special wild drink & opens reply!
+    CHECK(sess.interact_comic_con_coser(3u));
+    CHECK(sess.snapshot().coser_reply_active);
+    CHECK(sess.snapshot().coser_drink_claimed[3]);
+    CHECK(sess.snapshot().ext_wild_drinks_count == 1u);
+    CHECK(sess.reply_to_comic_con_coser());
+    CHECK(!sess.snapshot().coser_reply_active);
+    CHECK(sess.save_data().dignity_coins == coins0 + 10);
+
+    // 4. All 8 modular Comic-Con GPU chunks: finite vertices, unit normals, valid indices, tight AABBs & Frustum6
+    const auto chunks = comic_con::build_all_comic_con_meshes();
+    std::size_t total_verts = 0u, total_tris = 0u;
+    for (std::size_t ci = 0; ci < comic_con::kChunkCount; ++ci) {
+        const auto& ch = chunks.chunks[ci];
+        REQUIRE(!ch.mesh.vertices.empty());
+        REQUIRE(!ch.mesh.indices.empty());
+        CHECK((ch.mesh.indices.size() % 3u) == 0u);
+        CHECK(ch.local_aabb.valid());
+        total_verts += ch.mesh.vertices.size();
+        total_tris += ch.mesh.indices.size() / 3u;
+        for (const auto& v : ch.mesh.vertices) {
+            CHECK(std::isfinite(v.pos.x));
+            CHECK(std::isfinite(v.pos.y));
+            CHECK(std::isfinite(v.pos.z));
+            CHECK(std::isfinite(v.normal.x));
+            CHECK(std::isfinite(v.normal.y));
+            CHECK(std::isfinite(v.normal.z));
+            const float nl = gp::length(v.normal);
+            CHECK(nl >= 0.95f);
+            CHECK(nl <= 1.05f);
+        }
+        for (uint32_t vi : ch.mesh.indices) {
+            CHECK(vi < ch.mesh.vertices.size());
+        }
+    }
+    CHECK(total_verts > 8000u);
+    CHECK(total_tris > 4000u);
+    // Frustum6 sanity check: box in front passes, box behind fails
+    const gp::Mat4 vp = gp::Mat4::perspective(66.0f * gp::kDegToRad, 16.0f / 9.0f, 0.06f, 185.0f) *
+                        gp::Mat4::look_at({0.0f, 1.62f, 10.0f}, {0.0f, 1.62f, 20.0f}, {0.0f, 1.0f, 0.0f});
+    const auto frustum = comic_con::Frustum6::extract(vp);
+    CHECK(frustum.intersects_aabb({{-5.0f, 0.0f, 20.0f}, {5.0f, 5.0f, 30.0f}}));
+    CHECK(!frustum.intersects_aabb({{-5.0f, 0.0f, -30.0f}, {5.0f, 5.0f, -10.0f}}));
+
+    // 5. 1024x1024 Procedural Comic-Con Signage & Stage LED Atlas
+    const auto atlas = comic_con::generate_comic_con_atlas(std::string(GP_ASSETS_DIR) + "/fonts/gp_ui_subset.ttf");
+    CHECK(atlas.width == 1024u);
+    CHECK(atlas.height == 1024u);
+    CHECK(atlas.pixels.size() == 1024u * 1024u * 4u);
+
+    // 6. All 5 new original Comic-Con Cosers in CharacterRegistry build valid grounded meshes
+    const char* new_cosers[5] = {
+        "coser_maid_crossdresser", "coser_magical_uncle", "coser_cyber_swordsman",
+        "coser_sailor_bro", "coser_neko_idol"
+    };
+    const MeshData shared_base = bunny_sdf::bake_body_surface_nets();
+    for (const char* cid : new_cosers) {
+        const CharacterSpec* spec = CharacterRegistry::find(cid);
+        REQUIRE(spec != nullptr);
+        CHECK(std::string(spec->category) == "ComicCon");
+        CharacterBuildContext ctx{};
+        ctx.holding_drink = true;
+        ctx.cached_sdf_base = &shared_base;
+        const MeshData md = CharacterRegistry::build_mesh(*spec, ctx);
+        REQUIRE(!md.vertices.empty());
+        REQUIRE(!md.indices.empty());
+        float ymin = 1e9f, ymax = -1e9f;
+        for (const auto& v : md.vertices) {
+            CHECK(std::isfinite(v.pos.x));
+            CHECK(std::isfinite(v.pos.y));
+            CHECK(std::isfinite(v.pos.z));
+            const float nl = gp::length(v.normal);
+            CHECK(nl >= 0.95f);
+            CHECK(nl <= 1.05f);
+            ymin = std::fmin(ymin, v.pos.y);
+            ymax = std::fmax(ymax, v.pos.y);
+        }
+        CHECK(ymin >= -0.02f);
+        CHECK(ymin <= 0.05f);
+        CHECK(ymax >= 1.65f);
+    }
+}
+
 

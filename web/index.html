@@ -1355,7 +1355,7 @@
             if (iBtn) {
               const hasTarget = (data.hovered_target > 0) ||
                 (data.held_tissue && data.held_tissue !== 'none') ||
-                Boolean(data.auntie_reply) || Boolean(data.bunny_reply) || Boolean(data.school_npc_reply);
+                Boolean(data.auntie_reply) || Boolean(data.bunny_reply) || Boolean(data.school_npc_reply) || Boolean(data.coser_reply);
               iBtn.classList.toggle('ready', hasTarget);
             }
           }
@@ -1367,6 +1367,9 @@
             const ts = (data.tremble_sec || 0).toFixed(1);
             msg = data.locale === 'en-US' ? `LEGS SHAKING! ${ts}s LEFT — GET TO A URINAL!`
                 : (data.locale === 'zh-TW' ? `腿開始發抖了！還能硬撐 ${ts} 秒，快衝小便池！` : `腿开始发抖了！还能硬撑 ${ts} 秒，快冲小便池！`);
+          }
+          else if (data.beat === 0 && data.coser_reply && data.coser_reply_prompt) {
+            msg = data.coser_reply_prompt;
           }
           else if (data.beat === 0 && data.school_npc_reply) {
             const role = data.school_npc_reply_role || 0;

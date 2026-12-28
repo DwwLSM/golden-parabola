@@ -109,6 +109,7 @@ struct CharacterSpec {
 // Character builder headers are included AFTER CharacterBuildContext is defined above
 #include "app/characters/linglong_azure.hpp"
 #include "app/characters/suyue_sapphire.hpp"
+#include "app/characters/comic_con_cosers.hpp"
 
 namespace gp::app {
 
@@ -161,7 +162,7 @@ namespace detail {
 // Central Data-Driven Character Registry Table
 // (Append upcoming Comic-Con Cosers, School NPCs, or GlbAsset characters here!)
 // =============================================================================
-inline constexpr std::array<CharacterSpec, 7> kCharacterRegistry = {{
+inline constexpr std::array<CharacterSpec, 12> kCharacterRegistry = {{
     {
         "anime_straight_drop",
         "Anime Bunny — StraightDrop",
@@ -282,6 +283,96 @@ inline constexpr std::array<CharacterSpec, 7> kCharacterRegistry = {{
         rhi::CharacterShaderParams{},
         &suyue::build_suyue_sapphire,
         2
+    },
+    {
+        "coser_maid_crossdresser",
+        "Big Bro Sakura — Maid Crossdresser",
+        "ComicCon",
+        "comic_con",
+        "Maid-Cafe Pop-Up · Broad-Shouldered Frilly Maid + Pink Twin-Tails",
+        CharacterMeshSource::Procedural,
+        "",
+        7,
+        false,
+        false,
+        false,
+        CharacterRenderPath::StandardScene,
+        bunny_sdf::CharacterGeomParams{},
+        rhi::CharacterShaderParams{},
+        &comic_con_cosers::build_coser_maid_crossdresser,
+        0
+    },
+    {
+        "coser_magical_uncle",
+        "Uncle Starlight — Magical Girl",
+        "ComicCon",
+        "comic_con",
+        "Photo Plaza · Mustachioed Dad-Bod + Pastel Frilly Dress & Star Wand",
+        CharacterMeshSource::Procedural,
+        "",
+        8,
+        false,
+        false,
+        false,
+        CharacterRenderPath::StandardScene,
+        bunny_sdf::CharacterGeomParams{},
+        rhi::CharacterShaderParams{},
+        &comic_con_cosers::build_coser_magical_uncle,
+        0
+    },
+    {
+        "coser_cyber_swordsman",
+        "Zero-Blade — Cyber-Mecha Ronin",
+        "ComicCon",
+        "comic_con",
+        "Commercial A1 · Glowing Cyan Visor, Pauldron & Inspected Foam Katana",
+        CharacterMeshSource::Procedural,
+        "",
+        9,
+        false,
+        false,
+        false,
+        CharacterRenderPath::StandardScene,
+        bunny_sdf::CharacterGeomParams{},
+        rhi::CharacterShaderParams{},
+        &comic_con_cosers::build_coser_cyber_swordsman,
+        0
+    },
+    {
+        "coser_sailor_bro",
+        "Senpai Kev — Seifuku Crossdresser",
+        "ComicCon",
+        "comic_con",
+        "Restroom Queue · 1.88m Gym-Bro in JK Sailor Uniform w/ Merch Bag",
+        CharacterMeshSource::Procedural,
+        "",
+        10,
+        false,
+        false,
+        false,
+        CharacterRenderPath::StandardScene,
+        bunny_sdf::CharacterGeomParams{},
+        rhi::CharacterShaderParams{},
+        &comic_con_cosers::build_coser_sailor_bro,
+        0
+    },
+    {
+        "coser_neko_idol",
+        "Mimi — Starlight Neko Idol",
+        "ComicCon",
+        "comic_con",
+        "Center Stage · Stylized Anime NPR + Ruffled Idol Dress & Cat Ears",
+        CharacterMeshSource::Procedural,
+        "",
+        11,
+        false,
+        true,
+        false,
+        CharacterRenderPath::StylizedAnimeNPR,
+        bunny_sdf::CharacterGeomParams{},
+        rhi::CharacterShaderParams{},
+        &comic_con_cosers::build_coser_neko_idol,
+        0
     }
 }};
 

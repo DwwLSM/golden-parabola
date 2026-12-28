@@ -41,7 +41,67 @@ namespace gp {
 enum class ExteriorVenueKind : uint8_t {
     Office = 0,
     School90s,
-    Nightclub
+    Nightclub,
+    ComicCon
+};
+
+enum class CoserZoneId : uint8_t {
+    RestroomCorridor = 0,
+    GrandConcourse,
+    CommercialHall,
+    ArtistAlley,
+    CenterStagePlaza,
+    FoodAndRest
+};
+
+enum class CoserPoseTag : uint8_t {
+    IdleWave = 0,
+    PhotoPose,
+    TrayServe,
+    ArmsCrossed,
+    StageIdol,
+    QueueWait
+};
+
+[[nodiscard]] constexpr const char* coser_zone_id(CoserZoneId z) noexcept {
+    switch (z) {
+        case CoserZoneId::GrandConcourse:   return "grand_concourse";
+        case CoserZoneId::CommercialHall:   return "commercial_hall";
+        case CoserZoneId::ArtistAlley:      return "artist_alley";
+        case CoserZoneId::CenterStagePlaza: return "center_stage_plaza";
+        case CoserZoneId::FoodAndRest:      return "food_and_rest";
+        case CoserZoneId::RestroomCorridor:
+        default:                            return "restroom_corridor";
+    }
+}
+
+[[nodiscard]] constexpr const char* coser_pose_id(CoserPoseTag p) noexcept {
+    switch (p) {
+        case CoserPoseTag::PhotoPose:   return "photo_pose";
+        case CoserPoseTag::TrayServe:   return "tray_serve";
+        case CoserPoseTag::ArmsCrossed: return "arms_crossed";
+        case CoserPoseTag::StageIdol:   return "stage_idol";
+        case CoserPoseTag::QueueWait:   return "queue_wait";
+        case CoserPoseTag::IdleWave:
+        default:                        return "idle_wave";
+    }
+}
+
+// Zero-coupling data-driven Coser placement entry (references CharacterRegistry ID)
+struct CoserSlotSpec {
+    const char* character_id{"anime_straight_drop"};
+    const char* hover_key{"hover.coser.generic"};
+    const char* dialogue_key{"banter.coser.generic.0"};
+    const char* dialogue_alt_key{"banter.coser.generic.1"};
+    const char* reply_prompt_key{"hud.coser_reply_generic"};
+    const char* reply_banter_key{"banter.coser.reply.0"};
+    CoserZoneId zone{CoserZoneId::GrandConcourse};
+    CoserPoseTag pose{CoserPoseTag::IdleWave};
+    Vec3 local_pos{0.0f, 0.0f, 12.0f};
+    float default_yaw{kPi};
+    bool is_crossdresser_gag{false};
+    bool offers_drink_buff{false};
+    const char* drink_gift_banter_key{""};
 };
 
 enum class BunnyServerVariant : uint8_t {
@@ -166,6 +226,7 @@ enum class BunnyEarPose : uint8_t {
     switch (k) {
         case ExteriorVenueKind::School90s: return "school_90s";
         case ExteriorVenueKind::Nightclub: return "nightclub";
+        case ExteriorVenueKind::ComicCon:  return "comic_con";
         case ExteriorVenueKind::Office:
         default:                           return "office";
     }
@@ -174,6 +235,7 @@ enum class BunnyEarPose : uint8_t {
 [[nodiscard]] inline ExteriorVenueKind exterior_venue_for_theme(std::string_view theme_id) noexcept {
     if (theme_id == "retro_school_90s_v1") return ExteriorVenueKind::School90s;
     if (theme_id == "cyber_nightclub_v1")  return ExteriorVenueKind::Nightclub;
+    if (theme_id == "comic_con_v1")        return ExteriorVenueKind::ComicCon;
     return ExteriorVenueKind::Office;
 }
 
@@ -235,12 +297,59 @@ struct ExteriorWallBox {
     Vec3 bmax{};
 };
 
+// Fixed-capacity 2D Uniform Spatial Grid for O(1) collision queries in mega-scale venues
+struct ObstacleGrid2D {
+    static constexpr int kCellsX = 16;
+    static constexpr int kCellsZ = 16;
+    static constexpr int kCellCap = 12;
+
+    float min_x{-44.0f};
+    float min_z{0.0f};
+    float inv_cell_x{static_cast<float>(kCellsX) / 88.0f};
+    float inv_cell_z{static_cast<float>(kCellsZ) / 84.0f};
+    bool built{false};
+    std::array<uint8_t, static_cast<std::size_t>(kCellsX * kCellsZ)> counts{};
+    std::array<uint8_t, static_cast<std::size_t>(kCellsX * kCellsZ * kCellCap)> indices{};
+
+    void clear() noexcept {
+        built = false;
+        counts.fill(0u);
+    }
+
+    [[nodiscard]] int cell_x(float x) const noexcept {
+        const int c = static_cast<int>(std::floor((x - min_x) * inv_cell_x));
+        return (c < 0) ? 0 : ((c >= kCellsX) ? (kCellsX - 1) : c);
+    }
+
+    [[nodiscard]] int cell_z(float z) const noexcept {
+        const int c = static_cast<int>(std::floor((z - min_z) * inv_cell_z));
+        return (c < 0) ? 0 : ((c >= kCellsZ) ? (kCellsZ - 1) : c);
+    }
+
+    void insert(uint8_t obs_idx, const SolidObstacle2D& ob, float max_pad = 0.35f) noexcept {
+        const int x0 = cell_x(ob.min_x - max_pad);
+        const int x1 = cell_x(ob.max_x + max_pad);
+        const int z0 = cell_z(ob.min_z - max_pad);
+        const int z1 = cell_z(ob.max_z + max_pad);
+        for (int cz = z0; cz <= z1; ++cz) {
+            for (int cx = x0; cx <= x1; ++cx) {
+                const std::size_t cid = static_cast<std::size_t>(cz * kCellsX + cx);
+                if (counts[cid] < kCellCap) {
+                    indices[cid * kCellCap + counts[cid]] = obs_idx;
+                    ++counts[cid];
+                }
+            }
+        }
+    }
+};
+
 struct ExteriorVenueSpec {
-    static constexpr std::size_t kMaxZones = 4;
-    static constexpr std::size_t kMaxPortals = 4;
-    static constexpr std::size_t kMaxObstacles = 20;
-    static constexpr std::size_t kMaxWallBoxes = 28;
-    static constexpr std::size_t kMaxPickups = 10;
+    static constexpr std::size_t kMaxZones = 6;
+    static constexpr std::size_t kMaxPortals = 6;
+    static constexpr std::size_t kMaxObstacles = 96;
+    static constexpr std::size_t kMaxWallBoxes = 48;
+    static constexpr std::size_t kMaxPickups = 14;
+    static constexpr std::size_t kMaxCoserSlots = 16;
     static constexpr std::size_t kSchoolLockerCount = 7;
 
     [[nodiscard]] static constexpr float school_locker_center_x(uint8_t idx) noexcept {
@@ -273,6 +382,13 @@ struct ExteriorVenueSpec {
     // Scavengable wild drinks & Hold-It extension pickups in door_pose local space
     std::array<ExteriorPickupSpec, kMaxPickups> pickups{};
     uint8_t pickup_count{0};
+
+    // v0.1.15.0 Data-driven Comic-Con CoserSlot table (zero-coupling CharacterRegistry IDs!)
+    std::array<CoserSlotSpec, kMaxCoserSlots> coser_slots{};
+    uint8_t coser_slot_count{0};
+
+    // Fixed-capacity 2D spatial grid accelerating obstacle collision queries for mega-scale venues
+    ObstacleGrid2D obstacle_grid{};
 
     // Interactive Nightclub Bunny Girl Server NPC (in door_pose local space)
     bool has_bunny_girl{false};
@@ -333,6 +449,34 @@ struct ExteriorVenueSpec {
         pickups[pickup_count++] = p;
     }
 
+    void add_coser_slot(const CoserSlotSpec& slot) noexcept {
+        if (coser_slot_count >= kMaxCoserSlots) return;
+        coser_slots[coser_slot_count++] = slot;
+    }
+
+    void finalize_spatial_grid() noexcept {
+        obstacle_grid.clear();
+        if (obstacle_count == 0u || zone_count == 0u) return;
+        float bx0 = zones[0].min_x, bx1 = zones[0].max_x;
+        float bz0 = zones[0].min_z, bz1 = zones[0].max_z;
+        for (uint8_t i = 1u; i < zone_count; ++i) {
+            bx0 = std::fmin(bx0, zones[i].min_x);
+            bx1 = std::fmax(bx1, zones[i].max_x);
+            bz0 = std::fmin(bz0, zones[i].min_z);
+            bz1 = std::fmax(bz1, zones[i].max_z);
+        }
+        const float span_x = std::fmax(4.0f, (bx1 - bx0) + 2.0f);
+        const float span_z = std::fmax(4.0f, (bz1 - bz0) + 2.0f);
+        obstacle_grid.min_x = bx0 - 1.0f;
+        obstacle_grid.min_z = bz0 - 1.0f;
+        obstacle_grid.inv_cell_x = static_cast<float>(ObstacleGrid2D::kCellsX) / span_x;
+        obstacle_grid.inv_cell_z = static_cast<float>(ObstacleGrid2D::kCellsZ) / span_z;
+        for (uint8_t i = 0u; i < obstacle_count; ++i) {
+            obstacle_grid.insert(i, obstacles[i], 0.36f);
+        }
+        obstacle_grid.built = true;
+    }
+
     // Check walkability strictly in door_pose local XZ coordinates
     [[nodiscard]] bool is_local_walkable(float lx, float lz, float wall_margin = 0.34f, float obs_pad = 0.22f) const noexcept {
         bool in_area = false;
@@ -351,6 +495,22 @@ struct ExteriorVenueSpec {
             }
         }
         if (!in_area) return false;
+
+        if (obstacle_grid.built && obs_pad <= 0.36f) {
+            const int cx = obstacle_grid.cell_x(lx);
+            const int cz = obstacle_grid.cell_z(lz);
+            const std::size_t cid = static_cast<std::size_t>(cz * ObstacleGrid2D::kCellsX + cx);
+            const uint8_t cnt = obstacle_grid.counts[cid];
+            const std::size_t base = cid * ObstacleGrid2D::kCellCap;
+            for (uint8_t k = 0u; k < cnt; ++k) {
+                const auto& ob = obstacles[obstacle_grid.indices[base + k]];
+                if (lx > ob.min_x - obs_pad && lx < ob.max_x + obs_pad &&
+                    lz > ob.min_z - obs_pad && lz < ob.max_z + obs_pad) {
+                    return false;
+                }
+            }
+            return true;
+        }
 
         for (uint8_t i = 0; i < obstacle_count; ++i) {
             const auto& ob = obstacles[i];
@@ -878,8 +1038,366 @@ struct ExteriorVenueSpec {
             }
             break;
         }
+
+        case ExteriorVenueKind::ComicCon: {
+            // =================================================================
+            // MEGA COMIC-CON EXHIBITION HALL (84m x 82m footprint, 14.5m ceiling!)
+            //   Zone 5: Restroom Wing Corridor      x in [-10, 10], z in [0.06, 8.60]
+            //   Zone 1: Grand Concourse & Check-In  x in [-42, 42], z in [8.50, 22.0]
+            //   Zone 2: Main Exhibition Hall        x in [-42, 42], z in [22.0, 56.0]
+            //           (West Commercial A1-A4 + East Artist Alley B1-B6)
+            //   Zone 3: Center Stage & Photo Plaza  x in [-24, 24], z in [56.0, 82.0]
+            //   Zone 4: Food Court & Rest Wall      x in [-42,-24] & [24,42], z in [56, 82]
+            // =================================================================
+            v.ceiling_y = 14.5f;
+            v.add_zone(-10.0f, 10.0f,  0.06f,  8.65f); // Zone 5: Convention Restroom Wing
+            v.add_zone(-42.0f, 42.0f,  8.50f, 82.00f); // Mega Exhibition Hall Main Floor
+            v.add_portal(-7.20f, 7.20f, 7.50f, 9.60f); // Wide Grand Portal connecting Corridor <-> Mega Hall
+
+            // --- Zone 5 Obstacles: Restroom Queue & Luggage Rack (doorway |x|<=2.2 100% clear!) ---
+            v.add_obstacle( 2.60f,  8.40f,  1.80f,  5.20f, 1.85f); // Restroom Stanchion Queue + Waiting Attendees
+            v.add_obstacle(-9.20f, -5.60f,  1.20f,  4.80f, 1.95f); // Cosplay Prop & Luggage Drop Rack
+
+            // --- Zone 1 Obstacles: Grand Concourse, Entry Arch, Ticket Gates, Weapon Check, Lockers, Swag ---
+            v.add_obstacle( -6.80f,  -5.20f, 13.70f, 15.30f, 7.80f); // Welcome Arch West Pier
+            v.add_obstacle(  5.20f,   6.80f, 13.70f, 15.30f, 7.80f); // Welcome Arch East Pier
+            v.add_obstacle(-10.20f,  -8.60f, 12.10f, 13.10f, 2.60f); // West Map Directory Kiosk
+            v.add_obstacle(  8.60f,  10.20f, 12.10f, 13.10f, 2.60f); // East Map Directory Kiosk
+            v.add_obstacle(-34.50f, -18.50f, 11.40f, 16.40f, 1.35f); // Ticket Turnstile Gates & Zig-Zag Queue
+            v.add_obstacle(-15.50f,  -9.60f, 17.80f, 20.10f, 1.10f); // Bag-Check & Prop Weapon Inspection Desk
+            v.add_obstacle( 15.00f,  30.00f,  8.60f, 10.60f, 2.20f); // Cosplay Luggage Locker Bank
+            v.add_obstacle( 16.50f,  28.50f, 16.80f, 19.20f, 1.00f); // Freebie / Swag-Bag Distribution Tables
+
+            // --- Structural Steel I-Beam Columns (14m Grid; central promenade x in [-4, 4] stays wide open!) ---
+            for (float cz : {22.0f, 38.0f, 54.0f, 68.0f}) {
+                for (float cx : {-28.0f, -14.0f, 14.0f, 28.0f}) {
+                    // Skip columns that would crowd the stage front-view at ( +-14, 68 )
+                    if (cz > 65.0f && std::fabs(cx) < 16.0f) continue;
+                    v.add_obstacle(cx - 0.55f, cx + 0.55f, cz - 0.55f, cz + 0.55f, 14.5f);
+                }
+            }
+
+            // --- Zone 2W Obstacles: Commercial Booth Islands (A1-A4, generous 4.5m+ walkable aisles!) ---
+            v.add_obstacle(-35.20f, -24.80f, 25.40f, 34.60f, 4.80f); // A1: Mecha & Figure Vitrine Pavilion
+            v.add_obstacle(-20.40f,  -9.60f, 25.40f, 34.60f, 2.40f); // A2: Gacha / Capsule-Machine Corner
+            v.add_obstacle(-35.20f, -24.80f, 40.40f, 50.60f, 3.60f); // A3: Indie Game Demo Island
+            v.add_obstacle(-19.60f,  -9.00f, 40.40f, 49.60f, 3.40f); // A4: Maid-Cafe & Energy Sponsor Stall
+
+            // --- Zone 2E Obstacles: Artist Alley / Doujin Rows (B1-B6: 6 double-sided blocks = 24 tables!) ---
+            v.add_obstacle(  8.80f,  19.60f, 25.40f, 30.20f, 2.60f); // B1 Doujin Block
+            v.add_obstacle( 24.40f,  35.60f, 25.40f, 30.20f, 2.60f); // B2 Doujin Block
+            v.add_obstacle(  8.80f,  19.60f, 35.40f, 40.20f, 2.60f); // B3 Doujin Block
+            v.add_obstacle( 24.40f,  35.60f, 35.40f, 40.20f, 2.60f); // B4 Doujin Block
+            v.add_obstacle(  8.80f,  19.60f, 45.40f, 50.20f, 2.60f); // B5 Doujin Block
+            v.add_obstacle( 24.40f,  35.60f, 45.40f, 50.20f, 2.60f); // B6 Doujin Block
+
+            // --- Zone 3 Obstacles: Grand Center Stage, Speaker Towers, Crowd Barriers & Photo Tripods ---
+            v.add_obstacle(-15.20f,  15.20f, 68.80f, 80.60f, 10.5f); // Elevated Main Stage Deck + Backdrop
+            v.add_obstacle(-18.20f, -15.60f, 69.40f, 72.60f,  8.5f); // Left Line-Array Speaker Tower
+            v.add_obstacle( 15.60f,  18.20f, 69.40f, 72.60f,  8.5f); // Right Line-Array Speaker Tower
+            v.add_obstacle(-13.80f,  -2.20f, 65.80f, 66.50f,  1.25f); // Front Stage Crowd Barrier Left
+            v.add_obstacle(  2.20f,  13.80f, 65.80f, 66.50f,  1.25f); // Front Stage Crowd Barrier Right
+            v.add_obstacle( -9.60f,  -8.40f, 58.60f, 59.80f,  2.20f); // Photo Plaza Left Softbox & Tripod
+            v.add_obstacle(  8.40f,   9.60f, 58.60f, 59.80f,  2.20f); // Photo Plaza Right Softbox & Tripod
+
+            // --- Zone 4 Obstacles: West Food Court + East Vending Alley & Tired-Attendee Rest Wall ---
+            v.add_obstacle(-41.80f, -37.20f, 57.60f, 63.20f, 3.20f); // Bubble Tea Stall
+            v.add_obstacle(-41.80f, -37.20f, 64.60f, 70.20f, 3.20f); // Takoyaki Grill Stall
+            v.add_obstacle(-41.80f, -37.20f, 71.60f, 77.20f, 3.20f); // Ramen Express Stall
+            v.add_obstacle(-31.80f, -29.00f, 59.30f, 61.70f, 0.90f); // Food Court Dining Table 1
+            v.add_obstacle(-31.80f, -29.00f, 66.30f, 68.70f, 0.90f); // Food Court Dining Table 2
+            v.add_obstacle(-31.80f, -29.00f, 73.30f, 75.70f, 0.90f); // Food Court Dining Table 3
+            v.add_obstacle( 39.40f,  41.80f, 57.60f, 70.20f, 2.25f); // Vending Alley (6 Glowing Machines)
+            v.add_obstacle( 26.50f,  39.00f, 79.20f, 81.80f, 1.40f); // Tired-Attendee Rest Benches & Merch Bags
+
+            // --- Architectural Wall Boxes for Raycast Occlusion & Surface Tissue Sticking ---
+            v.add_wall_box({-10.00f, 0.0f,  0.04f}, { -0.55f,  4.2f,  0.08f}); // Restroom-side wall left
+            v.add_wall_box({  0.55f, 0.0f,  0.04f}, { 10.00f,  4.2f,  0.08f}); // Restroom-side wall right
+            v.add_wall_box({-10.08f, 0.0f,  0.06f}, { -9.96f,  4.2f,  8.65f}); // Corridor west wall
+            v.add_wall_box({  9.96f, 0.0f,  0.06f}, { 10.08f,  4.2f,  8.65f}); // Corridor east wall
+            v.add_wall_box({-42.00f, 0.0f,  8.42f}, { -7.50f, 14.5f,  8.56f}); // Main Hall south-west wall
+            v.add_wall_box({  7.50f, 0.0f,  8.42f}, { 42.00f, 14.5f,  8.56f}); // Main Hall south-east wall
+            v.add_wall_box({-42.10f, 0.0f,  8.50f}, {-41.96f, 14.5f, 82.00f}); // Main Hall west perimeter wall
+            v.add_wall_box({ 41.96f, 0.0f,  8.50f}, { 42.10f, 14.5f, 82.00f}); // Main Hall east perimeter wall
+            v.add_wall_box({-42.00f, 0.0f, 81.96f}, { 42.00f, 14.5f, 82.10f}); // Main Hall north perimeter wall
+
+            // --- 8 Data-Driven Comic-Con CoserSlots (3 Existing Showcase/Bunny + 5 Original Comic-Con Cosers!) ---
+            auto add_coser = [&](const CoserSlotSpec& slot) {
+                v.add_coser_slot(slot);
+                v.add_obstacle(slot.local_pos.x - 0.34f, slot.local_pos.x + 0.34f,
+                               slot.local_pos.z - 0.34f, slot.local_pos.z + 0.34f, 1.85f);
+            };
+            // Slot 0: Suyue (Existing Showcase Coser) welcoming guests at Grand Concourse!
+            add_coser({
+                "suyue_sapphire",
+                "hover.coser.suyue",
+                "banter.coser.suyue.0",
+                "banter.coser.suyue.1",
+                "hud.coser_reply_photo",
+                "banter.coser.suyue.reply",
+                CoserZoneId::GrandConcourse,
+                CoserPoseTag::IdleWave,
+                {-2.80f, 0.0f, 12.20f},
+                kPi - 0.25f,
+                false, false, ""
+            });
+            // Slot 1: Seifuku Crossdresser "Senpai Kev" near Restroom Wing Queue!
+            add_coser({
+                "coser_sailor_bro",
+                "hover.coser.sailor_bro",
+                "banter.coser.sailor_bro.0",
+                "banter.coser.sailor_bro.1",
+                "hud.coser_reply_crossdresser",
+                "banter.coser.sailor_bro.reply",
+                CoserZoneId::RestroomCorridor,
+                CoserPoseTag::QueueWait,
+                {-3.20f, 0.0f, 5.40f},
+                kPi + 0.40f,
+                true, false, ""
+            });
+            // Slot 2: Cyber-Mecha Ronin "Zero-Blade" at Commercial A1 Mecha Pavilion!
+            add_coser({
+                "coser_cyber_swordsman",
+                "hover.coser.cyber_ronin",
+                "banter.coser.cyber_ronin.0",
+                "banter.coser.cyber_ronin.1",
+                "hud.coser_reply_weapon",
+                "banter.coser.cyber_ronin.reply",
+                CoserZoneId::CommercialHall,
+                CoserPoseTag::ArmsCrossed,
+                {-22.40f, 0.0f, 30.00f},
+                kHalfPi,
+                false, false, ""
+            });
+            // Slot 3: Maid-Cafe Crossdresser "Big Bro Sakura" at A4 Maid-Cafe Pop-Up (serves Moe Energy drink!)
+            add_coser({
+                "coser_maid_crossdresser",
+                "hover.coser.maid_bro",
+                "banter.coser.maid_bro.0",
+                "banter.coser.maid_bro.1",
+                "hud.coser_reply_maid",
+                "banter.coser.maid_bro.reply",
+                CoserZoneId::CommercialHall,
+                CoserPoseTag::TrayServe,
+                {-7.60f, 0.0f, 45.00f},
+                kHalfPi,
+                true, true, "banter.coser.maid_bro.gift"
+            });
+            // Slot 4: Linglong (Existing Showcase Coser) gracing the Artist Alley Central Promenade!
+            add_coser({
+                "linglong_azure",
+                "hover.coser.linglong",
+                "banter.coser.linglong.0",
+                "banter.coser.linglong.1",
+                "hud.coser_reply_photo",
+                "banter.coser.linglong.reply",
+                CoserZoneId::ArtistAlley,
+                CoserPoseTag::PhotoPose,
+                {6.80f, 0.0f, 37.80f},
+                -kHalfPi,
+                false, false, ""
+            });
+            // Slot 5: Silver-Haired Anime Bunny Girl (Existing Featured Coser) at Photography Plaza West!
+            add_coser({
+                "anime_straight_drop",
+                "hover.coser.bunny_expo",
+                "banter.coser.bunny_expo.0",
+                "banter.coser.bunny_expo.1",
+                "hud.coser_reply_photo",
+                "banter.coser.bunny_expo.reply",
+                CoserZoneId::CenterStagePlaza,
+                CoserPoseTag::PhotoPose,
+                {-5.20f, 0.0f, 60.80f},
+                kPi + 0.25f,
+                false, false, ""
+            });
+            // Slot 6: Magical-Girl Crossdresser "Uncle Starlight" at Photography Plaza East!
+            add_coser({
+                "coser_magical_uncle",
+                "hover.coser.magical_uncle",
+                "banter.coser.magical_uncle.0",
+                "banter.coser.magical_uncle.1",
+                "hud.coser_reply_crossdresser",
+                "banter.coser.magical_uncle.reply",
+                CoserZoneId::CenterStagePlaza,
+                CoserPoseTag::PhotoPose,
+                {5.20f, 0.0f, 60.80f},
+                kPi - 0.25f,
+                true, false, ""
+            });
+            // Slot 7: Starlight Neko Idol "Mimi" (New NPR Idol Coser) fronting the Grand Center Stage!
+            add_coser({
+                "coser_neko_idol",
+                "hover.coser.neko_idol",
+                "banter.coser.neko_idol.0",
+                "banter.coser.neko_idol.1",
+                "hud.coser_reply_idol",
+                "banter.coser.neko_idol.reply",
+                CoserZoneId::CenterStagePlaza,
+                CoserPoseTag::StageIdol,
+                {0.00f, 0.0f, 63.80f},
+                kPi,
+                false, false, ""
+            });
+
+            // --- 10 Collectible Comic-Con Wild Drinks & Hold-It Extension Pickups across All Zones! ---
+            {
+                ExteriorPickupSpec p{};
+                p.id = "expo_moe_energy";
+                p.name_key = "pickup.expo_moe_energy.name";
+                p.banter_key = "banter.pickup.expo_moe_energy";
+                p.category = ExteriorPickupCategory::WildDrink;
+                p.mesh_kind = ExteriorPickupMeshKind::SodaCan;
+                p.local_pos = {-9.05f, 1.05f, 43.20f}; // A4 Maid-Cafe Counter
+                p.primary_color = {1.00f, 0.42f, 0.74f, 1.0f};
+                p.accent_color  = {1.00f, 0.96f, 0.98f, 1.0f};
+                p.add_duration_scale = 0.42f;
+                p.add_score_mult = 0.34f;
+                p.rhythm_combo_mult = 1.35f;
+                p.hold_it_bump = 0.12f;
+                p.has_tint_override = true;
+                p.stream_tint = {1.00f, 0.48f, 0.78f, 0.94f};
+                v.add_pickup(p);
+            }
+            {
+                ExteriorPickupSpec p{};
+                p.id = "expo_bubble_tea";
+                p.name_key = "pickup.expo_bubble_tea.name";
+                p.banter_key = "banter.pickup.expo_bubble_tea";
+                p.category = ExteriorPickupCategory::WildDrink;
+                p.mesh_kind = ExteriorPickupMeshKind::CoffeeCup;
+                p.local_pos = {-37.25f, 1.04f, 60.40f}; // Food Court Bubble Tea Stall
+                p.primary_color = {0.88f, 0.70f, 0.46f, 1.0f};
+                p.accent_color  = {0.18f, 0.12f, 0.10f, 1.0f};
+                p.add_duration_scale = 0.50f;
+                p.add_score_mult = 0.24f;
+                p.hold_it_bump = 0.15f;
+                p.has_tint_override = true;
+                p.stream_tint = {0.92f, 0.74f, 0.42f, 0.94f};
+                v.add_pickup(p);
+            }
+            {
+                ExteriorPickupSpec p{};
+                p.id = "expo_ramune_soda";
+                p.name_key = "pickup.expo_ramune_soda.name";
+                p.banter_key = "banter.pickup.expo_ramune_soda";
+                p.category = ExteriorPickupCategory::WildDrink;
+                p.mesh_kind = ExteriorPickupMeshKind::GlassBottle;
+                p.local_pos = {-37.25f, 1.04f, 67.40f}; // Food Court Takoyaki Stall
+                p.primary_color = {0.26f, 0.86f, 0.98f, 1.0f};
+                p.accent_color  = {0.98f, 0.99f, 1.00f, 1.0f};
+                p.add_duration_scale = 0.36f;
+                p.add_score_mult = 0.28f;
+                p.add_recoil_scatter = 0.009f;
+                p.hold_it_bump = 0.10f;
+                p.has_tint_override = true;
+                p.stream_tint = {0.36f, 0.90f, 1.00f, 0.92f};
+                v.add_pickup(p);
+            }
+            {
+                ExteriorPickupSpec p{};
+                p.id = "expo_gacha_elixir";
+                p.name_key = "pickup.expo_gacha_elixir.name";
+                p.banter_key = "banter.pickup.expo_gacha_elixir";
+                p.category = ExteriorPickupCategory::WildDrink;
+                p.mesh_kind = ExteriorPickupMeshKind::CocktailGlass;
+                p.local_pos = {-9.65f, 1.02f, 30.00f}; // A2 Gacha Prize Counter
+                p.primary_color = {0.98f, 0.78f, 0.16f, 1.0f};
+                p.accent_color  = {0.72f, 0.28f, 0.98f, 1.0f};
+                p.add_duration_scale = 0.44f;
+                p.add_score_mult = 0.42f;
+                p.hold_it_bump = 0.11f;
+                p.is_gamble = true;
+                v.add_pickup(p);
+            }
+            {
+                ExteriorPickupSpec p{};
+                p.id = "expo_vending_matcha";
+                p.name_key = "pickup.expo_vending_matcha.name";
+                p.banter_key = "banter.pickup.expo_vending_matcha";
+                p.category = ExteriorPickupCategory::WildDrink;
+                p.mesh_kind = ExteriorPickupMeshKind::SodaCan;
+                p.local_pos = {39.25f, 0.86f, 64.00f}; // East Vending Alley
+                p.primary_color = {0.28f, 0.76f, 0.34f, 1.0f};
+                p.accent_color  = {0.96f, 0.98f, 0.90f, 1.0f};
+                p.add_duration_scale = 0.38f;
+                p.add_score_mult = 0.22f;
+                p.hold_it_bump = 0.08f;
+                p.has_tint_override = true;
+                p.stream_tint = {0.42f, 0.88f, 0.40f, 0.94f};
+                v.add_pickup(p);
+            }
+            // 5 Hold-It Extension Pickups (Relief, Distraction Pause, Endurance!)
+            {
+                ExteriorPickupSpec p{};
+                p.id = "ext_expo_cooling_patch";
+                p.name_key = "pickup.ext_expo_cooling_patch.name";
+                p.banter_key = "banter.pickup.ext_expo_cooling_patch";
+                p.category = ExteriorPickupCategory::HoldItRelief;
+                p.mesh_kind = ExteriorPickupMeshKind::IcePack;
+                p.local_pos = {22.50f, 0.94f, 17.90f}; // Zone 1 Swag-Bag Table
+                p.primary_color = {0.30f, 0.84f, 1.00f, 1.0f};
+                p.accent_color  = {0.96f, 0.99f, 1.00f, 1.0f};
+                p.relief_drop = 0.28f;
+                v.add_pickup(p);
+            }
+            {
+                ExteriorPickupSpec p{};
+                p.id = "ext_expo_doujin_book";
+                p.name_key = "pickup.ext_expo_doujin_book.name";
+                p.banter_key = "banter.pickup.ext_expo_doujin_book";
+                p.category = ExteriorPickupCategory::HoldItPause;
+                p.mesh_kind = ExteriorPickupMeshKind::PaperBook;
+                p.local_pos = {14.20f, 0.84f, 25.55f}; // B1 Artist Alley Table
+                p.primary_color = {0.96f, 0.34f, 0.56f, 1.0f};
+                p.accent_color  = {1.00f, 0.94f, 0.36f, 1.0f};
+                p.pause_seconds = 7.5f;
+                v.add_pickup(p);
+            }
+            {
+                ExteriorPickupSpec p{};
+                p.id = "ext_expo_map_pamphlet";
+                p.name_key = "pickup.ext_expo_map_pamphlet.name";
+                p.banter_key = "banter.pickup.ext_expo_map_pamphlet";
+                p.category = ExteriorPickupCategory::HoldItPause;
+                p.mesh_kind = ExteriorPickupMeshKind::PaperBook;
+                p.local_pos = {-12.50f, 1.04f, 18.80f}; // Prop Weapon Inspection Desk
+                p.primary_color = {0.20f, 0.64f, 0.98f, 1.0f};
+                p.accent_color  = {0.98f, 0.98f, 0.96f, 1.0f};
+                p.pause_seconds = 6.5f;
+                v.add_pickup(p);
+            }
+            {
+                ExteriorPickupSpec p{};
+                p.id = "ext_expo_cosplay_belt";
+                p.name_key = "pickup.ext_expo_cosplay_belt.name";
+                p.banter_key = "banter.pickup.ext_expo_cosplay_belt";
+                p.category = ExteriorPickupCategory::HoldItEndurance;
+                p.mesh_kind = ExteriorPickupMeshKind::BeltRoll;
+                p.local_pos = {33.00f, 0.62f, 79.40f}; // East Rest Wall Bench
+                p.primary_color = {0.24f, 0.20f, 0.30f, 1.0f};
+                p.accent_color  = {0.98f, 0.82f, 0.24f, 1.0f};
+                p.rate_multiplier = 0.64f;
+                v.add_pickup(p);
+            }
+            {
+                ExteriorPickupSpec p{};
+                p.id = "ext_expo_mint_tin";
+                p.name_key = "pickup.ext_expo_mint_tin.name";
+                p.banter_key = "banter.pickup.ext_expo_mint_tin";
+                p.category = ExteriorPickupCategory::HoldItRelief;
+                p.mesh_kind = ExteriorPickupMeshKind::MintTin;
+                p.local_pos = {-30.40f, 0.84f, 67.50f}; // Food Court Dining Table 2
+                p.primary_color = {0.22f, 0.94f, 0.72f, 1.0f};
+                p.accent_color  = {0.96f, 0.99f, 0.99f, 1.0f};
+                p.relief_drop = 0.26f;
+                v.add_pickup(p);
+            }
+            break;
+        }
     }
 
+    v.finalize_spatial_grid();
     return v;
 }
 

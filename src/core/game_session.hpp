@@ -85,7 +85,8 @@ enum class LobbyTarget : uint8_t {
     BunnyGirlNpc,
     SchoolNpc,
     HandDryer,
-    SchoolLocker
+    SchoolLocker,
+    ComicConCoser
 };
 
 enum class CringeEndingType : uint8_t {
@@ -359,6 +360,17 @@ struct SessionSnapshot {
     float school_locker_jam_wiggle{0.0f};
     int8_t school_locker_jam_idx{-1};
     float hand_dryer_blast_timer{0.0f};
+
+    // v0.1.15.0 Mega Comic-Con Data-Driven CoserSlot Runtime State
+    int8_t hovered_coser_slot{-1};
+    uint8_t coser_count{0};
+    std::array<Vec3, ExteriorVenueSpec::kMaxCoserSlots> coser_pos{};
+    std::array<float, ExteriorVenueSpec::kMaxCoserSlots> coser_yaw{};
+    std::array<bool, ExteriorVenueSpec::kMaxCoserSlots> coser_talking{};
+    std::array<bool, ExteriorVenueSpec::kMaxCoserSlots> coser_drink_claimed{};
+    bool coser_reply_active{false};
+    float coser_reply_timer{0.0f};
+    int8_t coser_reply_slot{-1};
 
     // v0.1.12 Lobby / Exterior Hold-Shift Crouch State
     bool player_crouching{false};
@@ -1146,6 +1158,87 @@ public:
         ev.school_dean_default_yaw = dean_at_window ? kPi : kHalfPi;
         ev.school_has_classmate = has_classmate;
         sync_exterior_venue_snapshot();
+    }
+
+    // v0.1.15.0 Interactive Mega Comic-Con CoserSlot NPCs (Data-Driven Zero-Coupling!)
+    bool interact_comic_con_coser(uint8_t slot_idx, AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby ||
+            snap_.exterior_venue_kind != ExteriorVenueKind::ComicCon ||
+            slot_idx >= snap_.coser_count ||
+            slot_idx >= round_.exterior_venue.coser_slot_count) {
+            return false;
+        }
+        const auto& slot = round_.exterior_venue.coser_slots[slot_idx];
+        coser_talking_timer_[slot_idx] = 6.0f;
+        snap_.coser_talking[slot_idx] = true;
+        const Vec3 to_p = snap_.player_pos - snap_.coser_pos[slot_idx];
+        if (length_sq({to_p.x, 0.0f, to_p.z}) > 1e-4f) {
+            snap_.coser_yaw[slot_idx] = std::atan2(to_p.x, to_p.z);
+        }
+
+        const bool is_wet = (snap_.hold_it_stage == HoldItStage::WetPants || snap_.wet_pants);
+        const bool is_trem = (snap_.hold_it_stage == HoldItStage::Trembling);
+        const char* line_key = ((coser_talk_count_[slot_idx] & 1u) == 0u)
+            ? slot.dialogue_key
+            : slot.dialogue_alt_key;
+
+        if (is_wet) {
+            line_key = slot.is_crossdresser_gag ? "banter.coser.wet_crossdresser" : "banter.coser.wet_general";
+        } else if (is_trem) {
+            line_key = slot.is_crossdresser_gag ? "banter.coser.tremble_crossdresser" : "banter.coser.tremble_general";
+        } else if (slot.offers_drink_buff && !snap_.coser_drink_claimed[slot_idx]) {
+            snap_.coser_drink_claimed[slot_idx] = true;
+            snap_.last_pickup_name_key = "pickup.expo_maid_special.name";
+            apply_wild_drink_effects(
+                0.44f, 0.40f, 0.0f, 0.014f, 1.38f, 0.08f,
+                true, {1.00f, 0.48f, 0.78f, 0.94f}, false,
+                slot.drink_gift_banter_key, out_cues);
+            line_key = nullptr;
+        } else if (!snap_.coser_drink_claimed[slot_idx] && !slot.offers_drink_buff) {
+            // First chat with any non-vendor Coser grants a small photo-op morale Hold-It relief!
+            snap_.coser_drink_claimed[slot_idx] = true;
+            if (snap_.hold_it_stage == HoldItStage::Climbing) {
+                snap_.hold_it_tension = clamp_val(snap_.hold_it_tension - 0.08f, 0.0f, 1.0f);
+            }
+        }
+
+        ++coser_talk_count_[slot_idx];
+        if (line_key) emit_banter(line_key, true);
+
+        snap_.coser_reply_active = true;
+        snap_.coser_reply_timer = 5.5f;
+        snap_.coser_reply_slot = static_cast<int8_t>(slot_idx);
+        if (out_cues) out_cues->bunny_girl_chime = true;
+        else pending_bunny_chime_cue_ = true;
+        return true;
+    }
+
+    bool reply_to_comic_con_coser(AudioCueEvents* out_cues = nullptr) {
+        if (!snap_.coser_reply_active ||
+            snap_.exterior_venue_kind != ExteriorVenueKind::ComicCon ||
+            snap_.coser_reply_slot < 0 ||
+            snap_.coser_reply_slot >= static_cast<int8_t>(round_.exterior_venue.coser_slot_count)) {
+            return false;
+        }
+        const uint8_t idx = static_cast<uint8_t>(snap_.coser_reply_slot);
+        const auto& slot = round_.exterior_venue.coser_slots[idx];
+        snap_.coser_reply_active = false;
+        snap_.coser_reply_timer = 0.0f;
+        snap_.embarrassment = std::fmax(0.0f, snap_.embarrassment - 15.0f);
+        if (snap_.hold_it_stage == HoldItStage::Climbing) {
+            snap_.hold_it_tension = std::fmax(0.0f, snap_.hold_it_tension - 0.07f);
+        }
+        if (!coser_replied_this_round_) {
+            coser_replied_this_round_ = true;
+            save_.dignity_coins += 10;
+            emit_banter(slot.reply_banter_key, true);
+        } else {
+            emit_banter("banter.coser.reply_again", true);
+        }
+        coser_talking_timer_[idx] = std::fmin(coser_talking_timer_[idx], 1.5f);
+        if (out_cues) out_cues->bunny_girl_chime = true;
+        else pending_bunny_chime_cue_ = true;
+        return true;
     }
 
     // Interactive Sink:
@@ -2173,6 +2266,29 @@ private:
             }
         }
 
+        // 10. v0.1.15.0 Mega Comic-Con Data-Driven CoserSlots (within comfortable 5.2m reach)
+        int8_t best_coser = -1;
+        if (snap_.exterior_venue_kind == ExteriorVenueKind::ComicCon) {
+            for (uint8_t ci = 0; ci < snap_.coser_count && ci < ExteriorVenueSpec::kMaxCoserSlots; ++ci) {
+                const Vec3 cp = snap_.coser_pos[ci];
+                float ct = 0.0f;
+                if (ray_hits_aabb(snap_.player_pos, dir,
+                                  {cp.x - 0.38f, 0.00f, cp.z - 0.38f},
+                                  {cp.x + 0.38f, 1.92f, cp.z + 0.38f}, ct) &&
+                    ct < best_t && ct <= 5.2f) {
+                    best_t = ct;
+                    best = LobbyTarget::ComicConCoser;
+                    best_urinal = -1;
+                    best_stall = -1;
+                    best_piano_key = -1;
+                    best_pickup = -1;
+                    best_school_npc = -1;
+                    best_locker = -1;
+                    best_coser = static_cast<int8_t>(ci);
+                }
+            }
+        }
+
         snap_.hovered_target = best;
         snap_.hovered_urinal_index = best_urinal;
         snap_.hovered_stall_index = best_stall;
@@ -2180,6 +2296,7 @@ private:
         snap_.hovered_pickup_index = best_pickup;
         snap_.hovered_school_npc = best_school_npc;
         snap_.hovered_school_locker = best_locker;
+        snap_.hovered_coser_slot = best_coser;
     }
 
     void advance_hold_it_tension(float dt, float rate, AudioCueEvents& cues) noexcept {
@@ -2215,6 +2332,7 @@ private:
                     const char* vk = "banter.wet_pants_office";
                     if (snap_.exterior_venue_kind == ExteriorVenueKind::School90s) vk = "banter.wet_pants_school";
                     else if (snap_.exterior_venue_kind == ExteriorVenueKind::Nightclub) vk = "banter.wet_pants_nightclub";
+                    else if (snap_.exterior_venue_kind == ExteriorVenueKind::ComicCon) vk = "banter.wet_pants_comic_con";
                     emit_banter(vk, true);
                 } else {
                     emit_banter("banter.wet_pants.0", true);
@@ -2341,6 +2459,35 @@ private:
                 snap_.school_npc_reply_active = false;
             }
         }
+
+        // 5. v0.1.15.0 Mega Comic-Con CoserSlot smooth facing & reply timer
+        if (snap_.exterior_venue_kind == ExteriorVenueKind::ComicCon) {
+            if (snap_.coser_reply_active) {
+                snap_.coser_reply_timer = std::fmax(0.0f, snap_.coser_reply_timer - dt);
+                if (snap_.coser_reply_timer <= 0.0f) {
+                    snap_.coser_reply_active = false;
+                }
+            }
+            const auto& fp_c = round_.floor_plan;
+            const auto& ev_c = round_.exterior_venue;
+            for (uint8_t ci = 0; ci < snap_.coser_count && ci < ev_c.coser_slot_count; ++ci) {
+                if (coser_talking_timer_[ci] > 0.0f) {
+                    coser_talking_timer_[ci] = std::fmax(0.0f, coser_talking_timer_[ci] - dt);
+                    snap_.coser_talking[ci] = (coser_talking_timer_[ci] > 0.0f);
+                    const Vec3 to_p = snap_.player_pos - snap_.coser_pos[ci];
+                    if (length_sq({to_p.x, 0.0f, to_p.z}) > 1e-4f) {
+                        snap_.coser_yaw[ci] = std::atan2(to_p.x, to_p.z);
+                    }
+                } else {
+                    snap_.coser_talking[ci] = false;
+                    const float def_yaw = fp_c.door_pose.yaw + ev_c.coser_slots[ci].default_yaw;
+                    float dy = def_yaw - snap_.coser_yaw[ci];
+                    while (dy >  kPi) dy -= kTwoPi;
+                    while (dy < -kPi) dy += kTwoPi;
+                    snap_.coser_yaw[ci] += dy * clamp_val(dt * 3.2f, 0.0f, 1.0f);
+                }
+            }
+        }
     }
 
     void step_lobby(float dt, const SemanticInputFrame& in, bool pulse, bool secondary, bool interact, bool primary_click, bool first_substep, AudioCueEvents& cues) {
@@ -2349,8 +2496,12 @@ private:
             if (emit_banter("banter.open_door.1", false)) open_door_banter_done_ = true;
         }
         // 3-Stage Hold-It Progression (stops once player has finished urinating in post_aim_phase!)
+        // In the massive 84m x 82m Comic-Con exhibition hall, slow tension pace while exploring outside so players
+        // can genuinely tour booths, chat with cosers & scavenge drinks before dashing back to the restroom!
         if (!snap_.post_aim_phase) {
-            advance_hold_it_tension(dt, 0.036f, cues);
+            const float expo_pace = (snap_.exterior_venue_kind == ExteriorVenueKind::ComicCon &&
+                                     snap_.player_outside_restroom) ? 0.42f : 1.0f;
+            advance_hold_it_tension(dt, 0.036f * expo_pace, cues);
         }
 
         // Apply per-frame relative mouse/touch look delta exactly once per rendered frame
@@ -2406,7 +2557,9 @@ private:
 
         const auto& fp = round_.floor_plan;
         const float crouch_t = clamp_val((kStandEyeY - snap_.player_eye_height) / (kStandEyeY - kCrouchEyeY), 0.0f, 1.0f);
-        const float walk_speed = lerp_f(2.6f, 1.50f, crouch_t);
+        const bool in_mega_hall = (snap_.exterior_venue_kind == ExteriorVenueKind::ComicCon &&
+                                   snap_.player_outside_restroom);
+        const float walk_speed = in_mega_hall ? lerp_f(5.4f, 2.20f, crouch_t) : lerp_f(2.6f, 1.50f, crouch_t);
         const float sy = std::sin(snap_.player_yaw);
         const float cy = std::cos(snap_.player_yaw);
         const Vec3 fwd{sy, 0.0f, -cy};
@@ -2437,7 +2590,11 @@ private:
         // Update contextual diegetic raycast hover target
         update_lobby_raycast();
 
-        // Quick [Space] replies to Talkable Cleaning Auntie, Nightclub Bunny Girl, OR School NPCs take priority over Rush!
+        // Quick [Space] replies to Comic-Con Cosers, Cleaning Auntie, Nightclub Bunny Girl, OR School NPCs!
+        if (pulse && snap_.coser_reply_active) {
+            (void)reply_to_comic_con_coser(&cues);
+            return;
+        }
         if (pulse && snap_.school_npc_reply_active) {
             (void)reply_to_school_npc(&cues);
             return;
@@ -2500,6 +2657,10 @@ private:
         // Contextual [E / Click] interact with hovered diegetic station OR stick held Dry/Wet tissue onto any surface!
         if (interact || primary_click) {
             if (snap_.held_tissue != HeldTissueState::None) {
+                if (snap_.hovered_target == LobbyTarget::ComicConCoser && snap_.hovered_coser_slot >= 0) {
+                    (void)interact_comic_con_coser(static_cast<uint8_t>(snap_.hovered_coser_slot), &cues);
+                    return;
+                }
                 if (snap_.hovered_target == LobbyTarget::SchoolNpc && snap_.hovered_school_npc >= 0) {
                     (void)interact_school_npc(static_cast<SchoolNpcRole>(snap_.hovered_school_npc), &cues);
                     return;
@@ -2534,6 +2695,10 @@ private:
                 }
             }
 
+            if (snap_.hovered_target == LobbyTarget::ComicConCoser && snap_.hovered_coser_slot >= 0) {
+                (void)interact_comic_con_coser(static_cast<uint8_t>(snap_.hovered_coser_slot), &cues);
+                return;
+            }
             if (snap_.hovered_target == LobbyTarget::SchoolNpc && snap_.hovered_school_npc >= 0) {
                 (void)interact_school_npc(static_cast<SchoolNpcRole>(snap_.hovered_school_npc), &cues);
                 return;
@@ -3831,6 +3996,28 @@ private:
             snap_.school_locker_looted[li] = lk.looted;
             snap_.school_locker_content[li] = static_cast<uint8_t>(lk.content);
         }
+
+        // Sync v0.1.15.0 Mega Comic-Con CoserSlots
+        snap_.hovered_coser_slot = -1;
+        snap_.coser_count = ev.coser_slot_count;
+        snap_.coser_reply_active = false;
+        snap_.coser_reply_timer = 0.0f;
+        snap_.coser_reply_slot = -1;
+        coser_replied_this_round_ = false;
+        coser_talking_timer_.fill(0.0f);
+        coser_talk_count_.fill(0u);
+        for (std::size_t ci = 0; ci < ExteriorVenueSpec::kMaxCoserSlots; ++ci) {
+            if (ci < ev.coser_slot_count) {
+                const auto& cs = ev.coser_slots[ci];
+                snap_.coser_pos[ci] = fp.door_pose.to_world(cs.local_pos);
+                snap_.coser_yaw[ci] = fp.door_pose.yaw + cs.default_yaw;
+            } else {
+                snap_.coser_pos[ci] = {};
+                snap_.coser_yaw[ci] = 0.0f;
+            }
+            snap_.coser_talking[ci] = false;
+            snap_.coser_drink_claimed[ci] = false;
+        }
     }
 
     void apply_wild_drink_effects(
@@ -3990,6 +4177,9 @@ private:
     bool pending_locker_creak_cue_{false};
     bool school_npc_replied_this_round_{false};
     bool school_pa_banter_done_{false};
+    std::array<float, ExteriorVenueSpec::kMaxCoserSlots> coser_talking_timer_{};
+    std::array<uint32_t, ExteriorVenueSpec::kMaxCoserSlots> coser_talk_count_{};
+    bool coser_replied_this_round_{false};
     InputMode last_input_mode_{InputMode::Desktop};
     GameBeat pre_pause_beat_{GameBeat::Lobby};
     GameBeat pre_modal_beat_{GameBeat::Lobby};

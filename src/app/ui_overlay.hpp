@@ -297,6 +297,12 @@ public:
             dyn_banner = tbuf;
             banner_text = dyn_banner;
             banner_border = {1.0f, 0.26f, 0.22f, 1.0f};
+        } else if (sn.beat == GameBeat::Lobby && sn.coser_reply_active &&
+                   sn.coser_reply_slot >= 0 &&
+                   sn.coser_reply_slot < static_cast<int8_t>(session.current_round().exterior_venue.coser_slot_count)) {
+            const auto& cs = session.current_round().exterior_venue.coser_slots[static_cast<std::size_t>(sn.coser_reply_slot)];
+            banner_text = loc.get(cs.reply_prompt_key);
+            banner_border = {0.26f, 0.90f, 1.00f, 1.0f};
         } else if (sn.beat == GameBeat::Lobby && sn.school_npc_reply_active) {
             const char* rk = "hud.school_reply_keeper";
             if (sn.school_npc_reply_role == SchoolNpcRole::PeekingDean) rk = "hud.school_reply_dean";
@@ -574,6 +580,11 @@ public:
                 return std::string(loc.get(sn.bunny_girl_drink_claimed ? "hover.bunny_uncle_chat" : "hover.bunny_uncle_drink"));
             }
             return std::string(loc.get(sn.bunny_girl_drink_claimed ? "hover.bunny_chat" : "hover.bunny_drink"));
+        }
+        if (sn.hovered_target == LobbyTarget::ComicConCoser && sn.hovered_coser_slot >= 0 &&
+            sn.hovered_coser_slot < static_cast<int8_t>(session.current_round().exterior_venue.coser_slot_count)) {
+            const auto& cs = session.current_round().exterior_venue.coser_slots[static_cast<std::size_t>(sn.hovered_coser_slot)];
+            return std::string(loc.get(cs.hover_key));
         }
         if (sn.hovered_target == LobbyTarget::SchoolNpc && sn.hovered_school_npc >= 0) {
             if (sn.hovered_school_npc == 0) {

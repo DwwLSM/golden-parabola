@@ -14,6 +14,8 @@
 // =============================================================================
 
 #include "app/character_studio.hpp"
+#include "app/comic_con/comic_con_graphics.hpp"
+#include "app/comic_con/comic_con_types.hpp"
 #include "app/exterior_mesh_builder.hpp"
 #include "app/hud_renderer.hpp"
 #include "app/mesh_builder.hpp"
@@ -89,6 +91,12 @@ struct AppState {
     gp::rhi::TextureHandle tex_studio_alt_face{};
     gp::rhi::TextureHandle tex_studio_face2{};
     gp::rhi::TextureHandle tex_school_atlas{};
+    gp::rhi::TextureHandle tex_comic_con_atlas{};
+    std::array<gp::rhi::MeshHandle, gp::app::comic_con::kChunkCount> mesh_comic_con_chunks{};
+    std::array<gp::app::comic_con::Aabb3, gp::app::comic_con::kChunkCount> comic_con_chunk_aabbs{};
+    std::array<float, gp::app::comic_con::kChunkCount> comic_con_chunk_gloss{};
+    std::array<gp::rhi::MeshHandle, gp::app::CharacterRegistry::count()> mesh_registry_chars{};
+    bool comic_con_built{false};
     gp::rhi::MeshHandle mesh_school_panels{};
     gp::rhi::MeshHandle mesh_school_glass{};
     gp::rhi::MeshHandle mesh_school_fan{};
@@ -355,6 +363,50 @@ void apply_audio_settings(AppState& app) {
     app.audio.set_volumes(st.master_volume, st.bgm_volume, st.sfx_volume);
 }
 
+void ensure_comic_con_assets(AppState& app) {
+    if (app.comic_con_built) return;
+    const auto cc = gp::app::comic_con::build_all_comic_con_meshes();
+    for (std::size_t ci = 0; ci < gp::app::comic_con::kChunkCount; ++ci) {
+        const auto& ch = cc.chunks[ci];
+        app.comic_con_chunk_aabbs[ci] = ch.local_aabb;
+        app.comic_con_chunk_gloss[ci] = ch.glossiness;
+        if (!ch.mesh.indices.empty()) {
+            app.mesh_comic_con_chunks[ci] = app.rhi.create_static_mesh(ch.mesh.vertices, ch.mesh.indices);
+        }
+    }
+    const auto atlas = gp::app::comic_con::generate_comic_con_atlas(app.assets_dir + "/fonts/gp_ui_subset.ttf");
+    app.tex_comic_con_atlas = app.rhi.create_texture_rgba8(atlas.width, atlas.height, atlas.pixels.data(), true);
+
+    if (!app.tex_studio_alt_face.valid()) {
+        const auto alt_img = gp::app::bunny_head::generate_anime_face_texture(gp::app::linglong::face_recipe());
+        app.tex_studio_alt_face = app.rhi.create_texture_rgba8(alt_img.width, alt_img.height, alt_img.pixels.data(), true);
+    }
+    if (!app.tex_studio_face2.valid()) {
+        const auto f2_img = gp::app::bunny_head::generate_anime_face_texture(gp::app::suyue::face_recipe());
+        app.tex_studio_face2 = app.rhi.create_texture_rgba8(f2_img.width, f2_img.height, f2_img.pixels.data(), true);
+    }
+
+    // Lazily build & cache every CharacterRegistry entry referenced by Comic-Con CoserSlots ONCE!
+    // Share ONE baked SDF torso across all NPR characters (Bunny, Linglong, Suyue, Neko Idol) for fast load!
+    const gp::app::MeshData shared_sdf_base = gp::app::bunny_sdf::bake_body_surface_nets();
+    const auto& ev = app.session.current_round().exterior_venue;
+    const auto all_specs = gp::app::CharacterRegistry::all();
+    for (uint8_t si = 0; si < ev.coser_slot_count; ++si) {
+        const auto* spec = gp::app::CharacterRegistry::find(ev.coser_slots[si].character_id);
+        if (!spec) continue;
+        const std::size_t idx = static_cast<std::size_t>(spec - all_specs.data());
+        if (idx >= app.mesh_registry_chars.size() || app.mesh_registry_chars[idx].valid()) continue;
+        gp::app::CharacterBuildContext ctx{};
+        ctx.holding_drink = true;
+        ctx.cached_sdf_base = &shared_sdf_base;
+        const auto md = gp::app::CharacterRegistry::build_mesh(*spec, ctx);
+        if (!md.indices.empty()) {
+            app.mesh_registry_chars[idx] = app.rhi.create_static_mesh(md.vertices, md.indices);
+        }
+    }
+    app.comic_con_built = true;
+}
+
 void apply_active_theme(AppState& app) {
     const auto& theme = app.session.current_theme();
     const auto& rnd = app.session.current_round();
@@ -402,7 +454,9 @@ void apply_active_theme(AppState& app) {
     if (theme_changed || school_changed) {
         app.school_locker_angle_smooth.fill(0.0f);
         replace(app.mesh_exterior_venue, gp::app::build_exterior_venue_mesh(rnd.exterior_venue));
-        if (ev_cur.kind == gp::ExteriorVenueKind::School90s) {
+        if (ev_cur.kind == gp::ExteriorVenueKind::ComicCon) {
+            ensure_comic_con_assets(app);
+        } else if (ev_cur.kind == gp::ExteriorVenueKind::School90s) {
             replace(app.mesh_school_glass, gp::app::build_school_glass_mesh(ev_cur.school_mood));
             const auto atlas = gp::app::school_gfx::generate_school_atlas(
                 ev_cur.school_mood, ev_cur.school_chalkboard, ev_cur.school_motto_variant,
@@ -872,7 +926,7 @@ void poll_events(AppState& app) {
         if (app.touch_interact_queued) {
             const auto& sn_t = app.session.snapshot();
             if (cur_beat == gp::GameBeat::Lobby &&
-                (sn_t.auntie_reply_active || sn_t.bunny_girl_reply_active || sn_t.school_npc_reply_active)) {
+                (sn_t.auntie_reply_active || sn_t.bunny_girl_reply_active || sn_t.school_npc_reply_active || sn_t.coser_reply_active)) {
                 app.frame_input.pulse_pressed = true;
             } else if (cur_beat == gp::GameBeat::Lobby && sn_t.hovered_target == gp::LobbyTarget::PianoKey) {
                 app.frame_input.primary_click_pressed = true;
@@ -1157,7 +1211,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
     const gp::Vec3 cam_up = gp::normalize_safe(gp::cross(cam_right, cam_fwd), {0.0f, 1.0f, 0.0f});
 
     const float aspect = static_cast<float>(w) / static_cast<float>(h > 0 ? h : 1);
-    const gp::Mat4 proj = gp::Mat4::perspective(app.fov_deg_smooth * gp::kDegToRad, aspect, 0.05f, 64.0f);
+    const gp::Mat4 proj = gp::Mat4::perspective(app.fov_deg_smooth * gp::kDegToRad, aspect, 0.06f, 185.0f);
     const gp::Mat4 view = gp::Mat4::look_at(app.cam_eye_smooth, app.cam_target_smooth, {0.0f, 1.0f, 0.0f});
 
     gp::rhi::SceneUniforms u{};
@@ -1211,6 +1265,13 @@ void render_scene(AppState& app, int w, int h, float dt) {
                 u.glossiness = 0.18f;
             }
             u.light_level = 1.0f;
+        } else if (ev.kind == gp::ExteriorVenueKind::ComicCon) {
+            // Bright skylight convention center lighting + crisp 45-deg front-side key for NPR Cosers!
+            u.light_dir = fp.door_pose.dir_to_world(gp::normalize_safe({-0.44f, 0.78f, -0.44f}, {0.0f, 1.0f, 0.0f}));
+            u.ambient_color = {0.48f, 0.50f, 0.56f};
+            u.light_color = {0.98f, 0.99f, 1.00f};
+            u.light_level = 1.0f;
+            u.glossiness = 0.28f;
         } else {
             u.ambient_color = {0.38f, 0.41f, 0.40f};
             u.light_color = {0.96f, 0.99f, 1.00f};
@@ -1220,7 +1281,66 @@ void render_scene(AppState& app, int w, int h, float dt) {
         const gp::Mat4 door_frame_mat = fp.door_pose.to_mat4();
         u.model = door_frame_mat;
         u.highlight_boost = 0.0f;
-        app.rhi.draw_scene_mesh(app.mesh_exterior_venue, u);
+        if (ev.kind == gp::ExteriorVenueKind::ComicCon) {
+            ensure_comic_con_assets(app);
+            const auto frustum = gp::app::comic_con::Frustum6::extract(u.view_proj);
+            // 1. Opaque per-zone chunks (0..5) with O(1) 6-plane AABB frustum culling!
+            for (std::size_t ci = 0; ci < static_cast<std::size_t>(gp::app::comic_con::ChunkId::TranslucentAccents); ++ci) {
+                if (!app.mesh_comic_con_chunks[ci].valid()) continue;
+                const auto world_box = app.comic_con_chunk_aabbs[ci].transformed(fp.door_pose);
+                if (!frustum.intersects_aabb(world_box, 1.5f)) continue;
+                u.glossiness = app.comic_con_chunk_gloss[ci];
+                app.rhi.draw_scene_mesh(app.mesh_comic_con_chunks[ci], u);
+            }
+            // 2. Textured 3D Signage & Giant Stage LED Screen (Chunk 7)
+            constexpr std::size_t kSignIdx = static_cast<std::size_t>(gp::app::comic_con::ChunkId::SignagePanels);
+            if (app.mesh_comic_con_chunks[kSignIdx].valid() && app.tex_comic_con_atlas.valid()) {
+                const auto sign_box = app.comic_con_chunk_aabbs[kSignIdx].transformed(fp.door_pose);
+                if (frustum.intersects_aabb(sign_box, 1.5f)) {
+                    u.glossiness = 0.16f;
+                    app.rhi.draw_textured_3d_mesh(app.mesh_comic_con_chunks[kSignIdx], app.tex_comic_con_atlas, u);
+                }
+            }
+            // 3. Data-Driven Comic-Con CoserSlots (zero-coupling CharacterRegistry rendering + frustum culling!)
+            const auto all_specs = gp::app::CharacterRegistry::all();
+            for (uint8_t si = 0; si < sn.coser_count && si < ev.coser_slot_count; ++si) {
+                const auto& cs = ev.coser_slots[si];
+                const auto* spec = gp::app::CharacterRegistry::find(cs.character_id);
+                if (!spec) continue;
+                const std::size_t ridx = static_cast<std::size_t>(spec - all_specs.data());
+                if (ridx >= app.mesh_registry_chars.size() || !app.mesh_registry_chars[ridx].valid()) continue;
+                const gp::Vec3 cp = sn.coser_pos[si];
+                gp::app::comic_con::Aabb3 cbox{{cp.x - 0.65f, cp.y, cp.z - 0.65f},
+                                               {cp.x + 0.65f, cp.y + 2.15f, cp.z + 0.65f}};
+                if (!frustum.intersects_aabb(cbox, 0.5f)) continue;
+
+                const bool chov = (sn.beat == gp::GameBeat::Lobby &&
+                                   sn.hovered_target == gp::LobbyTarget::ComicConCoser &&
+                                   sn.hovered_coser_slot == static_cast<int8_t>(si));
+                const float sway = sn.coser_talking[si]
+                    ? 0.0f
+                    : (0.030f * std::sin(app.time_sec * 1.9f + static_cast<float>(si) * 1.3f));
+                const float bob = (spec->render_path == gp::app::CharacterRenderPath::StylizedAnimeNPR)
+                    ? 0.0f
+                    : (0.008f * std::sin(app.time_sec * 3.2f + static_cast<float>(si)));
+                u.model = gp::Mat4::translate({cp.x, cp.y + bob, cp.z}) * gp::Mat4::rotate_y(sn.coser_yaw[si] + sway);
+                u.highlight_boost = chov ? (pulse_hl * 0.65f) : 0.0f;
+                if (spec->render_path == gp::app::CharacterRenderPath::StylizedAnimeNPR) {
+                    u.glossiness = 0.52f;
+                    gp::rhi::TextureHandle ftex = app.tex_bunny_face;
+                    if (spec->face_variant == 1u && app.tex_studio_alt_face.valid()) ftex = app.tex_studio_alt_face;
+                    else if (spec->face_variant == 2u && app.tex_studio_face2.valid()) ftex = app.tex_studio_face2;
+                    app.rhi.draw_bunny_mesh(app.mesh_registry_chars[ridx], ftex, app.tex_bunny_face_sdf, u, true);
+                } else {
+                    u.glossiness = 0.28f;
+                    app.rhi.draw_scene_mesh(app.mesh_registry_chars[ridx], u);
+                }
+            }
+            u.model = door_frame_mat;
+            u.highlight_boost = 0.0f;
+        } else {
+            app.rhi.draw_scene_mesh(app.mesh_exterior_venue, u);
+        }
 
         // 90s School Procedural Textured Chalkboard/Plaques/Motto/Bulletin/Clock + Rotating Ceiling Fans + Interactive NPCs!
         if (ev.kind == gp::ExteriorVenueKind::School90s) {
@@ -1330,12 +1450,20 @@ void render_scene(AppState& app, int w, int h, float dt) {
         }
         u.highlight_boost = 0.0f;
 
-        // Translucent 90s School Window Glass Panes (drawn after opaque school NPCs & pickups!)
+        // Translucent 90s School Window Glass Panes OR Mega Comic-Con Stage Spotlights & Vitrine Glass!
         if (ev.kind == gp::ExteriorVenueKind::School90s && app.mesh_school_glass.valid()) {
             u.model = door_frame_mat;
             u.glossiness = 0.88f;
             u.highlight_boost = 0.0f;
             app.rhi.draw_scene_mesh(app.mesh_school_glass, u, true);
+        } else if (ev.kind == gp::ExteriorVenueKind::ComicCon) {
+            constexpr std::size_t kTransIdx = static_cast<std::size_t>(gp::app::comic_con::ChunkId::TranslucentAccents);
+            if (app.mesh_comic_con_chunks[kTransIdx].valid()) {
+                u.model = door_frame_mat;
+                u.glossiness = 0.88f;
+                u.highlight_boost = 0.0f;
+                app.rhi.draw_scene_mesh(app.mesh_comic_con_chunks[kTransIdx], u, true);
+            }
         }
 
         // Render Interactive Nightclub Bunny Server NPC (15% ClassicDeadpan / 15% GreasyUncle /
@@ -2498,6 +2626,18 @@ EMSCRIPTEN_KEEPALIVE int gp_web_interact_hand_dryer() {
     return g_app->session.interact_hand_dryer() ? 1 : 0;
 }
 
+EMSCRIPTEN_KEEPALIVE int gp_web_talk_coser(int slot_idx) {
+    if (!g_app || slot_idx < 0 || slot_idx >= static_cast<int>(gp::ExteriorVenueSpec::kMaxCoserSlots)) return 0;
+    g_app->audio.resume_from_user_gesture();
+    return g_app->session.interact_comic_con_coser(static_cast<uint8_t>(slot_idx)) ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE int gp_web_reply_coser() {
+    if (!g_app) return 0;
+    g_app->audio.resume_from_user_gesture();
+    return g_app->session.reply_to_comic_con_coser() ? 1 : 0;
+}
+
 EMSCRIPTEN_KEEPALIVE void gp_web_force_bunny_variant(int variant, int ear_pose) {
     gp_web_force_bunny_config(variant, ear_pose, 0);
 }
@@ -2899,6 +3039,13 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"school_has_classmate", sn.school_classmate_present},
         {"school_npc_reply", sn.school_npc_reply_active},
         {"school_npc_reply_role", static_cast<int>(sn.school_npc_reply_role)},
+        {"coser_count", sn.coser_count},
+        {"hovered_coser_slot", sn.hovered_coser_slot},
+        {"coser_reply", sn.coser_reply_active},
+        {"coser_reply_prompt", (sn.coser_reply_active && sn.coser_reply_slot >= 0 &&
+            sn.coser_reply_slot < static_cast<int8_t>(ev_j.coser_slot_count))
+            ? std::string(loc.get(ev_j.coser_slots[static_cast<std::size_t>(sn.coser_reply_slot)].reply_prompt_key))
+            : std::string{}},
         {"hovered_school_locker", sn.hovered_school_locker},
         {"school_lockers", lockers_arr},
         {"hand_dryer_blast", sn.hand_dryer_blast_timer > 0.0f},
@@ -3231,6 +3378,9 @@ int main(int argc, char* argv[]) {
         app.cached_anime_ear = gp::BunnyEarPose::Upright;
         app.cached_anime_drink = true;
         app.cached_anime_built = true;
+    }
+    if (init_rnd.exterior_venue.kind == gp::ExteriorVenueKind::ComicCon) {
+        ensure_comic_con_assets(app);
     }
     for (uint8_t pi = 0; pi < gp::ExteriorVenueSpec::kMaxPickups; ++pi) {
         if (pi < init_rnd.exterior_venue.pickup_count) {

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(GoldenParabola VERSION 0.1.14.5 LANGUAGES C CXX)
+project(GoldenParabola VERSION 0.1.15.0 LANGUAGES C CXX)
 
 # ==============================================================================
 # Build Options
@@ -57,7 +57,7 @@ target_compile_definitions(gp_core INTERFACE
 )
 
 if(MSVC)
-    target_compile_options(gp_core INTERFACE /utf-8 /W4 /permissive-)
+    target_compile_options(gp_core INTERFACE /utf-8 /W4 /permissive- /Zc:__cplusplus /Zc:preprocessor)
     target_compile_definitions(gp_core INTERFACE _CRT_SECURE_NO_WARNINGS=1)
 else()
     target_compile_options(gp_core INTERFACE -fno-exceptions -Wall -Wextra -Wpedantic)
@@ -71,13 +71,17 @@ if(GP_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_executable(gp_tests
         tests/test_main.cpp
         tests/test_core.cpp
+        src/app/comic_con/comic_con_hall.cpp
+        src/app/comic_con/comic_con_zones.cpp
     )
     target_link_libraries(gp_tests PRIVATE gp_core gp_doctest gp_stb)
     target_compile_definitions(gp_tests PRIVATE
         DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS
         GP_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
     )
-    if(NOT MSVC)
+    if(MSVC)
+        target_link_options(gp_tests PRIVATE /STACK:8388608)
+    else()
         target_compile_options(gp_tests PRIVATE -fno-exceptions)
     endif()
     add_test(NAME gp_core_tests COMMAND gp_tests)
@@ -89,6 +93,8 @@ endif()
 if(GP_BUILD_APP)
     add_executable(golden_parabola
         src/app/main.cpp
+        src/app/comic_con/comic_con_hall.cpp
+        src/app/comic_con/comic_con_zones.cpp
     )
     target_link_libraries(golden_parabola PRIVATE
         gp_core
@@ -117,7 +123,7 @@ if(GP_BUILD_APP)
             -sSTACK_SIZE=1048576
             -sSTACK_OVERFLOW_CHECK=2
             -sENVIRONMENT=web
-            "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_gp_web_is_ready','_gp_web_trigger_door_open','_gp_web_set_url_params','_gp_web_on_pointer_lock_changed','_gp_web_on_pointer_lock_lost','_gp_web_resume_from_pause','_gp_web_open_pause','_gp_web_set_touch_mode','_gp_web_set_touch_move','_gp_web_add_touch_look','_gp_web_trigger_interact','_gp_web_toggle_crouch','_gp_web_get_card_rgba','_gp_web_get_card_width','_gp_web_get_card_height','_gp_web_get_share_query','_gp_web_get_hud_json','_gp_web_set_locale','_gp_web_set_audio_volumes','_gp_web_set_mouse_sensitivity','_gp_web_set_stream_skin','_gp_web_set_theme','_gp_web_start_daily_toilet','_gp_web_close_modal','_gp_web_select_drink','_gp_web_trigger_ad_result','_gp_web_toggle_portrait','_gp_web_request_rush','_gp_web_interact_vending','_gp_web_interact_mirror','_gp_web_interact_board','_gp_web_interact_door','_gp_web_interact_sink','_gp_web_grab_tissue','_gp_web_stick_tissue','_gp_web_interact_stall','_gp_web_click_piano_key','_gp_web_open_piano_rhythm','_gp_web_piano_lane_hit','_gp_web_piano_select_song','_gp_web_force_floor_plan','_gp_web_debug_enable_auntie','_gp_web_talk_auntie','_gp_web_reply_auntie','_gp_web_debug_move_door_frame','_gp_web_collect_exterior_pickup','_gp_web_talk_bunny_girl','_gp_web_reply_bunny_girl','_gp_web_set_hud_top_inset','_gp_web_force_bunny_variant','_gp_web_force_bunny_config','_gp_web_force_school_config','_gp_web_talk_school_npc','_gp_web_reply_school_npc','_gp_web_interact_school_locker','_gp_web_interact_hand_dryer','_gp_web_restart_round','_gp_web_request_rescue','_gp_web_restart_next_round','_gp_studio_select_character','_gp_studio_set_character_options','_gp_studio_set_geom_params','_gp_studio_set_shader_params','_gp_studio_set_camera_preset','_gp_studio_orbit','_gp_studio_pan','_gp_studio_zoom','_gp_studio_set_viewport','_gp_studio_reset_defaults','_gp_studio_list_characters_json','_gp_studio_get_roster_json','_gp_studio_get_stats_json']"
+            "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_gp_web_is_ready','_gp_web_trigger_door_open','_gp_web_set_url_params','_gp_web_on_pointer_lock_changed','_gp_web_on_pointer_lock_lost','_gp_web_resume_from_pause','_gp_web_open_pause','_gp_web_set_touch_mode','_gp_web_set_touch_move','_gp_web_add_touch_look','_gp_web_trigger_interact','_gp_web_toggle_crouch','_gp_web_get_card_rgba','_gp_web_get_card_width','_gp_web_get_card_height','_gp_web_get_share_query','_gp_web_get_hud_json','_gp_web_set_locale','_gp_web_set_audio_volumes','_gp_web_set_mouse_sensitivity','_gp_web_set_stream_skin','_gp_web_set_theme','_gp_web_start_daily_toilet','_gp_web_close_modal','_gp_web_select_drink','_gp_web_trigger_ad_result','_gp_web_toggle_portrait','_gp_web_request_rush','_gp_web_interact_vending','_gp_web_interact_mirror','_gp_web_interact_board','_gp_web_interact_door','_gp_web_interact_sink','_gp_web_grab_tissue','_gp_web_stick_tissue','_gp_web_interact_stall','_gp_web_click_piano_key','_gp_web_open_piano_rhythm','_gp_web_piano_lane_hit','_gp_web_piano_select_song','_gp_web_force_floor_plan','_gp_web_debug_enable_auntie','_gp_web_talk_auntie','_gp_web_reply_auntie','_gp_web_debug_move_door_frame','_gp_web_collect_exterior_pickup','_gp_web_talk_bunny_girl','_gp_web_reply_bunny_girl','_gp_web_set_hud_top_inset','_gp_web_force_bunny_variant','_gp_web_force_bunny_config','_gp_web_force_school_config','_gp_web_talk_school_npc','_gp_web_reply_school_npc','_gp_web_interact_school_locker','_gp_web_interact_hand_dryer','_gp_web_talk_coser','_gp_web_reply_coser','_gp_web_restart_round','_gp_web_request_rescue','_gp_web_restart_next_round','_gp_studio_select_character','_gp_studio_set_character_options','_gp_studio_set_geom_params','_gp_studio_set_shader_params','_gp_studio_set_camera_preset','_gp_studio_orbit','_gp_studio_pan','_gp_studio_zoom','_gp_studio_set_viewport','_gp_studio_reset_defaults','_gp_studio_list_characters_json','_gp_studio_get_roster_json','_gp_studio_get_stats_json']"
             "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','UTF8ToString','stringToUTF8','HEAPU8']"
             --preload-file "${CMAKE_CURRENT_SOURCE_DIR}/assets@/assets"
         )
@@ -141,6 +147,9 @@ if(GP_BUILD_APP)
         if(WIN32)
             target_compile_definitions(golden_parabola PRIVATE GP_PLATFORM_WINDOWS=1 NOMINMAX WIN32_LEAN_AND_MEAN)
             target_link_libraries(golden_parabola PRIVATE opengl32)
+            if(MSVC)
+                target_link_options(golden_parabola PRIVATE /STACK:8388608)
+            endif()
             # Release builds have no black console window
             set_target_properties(golden_parabola PROPERTIES
                 WIN32_EXECUTABLE $<NOT:$<CONFIG:Debug>>

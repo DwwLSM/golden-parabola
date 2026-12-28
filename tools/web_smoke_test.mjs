@@ -1532,11 +1532,75 @@ try {
   await mobCtx.close();
   console.log('[smoke] 10. Mobile Portrait (390x844) Virtual Joystick, Look, Crouch, Interact & Pause Restart PASSED!');
 
+  // =========================================================================
+  // 11. v0.1.15.0 Mega Comic-Con Exhibition Theme E2E & Multi-Zone Visual Capture
+  //     Verifies 84m x 82m walkable hall, 8 data-driven CoserSlots, Maid-Cafe
+  //     crossdresser drink gift + [Space] reply, pickups & 8 multi-angle captures!
+  // =========================================================================
+  await forcePlan(page, 0, 15, 'comic_con_v1', 'classic');
+  await waitFrames(page, 4);
+  const ccInit = await page.evaluate(() => ({
+    theme: window.__gpLastHud?.theme_id,
+    venue: window.__gpLastHud?.exterior_venue,
+    cosers: window.__gpLastHud?.coser_count ?? 0,
+    pickups: (window.__gpLastHud?.pickups || []).length,
+  }));
+  if (ccInit.theme !== 'comic_con_v1' || ccInit.venue !== 'comic_con' || ccInit.cosers !== 8 || ccInit.pickups !== 10) {
+    throw new Error('Mega Comic-Con failed to initialize cleanly: ' + JSON.stringify(ccInit));
+  }
+
+  // Test talking to Slot 3 (Big Bro Sakura — Maid Crossdresser) + [Space] reply
+  const ccTalk = await page.evaluate(() => {
+    const coins0 = window.__gpLastHud?.dignity_coins ?? 0;
+    const tOk = window.Module._gp_web_talk_coser(3);
+    const hudMid = JSON.parse(window.Module.UTF8ToString(window.Module._gp_web_get_hud_json()));
+    const rOk = window.Module._gp_web_reply_coser();
+    const hudEnd = JSON.parse(window.Module.UTF8ToString(window.Module._gp_web_get_hud_json()));
+    return {
+      tOk, rOk,
+      replyActiveMid: hudMid.coser_reply,
+      replyPromptMid: hudMid.coser_reply_prompt,
+      wildDrinks: hudEnd.ext_wild_drinks,
+      coinsGain: (hudEnd.dignity_coins ?? 0) - coins0,
+    };
+  });
+  if (ccTalk.tOk !== 1 || ccTalk.rOk !== 1 || !ccTalk.replyActiveMid || ccTalk.wildDrinks < 1 || ccTalk.coinsGain < 10) {
+    throw new Error('Mega Comic-Con CoserSlot talk/reply flow failed: ' + JSON.stringify(ccTalk));
+  }
+
+  // Capture 8 multi-angle rendered frames across all 5 Mega Comic-Con zones + Coser close-ups!
+  const moveComicCon = async (lx, lz, yaw, pitch, fname) => {
+    await page.evaluate(({ x, z, y, p }) => {
+      window.Module._gp_web_debug_move_door_frame(x, z, y, p);
+    }, { x: lx, z: lz, y: yaw, p: pitch });
+    await waitFrames(page, 4);
+    await maybeCapture(page, fname);
+  };
+  // 1) Restroom Wing Corridor looking back toward the 40-min Coser sign, stanchion queue & Senpai Kev
+  await moveComicCon(-0.8, 7.6, 3.05, 0.08, '20_v0115_comic_con_restroom_corridor.png');
+  // 2) Grand Concourse looking straight through the 12m Welcome Arch down the central promenade toward Main Stage!
+  await moveComicCon(0.0, 9.2, 0.0, 0.06, '21_v0115_comic_con_grand_concourse.png');
+  // 3) West Commercial Hall A1-A4 (Mecha Vitrines, Gacha Corner, Indie Island, Maid-Cafe)
+  await moveComicCon(-21.8, 22.8, 0.22, -0.02, '22_v0115_comic_con_commercial_west.png');
+  // 4) East Artist Alley B1-B6 (24 Doujin Tables, Pegboards, Linglong, Overhead Banners)
+  await moveComicCon(7.5, 22.8, -0.35, -0.02, '23_v0115_comic_con_artist_alley.png');
+  // 5) Grand Center Stage & Photography Plaza (18m LED Backdrop, Truss Rig, Spotlight Beams, Cosers)
+  await moveComicCon(0.0, 51.5, 0.0, 0.08, '24_v0115_comic_con_center_stage.png');
+  // 6) West Food Court (Bubble Tea, Takoyaki, Ramen) + Dining Umbrellas
+  await moveComicCon(-24.5, 58.0, 1.05, 0.02, '25_v0115_comic_con_food_court.png');
+  // 7) East Vending Alley & Tired-Attendee Rest Wall with Merch Bag Piles
+  await moveComicCon(25.5, 62.0, -0.68, -0.04, '26_v0115_comic_con_vending_rest.png');
+  // 8) Close-up of Maid-Cafe Crossdresser "Big Bro Sakura" at A4 Maid-Cafe Pop-Up
+  await moveComicCon(-4.6, 45.0, 1.57, -0.04, '27_v0115_comic_con_coser_maid_bro.png');
+  // 9) Close-up of Photography Plaza Cosers (Bunny Girl, Mimi Neko Idol, Magical-Girl Uncle)
+  await moveComicCon(0.0, 56.2, 0.0, -0.02, '28_v0115_comic_con_coser_stage_trio.png');
+  console.log('[smoke] 11. Mega Comic-Con Exhibition Theme, CoserSlots & 9 Multi-Zone Captures PASSED!', JSON.stringify(ccInit));
+
   if (badResponses.length > 0) throw new Error('HTTP errors detected: ' + badResponses.join('; '));
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s): ' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s): ' + consoleErrors.join('\n'));
 
-  console.log('[smoke] ALL v0.1.14 TOUCH DISAMBIGUATION, NON-BLOWOUT CHEST, SEPARATED BUST & 90s SCHOOL BALCONY/VISTA CHECKS PASSED WITH 0 ERRORS!');
+  console.log('[smoke] ALL v0.1.15.0 MEGA COMIC-CON & CORE REGRESSION CHECKS PASSED WITH 0 ERRORS!');
 } finally {
   if (browser) await browser.close();
   if (server) server.close();

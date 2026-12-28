@@ -289,6 +289,10 @@ inline void add_dado_wall_z(MeshData& m, float x, float z0, float z1, float h, b
 // Build full explorable 3D Exterior Venue mesh in door_pose local coordinates!
 [[nodiscard]] inline MeshData build_exterior_venue_mesh(const ExteriorVenueSpec& ev) {
     MeshData m;
+    if (ev.kind == ExteriorVenueKind::ComicCon) {
+        // Mega Comic-Con renders via 8 frustum-culled modular chunks in src/app/comic_con/
+        return m;
+    }
     const float H = ev.ceiling_y;
 
     if (ev.kind == ExteriorVenueKind::School90s) {

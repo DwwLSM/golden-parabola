@@ -4683,6 +4683,106 @@ TEST_CASE("v0.1.15.0 Mega Comic-Con Exhibition Theme, Spatial Grid, 8 Chunks, Si
         CHECK(ymin <= 0.05f);
         CHECK(ymax >= 1.65f);
     }
+
+    // 7. Mimi ("coser_neko_idol") rebuilt 3D strapless tube-top (1.11/1.15/1.21),
+    //    body-fitted elliptical pleated skirt & sculpted 3D waist bow invariants
+    {
+        const CharacterSpec* mimi_spec = CharacterRegistry::find("coser_neko_idol");
+        REQUIRE(mimi_spec != nullptr);
+        CharacterBuildContext mctx{};
+        mctx.holding_drink = true;
+        mctx.cached_sdf_base = &shared_base;
+        const MeshData mimi = CharacterRegistry::build_mesh(*mimi_spec, mctx);
+        const std::size_t base_vc = shared_base.vertices.size();
+        REQUIRE(mimi.vertices.size() > base_vc + 4000u);
+
+        // 7a. Underlying SDF body mesh stays 100% pure porcelain skin (zero vertex-painted cloth!)
+        for (std::size_t i = 0; i < base_vc; ++i) {
+            CHECK(mimi.vertices[i].uv.x == doctest::Approx(1.0f));
+        }
+
+        // 7b. Dedicated 3D strapless tube-top at exact [1.11, 1.15, 1.21] with zero bleed & zero poke-through
+        std::size_t tt_white_v = 0u, tt_pink_v = 0u, tt_inner_v = 0u;
+        float tt_ymin = 1e9f, tt_ymax = -1e9f;
+        float tt_min_sdf_outer = 1e9f;
+        for (std::size_t i = base_vc; i < mimi.vertices.size(); ++i) {
+            const auto& v = mimi.vertices[i];
+            if (v.uv.x > 3.5f && v.uv.x <= 4.5f && v.pos.y >= 1.105f && v.pos.y <= 1.215f) {
+                tt_ymin = std::fmin(tt_ymin, v.pos.y);
+                tt_ymax = std::fmax(tt_ymax, v.pos.y);
+                if (v.uv.y < 0.45f) {
+                    ++tt_inner_v;
+                } else {
+                    if (v.color.y > 0.90f && v.color.z > 0.90f) ++tt_white_v;
+                    if (v.color.x > 0.90f && v.color.y < 0.45f && v.color.z > 0.55f) ++tt_pink_v;
+                    // Outer wall vertices (away from rolled hem tuck) must stay >= 4.5 mm clear of body SDF
+                    if (v.pos.y > 1.114f && v.pos.y < 1.206f) {
+                        const float d = bunny_sdf::evaluate_torso_shell_sdf(v.pos);
+                        tt_min_sdf_outer = std::fmin(tt_min_sdf_outer, d);
+                    }
+                }
+            }
+        }
+        CHECK(tt_ymin == doctest::Approx(1.110f).epsilon(0.002));
+        CHECK(tt_ymax == doctest::Approx(1.210f).epsilon(0.002));
+        CHECK(tt_white_v > 400u);
+        CHECK(tt_pink_v > 500u);
+        CHECK(tt_inner_v > 800u);
+        CHECK(tt_min_sdf_outer >= 0.0045f);
+
+        // Verify zero white-to-pink color bleed across any single tube-top outer triangle
+        std::size_t bleed_tris = 0u;
+        for (std::size_t k = 0; k + 2u < mimi.indices.size(); k += 3u) {
+            const uint32_t i0 = mimi.indices[k], i1 = mimi.indices[k + 1u], i2 = mimi.indices[k + 2u];
+            if (i0 < base_vc || i1 < base_vc || i2 < base_vc) continue;
+            const auto& a = mimi.vertices[i0];
+            const auto& b = mimi.vertices[i1];
+            const auto& c = mimi.vertices[i2];
+            if (a.uv.x < 3.5f || a.uv.x > 4.5f) continue;
+            if (a.pos.y < 1.108f || a.pos.y > 1.212f) continue;
+            auto is_w = [](const gp::Vec4& col) { return col.x > 0.90f && col.y > 0.90f && col.z > 0.90f; };
+            auto is_p = [](const gp::Vec4& col) { return col.x > 0.90f && col.y < 0.45f && col.z > 0.55f; };
+            const bool any_w = is_w(a.color) || is_w(b.color) || is_w(c.color);
+            const bool any_p = is_p(a.color) || is_p(b.color) || is_p(c.color);
+            if (any_w && any_p) ++bleed_tris;
+        }
+        CHECK(bleed_tris == 0u);
+
+        // 7c. Fitted elliptical skirt waistband (snug elliptical contour, zero hip/glute clipping)
+        float wb_min_x = 1e9f, wb_max_x = -1e9f, wb_min_z = 1e9f, wb_max_z = -1e9f;
+        float skirt_min_sdf = 1e9f;
+        std::size_t skirt_satin_v = 0u, bow_cyan_v = 0u;
+        for (std::size_t i = base_vc; i < mimi.vertices.size(); ++i) {
+            const auto& v = mimi.vertices[i];
+            if (v.uv.x > 3.5f && v.uv.x <= 4.5f) {
+                if (v.pos.y >= 1.015f && v.pos.y <= 1.044f && v.color.x > 0.90f && v.color.y < 0.45f) {
+                    wb_min_x = std::fmin(wb_min_x, v.pos.x);
+                    wb_max_x = std::fmax(wb_max_x, v.pos.x);
+                    wb_min_z = std::fmin(wb_min_z, v.pos.z);
+                    wb_max_z = std::fmax(wb_max_z, v.pos.z);
+                }
+                if (v.pos.y >= 0.710f && v.pos.y <= 1.048f) {
+                    ++skirt_satin_v;
+                    if (v.uv.y > 0.50f && v.pos.y <= 1.012f) {
+                        const float d = bunny_sdf::evaluate_torso_shell_sdf(v.pos);
+                        skirt_min_sdf = std::fmin(skirt_min_sdf, d);
+                    }
+                }
+                // Sculpted cyan satin waist bow around front waist (y in [0.985, 1.075], z > 0.065)
+                if (v.pos.y >= 0.985f && v.pos.y <= 1.075f && v.pos.z > 0.065f &&
+                    v.color.x < 0.35f && v.color.y > 0.70f && v.color.z > 0.85f) {
+                    ++bow_cyan_v;
+                }
+            }
+        }
+        const float wb_half_x = 0.5f * (wb_max_x - wb_min_x);
+        const float wb_half_z = 0.5f * (wb_max_z - wb_min_z);
+        CHECK(wb_half_x > wb_half_z + 0.015f); // Truly elliptical (wider in X than Z, NOT a circle!)
+        CHECK(wb_half_z < 0.082f);             // Snug to ~6.2 cm waist depth (old rigid circle was 0.135 m!)
+        CHECK(skirt_satin_v > 6000u);
+        CHECK(skirt_min_sdf >= 0.0020f);       // Zero hip/glute/thigh penetration!
+        CHECK(bow_cyan_v > 400u);              // Real sculpted 3D bow loops & knot (not 2 raw boxes!)
+    }
 }
 
 

@@ -465,6 +465,50 @@ try {
     throw new Error('Orbit/zoom interaction did not update StudioCamera!');
   }
 
+  // 8. Multi-Angle Visual Craft Capture for Mimi ("coser_neko_idol")
+  //    Front Full, Front Close-Up, 3/4 Close-Up, Side Profile Close-Up, Back Close-Up
+  await page.click('.roster-card[data-char-id="coser_neko_idol"]');
+  await page.evaluate(() => {
+    window.gpStudio.setDebugView('npr');
+    window.gpStudio.setCameraPreset('full');
+  });
+  await waitFrames(page, 5);
+  const bufMimiFull = await captureViewportPng(page, 'mimi_01_full_front.png');
+  if (bufMimiFull.length < 12000) throw new Error('Mimi full front frame looks blank');
+
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('full');
+    window.gpStudio.zoom(-5.0);
+    window.gpStudio.zoom(-4.2);
+    window.gpStudio.pan(0, 22);
+  });
+  await waitFrames(page, 5);
+  const bufMimiFrontClose = await captureViewportPng(page, 'mimi_02_front_closeup.png');
+  assertBuffersDistinct(bufMimiFull, bufMimiFrontClose, 'Mimi Full vs Front Close-Up');
+
+  await page.evaluate(() => {
+    window.gpStudio.orbit(-92, 10);
+  });
+  await waitFrames(page, 5);
+  const bufMimi3Q = await captureViewportPng(page, 'mimi_03_threequarter_closeup.png');
+  assertBuffersDistinct(bufMimiFrontClose, bufMimi3Q, 'Mimi Front vs 3/4 Close-Up');
+
+  await page.evaluate(() => {
+    window.gpStudio.orbit(-112, -6);
+  });
+  await waitFrames(page, 5);
+  const bufMimiSide = await captureViewportPng(page, 'mimi_04_side_closeup.png');
+  assertBuffersDistinct(bufMimi3Q, bufMimiSide, 'Mimi 3/4 vs Side Close-Up');
+
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('back');
+    window.gpStudio.zoom(-3.8);
+  });
+  await waitFrames(page, 5);
+  const bufMimiBack = await captureViewportPng(page, 'mimi_05_back_closeup.png');
+  assertBuffersDistinct(bufMimiSide, bufMimiBack, 'Mimi Side vs Back Close-Up');
+  console.log('[studio-e2e] 8. Captured 5 Mimi multi-angle close-ups (front, 3/4, side, back)');
+
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s):\n' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s):\n' + consoleErrors.join('\n'));
   if (badResponses.length > 0) throw new Error('HTTP >= 400 response(s):\n' + badResponses.join('\n'));

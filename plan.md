@@ -102,22 +102,22 @@ All dressing uses deterministic `Pcg32` seeded from `ev.mega_seed` while strictl
 
 ---
 
-### Phase 5 — Full Build, Unit Tests & Mandatory Visual Verification [IN PROGRESS]
-1. **Headless Unit Tests (`tests/test_core.cpp`, MSYS2 `g++ -std=c++23 -Werror`) [DONE — 47/47 cases, 19,898,000 assertions PASS]**:
+### Phase 5 — Full Build, Unit Tests & Mandatory Visual Verification [DONE]
+1. **Headless Unit Tests (`tests/test_core.cpp`, MSYS2 `g++ -std=c++23 -Werror`) [DONE — 47/47 cases, 19,899,152 assertions PASS]**:
    - Spacebar (`pulse_pressed`) does NOT rush/teleport in `Lobby` or `Approach`, while `rush_pressed` (`R`) and all other contextual `pulse_pressed` actions still pass.
    - `spine_sway_x = 0.0f` yields `spine_x(y, 0.0f) == 0.0f`; `1.0f` matches legacy baseline; `CharacterPoseParams` joint rotations produce finite coordinates & unit normals.
    - Kurenai builds cleanly with defaults AND extreme values (`fan_scale = 14.0f` yielding ~3 m fan span, independent `front_skirt_width` / `back_skirt_width`, `front_bodice_width` / `back_bodice_width`) with zero `NaN`/`Inf` or zero-length normals.
    - Mega-Venue stair treads have zero coplanar riser/tread overlap and School `2F` stair headroom is `>= 2.8 m`.
-2. **Font Charset & 4-Platform CI + Pages Verification [IN PROGRESS]**:
+2. **Font Charset & 4-Platform CI + Pages Verification [DONE]**:
    - Verified `tools/subset_fonts.py --verify-font assets/fonts/gp_ui_subset.ttf` (`1917` glyphs, `0` missing).
-   - Push to `dev` only; verify `CI — 4-Platform Build & Headless Tests` (4/4 green) and `Deploy WebAssembly to GitHub Pages` (2/2 green).
-3. **Mandatory Visual Re-Check (`tools/web_smoke_test.mjs` & `tools/character_studio_test.mjs`) [PENDING CI ARTIFACTS]**:
-   - Capture & inspect all 7 required visual verification suites from CI `visual-craft-frames`:
-     1. Office `2F` stairs (zero Z-fighting).
-     2. Office `RF` open stairwell & furnished rooftop.
-     3. Twin-Wing School `2F` stair landing clearance.
-     4. Nightclub `2F` open stairwell.
-     5. Nightclub `2F` furnished interior density.
-     6. Character Studio posing (`Straight Rest`, `Contrapposto`, `Wave`).
-     7. Kurenai front, back, side-slit close-ups + extreme showcase shot (giant ~3 m `fan_scale`).
-   - Re-stage updated `dev` Wasm + `web/character.html` into `build-web/` so the running `http://localhost:8080/character/` server serves the latest build immediately.
+   - Pushed to `dev` only; verified `CI — 4-Platform Build & Headless Tests` (4/4 green) and `Deploy WebAssembly to GitHub Pages` (2/2 green).
+3. **Mandatory Visual Re-Check (`tools/web_smoke_test.mjs` & `tools/character_studio_test.mjs`) [DONE]**:
+   - Inspected all 7 required visual verification suites from CI `visual-craft-frames`:
+     1. Office `2F` stairs (`40_mega_office_2f_stairs.png`) — zero Z-fighting.
+     2. Office `RF` open stairwell & furnished rooftop (`41_mega_office_rf_open_stairwell_and_deck.png`, `37_v01151_mega_office_a_rooftop_skyline.png`).
+     3. Twin-Wing School `2F` stair landing clearance (`42_mega_school_b_2f_stair_headroom.png`) — open sky above `2F→3F` stairs & `3F` landing.
+     4. Nightclub `2F` open stairwell (`43_mega_club_2f_open_stairwell.png`).
+     5. Nightclub `2F` furnished interior density (`44_mega_club_2f_furnished_density.png`).
+     6. Character Studio posing (`pose_01_straight_rest.png`, `pose_02_contrapposto.png`, `pose_03_wave.png`) — clean strict arm/hip/bust/piping skinning.
+     7. Kurenai front, back, side-slit close-ups + extreme showcase shot (`kurenai_01..06`, including giant ~3 m `fan_scale = 13.5`).
+   - Re-staged updated `dev` Wasm + `web/character.html` into `build-web/` so the running `http://localhost:8080/character/` server serves the latest build immediately.

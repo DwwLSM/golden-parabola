@@ -453,14 +453,15 @@ struct HumanoidSkinCache {
                 // Exclude crimson bodysuit leg-cut piping (u_ch == 0.0, bright red, below chest) from ever sticking to hands!
                 const bool is_suit_piping =
                     (u_ch <= 0.5f && v.color.x > 0.62f && v.color.y < 0.26f && v.color.z < 0.26f && y < y_chest - 0.04f * hs);
-                // Accessory mounted directly on an arm (armbands, cuffs, hands, kote wrist guards)
+                // Accessory mounted directly on an arm (armbands, cuffs, hands + curled fingertips, kote wrist guards)
                 const bool is_arm_acc =
                     (!is_skin && !is_suit && !is_suit_piping) && !is_r_wrist_prop &&
                     (
-                        (d_arm_l < 0.068f * hs && dx < -0.130f * sw * hs && y > y_hip + 0.02f * hs) ||
-                        (dl_wr   < 0.082f * hs && dx < -0.132f * sw * hs && y > y_hip - 0.04f * hs) ||
-                        (d_arm_r < 0.068f * hs && dx >  0.130f * sw * hs && y > y_hip + 0.08f * hs) ||
-                        (dr_wr   < 0.088f * hs && dx >  0.110f * sw * hs && y > y_hip + 0.08f * hs)
+                        (d_arm_l < 0.070f * hs && dx < -0.125f * sw * hs && y > y_hip + 0.02f * hs) ||
+                        (u_ch <= 0.5f && dl_wr < 0.155f * hs && dx < -0.070f * sw * hs && y > y_hip - 0.10f * hs && y < y_chest - 0.06f * hs) ||
+                        (u_ch >  3.5f && dl_wr < 0.095f * hs && dx < -0.130f * sw * hs && y > y_hip - 0.04f * hs) ||
+                        (d_arm_r < 0.070f * hs && dx >  0.125f * sw * hs && y > y_hip + 0.08f * hs) ||
+                        (dr_wr   < 0.125f * hs && dx >  0.095f * sw * hs && y > y_hip + 0.08f * hs)
                     );
                 // Exact SDF body-skin arm mask (zero hip/bust leakage!)
                 const bool is_arm_skin = is_skin && (arm_uv > 0.18f) && (y > y_hip - 0.02f * hs);
@@ -516,9 +517,9 @@ struct HumanoidSkinCache {
                     const B b_fa = right_side ? B::RForearm  : B::LForearm;
                     const B b_wr = right_side ? B::RWrist    : B::LWrist;
 
-                    if (d_wr < 0.085f * hs && d_lo <= d_up) {
+                    if (d_wr < 0.160f * hs && t_lo >= 0.82f && d_lo <= d_up) {
                         const float wr_w = smooth_t(0.70f, 0.96f, t_lo);
-                        const float ww = (d_wr < d_lo) ? 1.0f : wr_w;
+                        const float ww = (d_wr <= d_lo + 0.005f * hs) ? 1.0f : wr_w;
                         w_acc[static_cast<std::size_t>(b_wr)] += arm_w * ww;
                         w_acc[static_cast<std::size_t>(b_fa)] += arm_w * (1.0f - ww);
                     } else if (d_up <= d_lo) {

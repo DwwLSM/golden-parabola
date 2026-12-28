@@ -42,10 +42,11 @@ inline void add_frilled_skirt(
         m.vertices.push_back({{ca * rb, y_bot, sa * rb}, n, main_col, {}});
         m.vertices.push_back({{ca * r_top, y_top, sa * r_top}, n, main_col, {}});
     }
+    // Outward-CCW winding so front-facing gl_FrontFacing keeps bright lit normals!
     for (int i = 0; i < segs; ++i) {
         const uint32_t b = base + static_cast<uint32_t>(i * 2);
-        m.indices.push_back(b + 0u); m.indices.push_back(b + 2u); m.indices.push_back(b + 3u);
-        m.indices.push_back(b + 0u); m.indices.push_back(b + 3u); m.indices.push_back(b + 1u);
+        m.indices.push_back(b + 0u); m.indices.push_back(b + 3u); m.indices.push_back(b + 2u);
+        m.indices.push_back(b + 0u); m.indices.push_back(b + 1u); m.indices.push_back(b + 3u);
     }
     // Crisp hem ruffle trim ring
     m.add_cylinder_y({0.0f, y_bot - 0.015f, 0.0f}, r_bot + 0.012f, r_bot + 0.004f, 0.036f, segs, trim_col, false);
@@ -100,10 +101,11 @@ inline void add_deadpan_bro_face(MeshData& m, float head_y, float head_r, Vec4 s
         m.add_cylinder_y({sx * 0.11f, 0.53f, 0.0f}, 0.066f, 0.072f, 0.20f, 10, skin);
     }
 
-    // Frilly black Victorian maid skirt + crisp white lace hem + front white apron + big back bow!
+    // Frilly black Victorian maid skirt + crisp white lace hem + layered white apron cleanly clear of skirt flare!
     detail::add_frilled_skirt(m, 0.54f, 1.02f, 0.34f, 0.16f, 22, maid_bk, white, 0.020f, 12);
-    m.add_box({0.0f, 0.80f, 0.18f}, {0.15f, 0.22f, 0.07f}, white); // Apron front panel
-    m.add_box({0.0f, 1.02f, 0.00f}, {0.20f, 0.045f, 0.16f}, white); // Apron waist sash
+    m.add_box({0.0f, 0.89f, 0.225f}, {0.14f, 0.12f, 0.035f}, white); // Upper apron panel
+    m.add_box({0.0f, 0.72f, 0.285f}, {0.16f, 0.11f, 0.035f}, white); // Lower flared apron panel (zero skirt clip!)
+    m.add_box({0.0f, 1.02f, 0.00f}, {0.20f, 0.045f, 0.18f}, white); // Apron waist sash
     m.add_box({-0.08f, 1.00f, -0.20f}, {0.09f, 0.07f, 0.05f}, white); // Back apron bow L
     m.add_box({ 0.08f, 1.00f, -0.20f}, {0.09f, 0.07f, 0.05f}, white); // Back apron bow R
 

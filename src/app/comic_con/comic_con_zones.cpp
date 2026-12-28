@@ -114,9 +114,9 @@ void build_zone1_concourse(MeshData& m, MeshData& sign_m) {
     m.add_box({0.0f, 7.35f, 14.5f}, {6.85f, 0.42f, 0.60f}, truss_c);
     m.add_box({0.0f, 6.25f, 14.5f}, {5.40f, 1.05f, 0.18f}, {0.14f, 0.18f, 0.32f, 1.0f});
     m.add_box({0.0f, 7.75f, 14.5f}, {6.85f, 0.08f, 0.62f}, accent_g);
-    // Textured Welcome Banner on BOTH sides of Arch!
-    add_sign_box_front(sign_m, {0.0f, 6.25f, 14.39f}, 5.25f, 0.98f, 0.0f, 0.0f, 348.0f, 512.0f, 532.0f);
-    add_sign_box_front(sign_m, {0.0f, 6.25f, 14.61f}, 5.25f, 0.98f, kPi,  0.0f, 348.0f, 512.0f, 532.0f);
+    // Textured Welcome Banner proudly in front of BOTH sides of the 0.18m-halfZ Arch backing!
+    add_sign_box_front(sign_m, {0.0f, 6.25f, 14.28f}, 5.25f, 0.98f, 0.0f, 0.0f, 348.0f, 512.0f, 532.0f);
+    add_sign_box_front(sign_m, {0.0f, 6.25f, 14.72f}, 5.25f, 0.98f, kPi,  0.0f, 348.0f, 512.0f, 532.0f);
 
     // Festive colorful pennant bunting strung outward from the Welcome Arch!
     const Vec4 bunt[4] = {accent_c, accent_m, accent_g, {0.36f, 0.94f, 0.58f, 1.0f}};
@@ -360,9 +360,10 @@ void build_zone2_commercial(MeshData& m, MeshData& tr, MeshData& sign_m) {
     tr.add_ellipsoid({-10.0f, 1.24f, 41.8f}, {0.32f, 0.24f, 0.32f}, 6, 10, glass);
     // Backwall & textured Maid-Cafe Menu Board!
     m.add_box({-19.0f, 1.75f, 45.0f}, {0.16f, 1.60f, 4.10f}, {1.00f, 0.84f, 0.90f, 1.0f});
-    add_sign_box_front(sign_m, {-18.80f, 2.15f, 45.0f}, 2.40f, 1.05f, -kHalfPi, 512.0f, 696.0f, 768.0f, 860.0f);
-    // Overhead A4 front sign facing the central promenade!
-    add_sign_box_front(sign_m, {-9.25f, 3.05f, 45.0f}, 2.10f, 0.58f, -kHalfPi, 512.0f, 696.0f, 768.0f, 860.0f);
+    add_sign_box_front(sign_m, {-18.78f, 2.25f, 45.0f}, 2.40f, 1.05f, -kHalfPi, 512.0f, 696.0f, 768.0f, 860.0f);
+    // Overhead A4 front sign mounted cleanly in front of the awning fascia (zero roof clipping!)
+    m.add_box({-9.02f, 3.68f, 45.0f}, {0.08f, 0.64f, 2.22f}, {0.98f, 0.92f, 0.96f, 1.0f});
+    add_sign_box_front(sign_m, {-8.90f, 3.68f, 45.0f}, 2.12f, 0.58f, -kHalfPi, 512.0f, 696.0f, 768.0f, 860.0f);
 }
 
 // -----------------------------------------------------------------------------
@@ -443,11 +444,19 @@ void build_zone2_artist_alley(MeshData& m, MeshData& sign_m) {
                         m.add_box({rx, 2.38f, cz + static_cast<float>(side) * 0.30f}, {0.46f, 0.06f, 0.06f}, metal_c);
                     }
 
-                    // Folding artist chair behind table (+ seated doujin artist NPC on 1/3 of booths!)
+                    // Partition Backwall Doujin Art Posters, Circle Header Strip & Mini Tote Bags (zero bare white gaps!)
+                    const float pface_z = cz + static_cast<float>(side) * 0.105f;
+                    m.add_box({tx, 2.26f, pface_z}, {1.85f, 0.14f, 0.025f}, cloth); // Colored circle header strip
+                    m.add_box({tx - 1.15f, 1.62f, pface_z}, {0.46f, 0.38f, 0.020f}, bcolB); // Framed doujin poster L
+                    m.add_box({tx - 1.15f, 1.62f, pface_z + static_cast<float>(side) * 0.015f}, {0.36f, 0.28f, 0.012f}, bcolC);
+                    m.add_box({tx + 0.05f, 1.68f, pface_z}, {0.34f, 0.42f, 0.020f}, bcolA); // Framed anime print M
+                    m.add_box({tx + 1.15f, 1.65f, pface_z}, {0.42f, 0.34f, 0.020f}, bcolC); // Circle price sheet R
+
+                    // Folding artist chair behind table (+ seated doujin artist NPC on 1/2 of booths!)
                     const float chz = cz + static_cast<float>(side) * 0.85f;
                     m.add_box({tx, 0.42f, chz}, {0.22f, 0.04f, 0.22f}, chair_c);
                     m.add_box({tx, 0.68f, chz - static_cast<float>(side) * 0.20f}, {0.22f, 0.24f, 0.04f}, chair_c);
-                    if (booth_id % 3 == 1) {
+                    if (booth_id % 2 == 1) {
                         add_simple_seated_npc(m, {tx, 0.0f, chz}, (side > 0) ? 0.0f : kPi,
                                               bcolB, chair_c, {0.22f, 0.16f, 0.18f, 1.0f}, false);
                     }
@@ -590,10 +599,22 @@ void build_zone4_food_and_rest(MeshData& m, MeshData& sign_m) {
     for (int i = 0; i < 3; ++i) {
         const float sz = stall_zs[i];
         const Vec4 ac = stall_accent[i];
-        // Back counter wall + front serving counter
-        m.add_box({-41.2f, 1.55f, sz}, {0.42f, 1.55f, 2.75f}, {0.26f, 0.22f, 0.20f, 1.0f});
+        // Back counter wall with warm illuminated menu lightboxes + front serving counter + food props!
+        m.add_box({-41.2f, 1.55f, sz}, {0.42f, 1.55f, 2.75f}, {0.28f, 0.24f, 0.22f, 1.0f});
+        m.add_box({-40.72f, 2.15f, sz}, {0.06f, 0.44f, 2.15f}, {1.00f, 0.94f, 0.78f, 1.0f}); // Warm illuminated menu lightbox!
+        m.add_box({-40.64f, 2.15f, sz - 0.75f}, {0.03f, 0.26f, 0.42f}, ac);
+        m.add_box({-40.64f, 2.15f, sz + 0.00f}, {0.03f, 0.26f, 0.42f}, {0.98f, 0.78f, 0.22f, 1.0f});
+        m.add_box({-40.64f, 2.15f, sz + 0.75f}, {0.03f, 0.26f, 0.42f}, {0.26f, 0.76f, 0.94f, 1.0f});
+        // Counter shelf & colorful bottles / bowls / cups ready to serve!
         m.add_box({-37.9f, 0.50f, sz}, {0.65f, 0.50f, 2.75f}, ac);
         m.add_box({-37.8f, 1.02f, sz}, {0.72f, 0.04f, 2.82f}, white_c);
+        for (int p = -2; p <= 2; ++p) {
+            if (p == 0) continue; // Keep center clear for collectible pickup!
+            const float pz = sz + static_cast<float>(p) * 0.85f;
+            m.add_cylinder_y({-37.7f, 1.06f, pz}, 0.08f, 0.10f, 0.16f, 8, (p % 2 == 0) ? white_c : ac);
+        }
+        // Friendly stall vendor standing behind counter
+        add_simple_seated_npc(m, {-39.5f, 0.22f, sz + 0.65f}, -kHalfPi, white_c, {0.20f, 0.22f, 0.28f, 1.0f}, {0.16f, 0.14f, 0.14f, 1.0f}, false);
         // Corner posts & striped awning
         for (float dz : {-2.6f, 2.6f}) {
             m.add_box({-37.5f, 1.60f, sz + dz}, {0.09f, 1.60f, 0.09f}, wood_c);
@@ -633,13 +654,20 @@ void build_zone4_food_and_rest(MeshData& m, MeshData& sign_m) {
         // Umbrella pole & conical canopy
         m.add_cylinder_y({-30.4f, 0.84f, tz}, 0.04f, 0.04f, 1.85f, 6, metal_c);
         m.add_cylinder_y({-30.4f, 2.55f, tz}, 1.55f, 0.08f, 0.42f, 10, stall_accent[t]);
-        // 4 Stools around each table
+        // 4 Stools around each table (+ snack trays & seated diners enjoying convention food!)
         for (int s = 0; s < 4; ++s) {
             const float a = static_cast<float>(s) * kHalfPi + 0.45f;
             const float sx = -30.4f + std::cos(a) * 1.25f;
             const float sz = tz + std::sin(a) * 1.25f;
             m.add_cylinder_y({sx, 0.0f, sz}, 0.14f, 0.14f, 0.44f, 6, {0.28f, 0.30f, 0.36f, 1.0f});
             m.add_cylinder_y({sx, 0.44f, sz}, 0.22f, 0.22f, 0.06f, 8, wood_c);
+        }
+        // Tabletop drink cups & food tray
+        m.add_box({-30.55f, 0.86f, tz - 0.18f}, {0.26f, 0.025f, 0.18f}, {0.88f, 0.26f, 0.24f, 1.0f});
+        m.add_cylinder_y({-30.20f, 0.84f, tz + 0.22f}, 0.055f, 0.065f, 0.16f, 8, stall_accent[t]);
+        if (t == 0 || t == 2) {
+            add_simple_seated_npc(m, {-29.35f, 0.06f, tz + 0.55f}, kHalfPi + 0.45f,
+                                  stall_accent[(t + 1) % 3], {0.22f, 0.24f, 0.32f, 1.0f}, {0.18f, 0.14f, 0.14f, 1.0f}, false);
         }
         // Dual recycling/trash bin near table
         m.add_box({-34.4f, 0.42f, tz}, {0.32f, 0.42f, 0.56f}, {0.26f, 0.54f, 0.38f, 1.0f});
@@ -664,6 +692,21 @@ void build_zone4_food_and_rest(MeshData& m, MeshData& sign_m) {
         }
         // Pickup chute & coin panel
         m.add_box({39.92f, 0.42f, vz}, {0.05f, 0.18f, 0.68f}, {0.14f, 0.16f, 0.20f, 1.0f});
+    }
+    // Glowing overhead header canopy bar above Vending Alley + recycling bin + expo potted planters!
+    m.add_box({40.4f, 2.38f, 63.8f}, {0.76f, 0.18f, 6.25f}, {0.18f, 0.22f, 0.32f, 1.0f});
+    m.add_box({39.62f, 2.38f, 63.8f}, {0.04f, 0.10f, 6.10f}, {0.22f, 0.88f, 0.98f, 1.0f});
+    m.add_box({40.2f, 0.46f, 71.2f}, {0.42f, 0.46f, 0.56f}, {0.24f, 0.62f, 0.42f, 1.0f}); // Bottle recycling bin
+    m.add_box({40.2f, 0.94f, 71.2f}, {0.44f, 0.06f, 0.58f}, {0.96f, 0.82f, 0.22f, 1.0f});
+    // Decorative Expo Potted Planters flanking the Rest Wall & Vending Alley (zero obstacle conflict)
+    for (float pz : {56.2f, 73.2f}) {
+        m.add_box({40.5f, 0.35f, pz}, {0.46f, 0.35f, 0.46f}, {0.62f, 0.64f, 0.68f, 1.0f});
+        m.add_cylinder_y({40.5f, 0.70f, pz}, 0.07f, 0.05f, 0.65f, 6, {0.44f, 0.30f, 0.18f, 1.0f});
+        m.add_ellipsoid({40.5f, 1.50f, pz}, {0.48f, 0.46f, 0.48f}, 6, 8, {0.24f, 0.66f, 0.34f, 1.0f});
+    }
+    // Rolled colorful anime posters & extra merch haul bags stacked by the rest wall!
+    for (int rp = 0; rp < 5; ++rp) {
+        m.add_cylinder_y({27.2f + static_cast<float>(rp) * 0.16f, 0.0f, 79.4f}, 0.048f, 0.048f, 0.78f, 8, vm_cols[rp % 6]);
     }
 
     // 3. East Tired-Attendee Rest Wall: Long Benches, Oversized Merch Bag Piles & Exhausted Attendees!
@@ -704,20 +747,21 @@ void build_hanging_banners_and_corridor_signs(MeshData& m_arch, MeshData& sign_m
     add_sign_box_front(sign_m, {0.0f, 3.40f, 0.25f}, 2.55f, 0.50f, kPi, 512.0f, 348.0f, 1024.0f, 532.0f);
 
     // Suspended Overhead Aisle Banners along West Commercial (x = -22.5) & East Artist Alley (x = +22.5)!
+    // NOTE: Backing frame half-Z is 0.08m -> place textured quads proudly outside at bz +- 0.098m!
     for (float bz : {26.0f, 40.0f, 52.0f}) {
         // West A1-A4 Banner
         m_arch.add_box({-22.5f, 8.60f, bz}, {2.45f, 1.15f, 0.08f}, frame_c);
         m_arch.add_box({-24.4f, 11.1f, bz}, {0.03f, 1.45f, 0.03f}, wire_c);
         m_arch.add_box({-20.6f, 11.1f, bz}, {0.03f, 1.45f, 0.03f}, wire_c);
-        add_sign_box_front(sign_m, {-22.5f, 8.60f, bz - 0.06f}, 2.35f, 1.05f, 0.0f, 0.0f, 696.0f, 256.0f, 860.0f);
-        add_sign_box_front(sign_m, {-22.5f, 8.60f, bz + 0.06f}, 2.35f, 1.05f, kPi,  0.0f, 696.0f, 256.0f, 860.0f);
+        add_sign_box_front(sign_m, {-22.5f, 8.60f, bz - 0.098f}, 2.35f, 1.05f, 0.0f, 0.0f, 696.0f, 256.0f, 860.0f);
+        add_sign_box_front(sign_m, {-22.5f, 8.60f, bz + 0.098f}, 2.35f, 1.05f, kPi,  0.0f, 696.0f, 256.0f, 860.0f);
 
         // East B1-B6 Banner
         m_arch.add_box({ 22.5f, 8.60f, bz}, {2.45f, 1.15f, 0.08f}, frame_c);
         m_arch.add_box({ 20.6f, 11.1f, bz}, {0.03f, 1.45f, 0.03f}, wire_c);
         m_arch.add_box({ 24.4f, 11.1f, bz}, {0.03f, 1.45f, 0.03f}, wire_c);
-        add_sign_box_front(sign_m, { 22.5f, 8.60f, bz - 0.06f}, 2.35f, 1.05f, 0.0f, 256.0f, 696.0f, 512.0f, 860.0f);
-        add_sign_box_front(sign_m, { 22.5f, 8.60f, bz + 0.06f}, 2.35f, 1.05f, kPi,  256.0f, 696.0f, 512.0f, 860.0f);
+        add_sign_box_front(sign_m, { 22.5f, 8.60f, bz - 0.098f}, 2.35f, 1.05f, 0.0f, 256.0f, 696.0f, 512.0f, 860.0f);
+        add_sign_box_front(sign_m, { 22.5f, 8.60f, bz + 0.098f}, 2.35f, 1.05f, kPi,  256.0f, 696.0f, 512.0f, 860.0f);
     }
 }
 

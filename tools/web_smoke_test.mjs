@@ -1578,8 +1578,8 @@ try {
   };
   // 1) Restroom Wing Corridor looking back toward the 40-min Coser sign, stanchion queue & Senpai Kev
   await moveComicCon(-0.8, 7.6, 3.05, 0.08, '20_v0115_comic_con_restroom_corridor.png');
-  // 2) Grand Concourse looking straight through the 12m Welcome Arch down the central promenade toward Main Stage!
-  await moveComicCon(0.0, 9.2, 0.0, 0.06, '21_v0115_comic_con_grand_concourse.png');
+  // 2) Grand Concourse stepping out of the Restroom Portal showing the full 12m Welcome Arch, Map Kiosks, Suyue & Main Stage vista!
+  await moveComicCon(0.0, 7.2, 0.0, 0.14, '21_v0115_comic_con_grand_concourse.png');
   // 3) West Commercial Hall A1-A4 (Mecha Vitrines, Gacha Corner, Indie Island, Maid-Cafe)
   await moveComicCon(-21.8, 22.8, 0.22, -0.02, '22_v0115_comic_con_commercial_west.png');
   // 4) East Artist Alley B1-B6 (24 Doujin Tables, Pegboards, Linglong, Overhead Banners)

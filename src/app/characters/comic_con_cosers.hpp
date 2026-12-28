@@ -570,30 +570,54 @@ inline void append_thick_ribbon_patch(
     }
 }
 
+struct MimiCustomParams {
+    float tube_bot_y{1.110f};
+    float tube_seam_y{1.150f};
+    float tube_top_y{1.210f};
+    float cloth_thickness{0.0038f};
+    float skirt_length{0.236f};
+    float skirt_flare{0.152f};
+    float bow_scale{1.00f};
+    float cat_ear_scale{1.00f};
+};
+
 // =============================================================================
-// 5a. Dedicated 3D Strapless Tube-Top / Bodice (y = 1.11 / 1.15 / 1.21)
-//     - Lower band [1.11..1.15]: crisp kIdolWhite satin
-//     - Upper band [1.15..1.21]: crisp kIdolPink satin (separate duplicated seam ring -> 0 bleed!)
-//     - Real 3.8 mm outer+inner cloth thickness with rolled beveled top & bottom hems
+// 5a. Dedicated 3D Strapless Tube-Top / Bodice (y = 1.11 / 1.15 / 1.21 default)
+//     - Lower band [bot..seam]: crisp kIdolWhite satin
+//     - Upper band [seam..top]: crisp kIdolPink satin (separate duplicated seam ring -> 0 bleed!)
+//     - Real outer+inner cloth thickness with rolled beveled top & bottom hems
 //     - Natural strapless fabric tension bridging across front cleavage & under-bust
-//     - Guaranteed >= 5.0 mm 3D SDF clearance -> ZERO skin poke-through!
-//     - Fine satin-gold seam piping right at y = 1.15
+//     - Guaranteed 3D SDF clearance -> ZERO skin poke-through!
+//     - Fine satin-gold seam piping right at y = seam
 // =============================================================================
 inline void append_mimi_strapless_tube_top(
     MeshData& m,
-    const bunny_sdf::CharacterGeomParams& gp)
+    const bunny_sdf::CharacterGeomParams& gp,
+    const MimiCustomParams& mp = {})
 {
     static constexpr int kSegs = 96;
-    static constexpr int kRings = 11; // Index 0 = 1.11, Index 4 = 1.15 (seam), Index 10 = 1.21
+    static constexpr int kRings = 11; // Index 0 = bot, Index 4 = seam, Index 10 = top
     static constexpr int kSeamIdx = 4;
     static constexpr float kHemRollH = 0.0014f;
-    static constexpr float kYOuter[kRings] = {
-        1.110f + kHemRollH, 1.120f, 1.130f, 1.140f,
-        1.150f,
-        1.160f, 1.170f, 1.180f, 1.190f, 1.200f, 1.210f - kHemRollH
-    };
-    static constexpr float kBaseOffset = 0.0054f; // 5.4 mm proud of skin
-    static constexpr float kClothThick = 0.0038f; // 3.8 mm real garment wall thickness
+
+    const float y_bot  = clamp_val(mp.tube_bot_y, 1.055f, 1.140f);
+    const float y_top  = clamp_val(mp.tube_top_y, y_bot + 0.040f, 1.275f);
+    const float y_seam = clamp_val(mp.tube_seam_y, y_bot + 0.015f, y_top - 0.015f);
+
+    std::array<float, kRings> y_outer{};
+    for (int j = 0; j <= kSeamIdx; ++j) {
+        const float t = static_cast<float>(j) / static_cast<float>(kSeamIdx);
+        y_outer[j] = lerp_f(y_bot, y_seam, t);
+    }
+    for (int j = kSeamIdx; j < kRings; ++j) {
+        const float t = static_cast<float>(j - kSeamIdx) / static_cast<float>(kRings - 1 - kSeamIdx);
+        y_outer[j] = lerp_f(y_seam, y_top, t);
+    }
+    y_outer[0] = y_bot + kHemRollH;
+    y_outer[kRings - 1] = y_top - kHemRollH;
+
+    const float cloth_thick = clamp_val(mp.cloth_thickness, 0.0015f, 0.0085f);
+    const float base_offset = std::fmax(0.0054f, cloth_thick + 0.0016f);
 
     const float dth = kTwoPi / static_cast<float>(kSegs);
     std::array<std::vector<float>, kRings> r_skin{};
@@ -604,7 +628,7 @@ inline void append_mimi_strapless_tube_top(
         r_skin[j].resize(static_cast<std::size_t>(kSegs));
         for (int i = 0; i < kSegs; ++i) {
             r_skin[j][static_cast<std::size_t>(i)] =
-                sample_torso_radius_out(static_cast<float>(i) * dth, kYOuter[j], gp);
+                sample_torso_radius_out(static_cast<float>(i) * dth, y_outer[j], gp);
         }
         bridge_concave_ring(r_skin[j], r_cloth[j], kSegs, 0.80f, 0.88f, 14);
     }
@@ -621,7 +645,7 @@ inline void append_mimi_strapless_tube_top(
             float best = col_in[j];
             for (int a = 0; a < j; ++a) {
                 for (int b = j + 1; b < kRings; ++b) {
-                    const float t = (kYOuter[j] - kYOuter[a]) / (kYOuter[b] - kYOuter[a]);
+                    const float t = (y_outer[j] - y_outer[a]) / std::fmax(y_outer[b] - y_outer[a], 1e-5f);
                     const float r_ch = lerp_f(col_in[a], col_in[b], t);
                     if (r_ch > best) best = r_ch;
                 }
@@ -630,10 +654,10 @@ inline void append_mimi_strapless_tube_top(
         }
     }
 
-    // 3. Add garment stand-off + enforce strict true 3D SDF clearance >= 5.2 mm everywhere
+    // 3. Add garment stand-off + enforce strict true 3D SDF clearance everywhere
     auto enforce_sdf_clearance = [&](float min_clear) {
         for (int j = 0; j < kRings; ++j) {
-            const float y = kYOuter[j];
+            const float y = y_outer[j];
             const float sx = bunny_sdf::spine_x(y);
             const float sz = bunny_sdf::spine_z(y);
             for (int i = 0; i < kSegs; ++i) {
@@ -653,10 +677,10 @@ inline void append_mimi_strapless_tube_top(
 
     for (int j = 0; j < kRings; ++j) {
         for (int i = 0; i < kSegs; ++i) {
-            r_cloth[j][static_cast<std::size_t>(i)] += kBaseOffset;
+            r_cloth[j][static_cast<std::size_t>(i)] += base_offset;
         }
     }
-    enforce_sdf_clearance(0.0054f);
+    enforce_sdf_clearance(base_offset);
 
     // 1 light 2D smoothing pass on the tensioned surface + final clearance clamp for glassy normals
     {
@@ -678,7 +702,7 @@ inline void append_mimi_strapless_tube_top(
                 r_cloth[j][static_cast<std::size_t>(i)] = ver;
             }
         }
-        enforce_sdf_clearance(0.0051f);
+        enforce_sdf_clearance(base_offset - 0.0003f);
     }
 
     // 4. Precompute outer & inner grid positions and smooth analytical finite-difference normals
@@ -688,7 +712,7 @@ inline void append_mimi_strapless_tube_top(
     std::array<std::vector<Vec3>, kRings> N_in{};
 
     for (int j = 0; j < kRings; ++j) {
-        const float y = kYOuter[j];
+        const float y = y_outer[j];
         const float sx = bunny_sdf::spine_x(y);
         const float sz = bunny_sdf::spine_z(y);
         P_out[j].resize(static_cast<std::size_t>(kSegs));
@@ -699,7 +723,7 @@ inline void append_mimi_strapless_tube_top(
             const float th = static_cast<float>(i) * dth;
             const float st = std::sin(th), ct = std::cos(th);
             const float ro = r_cloth[j][static_cast<std::size_t>(i)];
-            const float ri = std::fmax(r_skin[j][static_cast<std::size_t>(i)] + 0.0012f, ro - kClothThick);
+            const float ri = std::fmax(r_skin[j][static_cast<std::size_t>(i)] + 0.0012f, ro - cloth_thick);
             P_out[j][static_cast<std::size_t>(i)] = {sx + st * ro, y, sz + ct * ro};
             P_in[j][static_cast<std::size_t>(i)]  = {sx + st * ri, y, sz + ct * ri};
         }
@@ -855,7 +879,8 @@ struct SkirtBowAnchor {
 
 [[nodiscard]] inline SkirtBowAnchor append_mimi_fitted_pleated_skirt(
     MeshData& m,
-    const bunny_sdf::CharacterGeomParams& gp)
+    const bunny_sdf::CharacterGeomParams& gp,
+    const MimiCustomParams& mp = {})
 {
     SkirtBowAnchor anchor{};
 
@@ -1228,52 +1253,68 @@ struct SkirtBowAnchor {
         return res;
     };
 
-    // --- Part B: Inner Cyan Pleated Underskirt (y = 0.998..0.715) with White Hem Band ---
-    const std::vector<float> cyan_ys = {
-        0.998f, 0.976f, 0.952f, 0.926f, 0.900f, 0.872f, 0.844f, 0.816f, 0.788f, 0.760f, 0.736f, 0.715f
+    // --- Part B: Inner Cyan Pleated Underskirt with White Hem Band (scales cleanly with skirt_length & flare!) ---
+    const float pink_len = clamp_val(mp.skirt_length, 0.160f, 0.340f);
+    const float pink_flare = clamp_val(mp.skirt_flare, 0.080f, 0.240f);
+    const float pink_thick = clamp_val(mp.cloth_thickness * (0.0028f / 0.0038f), 0.0014f, 0.0065f);
+    const float cyan_thick = clamp_val(mp.cloth_thickness * (0.0024f / 0.0038f), 0.0012f, 0.0055f);
+
+    const float len_ratio = pink_len / 0.236f;
+    auto scale_ys = [&](const std::vector<float>& ref_ys) -> std::vector<float> {
+        std::vector<float> out = ref_ys;
+        const float y0 = ref_ys.front();
+        for (std::size_t k = 1; k < out.size(); ++k) {
+            out[k] = y0 - (y0 - ref_ys[k]) * len_ratio;
+        }
+        return out;
     };
+
+    const std::vector<float> cyan_ys = scale_ys({
+        0.998f, 0.976f, 0.952f, 0.926f, 0.900f, 0.872f, 0.844f, 0.816f, 0.788f, 0.760f, 0.736f, 0.715f
+    });
     std::vector<Vec4> cyan_cols(cyan_ys.size() - 1u, kIdolCyan);
-    cyan_cols.back() = kIdolWhite; // Crisp white petticoat hem border (0.736..0.715)
+    cyan_cols.back() = kIdolWhite; // Crisp white petticoat hem border
 
     const PleatLayerResult cyan_res = build_pleated_layer(
         cyan_ys, cyan_cols,
         -0.0020f, // Tucked neatly under waistband/pink layer
-        0.118f, 1.06f,
+        pink_flare * (0.118f / 0.152f), 1.06f,
         0.0135f,  // Crisp underskirt pleats
         0.50f,    // Half-pleat offset so cyan pleats peek rhythmically beneath pink folds!
         0.0030f,
         0.005f, 0.018f,
-        0.0024f,
+        cyan_thick,
         nullptr);
 
-    // --- Part C: Outer Pink Knife-Pleated Skirt (y = 1.014..0.778) with Gold & White Trim ---
-    const std::vector<float> pink_ys = {
+    // --- Part C: Outer Pink Knife-Pleated Skirt with Gold & White Trim ---
+    const std::vector<float> pink_ys = scale_ys({
         1.014f, 0.998f, 0.980f, 0.960f, 0.938f, 0.916f, 0.892f, 0.868f, 0.844f, 0.822f,
         0.810f, // Start of gold stage ribbon stripe
         0.799f, // End of gold stripe / lower pink edge
         0.787f, // Start of crisp white hem trim
         0.778f  // Bottom hem
-    };
+    });
     std::vector<Vec4> pink_cols(pink_ys.size() - 1u, kIdolPink);
-    pink_cols[pink_cols.size() - 3u] = kGold;      // 0.810..0.799 Gold stripe
-    pink_cols[pink_cols.size() - 2u] = kIdolPink;  // 0.799..0.787 Pink strip
-    pink_cols[pink_cols.size() - 1u] = kIdolWhite; // 0.787..0.778 White hem
+    pink_cols[pink_cols.size() - 3u] = kGold;      // Gold stripe
+    pink_cols[pink_cols.size() - 2u] = kIdolPink;  // Pink strip
+    pink_cols[pink_cols.size() - 1u] = kIdolWhite; // White hem
 
     const PleatLayerResult pink_res = build_pleated_layer(
         pink_ys, pink_cols,
         0.0002f, // Sewn flush into the bottom of the fitted elliptical waistband!
-        0.152f, 1.04f,
+        pink_flare, 1.04f,
         0.0205f, // Lush crisp idol knife pleats
         0.0f,
         0.0042f,
         0.006f, 0.024f,
-        0.0028f,
+        pink_thick,
         &cyan_res);
 
     // Record front-skirt maximum Z profile across theta in [-0.45, +0.45] so waist bow tails drape cleanly outside!
+    const float pink_y_bot = pink_ys.back();
     for (std::size_t k = 0; k < anchor.front_y.size(); ++k) {
         const float t = static_cast<float>(k) / static_cast<float>(anchor.front_y.size() - 1u);
-        const float y = lerp_f(1.014f, 0.778f, t);
+        const float y = lerp_f(1.014f, pink_y_bot, t);
         anchor.front_y[k] = y;
         float max_z = bunny_sdf::spine_z(y) + 0.07f;
         for (std::size_t j = 0; j + 1u < pink_res.ys.size(); ++j) {
@@ -1428,24 +1469,43 @@ inline void append_mimi_sculpted_waist_bow(
 [[nodiscard]] inline MeshData build_coser_neko_idol(const CharacterBuildContext& ctx) {
     using namespace mimi_detail;
     const bunny_sdf::CharacterGeomParams gp = ctx.geom ? *ctx.geom : bunny_sdf::CharacterGeomParams{};
+    const bunny_sdf::BodyRigFrame rig = bunny_sdf::BodyRigFrame::from(gp.body);
+
+    MimiCustomParams mp{};
+    mp.tube_bot_y      = ctx.custom_param("tube_bot_y", 1.110f);
+    mp.tube_seam_y     = ctx.custom_param("tube_seam_y", 1.150f);
+    mp.tube_top_y      = ctx.custom_param("tube_top_y", 1.210f);
+    mp.cloth_thickness = ctx.custom_param("cloth_thickness", 0.0038f);
+    mp.skirt_length    = ctx.custom_param("skirt_length", 0.236f);
+    mp.skirt_flare     = ctx.custom_param("skirt_flare", 0.152f);
+    mp.bow_scale       = clamp_val(ctx.custom_param("bow_scale", 1.00f), 0.50f, 1.60f);
+    mp.cat_ear_scale   = clamp_val(ctx.custom_param("cat_ear_scale", 1.00f), 0.50f, 1.60f);
+
     MeshData m = ctx.cached_sdf_base
         ? *ctx.cached_sdf_base
         : bunny_sdf::bake_body_surface_nets(ctx.out_bake_stats, gp);
+    const std::size_t base_vc = m.vertices.size();
+    const std::size_t torso_legs_end = (base_vc >= bunny_sdf::kParametricArmVertCount)
+        ? (base_vc - bunny_sdf::kParametricArmVertCount)
+        : base_vc;
 
     // 1. Keep the underlying SDF body mesh 100% pure porcelain skin (uv.x = 1.0, kSkin)!
     //    Disable fishnets below y = 0.985f (uv.y = 0.95) and apply a delicate warm contact-shadow
-    //    AO band immediately beneath the tube-top edges (1.11 / 1.21) and skirt waistband top (1.046).
-    for (auto& v : m.vertices) {
+    //    AO band immediately beneath the tube-top edges and skirt waistband top (1.046).
+    const float y_bot_ao = clamp_val(mp.tube_bot_y, 1.055f, 1.140f);
+    const float y_top_ao = clamp_val(mp.tube_top_y, y_bot_ao + 0.040f, 1.275f);
+    for (std::size_t vi = 0; vi < base_vc; ++vi) {
+        auto& v = m.vertices[vi];
         if (v.uv.x > 0.5f && v.uv.x <= 1.5f) {
             const float y = v.pos.y;
             v.color = kSkin;
-            if (y < 0.985f) {
+            if (vi < torso_legs_end && y < 0.985f) {
                 v.uv = {1.0f, 0.95f}; // Pure bare porcelain legs & hips (zero fishnets)
             } else if (v.uv.y < 0.45f) {
-                const float ao_top = bunny_sdf::smoothstep_f(1.224f, 1.210f, y)
-                                   * bunny_sdf::smoothstep_f(1.198f, 1.209f, y);
-                const float ao_bot = bunny_sdf::smoothstep_f(1.095f, 1.110f, y)
-                                   * bunny_sdf::smoothstep_f(1.122f, 1.111f, y);
+                const float ao_top = bunny_sdf::smoothstep_f(y_top_ao + 0.014f, y_top_ao, y)
+                                   * bunny_sdf::smoothstep_f(y_top_ao - 0.012f, y_top_ao - 0.001f, y);
+                const float ao_bot = bunny_sdf::smoothstep_f(y_bot_ao - 0.015f, y_bot_ao, y)
+                                   * bunny_sdf::smoothstep_f(y_bot_ao + 0.012f, y_bot_ao + 0.001f, y);
                 const float ao_wst = bunny_sdf::smoothstep_f(1.058f, 1.046f, y)
                                    * bunny_sdf::smoothstep_f(1.036f, 1.045f, y);
                 const float ao = clamp_val(std::fmax(ao_top, std::fmax(ao_bot, ao_wst * 0.85f)), 0.0f, 1.0f);
@@ -1461,35 +1521,97 @@ inline void append_mimi_sculpted_waist_bow(
         }
     }
 
-    // 2. Real 3D Strapless Tube-Top / Bodice (1.11..1.15 white, 1.15..1.21 pink, rolled hems + piping)
-    append_mimi_strapless_tube_top(m, gp);
+    // 2. Real 3D Strapless Tube-Top / Bodice (built in canonical Y against SDF!)
+    const std::size_t outfit_start = m.vertices.size();
+    append_mimi_strapless_tube_top(m, gp, mp);
 
     // 3. Body-Fitted Elliptical Layered Pleated Stage Skirt (snug waistband + cyan/pink knife pleats)
-    const SkirtBowAnchor bow_anchor = append_mimi_fitted_pleated_skirt(m, gp);
+    const SkirtBowAnchor bow_anchor = append_mimi_fitted_pleated_skirt(m, gp, mp);
 
-    // 4. Proper Sculpted 3D Waist Ribbon Bow seated neatly on the skirt waistband
+    // 4. Proper Sculpted 3D Waist Ribbon Bow seated neatly on the skirt waistband (scalable via bow_scale!)
+    const std::size_t bow_start = m.vertices.size();
     append_mimi_sculpted_waist_bow(m, bow_anchor);
+    if (std::fabs(mp.bow_scale - 1.0f) > 1e-4f) {
+        const Vec3 bc = bow_anchor.bow_pos + bow_anchor.bow_nrm * 0.003f;
+        for (std::size_t i = bow_start; i < m.vertices.size(); ++i) {
+            m.vertices[i].pos = bc + (m.vertices[i].pos - bc) * mp.bow_scale;
+        }
+    }
+    const std::size_t outfit_end = m.vertices.size();
 
-    // 5. Grounded cyan & white idol stage boots (y = 0.0m) + glowing stage microphone!
+    // Apply vertical anatomical rig to torso/legs + canonical outfits (arms already in rigged Y!)
+    if (!gp.body.is_default()) {
+        bunny_sdf::apply_vertical_rig_to_range(m, 0u, torso_legs_end, rig);
+        bunny_sdf::apply_vertical_rig_to_range(m, outfit_start, outfit_end, rig);
+    }
+
+    // 5. Grounded cyan & white idol stage boots (y = 0.0m, aligned to rigged ankles!) + slender rigged hands + mic!
     const std::size_t acc_start = m.vertices.size();
-    const float bx_l = bunny_sdf::spine_x(0.08f) - 0.078f;
-    const float bx_r = bunny_sdf::spine_x(0.08f) + 0.082f;
-    const float bz_f = bunny_sdf::spine_z(0.08f) + 0.008f;
-    for (float bx : {bx_l, bx_r}) {
+    Vec3 ankle_l{bunny_sdf::spine_x(0.08f) - 0.078f, 0.0f, bunny_sdf::spine_z(0.08f) + 0.008f};
+    Vec3 ankle_r{bunny_sdf::spine_x(0.08f) + 0.082f, 0.0f, bunny_sdf::spine_z(0.08f) + 0.008f};
+    if (!gp.body.is_default()) {
+        Vec3 al{}, ar{}; float rx = 0.0f, rz = 0.0f;
+        bunny_sdf::sample_leg_spline(false, 1.0f, al, rx, rz, gp);
+        bunny_sdf::sample_leg_spline(true,  1.0f, ar, rx, rz, gp);
+        ankle_l = {al.x, 0.0f, al.z + 0.012f};
+        ankle_r = {ar.x, 0.0f, ar.z + 0.006f};
+    }
+    for (const Vec3& ak : {ankle_l, ankle_r}) {
+        const float bx = ak.x;
+        const float bz_f = ak.z;
         m.add_box({bx, 0.022f, bz_f + 0.032f}, {0.044f, 0.022f, 0.095f}, kIdolWhite); // Platform sole (y = 0.0!)
         m.add_box({bx, 0.062f, bz_f + 0.026f}, {0.042f, 0.028f, 0.086f}, kIdolCyan);  // Boot toe box
         m.add_cylinder_y({bx, 0.045f, bz_f - 0.004f}, 0.042f, 0.052f, 0.34f, 12, kIdolCyan); // Boot shaft
         m.add_cylinder_y({bx, 0.375f, bz_f - 0.004f}, 0.056f, 0.056f, 0.026f, 12, kIdolWhite); // Top cuff trim
         m.add_box({bx, 0.375f, bz_f + 0.050f}, {0.022f, 0.014f, 0.014f}, kGold); // Boot buckle!
     }
-    // Stage Microphone held by right hand!
-    m.add_tapered_limb({0.25f, 1.06f, 0.18f}, {0.21f, 1.24f, 0.24f}, 0.014f, 0.016f, 8, {0.18f, 0.20f, 0.26f, 1.0f});
-    m.add_ellipsoid({0.205f, 1.27f, 0.25f}, {0.026f, 0.032f, 0.026f}, 6, 8, kIdolCyan);
+    // Stage Microphone anchored cleanly to rigged right wrist!
+    const bunny_sdf::RiggedArmChain arm_chain = bunny_sdf::RiggedArmChain::build(gp);
+    const Vec3 r_wr = arm_chain.right[5].c;
+    const Vec3 r_wr_canon{0.248f, 1.242f, 0.212f};
+    const Vec3 mic_off = r_wr - r_wr_canon;
+    m.add_tapered_limb(Vec3{0.25f, 1.06f, 0.18f} + mic_off, Vec3{0.21f, 1.24f, 0.24f} + mic_off,
+                       0.014f, 0.016f, 8, {0.18f, 0.20f, 0.26f, 1.0f});
+    m.add_ellipsoid(Vec3{0.205f, 1.27f, 0.25f} + mic_off, {0.026f, 0.032f, 0.026f}, 6, 8, kIdolCyan);
     for (std::size_t i = acc_start; i < m.vertices.size(); ++i) {
         m.vertices[i].uv = {0.0f, 0.75f};
     }
 
+    // Slender rigged idol hands & fingers on both wrists (responds to hand_scale & finger_length_scale!)
+    {
+        const std::size_t hs_start = m.vertices.size();
+        const float hs = gp.body.hand_scale;
+        const float fl = gp.body.finger_length_scale;
+        const Vec3 l_wr = arm_chain.left[5].c;
+        const Vec3 lp = l_wr + Vec3{0.012f, -0.036f, 0.016f} * hs;
+        m.add_tapered_limb(l_wr, lp, 0.017f * hs, 0.015f * hs, 8, kSkin, true);
+        m.add_ellipsoid(lp, {0.014f * hs, 0.030f * hs, 0.023f * hs}, 6, 8, kSkin, 0.24f, -0.25f, 0.28f);
+        for (int fi = 0; fi < 4; ++fi) {
+            const float fz = (0.015f - 0.010f * static_cast<float>(fi)) * hs;
+            const float flen = (0.050f - 0.003f * std::fabs(static_cast<float>(fi) - 1.3f)) * hs * fl;
+            const Vec3 k0 = lp + Vec3{0.005f * hs, -0.024f * hs, fz};
+            const Vec3 k1 = k0 + Vec3{0.011f * hs * fl, -flen * 0.56f, 0.004f * hs * fl};
+            const Vec3 k2 = k0 + Vec3{0.020f * hs * fl, -flen, 0.001f * hs * fl};
+            m.add_tapered_limb(k0, k1, 0.0056f * hs, 0.0046f * hs, 6, kSkin, true);
+            m.add_tapered_limb(k1, k2, 0.0046f * hs, 0.0032f * hs, 6, kSkin, true);
+        }
+        const Vec3 rp = r_wr + Vec3{-0.012f, -0.010f, 0.024f} * hs;
+        m.add_tapered_limb(r_wr, rp, 0.017f * hs, 0.015f * hs, 8, kSkin, true);
+        m.add_ellipsoid(rp, {0.022f * hs, 0.018f * hs, 0.026f * hs}, 6, 8, kSkin);
+        for (int fi = 0; fi < 4; ++fi) {
+            const float fy = (0.014f - 0.009f * static_cast<float>(fi)) * hs;
+            const float flen = 0.044f * hs * fl;
+            const Vec3 k0 = rp + Vec3{-0.010f * hs, fy, 0.014f * hs};
+            const Vec3 k1 = k0 + Vec3{-flen * 0.52f, 0.0f, flen * 0.30f};
+            const Vec3 k2 = k0 + Vec3{-flen * 0.72f, 0.0f, -flen * 0.08f};
+            m.add_tapered_limb(k0, k1, 0.0056f * hs, 0.0046f * hs, 6, kSkin, true);
+            m.add_tapered_limb(k1, k2, 0.0046f * hs, 0.0032f * hs, 6, kSkin, true);
+        }
+        bunny_sdf::tag_accessory_range(m, hs_start, 0.16f);
+    }
+
     // 6. Sculpted Anime Head + Pastel Sakura Crown, Bangs & Flowing Idol Twin-Tails (NO bunny ears!)
+    const std::size_t head_start = m.vertices.size();
     const float hx = bunny_sdf::spine_x(1.44f);
     const float hz = bunny_sdf::spine_z(1.44f);
     const Vec3 head_c{hx, 1.545f, hz + 0.008f};
@@ -1538,17 +1660,27 @@ inline void append_mimi_sculpted_waist_bow(
             out_s, 0.020f, 0.019f, 0.0025f, 0.0055f, 10, kHairRoot, kHairTip);
     }
 
-    // 7. Cute Triangular Neko Cat-Ear Headband (satin & plush pink inner ear!)
+    // 7. Cute Triangular Neko Cat-Ear Headband (satin & plush pink inner ear, scaled via cat_ear_scale!)
     const std::size_t ear_start = m.vertices.size();
+    const float es = mp.cat_ear_scale;
     for (float sx : {-1.0f, 1.0f}) {
-        m.add_tapered_limb({hx + sx * 0.072f, 1.665f, hz + 0.010f},
-                           {hx + sx * 0.112f, 1.765f, hz + 0.020f}, 0.034f, 0.006f, 6, kIdolPink);
-        m.add_tapered_limb({hx + sx * 0.074f, 1.672f, hz + 0.024f},
-                           {hx + sx * 0.106f, 1.748f, hz + 0.028f}, 0.020f, 0.004f, 6, kIdolWhite);
+        const Vec3 eroot{hx + sx * 0.072f, 1.665f, hz + 0.010f};
+        const Vec3 etip = eroot + Vec3{sx * 0.040f, 0.100f, 0.010f} * es;
+        const Vec3 iroot{hx + sx * 0.074f, 1.672f, hz + 0.024f};
+        const Vec3 itip = iroot + Vec3{sx * 0.032f, 0.076f, 0.004f} * es;
+        m.add_tapered_limb(eroot, etip, 0.034f * es, 0.006f * es, 6, kIdolPink);
+        m.add_tapered_limb(iroot, itip, 0.020f * es, 0.004f * es, 6, kIdolWhite);
     }
     for (std::size_t i = ear_start; i < m.vertices.size(); ++i) {
         m.vertices[i].uv = {kChSatin, 0.65f};
     }
+
+    // Apply isotropic head rig & overall height scale (no-op at default 1.0/0.0!)
+    if (!gp.body.is_default()) {
+        bunny_sdf::apply_head_rig_to_range(m, head_start, m.vertices.size(), head_c, rig);
+        bunny_sdf::apply_height_scale(m, gp.body.height_scale);
+    }
+    bunny_head::ensure_outward_ccw_winding(m);
     return m;
 }
 

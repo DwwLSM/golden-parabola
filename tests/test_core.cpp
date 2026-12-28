@@ -4083,8 +4083,8 @@ TEST_CASE("v0.1.14.4 Tuned Character Baseline, PCHIP Torso Spline, Smooth Cleava
         CHECK(gp::dot(nl_smooth, nr_smooth) > gp::dot(nl_hard, nr_hard) + 0.35f);
     }
 
-    // 2. Roster & Controller Headless Verification (all 12 variants + camera preservation + wireframe edges)
-    REQUIRE(kStudioCharacterRoster.size() == 12u);
+    // 2. Roster & Controller Headless Verification (all 13 variants + camera preservation + wireframe edges)
+    REQUIRE(kStudioCharacterRoster.size() == 13u);
     CharacterStudioController ctrl;
     ctrl.rebuild_headless(true);
     const uint32_t v0 = ctrl.vertex_count();
@@ -4139,7 +4139,7 @@ TEST_CASE("v0.1.14.4 Tuned Character Baseline, PCHIP Torso Spline, Smooth Cleava
     // Roster & stats JSON serialize cleanly and parse back (including cleavage_u_smin)
     const auto rj = nlohmann::json::parse(ctrl.roster_json(), nullptr, false);
     REQUIRE(!rj.is_discarded());
-    CHECK(rj.size() == 12u);
+    CHECK(rj.size() == 13u);
     const auto sj = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
     REQUIRE(!sj.is_discarded());
     CHECK(sj["geom"]["lobe_rx"].get<float>() == doctest::Approx(0.092f));
@@ -4985,6 +4985,220 @@ TEST_CASE("v0.1.15.1 Procedural Mega-Scale Editions: 1:2 Classic-to-Mega Ratio, 
         }
     }
 }
+
+TEST_CASE("Full-Body Proportion Params, Data-Driven Per-Character Custom Params & Kurenai Crimson Kunoichi") {
+    using namespace gp::app;
+
+    auto audit_mesh_bounds = [](const MeshData& md, float& y_min, float& y_max, float& x_span, float& z_span) {
+        REQUIRE(!md.vertices.empty());
+        REQUIRE(!md.indices.empty());
+        CHECK((md.indices.size() % 3u) == 0u);
+        y_min = 1e9f; y_max = -1e9f;
+        float x_min = 1e9f, x_max = -1e9f, z_min = 1e9f, z_max = -1e9f;
+        for (const auto& v : md.vertices) {
+            CHECK(std::isfinite(v.pos.x));
+            CHECK(std::isfinite(v.pos.y));
+            CHECK(std::isfinite(v.pos.z));
+            CHECK(std::isfinite(v.normal.x));
+            CHECK(std::isfinite(v.normal.y));
+            CHECK(std::isfinite(v.normal.z));
+            const float nl = gp::length(v.normal);
+            CHECK(nl >= 0.94f);
+            CHECK(nl <= 1.06f);
+            y_min = std::fmin(y_min, v.pos.y);
+            y_max = std::fmax(y_max, v.pos.y);
+            x_min = std::fmin(x_min, v.pos.x);
+            x_max = std::fmax(x_max, v.pos.x);
+            z_min = std::fmin(z_min, v.pos.z);
+            z_max = std::fmax(z_max, v.pos.z);
+        }
+        for (uint32_t vi : md.indices) {
+            CHECK(vi < md.vertices.size());
+        }
+        x_span = x_max - x_min;
+        z_span = z_max - z_min;
+    };
+
+    // 1. Default BodyProportionParams reproduces exact baseline grounding & dimensions
+    {
+        const bunny_sdf::BodyProportionParams bp{};
+        CHECK(bp.is_default());
+        CHECK(bp.height_scale == doctest::Approx(1.0f));
+        CHECK(bp.head_scale == doctest::Approx(1.0f));
+        CHECK(bp.neck_length_scale == doctest::Approx(1.0f));
+        CHECK(bp.neck_y_offset == doctest::Approx(0.0f));
+        CHECK(bp.finger_length_scale == doctest::Approx(1.0f));
+
+        const bunny_sdf::BodyRigFrame rig0 = bunny_sdf::BodyRigFrame::from(bp);
+        CHECK(rig0.map_y(0.082f) == doctest::Approx(0.082f));
+        CHECK(rig0.map_y(0.835f) == doctest::Approx(0.835f));
+        CHECK(rig0.map_y(1.362f) == doctest::Approx(1.362f));
+        CHECK(rig0.map_y(1.448f) == doctest::Approx(1.448f));
+        CHECK(rig0.y_head_c == doctest::Approx(1.545f));
+
+        // Positive neck_y_offset auto-extends neck top to prevent ANY floating head/neck gap!
+        bunny_sdf::BodyProportionParams bp_lift{};
+        bp_lift.neck_y_offset = 0.030f;
+        const bunny_sdf::BodyRigFrame rig_lift = bunny_sdf::BodyRigFrame::from(bp_lift);
+        CHECK(rig_lift.y_neck_top >= rig_lift.y_head_seat - 1e-5f);
+        CHECK(rig_lift.y_head_c > rig0.y_head_c + 0.025f);
+    }
+
+    // 2. Non-default BodyProportionParams measurably alter height, width, limbs & fingers with ZERO NaNs/gaps
+    {
+        const CharacterSpec* bunny_spec = CharacterRegistry::find("anime_straight_drop");
+        REQUIRE(bunny_spec != nullptr);
+        const MeshData def_mesh = CharacterRegistry::build_mesh(*bunny_spec);
+        float y0_min = 0.0f, y0_max = 0.0f, x0_span = 0.0f, z0_span = 0.0f;
+        audit_mesh_bounds(def_mesh, y0_min, y0_max, x0_span, z0_span);
+        CHECK(y0_min >= -0.01f);
+        CHECK(y0_min <= 0.02f);
+
+        bunny_sdf::CharacterGeomParams tall_gp{};
+        tall_gp.body.height_scale = 1.15f;
+        tall_gp.body.head_scale = 1.12f;
+        tall_gp.body.neck_length_scale = 1.25f;
+        tall_gp.body.neck_y_offset = 0.020f;
+        tall_gp.body.shoulder_width_scale = 1.18f;
+        tall_gp.body.torso_length_scale = 1.10f;
+        tall_gp.body.waist_width_scale = 0.90f;
+        tall_gp.body.hip_width_scale = 1.18f;
+        tall_gp.body.upper_arm_length_scale = 1.18f;
+        tall_gp.body.lower_arm_length_scale = 1.15f;
+        tall_gp.body.hand_scale = 1.20f;
+        tall_gp.body.finger_length_scale = 1.35f;
+        tall_gp.body.thigh_length_scale = 1.15f;
+        tall_gp.body.calf_length_scale = 1.12f;
+
+        CharacterBuildContext tctx{};
+        tctx.geom = &tall_gp;
+        const MeshData tall_mesh = CharacterRegistry::build_mesh(*bunny_spec, tctx);
+        float y1_min = 0.0f, y1_max = 0.0f, x1_span = 0.0f, z1_span = 0.0f;
+        audit_mesh_bounds(tall_mesh, y1_min, y1_max, x1_span, z1_span);
+        CHECK(y1_min >= -0.01f);
+        CHECK(y1_min <= 0.02f);
+        CHECK(y1_max > y0_max + 0.35f);
+        CHECK(x1_span > x0_span + 0.06f);
+        CHECK(z1_span > z0_span + 0.03f);
+    }
+
+    // 3. New Showcase Coser: Kurenai — Crimson Kunoichi (`kurenai_kunoichi`) 3D Cloth Craft & Custom Params
+    {
+        const CharacterSpec* kspec = CharacterRegistry::find("kurenai_kunoichi");
+        REQUIRE(kspec != nullptr);
+        CHECK(CharacterRegistry::find("Kurenai") == kspec);
+        CHECK(std::string(kspec->category) == "ComicCon");
+        CHECK(kspec->render_path == CharacterRenderPath::StylizedAnimeNPR);
+        CHECK(kspec->supports_geom_sliders);
+        CHECK(kspec->supports_npr_shader);
+        CHECK(kspec->custom_params.size() == 8u);
+
+        const MeshData kdef = CharacterRegistry::build_mesh(*kspec);
+        float ymin = 0.0f, ymax = 0.0f, xspan = 0.0f, zspan = 0.0f;
+        audit_mesh_bounds(kdef, ymin, ymax, xspan, zspan);
+        CHECK(ymin >= -0.01f);
+        CHECK(ymin <= 0.02f);
+        CHECK(ymax > 1.62f);
+
+        uint32_t face_v = 0u, hair_v = 0u, satin_v = 0u, skin_v = 0u;
+        for (const auto& v : kdef.vertices) {
+            if (v.uv.x < -0.5f) ++face_v;
+            else if (v.uv.x > 3.5f && v.uv.x <= 4.5f) ++satin_v;
+            else if (v.uv.x > 1.5f && v.uv.x <= 2.5f) ++hair_v;
+            else if (v.uv.x > 0.5f && v.uv.x <= 1.5f) ++skin_v;
+        }
+        CHECK(face_v > 500u);
+        CHECK(hair_v > 1200u);
+        CHECK(satin_v > 10000u); // Real 3D double-sided kimono bodice + lapels + obi + panels + back bow!
+        CHECK(skin_v > 4000u);
+
+        // Verify 100% outward CCW winding on Kurenai
+        uint32_t flipped = 0u;
+        for (std::size_t k = 0; k + 2u < kdef.indices.size(); k += 3u) {
+            const auto& v0 = kdef.vertices[kdef.indices[k + 0u]];
+            const auto& v1 = kdef.vertices[kdef.indices[k + 1u]];
+            const auto& v2 = kdef.vertices[kdef.indices[k + 2u]];
+            const gp::Vec3 fn = gp::cross(v1.pos - v0.pos, v2.pos - v0.pos);
+            if (gp::length_sq(fn) < 1e-12f) continue;
+            if (gp::dot(fn, v0.normal + v1.normal + v2.normal) < -1e-7f) ++flipped;
+        }
+        CHECK(flipped == 0u);
+
+        // Verify fan_scale = 0.0f cleanly hides the folding fan (measurably fewer vertices!)
+        const std::array<CharacterCustomParamValue, 3> no_fan_params{{
+            {"fan_scale", 0.0f},
+            {"kimono_hem_length", 0.390f},
+            {"back_bow_scale", 1.50f},
+        }};
+        CharacterBuildContext nf_ctx{};
+        nf_ctx.custom_params = no_fan_params;
+        const MeshData k_nofan = CharacterRegistry::build_mesh(*kspec, nf_ctx);
+        float y2min = 0.0f, y2max = 0.0f, x2s = 0.0f, z2s = 0.0f;
+        audit_mesh_bounds(k_nofan, y2min, y2max, x2s, z2s);
+        CHECK(k_nofan.vertices.size() < kdef.vertices.size() - 400u);
+    }
+
+    // 4. Data-Driven Custom Parameters + Body Proportions JSON Round-Trip via CharacterStudioController
+    {
+        CharacterStudioController ctrl;
+        ctrl.rebuild_headless(true);
+
+        // Roster JSON exposes data-driven custom_params schemas cleanly
+        const auto roster = nlohmann::json::parse(ctrl.roster_json(), nullptr, false);
+        REQUIRE(!roster.is_discarded());
+        REQUIRE(roster.size() == 13u);
+        bool saw_mimi_schema = false, saw_kurenai_schema = false, saw_bunny_schema = false;
+        for (const auto& entry : roster) {
+            const std::string id = entry.value("id", std::string{});
+            if (id == "anime_straight_drop") {
+                saw_bunny_schema = entry["custom_params"].is_array() && entry["custom_params"].size() == 4u;
+            } else if (id == "coser_neko_idol") {
+                saw_mimi_schema = entry["custom_params"].is_array() && entry["custom_params"].size() == 8u;
+            } else if (id == "kurenai_kunoichi") {
+                saw_kurenai_schema = entry["custom_params"].is_array() && entry["custom_params"].size() == 8u;
+            }
+        }
+        CHECK(saw_bunny_schema);
+        CHECK(saw_mimi_schema);
+        CHECK(saw_kurenai_schema);
+
+        // Switch to Kurenai, set both body proportions and custom outfit params via JSON, verify round-trip
+        ctrl.select_character("kurenai_kunoichi", nullptr);
+        const uint32_t kv0 = ctrl.vertex_count();
+        ctrl.set_geom_params_json(R"({"height_scale": 1.12, "shoulder_width_scale": 1.14, "finger_length_scale": 1.25})", nullptr);
+        ctrl.set_custom_params_json(R"({"kimono_hem_length": 0.36, "back_bow_scale": 1.45, "fan_scale": 0.0})", nullptr);
+
+        const auto st_k = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
+        REQUIRE(!st_k.is_discarded());
+        CHECK(st_k["geom"]["height_scale"].get<float>() == doctest::Approx(1.12f));
+        CHECK(st_k["geom"]["shoulder_width_scale"].get<float>() == doctest::Approx(1.14f));
+        CHECK(st_k["geom"]["finger_length_scale"].get<float>() == doctest::Approx(1.25f));
+        CHECK(st_k["custom_schema"].size() == 8u);
+        CHECK(st_k["custom"]["kimono_hem_length"].get<float>() == doctest::Approx(0.36f));
+        CHECK(st_k["custom"]["back_bow_scale"].get<float>() == doctest::Approx(1.45f));
+        CHECK(st_k["custom"]["fan_scale"].get<float>() == doctest::Approx(0.0f));
+        CHECK(ctrl.vertex_count() < kv0 - 400u); // Fan removed!
+
+        // Switch to Mimi and verify Mimi's own independent custom schema & live rebuild
+        ctrl.select_character("coser_neko_idol", nullptr);
+        ctrl.set_custom_params_json(R"({"tube_top_y": 1.245, "skirt_length": 0.310, "bow_scale": 1.35})", nullptr);
+        const auto st_m = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
+        REQUIRE(!st_m.is_discarded());
+        CHECK(st_m["custom_schema"].size() == 8u);
+        CHECK(st_m["custom"]["tube_top_y"].get<float>() == doctest::Approx(1.245f));
+        CHECK(st_m["custom"]["skirt_length"].get<float>() == doctest::Approx(0.310f));
+        CHECK(st_m["custom"]["bow_scale"].get<float>() == doctest::Approx(1.35f));
+
+        // Reset restores Mimi's custom defaults & universal body proportion defaults cleanly
+        ctrl.reset_defaults(nullptr);
+        const auto st_m_reset = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
+        REQUIRE(!st_m_reset.is_discarded());
+        CHECK(st_m_reset["geom"]["height_scale"].get<float>() == doctest::Approx(1.0f));
+        CHECK(st_m_reset["custom"]["tube_top_y"].get<float>() == doctest::Approx(1.210f));
+        CHECK(st_m_reset["custom"]["bow_scale"].get<float>() == doctest::Approx(1.0f));
+    }
+}
+
 
 
 

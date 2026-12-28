@@ -72,6 +72,39 @@ enum class CharacterRenderPath : uint8_t {
     StylizedUncleNPR = 2, // draw_bunny_mesh with uncle face texture (no anime outline)
 };
 
+// Data-driven per-character custom parameter descriptor (POD, zero heap alloc!)
+enum class CharacterParamKind : uint8_t {
+    Float = 0,
+    Bool  = 1,
+    Int   = 2,
+};
+
+[[nodiscard]] constexpr std::string_view character_param_kind_name(CharacterParamKind kind) noexcept {
+    switch (kind) {
+        case CharacterParamKind::Bool:  return "bool";
+        case CharacterParamKind::Int:   return "int";
+        case CharacterParamKind::Float:
+        default:                        return "float";
+    }
+}
+
+struct CharacterParamDef {
+    std::string_view key;
+    std::string_view label;
+    std::string_view group;
+    float min_val{0.0f};
+    float max_val{1.0f};
+    float step{0.01f};
+    float default_val{0.0f};
+    std::string_view unit{};
+    CharacterParamKind kind{CharacterParamKind::Float};
+};
+
+struct CharacterCustomParamValue {
+    std::string_view key;
+    float value{0.0f};
+};
+
 // Context passed once at load / slider-rebuild time (NEVER per frame)
 struct CharacterBuildContext {
     const bunny_sdf::CharacterGeomParams* geom{nullptr};
@@ -81,6 +114,22 @@ struct CharacterBuildContext {
     // Optional caller-cached SDF base body (nullptr => standalone one-shot bake)
     const MeshData* cached_sdf_base{nullptr};
     bunny_sdf::BakeStats* out_bake_stats{nullptr};
+    // Active per-character custom parameter overrides (zero heap allocation)
+    std::span<const CharacterCustomParamValue> custom_params{};
+
+    [[nodiscard]] float custom_param(std::string_view key, float fallback) const noexcept {
+        for (const auto& kv : custom_params) {
+            if (kv.key == key && std::isfinite(kv.value)) return kv.value;
+        }
+        return fallback;
+    }
+
+    [[nodiscard]] bool custom_bool(std::string_view key, bool fallback) const noexcept {
+        for (const auto& kv : custom_params) {
+            if (kv.key == key && std::isfinite(kv.value)) return kv.value >= 0.5f;
+        }
+        return fallback;
+    }
 };
 
 using BuildCharacterMeshFn = MeshData (*)(const CharacterBuildContext&);
@@ -102,6 +151,7 @@ struct CharacterSpec {
     rhi::CharacterShaderParams default_shader{};
     BuildCharacterMeshFn build_mesh{nullptr};
     uint8_t face_variant{0}; // 0 = shared porcelain-blue anime face, 1 = alternate warm-amber face, 2 = own warm-brown face
+    std::span<const CharacterParamDef> custom_params{};
 };
 
 } // namespace gp::app
@@ -110,8 +160,52 @@ struct CharacterSpec {
 #include "app/characters/linglong_azure.hpp"
 #include "app/characters/suyue_sapphire.hpp"
 #include "app/characters/comic_con_cosers.hpp"
+#include "app/characters/kurenai_kunoichi.hpp"
 
 namespace gp::app {
+
+// =============================================================================
+// Data-Driven Per-Character Custom Parameter Schemas (Zero Hardcoded UI!)
+// =============================================================================
+inline constexpr std::array<CharacterParamDef, 4> kAnimeBunnyCustomParams = {{
+    {"suit_shell_offset", "Bodysuit Thickness",  "Bodysuit & Stockings", 0.0015f, 0.0080f, 0.0002f, 0.0034f, "m", CharacterParamKind::Float},
+    {"piping_radius",     "Crimson Trim Piping", "Bodysuit & Stockings", 0.0015f, 0.0085f, 0.0002f, 0.0042f, "m", CharacterParamKind::Float},
+    {"stocking_enabled",  "Fishnet Stockings",   "Bodysuit & Stockings", 0.0f,    1.0f,    1.0f,    1.0f,    "",  CharacterParamKind::Bool},
+    {"stocking_density",  "Stocking Density",    "Bodysuit & Stockings", 0.0f,    1.8f,    0.05f,   1.0f,    "x", CharacterParamKind::Float},
+}};
+
+inline constexpr std::array<CharacterParamDef, 3> kLinglongCustomParams = {{
+    {"tulle_opacity", "Tulle Opacity", "Azure Tulle Gown", 0.20f, 1.00f, 0.02f, 0.82f, "",  CharacterParamKind::Float},
+    {"skirt_flare",   "Skirt Flare",   "Azure Tulle Gown", 0.70f, 1.45f, 0.02f, 1.00f, "x", CharacterParamKind::Float},
+    {"sleeve_volume", "Sleeve Volume", "Azure Tulle Gown", 0.70f, 1.45f, 0.02f, 1.00f, "x", CharacterParamKind::Float},
+}};
+
+inline constexpr std::array<CharacterParamDef, 2> kSuyueCustomParams = {{
+    {"tulle_opacity", "Tulle Opacity", "Sapphire Gown", 0.20f, 1.00f, 0.02f, 0.80f, "",  CharacterParamKind::Float},
+    {"sleeve_volume", "Sleeve Volume", "Sapphire Gown", 0.70f, 1.45f, 0.02f, 1.00f, "x", CharacterParamKind::Float},
+}};
+
+inline constexpr std::array<CharacterParamDef, 8> kMimiCustomParams = {{
+    {"tube_bot_y",      "Tube-Top Bottom Y", "Strapless Tube-Top",  1.060f,  1.135f,  0.002f,  1.110f,  "m", CharacterParamKind::Float},
+    {"tube_seam_y",     "White/Pink Seam Y", "Strapless Tube-Top",  1.120f,  1.195f,  0.002f,  1.150f,  "m", CharacterParamKind::Float},
+    {"tube_top_y",      "Tube-Top Top Y",    "Strapless Tube-Top",  1.180f,  1.265f,  0.002f,  1.210f,  "m", CharacterParamKind::Float},
+    {"cloth_thickness", "Cloth Thickness",   "Strapless Tube-Top",  0.0015f, 0.0080f, 0.0002f, 0.0038f, "m", CharacterParamKind::Float},
+    {"skirt_length",    "Skirt Length",      "Pleated Skirt & Bow", 0.160f,  0.340f,  0.004f,  0.236f,  "m", CharacterParamKind::Float},
+    {"skirt_flare",     "Skirt Flare",       "Pleated Skirt & Bow", 0.080f,  0.240f,  0.004f,  0.152f,  "m", CharacterParamKind::Float},
+    {"bow_scale",       "Waist Bow Scale",   "Pleated Skirt & Bow", 0.50f,   1.60f,   0.02f,   1.00f,   "x", CharacterParamKind::Float},
+    {"cat_ear_scale",   "Cat Ear Size",      "Accessories",         0.50f,   1.60f,   0.02f,   1.00f,   "x", CharacterParamKind::Float},
+}};
+
+inline constexpr std::array<CharacterParamDef, 8> kKurenaiCustomParams = {{
+    {"kimono_hem_length", "Kimono Hem Length", "Kimono & Cut",    0.160f,  0.420f,  0.005f,  0.275f,  "m",   CharacterParamKind::Float},
+    {"cloth_thickness",   "Cloth Thickness",   "Kimono & Cut",    0.0018f, 0.0080f, 0.0002f, 0.0040f, "m",   CharacterParamKind::Float},
+    {"collar_depth",      "Collar V-Depth",    "Kimono & Cut",    0.040f,  0.175f,  0.002f,  0.105f,  "m",   CharacterParamKind::Float},
+    {"side_slit_width",   "Side Slit Width",   "Kimono & Cut",    0.18f,   0.58f,   0.02f,   0.36f,   "rad", CharacterParamKind::Float},
+    {"obi_height",        "Obi Sash Height",   "Obi & Back Bow",  0.065f,  0.165f,  0.002f,  0.112f,  "m",   CharacterParamKind::Float},
+    {"back_bow_scale",    "Back Bow Scale",    "Obi & Back Bow",  0.50f,   1.65f,   0.02f,   1.05f,   "x",   CharacterParamKind::Float},
+    {"ponytail_length",   "Ponytail Length",   "Hair & Fan Prop", 0.55f,   1.45f,   0.02f,   1.00f,   "x",   CharacterParamKind::Float},
+    {"fan_scale",         "Folding Fan Scale", "Hair & Fan Prop", 0.00f,   1.50f,   0.05f,   1.00f,   "x",   CharacterParamKind::Float},
+}};
 
 // =============================================================================
 // Built-in Character Mesh Builders (All emit identical flat POD `MeshData`)
@@ -129,11 +223,17 @@ namespace detail {
     recipe.head.face_style = ctx.face_style;
     recipe.head.ear_pose = ctx.ear_pose;
 
+    bunny_sdf::BunnyOutfitCustomParams custom{};
+    custom.suit_shell_offset = ctx.custom_param("suit_shell_offset", 0.0034f);
+    custom.piping_radius     = ctx.custom_param("piping_radius",     0.0042f);
+    custom.stocking_enabled  = ctx.custom_bool("stocking_enabled",   true);
+    custom.stocking_density  = ctx.custom_param("stocking_density",  1.00f);
+
     if (ctx.cached_sdf_base) {
-        return bunny_head::assemble_stylized_bunny_from_base(*ctx.cached_sdf_base, recipe, gp);
+        return bunny_head::assemble_stylized_bunny_from_base(*ctx.cached_sdf_base, recipe, gp, custom);
     }
     const MeshData base = bunny_sdf::bake_body_surface_nets(ctx.out_bake_stats, gp);
-    return bunny_head::assemble_stylized_bunny_from_base(base, recipe, gp);
+    return bunny_head::assemble_stylized_bunny_from_base(base, recipe, gp, custom);
 }
 
 [[nodiscard]] inline MeshData build_char_anime_straight_drop(const CharacterBuildContext& ctx) {
@@ -162,7 +262,7 @@ namespace detail {
 // Central Data-Driven Character Registry Table
 // (Append upcoming Comic-Con Cosers, School NPCs, or GlbAsset characters here!)
 // =============================================================================
-inline constexpr std::array<CharacterSpec, 12> kCharacterRegistry = {{
+inline constexpr std::array<CharacterSpec, 13> kCharacterRegistry = {{
     {
         "anime_straight_drop",
         "Anime Bunny — StraightDrop",
@@ -178,7 +278,9 @@ inline constexpr std::array<CharacterSpec, 12> kCharacterRegistry = {{
         CharacterRenderPath::StylizedAnimeNPR,
         bunny_sdf::CharacterGeomParams{},
         rhi::CharacterShaderParams{},
-        &detail::build_char_anime_straight_drop
+        &detail::build_char_anime_straight_drop,
+        0,
+        kAnimeBunnyCustomParams
     },
     {
         "anime_high_scoop",
@@ -195,7 +297,9 @@ inline constexpr std::array<CharacterSpec, 12> kCharacterRegistry = {{
         CharacterRenderPath::StylizedAnimeNPR,
         bunny_sdf::CharacterGeomParams{},
         rhi::CharacterShaderParams{},
-        &detail::build_char_anime_high_scoop
+        &detail::build_char_anime_high_scoop,
+        0,
+        kAnimeBunnyCustomParams
     },
     {
         "classic_deadpan",
@@ -264,7 +368,8 @@ inline constexpr std::array<CharacterSpec, 12> kCharacterRegistry = {{
         bunny_sdf::CharacterGeomParams{},
         rhi::CharacterShaderParams{},
         &linglong::build_linglong_azure,
-        1
+        1,
+        kLinglongCustomParams
     },
     {
         "suyue_sapphire",
@@ -282,7 +387,8 @@ inline constexpr std::array<CharacterSpec, 12> kCharacterRegistry = {{
         bunny_sdf::CharacterGeomParams{},
         rhi::CharacterShaderParams{},
         &suyue::build_suyue_sapphire,
-        2
+        2,
+        kSuyueCustomParams
     },
     {
         "coser_maid_crossdresser",
@@ -361,18 +467,38 @@ inline constexpr std::array<CharacterSpec, 12> kCharacterRegistry = {{
         "Mimi — Starlight Neko Idol",
         "ComicCon",
         "comic_con",
-        "Center Stage · Stylized Anime NPR + Ruffled Idol Dress & Cat Ears",
+        "Center Stage · Stylized Anime NPR + 3D Strapless Tube-Top, Pleated Skirt & Cat Ears",
         CharacterMeshSource::Procedural,
         "",
         11,
-        false,
+        true,
         true,
         false,
         CharacterRenderPath::StylizedAnimeNPR,
         bunny_sdf::CharacterGeomParams{},
         rhi::CharacterShaderParams{},
         &comic_con_cosers::build_coser_neko_idol,
-        0
+        0,
+        kMimiCustomParams
+    },
+    {
+        "kurenai_kunoichi",
+        "Kurenai — Crimson Kunoichi",
+        "ComicCon",
+        "comic_con",
+        "Showcase Coser · 3D Short-Kimono, Obi Back Bow, High Ponytail & Folding Fan",
+        CharacterMeshSource::Procedural,
+        "",
+        12,
+        true,
+        true,
+        false,
+        CharacterRenderPath::StylizedAnimeNPR,
+        bunny_sdf::CharacterGeomParams{},
+        rhi::CharacterShaderParams{},
+        &kurenai::build_kurenai_kunoichi,
+        1,
+        kKurenaiCustomParams
     }
 }};
 
@@ -400,6 +526,8 @@ struct CharacterRegistry {
         if (id_or_alias == "GreasyUncle" || id_or_alias == "4") return &kCharacterRegistry[4];
         if (id_or_alias == "Linglong" || id_or_alias == "AzureTassel" || id_or_alias == "5") return &kCharacterRegistry[5];
         if (id_or_alias == "Suyue" || id_or_alias == "SapphireFiligree" || id_or_alias == "6") return &kCharacterRegistry[6];
+        if (id_or_alias == "Mimi" || id_or_alias == "NekoIdol" || id_or_alias == "11") return &kCharacterRegistry[11];
+        if (id_or_alias == "Kurenai" || id_or_alias == "CrimsonKunoichi" || id_or_alias == "12") return &kCharacterRegistry[12];
         return nullptr;
     }
 
@@ -414,6 +542,24 @@ struct CharacterRegistry {
     {
         if (!spec.build_mesh) return MeshData{};
         return spec.build_mesh(ctx);
+    }
+
+    [[nodiscard]] static nlohmann::json custom_schema_json(const CharacterSpec& spec) {
+        nlohmann::json params = nlohmann::json::array();
+        for (const auto& def : spec.custom_params) {
+            params.push_back({
+                {"key", def.key},
+                {"label", def.label},
+                {"group", def.group},
+                {"min_val", def.min_val},
+                {"max_val", def.max_val},
+                {"step", def.step},
+                {"default_val", def.default_val},
+                {"unit", def.unit},
+                {"kind", character_param_kind_name(def.kind)}
+            });
+        }
+        return params;
     }
 
     [[nodiscard]] static std::string to_roster_json() {
@@ -431,7 +577,8 @@ struct CharacterRegistry {
                 {"supports_geom_sliders", spec.supports_geom_sliders},
                 {"supports_sdf_geom", spec.supports_geom_sliders},
                 {"supports_npr_shader", spec.supports_npr_shader},
-                {"supports_ear_face", spec.supports_ear_face}
+                {"supports_ear_face", spec.supports_ear_face},
+                {"custom_params", custom_schema_json(spec)}
             });
         }
         return arr.dump();

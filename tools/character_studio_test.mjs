@@ -509,6 +509,110 @@ try {
   assertBuffersDistinct(bufMimiSide, bufMimiBack, 'Mimi Side vs Back Close-Up');
   console.log('[studio-e2e] 8. Captured 5 Mimi multi-angle close-ups (front, 3/4, side, back)');
 
+  // 9. Verify Dynamic Per-Character Custom Params Panel + Full-Body Proportion Params +
+  //    Kurenai — Crimson Kunoichi Multi-Angle Visual Craft Capture!
+  const mimiCustomAudit = await page.evaluate(() => {
+    const schema = window.gpStudio.getCustomSchema();
+    const hasTubeTopSlider = Boolean(document.getElementById('slider-custom-tube_top_y'));
+    const hasSkirtLenSlider = Boolean(document.getElementById('slider-custom-skirt_length'));
+    const hasBowSlider = Boolean(document.getElementById('slider-custom-bow_scale'));
+    return { schemaLen: schema.length, hasTubeTopSlider, hasSkirtLenSlider, hasBowSlider };
+  });
+  if (mimiCustomAudit.schemaLen !== 8 || !mimiCustomAudit.hasTubeTopSlider ||
+      !mimiCustomAudit.hasSkirtLenSlider || !mimiCustomAudit.hasBowSlider) {
+    throw new Error('Mimi dynamic custom params panel missing expected controls: ' + JSON.stringify(mimiCustomAudit));
+  }
+
+  // Switch to new showcase character: Kurenai — Crimson Kunoichi
+  await page.click('.roster-card[data-char-id="kurenai_kunoichi"]');
+  await page.evaluate(() => {
+    window.gpStudio.setDebugView('npr');
+    window.gpStudio.setCameraPreset('full');
+  });
+  await waitFrames(page, 5);
+
+  const kurenaiAudit = await page.evaluate(() => {
+    const st = window.gpStudio.getStats();
+    const schema = window.gpStudio.getCustomSchema();
+    const hasHemSlider = Boolean(document.getElementById('slider-custom-kimono_hem_length'));
+    const hasObiSlider = Boolean(document.getElementById('slider-custom-obi_height'));
+    const hasBowSlider = Boolean(document.getElementById('slider-custom-back_bow_scale'));
+    const hasFanSlider = Boolean(document.getElementById('slider-custom-fan_scale'));
+    const mimiGone = !document.getElementById('slider-custom-tube_top_y');
+    const hasBodyHeight = Boolean(document.getElementById('slider-height_scale'));
+    const hasBodyFingers = Boolean(document.getElementById('slider-finger_length_scale'));
+    return {
+      id: st.character_id,
+      verts: st.vertex_count,
+      tris: st.triangle_count,
+      schemaLen: schema.length,
+      hasHemSlider, hasObiSlider, hasBowSlider, hasFanSlider, mimiGone,
+      hasBodyHeight, hasBodyFingers,
+    };
+  });
+  if (kurenaiAudit.id !== 'kurenai_kunoichi' || kurenaiAudit.verts < 12000 ||
+      kurenaiAudit.schemaLen !== 8 || !kurenaiAudit.hasHemSlider || !kurenaiAudit.hasObiSlider ||
+      !kurenaiAudit.hasBowSlider || !kurenaiAudit.hasFanSlider || !kurenaiAudit.mimiGone ||
+      !kurenaiAudit.hasBodyHeight || !kurenaiAudit.hasBodyFingers) {
+    throw new Error('Kurenai dynamic custom panel or body proportion UI check failed: ' + JSON.stringify(kurenaiAudit));
+  }
+
+  const bufKurenaiFront = await captureViewportPng(page, 'kurenai_01_full_front.png');
+  if (bufKurenaiFront.length < 12000) throw new Error('Kurenai front frame looks blank');
+
+  await page.evaluate(() => {
+    window.gpStudio.orbit(-86, 8);
+    window.gpStudio.zoom(-2.4);
+  });
+  await waitFrames(page, 4);
+  const bufKurenai3Q = await captureViewportPng(page, 'kurenai_02_threequarter.png');
+  assertBuffersDistinct(bufKurenaiFront, bufKurenai3Q, 'Kurenai Front vs 3/4');
+
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('back');
+    window.gpStudio.zoom(-1.2);
+  });
+  await waitFrames(page, 4);
+  const bufKurenaiBack = await captureViewportPng(page, 'kurenai_03_back_bow.png');
+  assertBuffersDistinct(bufKurenai3Q, bufKurenaiBack, 'Kurenai 3/4 vs Back Bow');
+
+  // Test live Full-Body Proportions + Custom Outfit Sliders on Kurenai + C++/JSON export + Reset
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('full');
+    window.gpStudio.set({
+      height_scale: 1.10,
+      shoulder_width_scale: 1.12,
+      head_scale: 1.08,
+      neck_y_offset: 0.015,
+      kimono_hem_length: 0.365,
+      back_bow_scale: 1.45,
+      ponytail_length: 1.30,
+      fan_scale: 1.35,
+    });
+  });
+  await waitFrames(page, 5);
+  const bufKurenaiTuned = await captureViewportPng(page, 'kurenai_04_custom_tuned.png');
+  assertBuffersDistinct(bufKurenaiFront, bufKurenaiTuned, 'Kurenai Default vs Full-Body + Custom Tuned');
+
+  const kurenaiExportCheck = await page.evaluate(() => {
+    const diff = window.gpStudio.getDiff();
+    const cpp = window.gpStudio.exportCpp();
+    const js = JSON.parse(window.gpStudio.exportJson());
+    return { diff, cpp, js };
+  });
+  if (!('height_scale' in kurenaiExportCheck.diff) || !('kimono_hem_length' in kurenaiExportCheck.diff) ||
+      !kurenaiExportCheck.cpp.includes('.height_scale = 1.10f') ||
+      !kurenaiExportCheck.cpp.includes('{"kimono_hem_length", 0.365f}') ||
+      Math.abs(kurenaiExportCheck.js.custom.back_bow_scale - 1.45) > 1e-4) {
+    throw new Error('Kurenai full-body / custom param diff or export failed!');
+  }
+
+  await page.evaluate(() => window.gpStudio.reset());
+  await waitFrames(page, 3);
+  const kurenaiAfterReset = await page.evaluate(() => Object.keys(window.gpStudio.getDiff()).length);
+  if (kurenaiAfterReset !== 0) throw new Error('Kurenai reset did not clear all modified body + custom params!');
+  console.log('[studio-e2e] 9. Verified full-body proportions, dynamic per-character custom panels & Kurenai captures');
+
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s):\n' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s):\n' + consoleErrors.join('\n'));
   if (badResponses.length > 0) throw new Error('HTTP >= 400 response(s):\n' + badResponses.join('\n'));

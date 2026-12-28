@@ -76,7 +76,36 @@ struct BunnyBodyRecipe {
     bool holding_tray_drink{true};
 };
 
-// Runtime-tunable SDF & Normal Smoothing Parameters (v0.1.14.5 Tuned Baseline)
+// Runtime-tunable Full-Body Proportion Parameters (Universal Layer, Zero-Regression at 1.0/0.0 Defaults!)
+struct BodyProportionParams {
+    float height_scale{1.0f};            // Overall uniform height scale (grounded at y = 0.0)
+    float head_scale{1.0f};              // Isotropic head + hair + headgear scale around neck seat
+    float neck_length_scale{1.0f};       // Neck vertical length multiplier
+    float neck_y_offset{0.0f};           // Vertical head seat offset (m); auto-extends neck to prevent gaps
+    float shoulder_width_scale{1.0f};    // Shoulder & deltoid width multiplier
+    float torso_length_scale{1.0f};      // Hip-to-shoulder vertical length multiplier
+    float waist_width_scale{1.0f};       // Waist width & depth contour multiplier
+    float hip_width_scale{1.0f};         // Hip, pelvis & glute width multiplier
+    float upper_arm_length_scale{1.0f};  // Shoulder-to-elbow length multiplier
+    float lower_arm_length_scale{1.0f};  // Elbow-to-wrist length multiplier
+    float hand_scale{1.0f};              // Palm & hand overall scale
+    float finger_length_scale{1.0f};     // Individual finger phalanx length multiplier
+    float thigh_length_scale{1.0f};      // Knee-to-hip vertical length multiplier
+    float calf_length_scale{1.0f};       // Ankle-to-knee vertical length multiplier
+
+    [[nodiscard]] bool operator==(const BodyProportionParams&) const noexcept = default;
+    [[nodiscard]] bool is_default() const noexcept { return *this == BodyProportionParams{}; }
+};
+
+// Optional Bunny-Specific Outfit Custom Overrides (data-driven via CharacterBuildContext)
+struct BunnyOutfitCustomParams {
+    float suit_shell_offset{0.0034f}; // Physical patent-leather shell thickness/standoff (m)
+    float piping_radius{0.0042f};     // 3D rolled crimson neckline & leg-arch piping radius (m)
+    bool stocking_enabled{true};      // Toggle sheer black fishnet stockings
+    float stocking_density{1.0f};     // Stocking opacity & weave density [0..1.8]
+};
+
+// Runtime-tunable SDF, Full-Body Proportion & Normal Smoothing Parameters (v0.1.14.5 Tuned Baseline)
 struct CharacterGeomParams {
     // Teardrop Upper Slope (d_slope)
     float top_anchor_x{0.052f};
@@ -119,8 +148,117 @@ struct CharacterGeomParams {
     float normal_smooth_center_excl_x1{0.026f};
     bool normal_smooth_include_upper_center{true};
 
+    // Universal Full-Body Proportions (all 1.0f / 0.0f by default -> bit-exact v0.1.14.5 baseline!)
+    BodyProportionParams body{};
+
     [[nodiscard]] bool operator==(const CharacterGeomParams&) const noexcept = default;
 };
+
+// Piecewise-Monotonic Anatomical Rig Mapping (Grounded at y = 0.0, Zero Floating Head/Neck Gaps!)
+struct BodyRigFrame {
+    static constexpr float kY0Ankle    = 0.082f;
+    static constexpr float kY0Knee     = 0.465f;
+    static constexpr float kY0Hip      = 0.835f;
+    static constexpr float kY0Shoulder = 1.362f;
+    static constexpr float kY0NeckTop  = 1.448f;
+    static constexpr float kY0HeadC    = 1.545f;
+
+    BodyProportionParams bp{};
+    float y_ankle{kY0Ankle};
+    float y_knee{kY0Knee};
+    float y_hip{kY0Hip};
+    float y_shoulder{kY0Shoulder};
+    float y_neck_top{kY0NeckTop};
+    float y_head_seat{kY0NeckTop};
+    float y_head_c{kY0HeadC};
+
+    [[nodiscard]] static BodyRigFrame from(const BodyProportionParams& p) noexcept {
+        BodyRigFrame f{};
+        f.bp = p;
+        if (p.is_default()) return f;
+        f.y_ankle     = kY0Ankle;
+        f.y_knee      = f.y_ankle    + (kY0Knee     - kY0Ankle)    * p.calf_length_scale;
+        f.y_hip       = f.y_knee     + (kY0Hip      - kY0Knee)     * p.thigh_length_scale;
+        f.y_shoulder  = f.y_hip      + (kY0Shoulder - kY0Hip)      * p.torso_length_scale;
+        const float raw_neck_top = f.y_shoulder + (kY0NeckTop - kY0Shoulder) * p.neck_length_scale;
+        f.y_head_seat = raw_neck_top + p.neck_y_offset;
+        // Extend SDF neck top cleanly upward whenever neck_y_offset > 0 so head NEVER floats with a gap!
+        f.y_neck_top  = raw_neck_top + std::fmax(0.0f, p.neck_y_offset);
+        f.y_head_c    = f.y_head_seat + (kY0HeadC - kY0NeckTop) * p.head_scale;
+        return f;
+    }
+
+    [[nodiscard]] float map_y(float y) const noexcept {
+        if (bp.is_default()) return y;
+        if (y <= kY0Ankle) return y;
+        if (y <= kY0Knee) {
+            return lerp_f(y_ankle, y_knee, (y - kY0Ankle) / (kY0Knee - kY0Ankle));
+        }
+        if (y <= kY0Hip) {
+            return lerp_f(y_knee, y_hip, (y - kY0Knee) / (kY0Hip - kY0Knee));
+        }
+        if (y <= kY0Shoulder) {
+            return lerp_f(y_hip, y_shoulder, (y - kY0Hip) / (kY0Shoulder - kY0Hip));
+        }
+        if (y <= kY0NeckTop) {
+            return lerp_f(y_shoulder, y_neck_top, (y - kY0Shoulder) / (kY0NeckTop - kY0Shoulder));
+        }
+        return y_neck_top + (y - kY0NeckTop);
+    }
+
+    [[nodiscard]] float dmap_y(float y) const noexcept {
+        if (bp.is_default()) return 1.0f;
+        if (y <= kY0Ankle) return 1.0f;
+        if (y <= kY0Knee) return std::fmax(bp.calf_length_scale, 0.25f);
+        if (y <= kY0Hip) return std::fmax(bp.thigh_length_scale, 0.25f);
+        if (y <= kY0Shoulder) return std::fmax(bp.torso_length_scale, 0.25f);
+        if (y <= kY0NeckTop) {
+            return std::fmax((y_neck_top - y_shoulder) / (kY0NeckTop - kY0Shoulder), 0.25f);
+        }
+        return 1.0f;
+    }
+
+    [[nodiscard]] float shader_y_scale() const noexcept {
+        return (y_hip / kY0Hip) * bp.height_scale;
+    }
+};
+
+inline void apply_vertical_rig_to_range(
+    MeshData& m, std::size_t v_start, std::size_t v_end, const BodyRigFrame& rig) noexcept
+{
+    if (rig.bp.is_default()) return;
+    const std::size_t lim = std::min(v_end, m.vertices.size());
+    for (std::size_t i = v_start; i < lim; ++i) {
+        auto& v = m.vertices[i];
+        const float y_old = v.pos.y;
+        v.pos.y = rig.map_y(y_old);
+        const float dy = rig.dmap_y(y_old);
+        if (std::fabs(dy - 1.0f) > 1e-4f) {
+            v.normal = normalize_safe({v.normal.x, v.normal.y / dy, v.normal.z}, v.normal);
+        }
+    }
+}
+
+inline void apply_head_rig_to_range(
+    MeshData& m, std::size_t v_start, std::size_t v_end, Vec3 head_c_canon, const BodyRigFrame& rig) noexcept
+{
+    if (rig.bp.is_default()) return;
+    const Vec3 head_c_rig{head_c_canon.x, rig.y_head_c, head_c_canon.z};
+    const float hs = rig.bp.head_scale;
+    const std::size_t lim = std::min(v_end, m.vertices.size());
+    for (std::size_t i = v_start; i < lim; ++i) {
+        m.vertices[i].pos = head_c_rig + (m.vertices[i].pos - head_c_canon) * hs;
+    }
+}
+
+inline void apply_height_scale(MeshData& m, float height_scale) noexcept {
+    if (std::fabs(height_scale - 1.0f) < 1e-5f) return;
+    for (auto& v : m.vertices) {
+        v.pos = v.pos * height_scale;
+    }
+}
+
+inline constexpr std::size_t kParametricArmVertCount = 2u * 27u * 21u;
 
 // Canonical contrapposto S-curve spine centerline (MUST match shaders.hpp kBunnyFragBody 1:1!)
 [[nodiscard]] inline float spine_x(float y) noexcept {
@@ -298,7 +436,7 @@ struct CharacterGeomParams {
 // =============================================================================
 // Continuous Lofted Hourglass Torso SDF (Smooth Upper Chest — ZERO Concave Trough!)
 // =============================================================================
-[[nodiscard]] inline float sd_torso_core(Vec3 p) noexcept {
+[[nodiscard]] inline float sd_torso_core(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
     static constexpr int kN = 10;
     static constexpr float kY[kN] = {
         0.735f, 0.805f, 0.870f, 0.945f, 1.035f, 1.130f, 1.225f, 1.310f, 1.362f, 1.448f
@@ -321,9 +459,26 @@ struct CharacterGeomParams {
     const float lx = p.x - sx;
     const float lz = p.z - sz;
 
-    const float rx = eval_profile(yc, kY, kRx, kN);
-    const float rzf = eval_profile(yc, kY, kRzFront, kN);
-    const float rzb = eval_profile(yc, kY, kRzBack, kN);
+    float rx = eval_profile(yc, kY, kRx, kN);
+    float rzf = eval_profile(yc, kY, kRzFront, kN);
+    float rzb = eval_profile(yc, kY, kRzBack, kN);
+    if (!gp.body.is_default()) {
+        const float hip_w = 1.0f - smoothstep_f(0.870f, 0.995f, yc);
+        const float wst_w = smoothstep_f(0.865f, 0.960f, yc) * (1.0f - smoothstep_f(1.090f, 1.245f, yc));
+        const float sh_w  = smoothstep_f(1.120f, 1.305f, yc) * (1.0f - smoothstep_f(1.332f, 1.366f, yc));
+        const float sx_mul = clamp_val(
+            1.0f + (gp.body.hip_width_scale - 1.0f) * hip_w
+                 + (gp.body.waist_width_scale - 1.0f) * wst_w
+                 + (gp.body.shoulder_width_scale - 1.0f) * sh_w,
+            0.55f, 1.65f);
+        const float sz_mul = clamp_val(
+            1.0f + (gp.body.hip_width_scale - 1.0f) * 0.55f * hip_w
+                 + (gp.body.waist_width_scale - 1.0f) * 0.65f * wst_w,
+            0.60f, 1.55f);
+        rx  *= sx_mul;
+        rzf *= sz_mul;
+        rzb *= sz_mul;
+    }
     const float rz = lerp_f(rzb, rzf, smoothstep_f(-0.025f, 0.025f, lz));
 
     const float nx = lx / rx;
@@ -356,13 +511,14 @@ struct CharacterGeomParams {
 }
 
 // Smooth sloping trapezius & deltoid shoulder bridge (ZERO protruding clavicle capsules!)
-[[nodiscard]] inline float sd_shoulders_trapezius(Vec3 p) noexcept {
+[[nodiscard]] inline float sd_shoulders_trapezius(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
     const float sx_n = spine_x(1.36f);
     const float sz_n = spine_z(1.36f);
+    const float sw = gp.body.shoulder_width_scale;
     const Vec3 neck_l{sx_n - 0.028f, 1.372f, sz_n - 0.004f};
     const Vec3 neck_r{sx_n + 0.028f, 1.372f, sz_n - 0.004f};
-    const Vec3 sh_l{-0.148f, 1.314f, -0.008f};
-    const Vec3 sh_r{ 0.152f, 1.316f, -0.006f};
+    const Vec3 sh_l{-0.148f * sw, 1.314f, -0.008f};
+    const Vec3 sh_r{ 0.152f * sw, 1.316f, -0.006f};
 
     float d = sd_round_cone(p, neck_l, sh_l, 0.030f, 0.035f);
     d = smin_poly(d, sd_round_cone(p, neck_r, sh_r, 0.030f, 0.035f), 0.024f);
@@ -371,20 +527,23 @@ struct CharacterGeomParams {
 
 // Upper-arm deltoid + upper bicep caps ONLY (terminating cleanly INSIDE the crimson bicep bands
 // where the 24-segment smooth parametric arms seamlessly take over!)
-[[nodiscard]] inline float sd_upper_arm_sockets(Vec3 p) noexcept {
+[[nodiscard]] inline float sd_upper_arm_sockets(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
+    const float dx_l = -0.154f * (gp.body.shoulder_width_scale - 1.0f);
+    const float dx_r =  0.158f * (gp.body.shoulder_width_scale - 1.0f);
+
     // Left shoulder -> upper bicep (crimson band sits at t = 0.42..0.56 along l1->l2)
-    const Vec3 l0{-0.116f, 1.324f, -0.006f};
-    const Vec3 l1{-0.154f, 1.306f, -0.008f};
-    const Vec3 l2{-0.194f, 1.212f, -0.014f};
+    const Vec3 l0{-0.116f + dx_l * 0.78f, 1.324f, -0.006f};
+    const Vec3 l1{-0.154f + dx_l,         1.306f, -0.008f};
+    const Vec3 l2{-0.194f + dx_l,         1.212f, -0.014f};
     const Vec3 l_cap = lerp_v3(l1, l2, 0.48f);
 
     float dl = sd_round_cone(p, l0, l1, 0.036f, 0.035f);
     dl = smin_poly(dl, sd_round_cone(p, l1, l_cap, 0.034f, 0.0295f), 0.020f);
 
     // Right shoulder -> upper bicep (crimson band sits at t = 0.42..0.56 along r1->r2)
-    const Vec3 r0{ 0.120f, 1.326f, -0.006f};
-    const Vec3 r1{ 0.158f, 1.308f, -0.004f};
-    const Vec3 r2{ 0.198f, 1.222f,  0.020f};
+    const Vec3 r0{ 0.120f + dx_r * 0.78f, 1.326f, -0.006f};
+    const Vec3 r1{ 0.158f + dx_r,         1.308f, -0.004f};
+    const Vec3 r2{ 0.198f + dx_r,         1.222f,  0.020f};
     const Vec3 r_cap = lerp_v3(r1, r2, 0.48f);
 
     float dr = sd_round_cone(p, r0, r1, 0.036f, 0.035f);
@@ -424,13 +583,15 @@ struct CharacterGeomParams {
 }
 
 // Plush Rounded Glutes & Side Hip Curves
-[[nodiscard]] inline float sd_plush_glutes(Vec3 p) noexcept {
+[[nodiscard]] inline float sd_plush_glutes(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
     const float hx = spine_x(0.85f);
     const float hz = spine_z(0.85f);
-    const Vec3 gl_l{hx - 0.072f, 0.854f, hz - 0.058f};
-    const Vec3 gl_r{hx + 0.072f, 0.844f, hz - 0.056f};
-    const float dl = sd_ellipsoid_rot(p, gl_l, {0.092f, 0.100f, 0.092f}, 0.10f, -0.10f);
-    const float dr = sd_ellipsoid_rot(p, gl_r, {0.092f, 0.100f, 0.092f}, 0.10f,  0.10f);
+    const float hw = gp.body.hip_width_scale;
+    const float hz_mul = lerp_f(1.0f, hw, 0.45f);
+    const Vec3 gl_l{hx - 0.072f * hw, 0.854f, hz - 0.058f * hz_mul};
+    const Vec3 gl_r{hx + 0.072f * hw, 0.844f, hz - 0.056f * hz_mul};
+    const float dl = sd_ellipsoid_rot(p, gl_l, {0.092f * hw, 0.100f, 0.092f * hz_mul}, 0.10f, -0.10f);
+    const float dr = sd_ellipsoid_rot(p, gl_r, {0.092f * hw, 0.100f, 0.092f * hz_mul}, 0.10f,  0.10f);
     return smin_poly(dl, dr, 0.011f);
 }
 
@@ -463,7 +624,10 @@ struct LegKey {
     return is_right ? kRight : kLeft;
 }
 
-inline void sample_leg_spline(bool is_right, float u, Vec3& out_c, float& out_rx, float& out_rz) noexcept {
+inline void sample_leg_spline(
+    bool is_right, float u, Vec3& out_c, float& out_rx, float& out_rz,
+    const CharacterGeomParams& gp = {}) noexcept
+{
     const auto& keys = leg_spline_keys(is_right);
     const int segs = static_cast<int>(keys.size()) - 1;
     const float su = clamp_val(u, 0.0f, 1.0f) * static_cast<float>(segs);
@@ -475,24 +639,46 @@ inline void sample_leg_spline(bool is_right, float u, Vec3& out_c, float& out_rx
     out_c  = catmull_rom(keys[i0].c, keys[i1].c, keys[i2].c, keys[i3].c, t);
     out_rx = catmull_rom_f(keys[i0].rx, keys[i1].rx, keys[i2].rx, keys[i3].rx, t);
     out_rz = catmull_rom_f(keys[i0].rz, keys[i1].rz, keys[i2].rz, keys[i3].rz, t);
+    if (!gp.body.is_default()) {
+        const float hw = gp.body.hip_width_scale;
+        const float u_c = clamp_val(u, 0.0f, 1.0f);
+        const float sx = spine_x(out_c.y);
+        const float x_scale = lerp_f(hw, lerp_f(1.0f, hw, 0.32f), smoothstep_f(0.0f, 0.65f, u_c));
+        out_c.x = sx + (out_c.x - sx) * x_scale;
+        const float r_scale = lerp_f(lerp_f(1.0f, hw, 0.55f), 1.0f, smoothstep_f(0.0f, 0.45f, u_c));
+        out_rx *= r_scale;
+        out_rz *= lerp_f(1.0f, r_scale, 0.65f);
+    }
 }
 
 // Upper-thigh SDF sockets (smoothly tapering inward below y = 0.705 so the 24-segment smooth
 // parametric legs take over tangentially with ZERO seam and ZERO inter-thigh webbing!)
-[[nodiscard]] inline float sd_upper_thigh_sockets(Vec3 p) noexcept {
-    const auto& lk = leg_spline_keys(false);
-    const auto& rk = leg_spline_keys(true);
+[[nodiscard]] inline float sd_upper_thigh_sockets(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
+    Vec3 lc0{}, lc1{}, rc0{}, rc1{};
+    float lrx0 = 0.0f, lrz0 = 0.0f, lrx1 = 0.0f, lrz1 = 0.0f;
+    float rrx0 = 0.0f, rrz0 = 0.0f, rrx1 = 0.0f, rrz1 = 0.0f;
+    if (gp.body.is_default()) {
+        const auto& lk = leg_spline_keys(false);
+        const auto& rk = leg_spline_keys(true);
+        lc0 = lk[0].c; lc1 = lk[1].c; lrx0 = lk[0].rx; lrx1 = lk[1].rx;
+        rc0 = rk[0].c; rc1 = rk[1].c; rrx0 = rk[0].rx; rrx1 = rk[1].rx;
+    } else {
+        sample_leg_spline(false, 0.0f, lc0, lrx0, lrz0, gp);
+        sample_leg_spline(false, 1.0f / 6.0f, lc1, lrx1, lrz1, gp);
+        sample_leg_spline(true, 0.0f, rc0, rrx0, rrz0, gp);
+        sample_leg_spline(true, 1.0f / 6.0f, rc1, rrx1, rrz1, gp);
+    }
     // Tuck 2.5 mm inward near y = 0.675 so SDF closes smoothly inside the parametric leg tube
     const float tuck = 0.0028f * smoothstep_f(0.715f, 0.675f, p.y);
-    const float dl = sd_round_cone(p, lk[0].c, lk[1].c, lk[0].rx, lk[1].rx - tuck);
-    const float dr = sd_round_cone(p, rk[0].c, rk[1].c, rk[0].rx, rk[1].rx - tuck);
+    const float dl = sd_round_cone(p, lc0, lc1, lrx0, lrx1 - tuck);
+    const float dr = sd_round_cone(p, rc0, rc1, rrx0, rrx1 - tuck);
     return std::fmin(dl, dr);
 }
 
 // Torso + Bust + Glutes + Upper-Thigh SDF WITHOUT arms (used to project the physical bodysuit shell cleanly!)
 [[nodiscard]] inline float evaluate_torso_shell_sdf(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
-    float d = sd_torso_core(p);
-    d = smin_poly(d, sd_shoulders_trapezius(p), 0.034f);
+    float d = sd_torso_core(p, gp);
+    d = smin_poly(d, sd_shoulders_trapezius(p, gp), 0.034f);
     // Attenuate chest-wall smin strictly along the narrow central meeting crease (|lx| < center_att_outer)
     // so close-together bust domes keep a crisp contact cleavage line while upper chest flows smoothly!
     const float lx = p.x - spine_x(p.y);
@@ -501,8 +687,8 @@ inline void sample_leg_spline(bool is_right, float u, Vec3& out_c, float& out_rx
     const float eff_center_att = gp.gate_center_att_by_y ? lerp_f(center_att, 1.0f, upper_env) : center_att;
     const float k_bust_wall = lerp_f(gp.k_bust_center, lerp_f(gp.k_bust_lower, gp.k_bust_upper, upper_env), eff_center_att);
     d = smin_poly(d, sd_teardrop_bust(p, gp),   k_bust_wall);
-    d = smin_poly(d, sd_plush_glutes(p),        0.034f);
-    d = smin_poly(d, sd_upper_thigh_sockets(p), 0.028f);
+    d = smin_poly(d, sd_plush_glutes(p, gp),    0.034f);
+    d = smin_poly(d, sd_upper_thigh_sockets(p, gp), 0.028f);
     return d;
 }
 
@@ -517,7 +703,7 @@ inline void sample_leg_spline(bool is_right, float u, Vec3& out_c, float& out_rx
 // Complete Fine Torso Core SDF (Torso + Shoulders + Upper Bicep Sockets + Bust + Glutes + Upper Thighs)
 [[nodiscard]] inline float evaluate_body_sdf(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
     const float d_torso = evaluate_torso_shell_sdf(p, gp);
-    const float d_uarm  = sd_upper_arm_sockets(p);
+    const float d_uarm  = sd_upper_arm_sockets(p, gp);
     const float arm_blend_k = 0.030f * smoothstep_f(1.22f, 1.31f, p.y);
     return smin_poly(d_torso, d_uarm, arm_blend_k);
 }
@@ -532,7 +718,7 @@ inline void sample_leg_spline(bool is_right, float u, Vec3& out_c, float& out_rx
 
 [[nodiscard]] inline float evaluate_arm_mask(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
     if (p.y < 1.16f) return 0.0f;
-    const float d_a = sd_upper_arm_sockets(p);
+    const float d_a = sd_upper_arm_sockets(p, gp);
     const float d_t = evaluate_torso_shell_sdf(p, gp);
     return smoothstep_f(-0.008f, 0.012f, d_t - d_a);
 }
@@ -606,7 +792,7 @@ inline void append_smooth_parametric_legs(MeshData& m, const CharacterGeomParams
         std::array<float, kRings + 1> rzs{};
         for (int r = 0; r <= kRings; ++r) {
             const float u = lerp_f(kUStart, 1.0f, static_cast<float>(r) / static_cast<float>(kRings));
-            sample_leg_spline(is_right, u, centers[r], rxs[r], rzs[r]);
+            sample_leg_spline(is_right, u, centers[r], rxs[r], rzs[r], gp);
         }
 
         for (int r = 0; r <= kRings; ++r) {
@@ -661,33 +847,71 @@ inline void append_smooth_parametric_legs(MeshData& m, const CharacterGeomParams
     }
 }
 
-inline void append_smooth_parametric_arms(MeshData& m) {
+struct ArmKey {
+    Vec3 c;
+    float r;
+};
+
+// Kinematic Arm Chain (Anchored seamlessly at rigged shoulder -> scaled upper arm -> scaled forearm!)
+// Identical bit-for-bit to canonical v0.1.14.5 keys when gp.body.is_default()!
+struct RiggedArmChain {
+    std::array<ArmKey, 6> left{};
+    std::array<ArmKey, 6> right{};
+
+    [[nodiscard]] static RiggedArmChain build(const CharacterGeomParams& gp = {}) noexcept {
+        static constexpr std::array<ArmKey, 6> kBaseL = {{
+            {{-0.154f, 1.306f, -0.008f}, 0.034f},
+            {{-0.172f, 1.264f, -0.011f}, 0.031f},
+            {{-0.196f, 1.206f, -0.014f}, 0.0285f},
+            {{-0.218f, 1.116f, -0.008f}, 0.0255f},
+            {{-0.202f, 1.036f,  0.014f}, 0.0235f},
+            {{-0.172f, 0.964f,  0.038f}, 0.0195f}
+        }};
+        static constexpr std::array<ArmKey, 6> kBaseR = {{
+            {{ 0.158f, 1.308f, -0.004f}, 0.034f},
+            {{ 0.176f, 1.270f,  0.006f}, 0.031f},
+            {{ 0.200f, 1.216f,  0.024f}, 0.0285f},
+            {{ 0.220f, 1.152f,  0.072f}, 0.0255f},
+            {{ 0.236f, 1.194f,  0.144f}, 0.0235f},
+            {{ 0.248f, 1.242f,  0.212f}, 0.0195f}
+        }};
+
+        RiggedArmChain out{kBaseL, kBaseR};
+        if (gp.body.is_default()) return out;
+
+        const BodyRigFrame rig = BodyRigFrame::from(gp.body);
+        const float sw = gp.body.shoulder_width_scale;
+        const float ua = gp.body.upper_arm_length_scale;
+        const float la = gp.body.lower_arm_length_scale;
+
+        auto rig_one = [&](const std::array<ArmKey, 6>& src, std::array<ArmKey, 6>& dst) noexcept {
+            const Vec3 sh0 = src[0].c;
+            const Vec3 sh_rig{sh0.x * sw, rig.map_y(sh0.y), sh0.z};
+            const Vec3 el0 = src[3].c;
+            const Vec3 el_rig = sh_rig + (el0 - sh0) * ua;
+            dst[0] = {sh_rig, src[0].r};
+            // Keep bicep socket anchor close to deltoid cap (blending torso/upper-arm scale)
+            dst[1] = {sh_rig + (src[1].c - sh0) * lerp_f(1.0f, ua, 0.55f), src[1].r};
+            dst[2] = {sh_rig + (src[2].c - sh0) * ua, src[2].r};
+            dst[3] = {el_rig, src[3].r};
+            dst[4] = {el_rig + (src[4].c - el0) * la, src[4].r};
+            dst[5] = {el_rig + (src[5].c - el0) * la, src[5].r};
+        };
+        rig_one(kBaseL, out.left);
+        rig_one(kBaseR, out.right);
+        return out;
+    }
+};
+
+inline void append_smooth_parametric_arms(MeshData& m, const CharacterGeomParams& gp = {}) {
     static constexpr int kRadialSegs = 20;
     static constexpr int kRings = 26;
     static constexpr Vec4 kBodyBaseSkin{0.975f, 0.855f, 0.780f, 1.0f};
 
-    // Smooth Catmull-Rom arm centerlines starting cleanly INSIDE the crimson upper-arm band (t=0.40 along bicep)
-    // and curving silkily through soft elbows down into the white buttoned wrist cuffs!
-    struct ArmKey { Vec3 c; float r; };
-    const std::array<ArmKey, 6> kLeftArm = {{
-        {{-0.154f, 1.306f, -0.008f}, 0.034f}, // Shoulder guide (pre-band tangent)
-        {{-0.172f, 1.264f, -0.011f}, 0.031f}, // Inside left crimson bicep band (starts here!)
-        {{-0.196f, 1.206f, -0.014f}, 0.0285f},
-        {{-0.218f, 1.116f, -0.008f}, 0.0255f}, // Soft graceful curved elbow!
-        {{-0.202f, 1.036f,  0.014f}, 0.0235f},
-        {{-0.172f, 0.964f,  0.038f}, 0.0195f}  // Slender wrist inside white cuff
-    }};
-    const std::array<ArmKey, 6> kRightArm = {{
-        {{ 0.158f, 1.308f, -0.004f}, 0.034f},
-        {{ 0.176f, 1.270f,  0.006f}, 0.031f}, // Inside right crimson bicep band (starts here!)
-        {{ 0.200f, 1.216f,  0.024f}, 0.0285f},
-        {{ 0.220f, 1.152f,  0.072f}, 0.0255f}, // Soft graceful curved elbow!
-        {{ 0.236f, 1.194f,  0.144f}, 0.0235f},
-        {{ 0.248f, 1.242f,  0.212f}, 0.0195f}  // Slender wrist inside white cuff under tray
-    }};
+    const RiggedArmChain chain = RiggedArmChain::build(gp);
 
     for (int side = 0; side < 2; ++side) {
-        const auto& keys = (side == 0) ? kLeftArm : kRightArm;
+        const auto& keys = (side == 0) ? chain.left : chain.right;
         const uint32_t base_v = static_cast<uint32_t>(m.vertices.size());
 
         std::array<Vec3, kRings + 1> centers{};
@@ -804,9 +1028,12 @@ inline void append_bodysuit_shell_and_trim(
     MeshData& m,
     const MeshData& base_body,
     const BunnyBodyRecipe& recipe,
-    const CharacterGeomParams& gp = {})
+    const CharacterGeomParams& gp = {},
+    const BunnyOutfitCustomParams& outfit_custom = {})
 {
-    static constexpr float kShellOffset = 0.0034f; // Crisp 3.4 mm uniform physical garment thickness!
+    const float shell_offset = clamp_val(outfit_custom.suit_shell_offset, 0.0012f, 0.010f);
+    const float pipe_top_r = clamp_val(outfit_custom.piping_radius, 0.0012f, 0.010f);
+    const float pipe_bot_r = pipe_top_r * (0.0038f / 0.0042f);
 
     // Helper: compute exact front-weight for vertical princess seam shading
     auto calc_front_w = [](Vec3 p) noexcept -> float {
@@ -817,7 +1044,7 @@ inline void append_bodysuit_shell_and_trim(
     // Helper: push a physical shell vertex offset cleanly outward along its exact analytic normal
     auto make_shell_vert = [&](Vec3 pos, Vec3 nrm) noexcept -> rhi::Vertex3D {
         const Vec3 n = normalize_safe(nrm, {0.0f, 0.0f, 1.0f});
-        return {pos + n * kShellOffset, n, recipe.suit_black, {3.0f, calc_front_w(pos)}};
+        return {pos + n * shell_offset, n, recipe.suit_black, {3.0f, calc_front_w(pos)}};
     };
 
     // Helper: exact edge crossing onto sd == 0 + snap smoothly onto f_body == 0 isosurface!
@@ -861,8 +1088,8 @@ inline void append_bodysuit_shell_and_trim(
         const uint32_t base = static_cast<uint32_t>(m.vertices.size());
         rhi::Vertex3D ia = ea;
         rhi::Vertex3D ib = eb;
-        ia.pos = ea.pos - ea.normal * (kShellOffset + 0.0022f);
-        ib.pos = eb.pos - eb.normal * (kShellOffset + 0.0022f);
+        ia.pos = ea.pos - ea.normal * (shell_offset + 0.0022f);
+        ib.pos = eb.pos - eb.normal * (shell_offset + 0.0022f);
         m.vertices.push_back(ea);
         m.vertices.push_back(eb);
         m.vertices.push_back(ib);
@@ -945,22 +1172,23 @@ inline void append_bodysuit_shell_and_trim(
     auto project_pipe_point = [&](float theta, float y, Vec3& out_pos, Vec3& out_nrm) noexcept {
         const Vec3 c{spine_x(y), y, spine_z(y)};
         const Vec3 dir{std::sin(theta), 0.0f, std::cos(theta)};
-        float r_hi = 0.250f, r_lo = 0.020f;
+        float r_hi = 0.250f * std::fmax(1.0f, std::fmax(gp.body.hip_width_scale, gp.body.shoulder_width_scale));
+        float r_lo = 0.020f;
         for (float r = r_hi; r >= r_lo; r -= 0.0025f) {
-            if (evaluate_torso_shell_sdf(c + dir * r, gp) - kShellOffset <= 0.0f) {
+            if (evaluate_torso_shell_sdf(c + dir * r, gp) - shell_offset <= 0.0f) {
                 r_lo = r;
-                r_hi = std::fmin(0.250f, r + 0.0025f);
+                r_hi = std::fmin(r_hi, r + 0.0025f);
                 break;
             }
         }
         for (int it = 0; it < 7; ++it) {
             const float rm = 0.5f * (r_lo + r_hi);
-            if (evaluate_torso_shell_sdf(c + dir * rm, gp) - kShellOffset <= 0.0f) r_lo = rm;
+            if (evaluate_torso_shell_sdf(c + dir * rm, gp) - shell_offset <= 0.0f) r_lo = rm;
             else r_hi = rm;
         }
         Vec3 pos = c + dir * (0.5f * (r_lo + r_hi));
         for (int it = 0; it < 2; ++it) {
-            const float f = evaluate_torso_shell_sdf(pos, gp) - kShellOffset;
+            const float f = evaluate_torso_shell_sdf(pos, gp) - shell_offset;
             const Vec3 g = evaluate_torso_shell_grad(pos, gp);
             const float g2 = dot(g, g);
             if (g2 > 1e-8f) pos = pos - g * clamp_val(f / g2, -0.006f, 0.006f);
@@ -975,8 +1203,8 @@ inline void append_bodysuit_shell_and_trim(
         project_pipe_point(theta, eval_bodysuit_y_top(theta, recipe.cut), top_pts[i], top_nrms[i]);
         project_pipe_point(theta, eval_bodysuit_y_bot(theta), bot_pts[i], bot_nrms[i]);
     }
-    append_3d_piping_loop(m, top_pts, top_nrms, 0.0042f, recipe.trim_color, 0.65f);
-    append_3d_piping_loop(m, bot_pts, bot_nrms, 0.0038f, recipe.trim_color, 0.65f);
+    append_3d_piping_loop(m, top_pts, top_nrms, pipe_top_r, recipe.trim_color, 0.65f);
+    append_3d_piping_loop(m, bot_pts, bot_nrms, pipe_bot_r, recipe.trim_color, 0.65f);
 }
 
 struct BakeStats {
@@ -1173,8 +1401,11 @@ inline uint32_t subdivide_chest_patch_watertight(
     const CharacterGeomParams& gp = {})
 {
     // Fast 11.5 mm torso Surface Nets grid + 2-round local chest subdivision (~2.9 mm cleavage crease!)
-    static constexpr Vec3 kMin{-0.215f, 0.655f, -0.185f};
-    static constexpr Vec3 kMax{ 0.215f, 1.460f,  0.195f};
+    // Dynamically widen X/Z bounds ONLY when non-default wide proportions exceed baseline -> bit-exact at default!
+    const float width_pad = std::fmax(0.0f, std::fmax(gp.body.shoulder_width_scale, gp.body.hip_width_scale) - 1.0f) * 0.22f;
+    const float depth_pad = std::fmax(0.0f, std::fmax(gp.body.waist_width_scale, gp.body.hip_width_scale) - 1.0f) * 0.10f;
+    const Vec3 kMin{-0.215f - width_pad, 0.655f, -0.185f - depth_pad};
+    const Vec3 kMax{ 0.215f + width_pad, 1.460f,  0.195f + depth_pad};
     static constexpr float kH = 0.0115f;
 
     const int nx = static_cast<int>(std::ceil((kMax.x - kMin.x) / kH));
@@ -1498,7 +1729,7 @@ inline uint32_t subdivide_chest_patch_watertight(
 
     // Seamlessly attach sleek 24-segment parametric legs & 20-segment curved parametric arms!
     append_smooth_parametric_legs(m, gp);
-    append_smooth_parametric_arms(m);
+    append_smooth_parametric_arms(m, gp);
 
     if (out_stats) {
         out_stats->vertex_count = static_cast<uint32_t>(m.vertices.size());
@@ -1520,62 +1751,39 @@ inline void tag_accessory_range(MeshData& m, std::size_t start_vert, float gloss
 }
 
 // =============================================================================
-// Sculpted Slender Hands, Expanded 360-deg Visible Snug Choker & 3D Bowtie,
-// White Buttoned Wrist Cuffs, Crimson Arm Bands, Thigh Garter, Fluffy Tail,
-// Glossy Red-Sole Stiletto Pumps & Metallic Serving Tray + Drinks!
+// Torso-Mounted Accessories (Canonical Y: Garter, Fluffy Bunny Tail & Choker)
 // =============================================================================
-inline void append_hands_and_body_accessories(MeshData& m, const BunnyBodyRecipe& recipe) {
-    const Vec4 skin = recipe.skin_color;
+inline void append_torso_mounted_accessories(
+    MeshData& m, const BunnyBodyRecipe& recipe, const CharacterGeomParams& gp = {})
+{
     const Vec4 suit_blk = recipe.suit_black;
     const Vec4 suit_hi = recipe.suit_hi;
     const Vec4 crimson = recipe.trim_color;
     const Vec4 white = recipe.cuff_color;
     const Vec4 garter{0.06f, 0.06f, 0.09f, 1.0f};
-    const Vec4 tray_metal{0.87f, 0.90f, 0.95f, 1.0f};
-    const Vec4 tray_rim{0.72f, 0.76f, 0.84f, 1.0f};
-    const Vec4 sky_martini{0.32f, 0.84f, 1.00f, 1.0f};
-    const Vec4 lemon_yel{1.00f, 0.88f, 0.20f, 1.0f};
 
-    // 1. Glossy Black Stiletto Pumps with Crimson-Red Soles (Planted at Contrapposto Ankles!)
-    const Vec3 shoe_ankles[2] = {
-        {-0.076f, 0.0f, -0.014f},
-        { 0.088f, 0.0f,  0.002f}
-    };
-    const float shoe_yaws[2] = {-0.05f, 0.16f};
-    for (int fi = 0; fi < 2; ++fi) {
-        const Vec3 base = shoe_ankles[fi];
-        const float yaw = shoe_yaws[fi];
-        const float cy = std::cos(yaw), sy = std::sin(yaw);
-        auto tf = [&](Vec3 loc) noexcept -> Vec3 {
-            return {base.x + loc.x * cy + loc.z * sy, base.y + loc.y, base.z - loc.x * sy + loc.z * cy};
-        };
-
-        const std::size_t s_blk = m.vertices.size();
-        m.add_ellipsoid(tf({0.0f, 0.030f, 0.066f}), {0.031f, 0.023f, 0.066f}, 6, 10, suit_blk, 0.16f, yaw, 0.0f);
-        m.add_ellipsoid(tf({0.0f, 0.082f, -0.014f}), {0.029f, 0.030f, 0.030f}, 6, 8, suit_blk, 0.0f, yaw, 0.0f);
-        m.add_tapered_limb(tf({0.0f, 0.076f, -0.008f}), tf({0.0f, 0.024f, 0.058f}), 0.022f, 0.026f, 8, suit_blk, true);
-        m.add_tapered_limb(tf({0.0f, 0.001f, -0.028f}), tf({0.0f, 0.082f, -0.016f}), 0.007f, 0.014f, 6, suit_blk, true);
-        tag_accessory_range(m, s_blk, 0.92f);
-
-        const std::size_t s_red = m.vertices.size();
-        m.add_ellipsoid(tf({0.0f, 0.009f, 0.062f}), {0.027f, 0.007f, 0.056f}, 5, 8, crimson, 0.0f, yaw, 0.0f);
-        m.add_tapered_limb(tf({0.0f, 0.060f, -0.012f}), tf({0.0f, 0.012f, 0.044f}), 0.017f, 0.020f, 6, crimson, true);
-        tag_accessory_range(m, s_red, 0.72f);
-
-        const std::size_t s_inst = m.vertices.size();
-        m.add_ellipsoid(tf({0.0f, 0.068f, 0.020f}), {0.024f, 0.025f, 0.036f}, 5, 8, {0.22f, 0.19f, 0.22f, 1.0f}, 0.0f, yaw, 0.0f);
-        tag_accessory_range(m, s_inst, 0.20f);
-    }
-
-    // 2. Glossy Black Thigh Garter Band + Crimson Bow on -X Weight Thigh
+    // 2. Glossy Black Thigh Garter Band + Crimson Bow on -X Weight Thigh (tracks hip_width_scale!)
     {
+        Vec3 c_bot{-0.091f, 0.642f, -0.003f};
+        Vec3 c_top{-0.092f, 0.674f, -0.004f};
+        float r_bot = 0.0795f;
+        float r_top = 0.0815f;
+        if (!gp.body.is_default()) {
+            float rzb = 0.0f, rzt = 0.0f;
+            sample_leg_spline(false, 0.205f, c_bot, r_bot, rzb, gp);
+            sample_leg_spline(false, 0.168f, c_top, r_top, rzt, gp);
+            r_bot = std::fmax(r_bot, rzb) + 0.0055f;
+            r_top = std::fmax(r_top, rzt) + 0.0055f;
+        }
         const std::size_t s0 = m.vertices.size();
-        m.add_tapered_limb({-0.091f, 0.642f, -0.003f}, {-0.092f, 0.674f, -0.004f}, 0.0795f, 0.0815f, 24, garter, false);
+        m.add_tapered_limb(c_bot, c_top, r_bot, r_top, 24, garter, false);
         tag_accessory_range(m, s0, 0.90f);
+        const Vec3 mid = (c_bot + c_top) * 0.5f;
+        const float bow_z = mid.z + std::fmax(r_bot, r_top) + 0.003f;
         const std::size_t s1 = m.vertices.size();
-        m.add_ellipsoid({-0.092f, 0.658f, 0.080f}, {0.016f, 0.011f, 0.009f}, 6, 10, crimson);
-        m.add_ellipsoid({-0.106f, 0.658f, 0.077f}, {0.012f, 0.009f, 0.007f}, 5, 8, crimson, 0.0f, -0.25f, 0.25f);
-        m.add_ellipsoid({-0.078f, 0.658f, 0.077f}, {0.012f, 0.009f, 0.007f}, 5, 8, crimson, 0.0f,  0.25f, -0.25f);
+        m.add_ellipsoid({mid.x,          mid.y, bow_z         }, {0.016f, 0.011f, 0.009f}, 6, 10, crimson);
+        m.add_ellipsoid({mid.x - 0.014f, mid.y, bow_z - 0.003f}, {0.012f, 0.009f, 0.007f}, 5, 8, crimson, 0.0f, -0.25f, 0.25f);
+        m.add_ellipsoid({mid.x + 0.014f, mid.y, bow_z - 0.003f}, {0.012f, 0.009f, 0.007f}, 5, 8, crimson, 0.0f,  0.25f, -0.25f);
         tag_accessory_range(m, s1, 0.58f);
     }
 
@@ -1583,7 +1791,8 @@ inline void append_hands_and_body_accessories(MeshData& m, const BunnyBodyRecipe
     {
         const std::size_t s0 = m.vertices.size();
         const float tx = spine_x(0.892f);
-        const float tz = spine_z(0.892f) - 0.146f;
+        const float hz_mul = lerp_f(1.0f, gp.body.hip_width_scale, 0.45f);
+        const float tz = spine_z(0.892f) - 0.146f * hz_mul;
         const float ty = 0.892f;
         m.add_ellipsoid({tx,          ty,          tz         }, {0.056f, 0.054f, 0.052f}, 8, 10, white);
         m.add_ellipsoid({tx - 0.034f, ty + 0.016f, tz + 0.004f}, {0.032f, 0.032f, 0.032f}, 6, 8, white);
@@ -1613,25 +1822,81 @@ inline void append_hands_and_body_accessories(MeshData& m, const BunnyBodyRecipe
         m.add_ellipsoid({nx,          1.388f, nz + 0.061f}, {0.011f, 0.012f, 0.012f}, 8, 10, suit_hi);
         tag_accessory_range(m, s0, 0.90f);
     }
+}
 
-    // 5. Crimson Upper-Arm Bands (cleanly concealing SDF deltoid -> smooth parametric arm join!) & White Wrist Cuffs
+// =============================================================================
+// Rigged Stiletto Pumps (Grounded y = 0), Arm Bands/Cuffs, Sculpted Slender
+// Hands & Fingers (`hand_scale`, `finger_length_scale`) + Serving Tray!
+// =============================================================================
+inline void append_rigged_shoes_hands_and_tray(
+    MeshData& m, const BunnyBodyRecipe& recipe, const CharacterGeomParams& gp = {})
+{
+    const Vec4 skin = recipe.skin_color;
+    const Vec4 suit_blk = recipe.suit_black;
+    const Vec4 crimson = recipe.trim_color;
+    const Vec4 white = recipe.cuff_color;
+    const Vec4 tray_metal{0.87f, 0.90f, 0.95f, 1.0f};
+    const Vec4 tray_rim{0.72f, 0.76f, 0.84f, 1.0f};
+    const Vec4 sky_martini{0.32f, 0.84f, 1.00f, 1.0f};
+    const Vec4 lemon_yel{1.00f, 0.88f, 0.20f, 1.0f};
+
+    // 1. Glossy Black Stiletto Pumps with Crimson-Red Soles (Planted at Rigged Ankles, y = 0.0!)
+    Vec3 shoe_ankles[2] = {
+        {-0.076f, 0.0f, -0.014f},
+        { 0.088f, 0.0f,  0.002f}
+    };
+    if (!gp.body.is_default()) {
+        for (int fi = 0; fi < 2; ++fi) {
+            Vec3 ac{}; float arx = 0.0f, arz = 0.0f;
+            sample_leg_spline(fi == 1, 1.0f, ac, arx, arz, gp);
+            shoe_ankles[fi] = {ac.x, 0.0f, ac.z};
+        }
+    }
+    const float shoe_yaws[2] = {-0.05f, 0.16f};
+    for (int fi = 0; fi < 2; ++fi) {
+        const Vec3 base = shoe_ankles[fi];
+        const float yaw = shoe_yaws[fi];
+        const float cy = std::cos(yaw), sy = std::sin(yaw);
+        auto tf = [&](Vec3 loc) noexcept -> Vec3 {
+            return {base.x + loc.x * cy + loc.z * sy, base.y + loc.y, base.z - loc.x * sy + loc.z * cy};
+        };
+
+        const std::size_t s_blk = m.vertices.size();
+        m.add_ellipsoid(tf({0.0f, 0.030f, 0.066f}), {0.031f, 0.023f, 0.066f}, 6, 10, suit_blk, 0.16f, yaw, 0.0f);
+        m.add_ellipsoid(tf({0.0f, 0.082f, -0.014f}), {0.029f, 0.030f, 0.030f}, 6, 8, suit_blk, 0.0f, yaw, 0.0f);
+        m.add_tapered_limb(tf({0.0f, 0.076f, -0.008f}), tf({0.0f, 0.024f, 0.058f}), 0.022f, 0.026f, 8, suit_blk, true);
+        m.add_tapered_limb(tf({0.0f, 0.001f, -0.028f}), tf({0.0f, 0.082f, -0.016f}), 0.007f, 0.014f, 6, suit_blk, true);
+        tag_accessory_range(m, s_blk, 0.92f);
+
+        const std::size_t s_red = m.vertices.size();
+        m.add_ellipsoid(tf({0.0f, 0.009f, 0.062f}), {0.027f, 0.007f, 0.056f}, 5, 8, crimson, 0.0f, yaw, 0.0f);
+        m.add_tapered_limb(tf({0.0f, 0.060f, -0.012f}), tf({0.0f, 0.012f, 0.044f}), 0.017f, 0.020f, 6, crimson, true);
+        tag_accessory_range(m, s_red, 0.72f);
+
+        const std::size_t s_inst = m.vertices.size();
+        m.add_ellipsoid(tf({0.0f, 0.068f, 0.020f}), {0.024f, 0.025f, 0.036f}, 5, 8, {0.22f, 0.19f, 0.22f, 1.0f}, 0.0f, yaw, 0.0f);
+        tag_accessory_range(m, s_inst, 0.20f);
+    }
+
+    // 5. Crimson Upper-Arm Bands & White Wrist Cuffs (anchored directly on RiggedArmChain!)
+    const RiggedArmChain chain = RiggedArmChain::build(gp);
     {
-        const Vec3 l1{-0.154f, 1.306f, -0.008f};
-        const Vec3 l2{-0.194f, 1.212f, -0.014f};
-        const Vec3 r1{ 0.158f, 1.308f, -0.004f};
-        const Vec3 r2{ 0.198f, 1.222f,  0.020f};
+        const Vec3 l1 = chain.left[0].c;
+        const Vec3 l2 = chain.left[2].c;
+        const Vec3 r1 = chain.right[0].c;
+        const Vec3 r2 = chain.right[2].c;
         const std::size_t sb = m.vertices.size();
         m.add_tapered_limb(lerp_v3(l1, l2, 0.39f), lerp_v3(l1, l2, 0.56f), 0.0375f, 0.0362f, 18, crimson, true);
         m.add_tapered_limb(lerp_v3(r1, r2, 0.39f), lerp_v3(r1, r2, 0.56f), 0.0375f, 0.0362f, 18, crimson, true);
         tag_accessory_range(m, sb, 0.65f);
 
-        const Vec3 l4{-0.204f, 1.036f,  0.014f};
-        const Vec3 l5{-0.172f, 0.964f,  0.038f};
+        const Vec3 l4 = chain.left[4].c;
+        const Vec3 l5 = chain.left[5].c;
         const Vec3 lc0 = lerp_v3(l4, l5, 0.52f);
         const Vec3 lc1 = lerp_v3(l4, l5, 1.00f);
 
-        const Vec3 r4{0.236f, 1.192f, 0.144f};
-        const Vec3 r5{0.248f, 1.242f, 0.212f};
+        const Vec3 r4 = chain.right[4].c;
+        const Vec3 r5 = chain.right[5].c;
         const Vec3 rc0 = lerp_v3(r4, r5, 0.50f);
         const Vec3 rc1 = lerp_v3(r4, r5, 0.98f);
 
@@ -1647,50 +1912,86 @@ inline void append_hands_and_body_accessories(MeshData& m, const BunnyBodyRecipe
     }
 
     // 6. Sculpted Slender Hands (Palms + Graceful Curved Fingers & Opposing Thumbs!)
+    //    Anchored directly at rigged wrists; scales cleanly with `hand_scale` & `finger_length_scale`!
+    const float hs = gp.body.hand_scale;
+    const float fl = gp.body.finger_length_scale;
+    const Vec3 l_wr_base{-0.172f, 0.964f, 0.038f};
+    const Vec3 r_wr_base{ 0.248f, 1.242f, 0.212f};
+    const Vec3 l_wr = chain.left[5].c;
+    const Vec3 r_wr = chain.right[5].c;
+
+    auto map_lh = [&](Vec3 base_p) noexcept -> Vec3 {
+        return l_wr + (base_p - l_wr_base) * hs;
+    };
+    auto map_rh = [&](Vec3 base_p) noexcept -> Vec3 {
+        return r_wr + (base_p - r_wr_base) * hs;
+    };
+
     {
         const std::size_t sh = m.vertices.size();
-        const Vec3 lp_base{-0.171f, 0.960f, 0.040f};
-        const Vec3 lp_mid {-0.157f, 0.922f, 0.056f};
-        m.add_ellipsoid(lp_mid, {0.015f, 0.034f, 0.025f}, 6, 8, skin, 0.28f, -0.30f, 0.32f);
-        m.add_tapered_limb(lp_base, lp_mid, 0.018f, 0.016f, 8, skin, true);
+        const Vec3 lp_base = map_lh({-0.171f, 0.960f, 0.040f});
+        const Vec3 lp_mid  = map_lh({-0.157f, 0.922f, 0.056f});
+        m.add_ellipsoid(lp_mid, {0.015f * hs, 0.034f * hs, 0.025f * hs}, 6, 8, skin, 0.28f, -0.30f, 0.32f);
+        m.add_tapered_limb(lp_base, lp_mid, 0.018f * hs, 0.016f * hs, 8, skin, true);
         const float lf_z[4]    = { 0.072f,  0.062f,  0.050f,  0.039f};
         const float lf_len[4]  = { 0.052f,  0.058f,  0.053f,  0.042f};
         const float lf_rad[4]  = { 0.0062f, 0.0064f, 0.0060f, 0.0052f};
         for (int fi = 0; fi < 4; ++fi) {
-            const Vec3 k0{-0.150f, 0.896f, lf_z[fi]};
-            const Vec3 k1{-0.136f, 0.896f - lf_len[fi] * 0.56f, lf_z[fi] + 0.006f};
-            const Vec3 k2{-0.125f, 0.896f - lf_len[fi],         lf_z[fi] + 0.002f};
-            m.add_tapered_limb(k0, k1, lf_rad[fi],          lf_rad[fi] * 0.82f, 6, skin, true);
-            m.add_tapered_limb(k1, k2, lf_rad[fi] * 0.82f,  lf_rad[fi] * 0.52f, 6, skin, true);
+            const Vec3 b0{-0.150f, 0.896f, lf_z[fi]};
+            const Vec3 b1{-0.136f, 0.896f - lf_len[fi] * 0.56f, lf_z[fi] + 0.006f};
+            const Vec3 b2{-0.125f, 0.896f - lf_len[fi],         lf_z[fi] + 0.002f};
+            const Vec3 k0 = map_lh(b0);
+            const Vec3 k1 = k0 + (b1 - b0) * (hs * fl);
+            const Vec3 k2 = k0 + (b2 - b0) * (hs * fl);
+            m.add_tapered_limb(k0, k1, lf_rad[fi] * hs,          lf_rad[fi] * 0.82f * hs, 6, skin, true);
+            m.add_tapered_limb(k1, k2, lf_rad[fi] * 0.82f * hs,  lf_rad[fi] * 0.52f * hs, 6, skin, true);
         }
-        m.add_tapered_limb({-0.156f, 0.930f, 0.068f}, {-0.146f, 0.908f, 0.088f}, 0.0072f, 0.0056f, 6, skin, true);
-        m.add_tapered_limb({-0.146f, 0.908f, 0.088f}, {-0.136f, 0.892f, 0.095f}, 0.0056f, 0.0042f, 6, skin, true);
+        {
+            const Vec3 tb0{-0.156f, 0.930f, 0.068f};
+            const Vec3 tb1{-0.146f, 0.908f, 0.088f};
+            const Vec3 tb2{-0.136f, 0.892f, 0.095f};
+            const Vec3 t0 = map_lh(tb0);
+            const Vec3 t1 = t0 + (tb1 - tb0) * (hs * fl);
+            const Vec3 t2 = t0 + (tb2 - tb0) * (hs * fl);
+            m.add_tapered_limb(t0, t1, 0.0072f * hs, 0.0056f * hs, 6, skin, true);
+            m.add_tapered_limb(t1, t2, 0.0056f * hs, 0.0042f * hs, 6, skin, true);
+        }
 
-        const Vec3 rp_base{0.248f, 1.246f, 0.214f};
-        const Vec3 rp_mid {0.252f, 1.268f, 0.242f};
-        m.add_tapered_limb(rp_base, rp_mid, 0.019f, 0.017f, 8, skin, true);
-        m.add_ellipsoid(rp_mid, {0.032f, 0.012f, 0.034f}, 6, 8, skin, -0.10f, 0.08f, 0.0f);
+        const Vec3 rp_base = map_rh({0.248f, 1.246f, 0.214f});
+        const Vec3 rp_mid_b{0.252f, 1.268f, 0.242f};
+        const Vec3 rp_mid  = map_rh(rp_mid_b);
+        m.add_tapered_limb(rp_base, rp_mid, 0.019f * hs, 0.017f * hs, 8, skin, true);
+        m.add_ellipsoid(rp_mid, {0.032f * hs, 0.012f * hs, 0.034f * hs}, 6, 8, skin, -0.10f, 0.08f, 0.0f);
         const float rf_x[4]   = {-0.022f, -0.006f, 0.010f, 0.024f};
         const float rf_len[4] = { 0.048f,  0.054f, 0.050f, 0.040f};
         const float rf_r[4]   = { 0.0062f, 0.0064f, 0.0060f, 0.0052f};
         for (int fi = 0; fi < 4; ++fi) {
-            const Vec3 k0{rp_mid.x + rf_x[fi],         1.270f, rp_mid.z + 0.024f};
-            const Vec3 k1{rp_mid.x + rf_x[fi] * 1.18f, 1.277f, rp_mid.z + 0.024f + rf_len[fi] * 0.56f};
-            const Vec3 k2{rp_mid.x + rf_x[fi] * 1.32f, 1.281f, rp_mid.z + 0.024f + rf_len[fi]};
-            m.add_tapered_limb(k0, k1, rf_r[fi],         rf_r[fi] * 0.82f, 6, skin, true);
-            m.add_tapered_limb(k1, k2, rf_r[fi] * 0.82f, rf_r[fi] * 0.52f, 6, skin, true);
+            const Vec3 b0{rp_mid_b.x + rf_x[fi],         1.270f, rp_mid_b.z + 0.024f};
+            const Vec3 b1{rp_mid_b.x + rf_x[fi] * 1.18f, 1.277f, rp_mid_b.z + 0.024f + rf_len[fi] * 0.56f};
+            const Vec3 b2{rp_mid_b.x + rf_x[fi] * 1.32f, 1.281f, rp_mid_b.z + 0.024f + rf_len[fi]};
+            const Vec3 k0 = map_rh(b0);
+            const Vec3 k1 = k0 + (b1 - b0) * (hs * fl);
+            const Vec3 k2 = k0 + (b2 - b0) * (hs * fl);
+            m.add_tapered_limb(k0, k1, rf_r[fi] * hs,         rf_r[fi] * 0.82f * hs, 6, skin, true);
+            m.add_tapered_limb(k1, k2, rf_r[fi] * 0.82f * hs, rf_r[fi] * 0.52f * hs, 6, skin, true);
         }
-        m.add_tapered_limb({rp_mid.x - 0.026f, 1.268f, rp_mid.z + 0.004f},
-                           {rp_mid.x - 0.052f, 1.276f, rp_mid.z + 0.022f}, 0.0072f, 0.0054f, 6, skin, true);
-        m.add_tapered_limb({rp_mid.x - 0.052f, 1.276f, rp_mid.z + 0.022f},
-                           {rp_mid.x - 0.064f, 1.280f, rp_mid.z + 0.036f}, 0.0054f, 0.0042f, 6, skin, true);
+        {
+            const Vec3 tb0{rp_mid_b.x - 0.026f, 1.268f, rp_mid_b.z + 0.004f};
+            const Vec3 tb1{rp_mid_b.x - 0.052f, 1.276f, rp_mid_b.z + 0.022f};
+            const Vec3 tb2{rp_mid_b.x - 0.064f, 1.280f, rp_mid_b.z + 0.036f};
+            const Vec3 t0 = map_rh(tb0);
+            const Vec3 t1 = t0 + (tb1 - tb0) * (hs * fl);
+            const Vec3 t2 = t0 + (tb2 - tb0) * (hs * fl);
+            m.add_tapered_limb(t0, t1, 0.0072f * hs, 0.0054f * hs, 6, skin, true);
+            m.add_tapered_limb(t1, t2, 0.0054f * hs, 0.0042f * hs, 6, skin, true);
+        }
         tag_accessory_range(m, sh, 0.16f);
     }
 
-    // 7. Metallic Serving Tray + Sky-Blue Martini & Tall Crimson Lemon Cocktail
+    // 7. Metallic Serving Tray + Sky-Blue Martini & Tall Crimson Lemon Cocktail (anchored to rigged right hand!)
     {
         const std::size_t st = m.vertices.size();
-        const Vec3 tray_c{0.252f, 1.282f, 0.244f};
+        const Vec3 tray_c = map_rh({0.252f, 1.282f, 0.244f});
         m.add_cylinder_y(tray_c, 0.172f, 0.184f, 0.018f, 22, tray_metal, true);
         m.add_cylinder_y({tray_c.x, tray_c.y + 0.016f, tray_c.z}, 0.184f, 0.186f, 0.007f, 22, tray_rim, false);
         tag_accessory_range(m, st, 0.78f);
@@ -1718,6 +2019,14 @@ inline void append_hands_and_body_accessories(MeshData& m, const BunnyBodyRecipe
             tag_accessory_range(m, sd, 0.68f);
         }
     }
+}
+
+// Legacy combined helper (preserved for backward compatibility)
+inline void append_hands_and_body_accessories(
+    MeshData& m, const BunnyBodyRecipe& recipe, const CharacterGeomParams& gp = {})
+{
+    append_torso_mounted_accessories(m, recipe, gp);
+    append_rigged_shoes_hands_and_tray(m, recipe, gp);
 }
 
 // Overload for convenience

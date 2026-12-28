@@ -895,7 +895,7 @@ inline void append_relaxed_hand(MeshData& m, float side, Vec3 wrist) {
 
 // Off-shoulder sheer tulle bell sleeve + lace ruffle top + gold armband & tassels
 
-inline void append_sheer_sleeve(MeshData& m, float side) {
+inline void append_sheer_sleeve(MeshData& m, float side, float sleeve_volume = 1.0f) {
     std::array<Vec3, kArmRings + 1> arm_c{};
     std::array<float, kArmRings + 1> arm_r{};
     sample_arm_rings(side, arm_c, arm_r);
@@ -914,10 +914,11 @@ inline void append_sheer_sleeve(MeshData& m, float side) {
     std::vector<float> sr;
     sp.reserve(static_cast<std::size_t>(n));
     sr.reserve(static_cast<std::size_t>(n));
+    const float vol = clamp_val(sleeve_volume, 0.65f, 1.55f);
     for (int i = 0; i < n; ++i) {
         const float t = static_cast<float>(i) / static_cast<float>(n - 1);
         const int arm_idx = first + std::min(i, kArmRings - first);
-        const float flare = 0.008f + 0.070f * std::pow(bunny_sdf::smoothstep_f(0.04f, 1.0f, t), 1.7f);
+        const float flare = (0.008f + 0.070f * std::pow(bunny_sdf::smoothstep_f(0.04f, 1.0f, t), 1.7f)) * vol;
         sp.push_back(centers_ext[i]);
         sr.push_back(arm_r[arm_idx] * (1.0f - 0.30f * t) + flare);
     }
@@ -1768,6 +1769,10 @@ inline void append_hair_ornament_and_earrings(MeshData& m, float hx, float hz) {
     append_bust_threads(m, gp);
 
     // 5. Sheer tulle layers (alpha blended): yoke, abdomen wrap, skirt, overskirt, centre panel
+    const float tulle_opacity = clamp_val(ctx.custom_param("tulle_opacity", 0.82f), 0.20f, 1.00f);
+    const float skirt_flare   = clamp_val(ctx.custom_param("skirt_flare", 1.00f), 0.70f, 1.45f);
+    const float sleeve_volume = clamp_val(ctx.custom_param("sleeve_volume", 1.00f), 0.70f, 1.45f);
+
     append_clipped_shell(m, base, gp, 1.22f, 1.42f, 0.0030f, kChTulle, 0.75f, kYoke, sdist_yoke);
     append_clipped_shell(m, base, gp, 1.22f, 1.36f, 0.0048f, kChTulle, 0.55f, kTulleLace, sdist_yoke_lace);
     append_clipped_shell(m, base, gp, 0.69f, 1.01f, 0.0034f, kChTulle, 0.60f, kTulle, sdist_belly);
@@ -1775,7 +1780,19 @@ inline void append_hair_ornament_and_earrings(MeshData& m, float hx, float hz) {
     append_body_oval(m, gp, 0.0f, 0.900f, 0.205f, 0.080f, 0.0042f, 0.0014f, 9.0f, kSkin, kTulleLace);
     append_body_oval(m, gp, 1.26f, 0.938f, 0.230f, 0.048f, 0.0042f, 0.0014f, 8.0f, kSkin, kTulleLace);
     append_body_oval(m, gp, -1.26f, 0.938f, 0.230f, 0.048f, 0.0042f, 0.0014f, 8.0f, kSkin, kTulleLace);
+    const std::size_t skirt_v0 = m.vertices.size();
     append_skirt(m);
+    if (std::fabs(skirt_flare - 1.0f) > 1e-4f) {
+        for (std::size_t i = skirt_v0; i < m.vertices.size(); ++i) {
+            auto& v = m.vertices[i];
+            const float drop_t = clamp_val((0.98f - v.pos.y) / 0.94f, 0.0f, 1.0f);
+            const float rad_mul = lerp_f(1.0f, skirt_flare, drop_t * drop_t);
+            const float cx = bunny_sdf::spine_x(v.pos.y);
+            const float cz = bunny_sdf::spine_z(v.pos.y);
+            v.pos.x = cx + (v.pos.x - cx) * rad_mul;
+            v.pos.z = cz + (v.pos.z - cz) * rad_mul;
+        }
+    }
 
     // 6. Gold ornaments: sash clasp/chains, navel cascade, back bow, thigh filigree
     append_sash_ornaments(m, gp);
@@ -1788,9 +1805,19 @@ inline void append_hair_ornament_and_earrings(MeshData& m, float hx, float hz) {
     append_relaxed_hand(m, -1.0f, arm_keys(-1.0f)[5].c);
     append_arm_tube(m,  1.0f);
     append_relaxed_hand(m,  1.0f, arm_keys( 1.0f)[5].c);
-    append_sheer_sleeve(m, -1.0f);
-    append_sheer_sleeve(m,  1.0f);
+    append_sheer_sleeve(m, -1.0f, sleeve_volume);
+    append_sheer_sleeve(m,  1.0f, sleeve_volume);
     append_azure_heels(m);
+
+    // Apply custom sheer tulle opacity override (identity at default 0.82f!)
+    if (std::fabs(tulle_opacity - 0.82f) > 1e-4f) {
+        const float ratio = tulle_opacity / 0.82f;
+        for (auto& v : m.vertices) {
+            if (v.uv.x > 4.5f) {
+                v.color.w = clamp_val(v.color.w * ratio, 0.10f, 1.0f);
+            }
+        }
+    }
 
     // 8. Head (shared sculpted anime head) + bob, flower & earrings
     const float hx = bunny_sdf::spine_x(1.44f);

@@ -533,6 +533,7 @@ uniform float uCleavageXInner;
 uniform float uCleavageXOuter;
 uniform float uCleavageAoStrength;
 uniform float uUpperChestNormalBlend;
+uniform float uBodyYScale;
 
 out vec4 FragColor;
 
@@ -669,7 +670,7 @@ void main() {
         // =====================================================================
         // CHANNEL B (uv.x in (2.5, 3.5]): PHYSICAL PATENT-LEATHER BODYSUIT SHELL (+3.4 mm)
         // =====================================================================
-        float y = vLocalPos.y;
+        float y = vLocalPos.y / max(uBodyYScale, 0.5);
         float dy_hip = (y - 0.85) / 0.14;
         float dy_ch  = (y - 1.24) / 0.12;
         float sx = -0.022 * exp(-(dy_hip * dy_hip)) + 0.009 * exp(-(dy_ch * dy_ch));
@@ -711,7 +712,8 @@ void main() {
         // CHANNEL D (uv.x in (0.5, 1.5]): PORCELAIN SKIN (2-TONE CEL) + FISHNETS
         // (Physical bodysuit shell sits +3.4 mm OUTSIDE this surface!)
         // =====================================================================
-        float y = vLocalPos.y;
+        float y = vLocalPos.y / max(uBodyYScale, 0.5);
+        float stock_dens = clamp((vUv.x - 0.55) / 0.45, 0.0, 2.0);
         float dy_hip = (y - 0.85) / 0.14;
         float dy_ch  = (y - 1.24) / 0.12;
         float sx = -0.022 * exp(-(dy_hip * dy_hip)) + 0.009 * exp(-(dy_ch * dy_ch));
@@ -798,14 +800,16 @@ void main() {
         float fw = clamp(fwidth(net_d) * 1.25, 0.030, 0.16);
         float net_thread = 1.0 - smoothstep(0.072 - fw, 0.072 + fw, net_d);
 
-        float sheer_opacity = mix(0.93, 0.44, pow(ndv, 0.82));
+        float sheer_opacity = clamp(mix(0.93, 0.44, pow(ndv, 0.82)) * clamp(stock_dens, 0.0, 1.28), 0.0, 0.96);
         vec3 nylon_dark = vec3(0.048, 0.042, 0.064);
         vec3 sheer_base = mix(skin_rgb * 0.96, nylon_dark * (diffuse_light + vec3(0.06)), sheer_opacity);
-        vec3 fishnet_rgb = mix(sheer_base, nylon_dark * 0.45, net_thread * 0.58);
+        vec3 fishnet_rgb = mix(sheer_base, nylon_dark * 0.45, net_thread * clamp(0.58 * stock_dens, 0.0, 0.85));
         float nylon_spec = pow(max(dot(N, H1), 0.0), 32.0) * 0.22 + pow(max(dot(N, H3), 0.0), 24.0) * 0.14;
         fishnet_rgb += vec3(0.84, 0.86, 0.96) * nylon_spec + vec3(0.45, 0.55, 0.78) * (fresnel * 0.14);
 
-        float is_stocking = (1.0 - smoothstep(y_bot - 0.006, y_bot + 0.006, y)) * (1.0 - arm_excl);
+        float is_stocking = (1.0 - smoothstep(y_bot - 0.006, y_bot + 0.006, y))
+                          * (1.0 - arm_excl)
+                          * smoothstep(0.01, 0.08, stock_dens);
         final_rgb = mix(skin_rgb, fishnet_rgb, is_stocking);
     } else {
         // =====================================================================

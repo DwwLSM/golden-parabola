@@ -244,6 +244,7 @@ public:
         u_bunny_cl_xout_ = get_loc(prog_bunny_, "uCleavageXOuter");
         u_bunny_cl_ao_ = get_loc(prog_bunny_, "uCleavageAoStrength");
         u_bunny_uc_nblend_ = get_loc(prog_bunny_, "uUpperChestNormalBlend");
+        u_bunny_body_yscale_ = get_loc(prog_bunny_, "uBodyYScale");
 
         u_bout_vp_ = get_loc(prog_bunny_outline_, "uViewProj");
         u_bout_model_ = get_loc(prog_bunny_outline_, "uModel");
@@ -645,6 +646,7 @@ public:
         gl_uni_1f(u_bunny_cl_xout_, u.char_shader.cleavage_x_outer);
         gl_uni_1f(u_bunny_cl_ao_, u.char_shader.cleavage_ao_strength);
         gl_uni_1f(u_bunny_uc_nblend_, u.char_shader.upper_chest_normal_blend);
+        gl_uni_1f(u_bunny_body_yscale_, u.body_y_scale);
 
         if (face_tex.valid() && face_tex.id <= textures_.size()) {
             gl_active_tex(GL_TEXTURE0);
@@ -1046,7 +1048,7 @@ private:
     GLint u_bunny_face_tex_{-1}, u_bunny_face_sdf_tex_{-1}, u_bunny_dbg_{-1};
     GLint u_bunny_cel_lo_{-1}, u_bunny_cel_hi_{-1}, u_bunny_cel_dark_{-1};
     GLint u_bunny_cl_ylo0_{-1}, u_bunny_cl_ylo1_{-1}, u_bunny_cl_yhi0_{-1}, u_bunny_cl_yhi1_{-1};
-    GLint u_bunny_cl_xin_{-1}, u_bunny_cl_xout_{-1}, u_bunny_cl_ao_{-1}, u_bunny_uc_nblend_{-1};
+    GLint u_bunny_cl_xin_{-1}, u_bunny_cl_xout_{-1}, u_bunny_cl_ao_{-1}, u_bunny_uc_nblend_{-1}, u_bunny_body_yscale_{-1};
     GLint u_bout_vp_{-1}, u_bout_model_{-1}, u_bout_cam_{-1}, u_bout_time_{-1}, u_bout_llvl_{-1}, u_bout_hl_{-1};
     GLint u_bout_width_{-1}, u_bout_mask_fc_{-1};
     GLint u_wire_vp_{-1}, u_wire_model_{-1}, u_wire_time_{-1}, u_wire_anim_{-1}, u_wire_col_{-1};

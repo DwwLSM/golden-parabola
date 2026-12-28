@@ -3241,6 +3241,22 @@ EMSCRIPTEN_KEEPALIVE void gp_studio_set_geom_params(const char* json_str) {
     g_app->studio.set_rebuild_ms(ms);
 }
 
+EMSCRIPTEN_KEEPALIVE void gp_studio_set_custom_params(const char* json_str) {
+    if (!g_app || !json_str) return;
+    const uint64_t t0 = SDL_GetTicksNS();
+    g_app->studio.set_custom_params_json(json_str, &g_app->rhi);
+    const double ms = static_cast<double>(SDL_GetTicksNS() - t0) * 1e-6;
+    g_app->studio.set_rebuild_ms(ms);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_studio_reset_custom_params() {
+    if (!g_app) return;
+    const uint64_t t0 = SDL_GetTicksNS();
+    g_app->studio.reset_custom_params(&g_app->rhi);
+    const double ms = static_cast<double>(SDL_GetTicksNS() - t0) * 1e-6;
+    g_app->studio.set_rebuild_ms(ms);
+}
+
 EMSCRIPTEN_KEEPALIVE void gp_studio_set_shader_params(const char* json_str) {
     if (!g_app || !json_str) return;
     g_app->studio.set_shader_params_json(json_str);

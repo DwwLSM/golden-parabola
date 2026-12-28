@@ -262,6 +262,18 @@
       background: rgba(82, 229, 245, 0.14); color: var(--cyan);
     }
     .grp-badge.sdf { background: rgba(245, 200, 56, 0.15); color: var(--gold); }
+    .grp-badge.custom { background: rgba(255, 110, 138, 0.18); color: #ff9ab0; }
+    .grp-badge.body { background: rgba(56, 224, 120, 0.16); color: #7af5a8; }
+    .param-unit {
+      font-size: 9.5px; color: var(--text-dim); font-weight: 500;
+    }
+    .param-row.custom-row input[type="range"].param-slider { accent-color: #ff6e8a; }
+    .param-row.body-row input[type="range"].param-slider { accent-color: #38e078; }
+    #custom-params-mount { margin-bottom: 4px; }
+    .custom-empty-hint {
+      font-size: 11px; color: var(--text-dim); padding: 7px 10px;
+      border: 1px dashed var(--border); border-radius: 8px; margin-bottom: 8px;
+    }
     .mod-dot {
       width: 7px; height: 7px; border-radius: 50%; background: var(--rose);
       display: none;
@@ -391,7 +403,7 @@
       <div class="pane-header">
         <div class="brand-row">
           <span class="brand-title">CHARACTER STUDIO</span>
-          <span class="dev-pill">dev 0.1.14.5</span>
+          <span class="dev-pill">dev local</span>
         </div>
         <div class="sub-row">
           <span>1:1 Wasm SDF + WebGL2</span>
@@ -540,7 +552,29 @@
       normal_smooth_center_excl_x0: 0.015,
       normal_smooth_center_excl_x1: 0.026,
       normal_smooth_include_upper_center: true,
+      // Universal Full-Body Proportions (1.0 / 0.0 -> bit-exact v0.1.14.5 baseline!)
+      height_scale: 1.00,
+      head_scale: 1.00,
+      neck_length_scale: 1.00,
+      neck_y_offset: 0.000,
+      shoulder_width_scale: 1.00,
+      torso_length_scale: 1.00,
+      waist_width_scale: 1.00,
+      hip_width_scale: 1.00,
+      upper_arm_length_scale: 1.00,
+      lower_arm_length_scale: 1.00,
+      hand_scale: 1.00,
+      finger_length_scale: 1.00,
+      thigh_length_scale: 1.00,
+      calf_length_scale: 1.00,
     };
+
+    const BODY_PROP_KEYS = [
+      'height_scale', 'head_scale', 'neck_length_scale', 'neck_y_offset',
+      'shoulder_width_scale', 'torso_length_scale', 'waist_width_scale', 'hip_width_scale',
+      'upper_arm_length_scale', 'lower_arm_length_scale', 'hand_scale', 'finger_length_scale',
+      'thigh_length_scale', 'calf_length_scale',
+    ];
 
     const SHADER_DEFAULTS = {
       skin_cel_lo: 0.38,
@@ -567,6 +601,38 @@
     const LIGHT_PRESET_LABELS = ['Nightclub', 'Neutral Studio', 'Warm Daylight'];
 
     const PARAM_GROUPS = [
+      {
+        id: 'grp-body-frame',
+        title: 'Body Proportions — Frame & Head',
+        tier: 'body',
+        badge: 'Body Rig',
+        open: false,
+        items: [
+          { key: 'height_scale', domain: 'geom', min: 0.75, max: 1.30, step: 0.01, dec: 2, unit: 'x' },
+          { key: 'head_scale', domain: 'geom', min: 0.75, max: 1.30, step: 0.01, dec: 2, unit: 'x' },
+          { key: 'neck_length_scale', domain: 'geom', min: 0.60, max: 1.50, step: 0.01, dec: 2, unit: 'x' },
+          { key: 'neck_y_offset', domain: 'geom', min: -0.035, max: 0.035, step: 0.001, dec: 3, unit: 'm' },
+          { key: 'shoulder_width_scale', domain: 'geom', min: 0.75, max: 1.30, step: 0.01, dec: 2, unit: 'x' },
+          { key: 'torso_length_scale', domain: 'geom', min: 0.80, max: 1.25, step: 0.01, dec: 2, unit: 'x' },
+          { key: 'waist_width_scale', domain: 'geom', min: 0.75, max: 1.35, step: 0.01, dec: 2, unit: 'x' },
+          { key: 'hip_width_scale', domain: 'geom', min: 0.75, max: 1.35, step: 0.01, dec: 2, unit: 'x' },
+        ],
+      },
+      {
+        id: 'grp-body-limbs',
+        title: 'Body Proportions — Arms, Hands & Legs',
+        tier: 'body',
+        badge: 'Body Rig',
+        open: false,
+        items: [
+          { key: 'upper_arm_length_scale', domain: 'geom', min: 0.75, max: 1.30, step: 0.01, dec: 2, unit: 'x' },
+          { key: 'lower_arm_length_scale', domain: 'geom', min: 0.75, max: 1.30, step: 0.01, dec: 2, unit: 'x' },
+          { key: 'hand_scale', domain: 'geom', min: 0.70, max: 1.35, step: 0.01, dec: 2, unit: 'x' },
+          { key: 'finger_length_scale', domain: 'geom', min: 0.65, max: 1.45, step: 0.01, dec: 2, unit: 'x' },
+          { key: 'thigh_length_scale', domain: 'geom', min: 0.75, max: 1.30, step: 0.01, dec: 2, unit: 'x' },
+          { key: 'calf_length_scale', domain: 'geom', min: 0.75, max: 1.30, step: 0.01, dec: 2, unit: 'x' },
+        ],
+      },
       {
         id: 'grp-bust',
         title: 'Teardrop Bust Shape',
@@ -662,12 +728,17 @@
       holding_drink: 1,
       geom: { ...GEOM_DEFAULTS },
       shader: { ...SHADER_DEFAULTS },
+      customSchema: [],
+      customDefaults: {},
+      custom: {},
       roster: [],
       stats: null,
     };
 
     const controlRefs = new Map();
+    const customControlRefs = new Map();
     let geomDebounceTimer = null;
+    let customDebounceTimer = null;
     let toastTimer = null;
 
     function showToast(msg) {
@@ -686,7 +757,23 @@
       document.getElementById('studio-loading').style.display = 'none';
     }
 
+    function decimalsForStep(step) {
+      const s = Number(step);
+      if (!Number.isFinite(s) || s >= 1) return 0;
+      if (s < 0.001) return 4;
+      if (s < 0.01) return 3;
+      if (s < 0.1) return 2;
+      return 1;
+    }
+
     function isParamModified(domain, key) {
+      if (domain === 'custom') {
+        if (!(key in state.customDefaults)) return false;
+        const def = state.customDefaults[key];
+        const cur = state.custom[key];
+        if (typeof def === 'boolean') return Boolean(cur) !== def;
+        return Math.abs(Number(cur) - Number(def)) > 1e-5;
+      }
       const cur = state[domain][key];
       const def = (domain === 'geom' ? GEOM_DEFAULTS : SHADER_DEFAULTS)[key];
       if (typeof def === 'boolean') return Boolean(cur) !== def;
@@ -700,13 +787,25 @@
     }
 
     function formatDisplayVal(item, val) {
-      if (item.type === 'bool') return val ? 'true' : 'false';
+      if (item.type === 'bool' || item.kind === 'bool') return val ? 'true' : 'false';
       if (item.type === 'light_preset') return LIGHT_PRESET_LABELS[Number(val)] || String(val);
-      if (item.isInt) return String(Math.round(Number(val)));
-      return Number(val).toFixed(item.dec);
+      if (item.isInt || item.kind === 'int') return String(Math.round(Number(val)));
+      const dec = (typeof item.dec === 'number') ? item.dec : decimalsForStep(item.step);
+      return Number(val).toFixed(dec);
     }
 
     function resetSingleParam(domain, key) {
+      if (domain === 'custom') {
+        if (!(key in state.customDefaults)) return;
+        const def = state.customDefaults[key];
+        state.custom[key] = def;
+        syncInputsFromState();
+        pushCustomParamsImmediate();
+        const ref = customControlRefs.get(key);
+        const disp = ref ? formatDisplayVal(ref.item, def) : String(def);
+        showToast(`Reset ${key} → ${disp}`);
+        return;
+      }
       const def = (domain === 'geom' ? GEOM_DEFAULTS : SHADER_DEFAULTS)[key];
       state[domain][key] = def;
       syncInputsFromState();
@@ -744,6 +843,32 @@
         const det = document.getElementById(grp.id);
         if (det) det.classList.toggle('has-modified', grpMod > 0);
       }
+
+      // Dynamic per-character custom parameter groups
+      const customGrpMod = new Map();
+      for (const def of state.customSchema) {
+        const mod = isParamModified('custom', def.key);
+        if (mod) {
+          totalMod++;
+          customGrpMod.set(def.group || 'Character Outfit', (customGrpMod.get(def.group || 'Character Outfit') || 0) + 1);
+        }
+        const ref = customControlRefs.get(def.key);
+        if (ref && ref.row) {
+          ref.row.classList.toggle('modified', mod);
+          if (ref.diffBtn) {
+            const defTxt = formatDisplayVal(def, state.customDefaults[def.key]);
+            const curTxt = formatDisplayVal(def, state.custom[def.key]);
+            ref.diffBtn.innerHTML =
+              `<span>${defTxt}</span><span class="diff-arrow">&rarr;</span><span class="diff-cur">${curTxt}</span><span class="diff-reset">&#8634;</span>`;
+            ref.diffBtn.title = `Click to reset ${def.key} to default (${defTxt})`;
+          }
+        }
+      }
+      document.querySelectorAll('#custom-params-mount details.custom-group').forEach((det) => {
+        const gname = det.dataset.customGroup || 'Character Outfit';
+        det.classList.toggle('has-modified', (customGrpMod.get(gname) || 0) > 0);
+      });
+
       document.getElementById('mod-counter').textContent =
         totalMod === 0 ? '0 modified' : `${totalMod} modified`;
     }
@@ -762,6 +887,18 @@
             ref.slider.value = String(val);
             ref.num.value = item.isInt ? String(Math.round(val)) : Number(val).toFixed(item.dec);
           }
+        }
+      }
+      for (const def of state.customSchema) {
+        const ref = customControlRefs.get(def.key);
+        if (!ref) continue;
+        const val = state.custom[def.key];
+        if (def.kind === 'bool') {
+          ref.checkbox.checked = Boolean(val);
+        } else {
+          const dec = decimalsForStep(def.step);
+          ref.slider.value = String(val);
+          ref.num.value = (def.kind === 'int') ? String(Math.round(val)) : Number(val).toFixed(dec);
         }
       }
       // Sync top toggles & debug mode buttons
@@ -806,6 +943,171 @@
       geomDebounceTimer = setTimeout(pushGeomParamsImmediate, 150);
     }
 
+    function pushCustomParamsImmediate() {
+      clearTimeout(customDebounceTimer);
+      customDebounceTimer = null;
+      if (!state.ready || !window.Module || !window.Module._gp_studio_set_custom_params) return;
+      window.Module.ccall('gp_studio_set_custom_params', null, ['string'], [JSON.stringify(state.custom)]);
+      refreshStats();
+    }
+
+    function scheduleCustomRebuild() {
+      clearTimeout(customDebounceTimer);
+      customDebounceTimer = setTimeout(pushCustomParamsImmediate, 100);
+    }
+
+    function rebuildCustomParamsDom(schema, currentValues) {
+      const mount = document.getElementById('custom-params-mount');
+      if (!mount) return;
+      mount.innerHTML = '';
+      customControlRefs.clear();
+
+      const arr = Array.isArray(schema) ? schema : [];
+      state.customSchema = arr;
+      state.customDefaults = {};
+      state.custom = {};
+
+      if (arr.length === 0) {
+        updateModifiedBadges();
+        return;
+      }
+
+      for (const def of arr) {
+        const isBool = def.kind === 'bool';
+        const defVal = isBool ? (Number(def.default_val) >= 0.5) : Number(def.default_val);
+        state.customDefaults[def.key] = defVal;
+        if (currentValues && (def.key in currentValues)) {
+          state.custom[def.key] = isBool ? Boolean(currentValues[def.key]) : Number(currentValues[def.key]);
+        } else {
+          state.custom[def.key] = defVal;
+        }
+      }
+
+      // Dynamically group by `def.group` (ZERO hardcoded character UI!)
+      const byGroup = new Map();
+      for (const def of arr) {
+        const g = def.group || 'Character Outfit';
+        if (!byGroup.has(g)) byGroup.set(g, []);
+        byGroup.get(g).push(def);
+      }
+
+      for (const [gName, defs] of byGroup.entries()) {
+        const det = document.createElement('details');
+        det.className = 'param-group custom-group';
+        det.dataset.customGroup = gName;
+        det.open = true;
+
+        const sum = document.createElement('summary');
+        sum.innerHTML = `<span>${gName}</span><span class="grp-meta"><span class="mod-dot"></span><span class="grp-badge custom">Outfit</span></span>`;
+        det.appendChild(sum);
+
+        const body = document.createElement('div');
+        body.className = 'param-body';
+
+        for (const def of defs) {
+          const dec = decimalsForStep(def.step);
+          const diffBtn = document.createElement('button');
+          diffBtn.type = 'button';
+          diffBtn.className = 'param-diff-btn';
+          diffBtn.dataset.diffKey = def.key;
+          diffBtn.dataset.diffDomain = 'custom';
+          diffBtn.addEventListener('click', () => resetSingleParam('custom', def.key));
+
+          if (def.kind === 'bool') {
+            const wrap = document.createElement('div');
+            wrap.className = 'toggle-wrap';
+            const row = document.createElement('div');
+            row.className = 'toggle-row';
+            const id = `ctrl-custom-${def.key}`;
+            const lbl = document.createElement('label');
+            lbl.htmlFor = id;
+            lbl.textContent = def.label || def.key;
+            lbl.title = def.key;
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.id = id;
+            cb.checked = Boolean(state.custom[def.key]);
+            cb.addEventListener('change', () => {
+              state.custom[def.key] = cb.checked;
+              updateModifiedBadges();
+              pushCustomParamsImmediate();
+            });
+            row.appendChild(lbl);
+            row.appendChild(cb);
+            wrap.appendChild(row);
+            wrap.appendChild(diffBtn);
+            body.appendChild(wrap);
+            customControlRefs.set(def.key, { row: wrap, checkbox: cb, diffBtn, item: def });
+          } else {
+            const row = document.createElement('div');
+            row.className = 'param-row custom-row';
+            const head = document.createElement('div');
+            head.className = 'param-head';
+
+            const nameEl = document.createElement('span');
+            nameEl.className = 'param-name';
+            nameEl.textContent = def.label || def.key;
+            if (def.unit) {
+              const uSpan = document.createElement('span');
+              uSpan.className = 'param-unit';
+              uSpan.textContent = `(${def.unit})`;
+              nameEl.appendChild(uSpan);
+            }
+            nameEl.title = `${def.key} — Double-click slider (or click diff pill) to reset`;
+
+            const num = document.createElement('input');
+            num.type = 'number';
+            num.className = 'param-val-input';
+            num.id = `num-custom-${def.key}`;
+            num.min = String(def.min_val);
+            num.max = String(def.max_val);
+            num.step = String(def.step);
+            num.value = (def.kind === 'int')
+              ? String(Math.round(state.custom[def.key]))
+              : Number(state.custom[def.key]).toFixed(dec);
+
+            const slider = document.createElement('input');
+            slider.type = 'range';
+            slider.className = 'param-slider';
+            slider.id = `slider-custom-${def.key}`;
+            slider.min = String(def.min_val);
+            slider.max = String(def.max_val);
+            slider.step = String(def.step);
+            slider.value = String(state.custom[def.key]);
+
+            const applyVal = (rawVal, immediate) => {
+              let v = Number(rawVal);
+              if (!Number.isFinite(v)) return;
+              v = Math.max(def.min_val, Math.min(def.max_val, v));
+              if (def.kind === 'int') v = Math.round(v);
+              state.custom[def.key] = v;
+              slider.value = String(v);
+              num.value = (def.kind === 'int') ? String(v) : v.toFixed(dec);
+              updateModifiedBadges();
+              if (immediate) pushCustomParamsImmediate();
+              else scheduleCustomRebuild();
+            };
+
+            slider.addEventListener('input', () => applyVal(slider.value, false));
+            slider.addEventListener('change', () => applyVal(slider.value, true));
+            slider.addEventListener('dblclick', () => resetSingleParam('custom', def.key));
+            num.addEventListener('change', () => applyVal(num.value, true));
+
+            head.appendChild(nameEl);
+            head.appendChild(num);
+            row.appendChild(head);
+            row.appendChild(diffBtn);
+            row.appendChild(slider);
+            body.appendChild(row);
+            customControlRefs.set(def.key, { row, slider, num, diffBtn, item: def });
+          }
+        }
+        det.appendChild(body);
+        mount.appendChild(det);
+      }
+      updateModifiedBadges();
+    }
+
     function refreshStats() {
       if (!state.ready || !window.Module) return null;
       const raw = window.Module.ccall('gp_studio_get_stats_json', 'string', [], []);
@@ -831,6 +1133,9 @@
     function buildWorkbenchDom() {
       const container = document.getElementById('wb-scroll');
       container.innerHTML = '';
+      const customMount = document.createElement('div');
+      customMount.id = 'custom-params-mount';
+      container.appendChild(customMount);
       for (const grp of PARAM_GROUPS) {
         const det = document.createElement('details');
         det.className = 'param-group';
@@ -916,14 +1221,20 @@
             controlRefs.set(item.domain + '.' + item.key, { row, chips, diffBtn, item });
           } else {
             const row = document.createElement('div');
-            row.className = 'param-row' + (item.domain === 'geom' ? ' sdf-row' : '');
+            row.className = 'param-row' + (grp.tier === 'body' ? ' body-row' : (item.domain === 'geom' ? ' sdf-row' : ''));
             const head = document.createElement('div');
             head.className = 'param-head';
 
             const nameEl = document.createElement('span');
             nameEl.className = 'param-name';
             nameEl.textContent = item.key;
-            nameEl.title = 'Double-click slider (or click diff pill) to reset to v0.1.14.5 default';
+            if (item.unit) {
+              const uSpan = document.createElement('span');
+              uSpan.className = 'param-unit';
+              uSpan.textContent = `(${item.unit})`;
+              nameEl.appendChild(uSpan);
+            }
+            nameEl.title = 'Double-click slider (or click diff pill) to reset to default';
 
             const num = document.createElement('input');
             num.type = 'number';
@@ -1044,7 +1355,10 @@
       document.querySelectorAll('.roster-card').forEach((el) => {
         el.classList.toggle('active', el.dataset.charId === id);
       });
-      refreshStats();
+      const st = refreshStats();
+      if (st) {
+        rebuildCustomParamsDom(st.custom_schema || [], st.custom || {});
+      }
     }
 
     function buildCppSnippet() {
@@ -1072,16 +1386,30 @@
         }
       }
 
+      for (const def of state.customSchema) {
+        if (isParamModified('custom', def.key)) {
+          const curStr = formatDisplayVal(def, state.custom[def.key]);
+          const defStr = formatDisplayVal(def, state.customDefaults[def.key]);
+          modLines.push(`//   custom.${def.key} = ${curStr};  // default: ${defStr}`);
+        }
+      }
+
       const lines = [
         `// Golden Parabola Character Studio Export — ${state.character_id}`,
-        modLines.length ? '// Modified vs v0.1.14.5 baseline:' : '// Modified vs v0.1.14.5 baseline: (none — exact baseline)',
+        modLines.length ? '// Modified vs baseline:' : '// Modified vs baseline: (none — exact baseline)',
         ...modLines,
         '',
         'gp::app::bunny_sdf::CharacterGeomParams geom_params{',
       ];
       for (const key of Object.keys(GEOM_DEFAULTS)) {
+        if (BODY_PROP_KEYS.includes(key)) continue;
         lines.push(`    .${key} = ${fmt('geom', key, state.geom[key])},`);
       }
+      lines.push('    .body = {');
+      for (const key of BODY_PROP_KEYS) {
+        lines.push(`        .${key} = ${fmt('geom', key, state.geom[key])},`);
+      }
+      lines.push('    },');
       lines.push('};', '', 'gp::rhi::CharacterShaderParams shader_params{');
       const shaderStructKeys = [
         'skin_cel_lo', 'skin_cel_hi', 'skin_cel_dark',
@@ -1093,6 +1421,16 @@
         lines.push(`    .${key} = ${fmt('shader', key, state.shader[key])},`);
       }
       lines.push('};');
+      if (state.customSchema.length > 0) {
+        lines.push('', `// Per-character custom params (${state.character_id}):`);
+        lines.push(`const std::array<gp::app::CharacterCustomParamValue, ${state.customSchema.length}> custom_params{{`);
+        for (const def of state.customSchema) {
+          const v = state.custom[def.key];
+          const numVal = (def.kind === 'bool') ? (v ? '1.0f' : '0.0f') : formatFloatCpp(v, decimalsForStep(def.step));
+          lines.push(`    {"${def.key}", ${numVal}},`);
+        }
+        lines.push('}};');
+      }
       lines.push(`// Studio Lighting: azimuth=${state.shader.light_azimuth_deg} deg, elevation=${state.shader.light_elevation_deg} deg, preset=${state.shader.light_preset}`);
       const text = lines.join('\n');
       window.__gpStudioLastCppExport = text;
@@ -1101,13 +1439,14 @@
 
     function buildJsonPreset() {
       const payload = {
-        schema: 'gp_character_studio_v1',
+        schema: 'gp_character_studio_v2',
         character_id: state.character_id,
         ear_pose: state.ear_pose,
         face_style: state.face_style,
         holding_drink: Boolean(state.holding_drink),
         geom: { ...state.geom },
         shader: { ...state.shader },
+        custom: { ...state.custom },
       };
       const text = JSON.stringify(payload, null, 2);
       window.__gpStudioLastJsonExport = text;
@@ -1123,6 +1462,11 @@
             state.geom[k] = typeof GEOM_DEFAULTS[k] === 'boolean' ? Boolean(obj.geom[k]) : Number(obj.geom[k]);
           }
         }
+        if (obj.geom.body && typeof obj.geom.body === 'object') {
+          for (const k of BODY_PROP_KEYS) {
+            if (k in obj.geom.body) state.geom[k] = Number(obj.geom.body[k]);
+          }
+        }
       }
       if (obj.shader && typeof obj.shader === 'object') {
         for (const k of Object.keys(SHADER_DEFAULTS)) {
@@ -1136,7 +1480,6 @@
       if (typeof obj.holding_drink === 'boolean') state.holding_drink = obj.holding_drink ? 1 : 0;
       if (typeof obj.character_id === 'string') state.character_id = obj.character_id;
 
-      syncInputsFromState();
       if (state.ready && window.Module) {
         window.Module.ccall('gp_studio_set_character_options', null, ['number', 'number', 'number'],
           [state.ear_pose, state.face_style, state.holding_drink]);
@@ -1144,7 +1487,22 @@
         document.querySelectorAll('.roster-card').forEach((el) => {
           el.classList.toggle('active', el.dataset.charId === state.character_id);
         });
+        const stAfterSel = refreshStats();
+        if (stAfterSel) {
+          rebuildCustomParamsDom(stAfterSel.custom_schema || [], stAfterSel.custom || {});
+        }
+      }
+      if (obj.custom && typeof obj.custom === 'object') {
+        for (const def of state.customSchema) {
+          if (def.key in obj.custom) {
+            state.custom[def.key] = (def.kind === 'bool') ? Boolean(obj.custom[def.key]) : Number(obj.custom[def.key]);
+          }
+        }
+      }
+      syncInputsFromState();
+      if (state.ready && window.Module) {
         pushGeomParamsImmediate();
+        pushCustomParamsImmediate();
         pushShaderParams();
       }
     }
@@ -1227,15 +1585,17 @@
     document.getElementById('btn-reset').addEventListener('click', () => {
       state.geom = { ...GEOM_DEFAULTS };
       state.shader = { ...SHADER_DEFAULTS };
+      state.custom = { ...state.customDefaults };
       state.ear_pose = 0;
       state.face_style = 0;
       state.holding_drink = 1;
       syncInputsFromState();
       if (state.ready && window.Module) {
         window.Module._gp_studio_reset_defaults();
-        refreshStats();
+        const st = refreshStats();
+        if (st) rebuildCustomParamsDom(st.custom_schema || [], st.custom || {});
       }
-      showToast('Reset all params to v0.1.14.5 defaults');
+      showToast('Reset all params to defaults');
     });
 
     // Camera Presets, Debug View Modes & Viewport Toggles
@@ -1406,6 +1766,11 @@
           diff[k] = { domain: 'shader', default: SHADER_DEFAULTS[k], current: state.shader[k] };
         }
       }
+      for (const def of state.customSchema) {
+        if (isParamModified('custom', def.key)) {
+          diff[def.key] = { domain: 'custom', default: state.customDefaults[def.key], current: state.custom[def.key] };
+        }
+      }
       return diff;
     }
 
@@ -1413,6 +1778,7 @@
       const patch = (typeof keyOrObj === 'string') ? { [keyOrObj]: value } : (keyOrObj || {});
       let geomDirty = false;
       let shaderDirty = false;
+      let customDirty = false;
       let optDirty = false;
       const unknown = [];
 
@@ -1423,6 +1789,9 @@
         } else if (k in SHADER_DEFAULTS) {
           state.shader[k] = typeof SHADER_DEFAULTS[k] === 'boolean' ? Boolean(raw) : Number(raw);
           shaderDirty = true;
+        } else if (k in state.customDefaults) {
+          state.custom[k] = typeof state.customDefaults[k] === 'boolean' ? Boolean(raw) : Number(raw);
+          customDirty = true;
         } else if (k === 'character_id' && typeof raw === 'string') {
           selectCharacter(raw);
         } else if (k === 'ear_pose') {
@@ -1441,6 +1810,7 @@
       syncInputsFromState();
       if (optDirty) pushCharacterOptions();
       if (geomDirty) pushGeomParamsImmediate();
+      if (customDirty) pushCustomParamsImmediate();
       if (shaderDirty) pushShaderParams();
       return refreshStats();
     }
@@ -1478,6 +1848,7 @@
       getDefaults: () => ({
         geom: { ...GEOM_DEFAULTS },
         shader: { ...SHADER_DEFAULTS },
+        custom: { ...state.customDefaults },
       }),
       getParams: () => ({
         character_id: state.character_id,
@@ -1486,7 +1857,30 @@
         holding_drink: Boolean(state.holding_drink),
         geom: { ...state.geom },
         shader: { ...state.shader },
+        custom: { ...state.custom },
       }),
+      getCustomSchema: () => state.customSchema.map((d) => ({ ...d })),
+      getCustom: () => ({ ...state.custom }),
+      setCustom: (partial) => {
+        if (partial && typeof partial === 'object') {
+          for (const [k, v] of Object.entries(partial)) {
+            if (k in state.customDefaults) {
+              state.custom[k] = typeof state.customDefaults[k] === 'boolean' ? Boolean(v) : Number(v);
+            }
+          }
+        }
+        syncInputsFromState();
+        pushCustomParamsImmediate();
+        return refreshStats();
+      },
+      resetCustom: () => {
+        state.custom = { ...state.customDefaults };
+        syncInputsFromState();
+        if (state.ready && window.Module && window.Module._gp_studio_reset_custom_params) {
+          window.Module._gp_studio_reset_custom_params();
+        }
+        return refreshStats();
+      },
       getDiff: () => getParamDiff(),
       set: (keyOrObj, value) => setUnified(keyOrObj, value),
       setGeom: (partial) => {
@@ -1521,6 +1915,10 @@
           }
           if (key in SHADER_DEFAULTS) {
             resetSingleParam('shader', key);
+            return refreshStats();
+          }
+          if (key in state.customDefaults) {
+            resetSingleParam('custom', key);
             return refreshStats();
           }
           console.warn('[gpStudio.reset] Unknown parameter:', key);
@@ -1613,8 +2011,11 @@
         console.error('[CharacterStudio] roster load error:', e);
       }
       syncInputsFromState();
-      refreshStats();
-      console.info('[Golden Parabola Character Studio v0.1.14.5] Ready! Run gpStudio.help() in DevTools for live parameter & camera API.');
+      const initStats = refreshStats();
+      if (initStats) {
+        rebuildCustomParamsDom(initStats.custom_schema || [], initStats.custom || {});
+      }
+      console.info('[Golden Parabola Character Studio] Ready! Run gpStudio.help() in DevTools for live body, outfit & camera API.');
 
       // Keep canvas framebuffer locked to center pane in case SDL adjusted it during startup
       requestAnimationFrame(() => {

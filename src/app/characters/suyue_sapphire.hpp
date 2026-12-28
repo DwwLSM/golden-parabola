@@ -1470,7 +1470,8 @@ inline void append_navel(MeshData& m, const CharacterGeomParams& gp) {
 // =============================================================================
 // 12. Off-shoulder sheer bell sleeves
 // =============================================================================
-inline void append_sleeves(MeshData& m) {
+inline void append_sleeves(MeshData& m, float sleeve_volume = 1.0f) {
+    const float vol = clamp_val(sleeve_volume, 0.65f, 1.55f);
     for (int side = 0; side < 2; ++side) {
         const bool plus_x = (side == 1);
         float r0 = 0.0f;
@@ -1484,7 +1485,7 @@ inline void append_sleeves(MeshData& m) {
             const Vec3 c0 = lerp_v3(top, wrist, std::fmin(v * 2.0f, 1.0f));
             const float drop = std::fmax(v - 0.5f, 0.0f) * 2.0f;
             const Vec3 c{c0.x + sx * 0.028f * drop, c0.y - 0.210f * drop, c0.z - 0.010f * drop};
-            const float r = lerp_f(r0 + 0.016f, 0.088f, std::pow(v, 0.80f)) + 0.008f * drop;
+            const float r = lerp_f(r0 + 0.016f, 0.088f * vol, std::pow(v, 0.80f)) + 0.008f * vol * drop;
             const float th = u * kTwoPi;
             const float ripple = 1.0f + 0.055f * std::sin(th * 5.0f) * v;
             return {c.x + r * ripple * std::cos(th), c.y, c.z + r * ripple * std::sin(th)};
@@ -1497,6 +1498,8 @@ inline void append_sleeves(MeshData& m) {
 // =============================================================================
 [[nodiscard]] inline MeshData build_suyue_sapphire(const CharacterBuildContext& ctx) {
     const CharacterGeomParams gp = ctx.geom ? *ctx.geom : CharacterGeomParams{};
+    const float tulle_opacity = clamp_val(ctx.custom_param("tulle_opacity", 0.80f), 0.20f, 1.00f);
+    const float sleeve_volume = clamp_val(ctx.custom_param("sleeve_volume", 1.00f), 0.70f, 1.45f);
 
     MeshData m = ctx.cached_sdf_base ? *ctx.cached_sdf_base
                                      : bunny_sdf::bake_body_surface_nets(ctx.out_bake_stats, gp);
@@ -1530,7 +1533,16 @@ inline void append_sleeves(MeshData& m) {
     append_halter_tulle(m, gp);
     append_hip_sheer(m, gp);
     append_back_cover(m, gp);
-    append_sleeves(m);
+    append_sleeves(m, sleeve_volume);
+
+    if (std::fabs(tulle_opacity - 0.80f) > 1e-4f) {
+        const float ratio = tulle_opacity / 0.80f;
+        for (auto& v : m.vertices) {
+            if (v.uv.x > 4.5f) {
+                v.color.w = clamp_val(v.color.w * ratio, 0.10f, 1.0f);
+            }
+        }
+    }
 
     bunny_head::ensure_outward_ccw_winding(m);
     return m;

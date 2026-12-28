@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace gp::app {
@@ -244,6 +245,34 @@ inline void apply_geom_params_json(bunny_sdf::CharacterGeomParams& gp, std::stri
     read_f("normal_smooth_center_excl_x0", gp.normal_smooth_center_excl_x0, 0.000f, 0.060f);
     read_f("normal_smooth_center_excl_x1", gp.normal_smooth_center_excl_x1, 0.002f, 0.080f);
     read_b("normal_smooth_include_upper_center", gp.normal_smooth_include_upper_center);
+
+    // Full-Body Proportion Parameters (accepted both flat under geom AND nested under geom.body!)
+    auto read_body = [&](const nlohmann::json& obj) {
+        auto rf = [&](const char* key, float& dst, float lo, float hi) {
+            if (auto it = obj.find(key); it != obj.end() && it->is_number()) {
+                const float v = it->get<float>();
+                if (std::isfinite(v)) dst = clamp_val(v, lo, hi);
+            }
+        };
+        rf("height_scale",           gp.body.height_scale,           0.75f, 1.30f);
+        rf("head_scale",             gp.body.head_scale,             0.75f, 1.30f);
+        rf("neck_length_scale",      gp.body.neck_length_scale,      0.60f, 1.50f);
+        rf("neck_y_offset",          gp.body.neck_y_offset,         -0.035f, 0.035f);
+        rf("shoulder_width_scale",   gp.body.shoulder_width_scale,   0.75f, 1.30f);
+        rf("torso_length_scale",     gp.body.torso_length_scale,     0.80f, 1.25f);
+        rf("waist_width_scale",      gp.body.waist_width_scale,      0.75f, 1.35f);
+        rf("hip_width_scale",        gp.body.hip_width_scale,        0.75f, 1.35f);
+        rf("upper_arm_length_scale", gp.body.upper_arm_length_scale, 0.75f, 1.30f);
+        rf("lower_arm_length_scale", gp.body.lower_arm_length_scale, 0.75f, 1.30f);
+        rf("hand_scale",             gp.body.hand_scale,             0.70f, 1.35f);
+        rf("finger_length_scale",    gp.body.finger_length_scale,    0.65f, 1.45f);
+        rf("thigh_length_scale",     gp.body.thigh_length_scale,     0.75f, 1.30f);
+        rf("calf_length_scale",      gp.body.calf_length_scale,      0.75f, 1.30f);
+    };
+    read_body(j);
+    if (auto it = j.find("body"); it != j.end() && it->is_object()) {
+        read_body(*it);
+    }
 }
 
 struct StudioShaderControlState {
@@ -323,8 +352,58 @@ public:
         const auto& next = find_studio_character(id_or_index);
         if (active_entry_->id == next.id && has_mesh_) return;
         active_entry_ = &next;
+        sync_active_custom_values();
         // Preserve current camera angle & lighting when switching characters!
         rebuild_active_character(rhi, false, start_ms, start_ms);
+    }
+
+    void set_custom_params_json(std::string_view json_str, rhi::IRenderBackend* rhi, double start_ms = 0.0) {
+        const auto j = nlohmann::json::parse(json_str.begin(), json_str.end(), nullptr, false);
+        if (j.is_discarded() || !j.is_object()) return;
+        auto& vals = ensure_store_for(*active_entry_);
+        bool changed = false;
+        for (std::size_t i = 0; i < active_entry_->custom_params.size(); ++i) {
+            const auto& def = active_entry_->custom_params[i];
+            const std::string key_str(def.key);
+            if (auto it = j.find(key_str); it != j.end()) {
+                float nv = vals[i];
+                if (def.kind == CharacterParamKind::Bool && it->is_boolean()) {
+                    nv = it->get<bool>() ? 1.0f : 0.0f;
+                } else if (it->is_number()) {
+                    const float raw = it->get<float>();
+                    if (std::isfinite(raw)) {
+                        nv = clamp_val(raw, def.min_val, def.max_val);
+                        if (def.kind == CharacterParamKind::Bool) nv = (nv >= 0.5f) ? 1.0f : 0.0f;
+                        else if (def.kind == CharacterParamKind::Int) nv = std::round(nv);
+                    }
+                }
+                if (std::fabs(nv - vals[i]) > 1e-6f) {
+                    vals[i] = nv;
+                    changed = true;
+                }
+            }
+        }
+        sync_active_custom_values();
+        if (changed || !has_mesh_) {
+            // Re-use cached SDF base body (no Surface Nets rebake needed for outfit-only custom sliders!)
+            rebuild_active_character(rhi, false, start_ms, start_ms);
+        }
+    }
+
+    void reset_custom_params(rhi::IRenderBackend* rhi, double start_ms = 0.0) {
+        auto& vals = ensure_store_for(*active_entry_);
+        bool changed = false;
+        for (std::size_t i = 0; i < active_entry_->custom_params.size(); ++i) {
+            const float dv = active_entry_->custom_params[i].default_val;
+            if (std::fabs(vals[i] - dv) > 1e-6f) {
+                vals[i] = dv;
+                changed = true;
+            }
+        }
+        sync_active_custom_values();
+        if (changed || !has_mesh_) {
+            rebuild_active_character(rhi, false, start_ms, start_ms);
+        }
     }
 
     void set_character_options(int ear_pose, int face_style, int holding_drink, rhi::IRenderBackend* rhi, double start_ms = 0.0) {
@@ -365,6 +444,11 @@ public:
         ear_pose_ = BunnyEarPose::Upright;
         face_style_ = BunnyFaceStyle::ProceduralAnime;
         holding_drink_ = true;
+        auto& vals = ensure_store_for(*active_entry_);
+        for (std::size_t i = 0; i < active_entry_->custom_params.size(); ++i) {
+            vals[i] = active_entry_->custom_params[i].default_val;
+        }
+        sync_active_custom_values();
         if (geom_changed || !has_mesh_) {
             rebuild_active_character(rhi, true, start_ms, start_ms);
         } else {
@@ -419,6 +503,9 @@ public:
         u.highlight_boost = 0.0f;
         u.time_sec = shader_ctrl_.idle_breathing ? time_sec : 0.0f;
         u.debug_view = shader_ctrl_.debug_view;
+        u.body_y_scale = active_entry_->supports_geom_sliders
+            ? bunny_sdf::BodyRigFrame::from(geom_.body).shader_y_scale()
+            : 1.0f;
         u.char_shader = shader_ctrl_.shader;
 
         if (shader_ctrl_.light_preset == 1) {
@@ -547,8 +634,24 @@ public:
                 {"normal_smooth_weight", g.normal_smooth_weight},
                 {"normal_smooth_center_excl_x0", g.normal_smooth_center_excl_x0},
                 {"normal_smooth_center_excl_x1", g.normal_smooth_center_excl_x1},
-                {"normal_smooth_include_upper_center", g.normal_smooth_include_upper_center}
+                {"normal_smooth_include_upper_center", g.normal_smooth_include_upper_center},
+                {"height_scale", g.body.height_scale},
+                {"head_scale", g.body.head_scale},
+                {"neck_length_scale", g.body.neck_length_scale},
+                {"neck_y_offset", g.body.neck_y_offset},
+                {"shoulder_width_scale", g.body.shoulder_width_scale},
+                {"torso_length_scale", g.body.torso_length_scale},
+                {"waist_width_scale", g.body.waist_width_scale},
+                {"hip_width_scale", g.body.hip_width_scale},
+                {"upper_arm_length_scale", g.body.upper_arm_length_scale},
+                {"lower_arm_length_scale", g.body.lower_arm_length_scale},
+                {"hand_scale", g.body.hand_scale},
+                {"finger_length_scale", g.body.finger_length_scale},
+                {"thigh_length_scale", g.body.thigh_length_scale},
+                {"calf_length_scale", g.body.calf_length_scale}
             }},
+            {"custom_schema", CharacterRegistry::custom_schema_json(*active_entry_)},
+            {"custom", build_active_custom_values_json()},
             {"shader", {
                 {"skin_cel_lo", s.skin_cel_lo},
                 {"skin_cel_hi", s.skin_cel_hi},
@@ -579,13 +682,58 @@ public:
     [[nodiscard]] uint32_t edge_count() const noexcept { return edge_count_; }
     [[nodiscard]] uint32_t rebuild_count() const noexcept { return rebuild_count_; }
 
+    [[nodiscard]] std::span<const CharacterCustomParamValue> active_custom_params() const noexcept {
+        return active_custom_values_;
+    }
+
 private:
+    std::vector<float>& ensure_store_for(const CharacterSpec& spec) {
+        const std::string key(spec.id);
+        auto& vec = custom_store_[key];
+        if (vec.size() != spec.custom_params.size()) {
+            vec.resize(spec.custom_params.size());
+            for (std::size_t i = 0; i < spec.custom_params.size(); ++i) {
+                vec[i] = spec.custom_params[i].default_val;
+            }
+        }
+        return vec;
+    }
+
+    void sync_active_custom_values() {
+        const auto& vals = ensure_store_for(*active_entry_);
+        active_custom_values_.resize(active_entry_->custom_params.size());
+        for (std::size_t i = 0; i < active_entry_->custom_params.size(); ++i) {
+            active_custom_values_[i] = {active_entry_->custom_params[i].key, vals[i]};
+        }
+    }
+
+    [[nodiscard]] nlohmann::json build_active_custom_values_json() const {
+        nlohmann::json obj = nlohmann::json::object();
+        const auto it = custom_store_.find(std::string(active_entry_->id));
+        for (std::size_t i = 0; i < active_entry_->custom_params.size(); ++i) {
+            const auto& def = active_entry_->custom_params[i];
+            const float v = (it != custom_store_.end() && i < it->second.size())
+                ? it->second[i]
+                : def.default_val;
+            if (def.kind == CharacterParamKind::Bool) {
+                obj[std::string(def.key)] = (v >= 0.5f);
+            } else if (def.kind == CharacterParamKind::Int) {
+                obj[std::string(def.key)] = static_cast<int>(std::round(v));
+            } else {
+                obj[std::string(def.key)] = v;
+            }
+        }
+        return obj;
+    }
+
     void rebuild_active_character(rhi::IRenderBackend* rhi, bool force_sdf, double /*start_ms*/, double /*end_ms*/) {
+        sync_active_custom_values();
         CharacterBuildContext ctx{};
         ctx.geom = &geom_;
         ctx.ear_pose = ear_pose_;
         ctx.face_style = face_style_;
         ctx.holding_drink = holding_drink_;
+        ctx.custom_params = active_custom_values_;
 
         if (active_entry_->supports_geom_sliders) {
             if (!has_cached_base_body_ || force_sdf || !(cached_base_geom_ == geom_)) {
@@ -646,6 +794,8 @@ private:
     rhi::MeshHandle mesh_stage_{};
     rhi::MeshHandle mesh_char_{};
     rhi::MeshHandle mesh_wire_{};
+    std::unordered_map<std::string, std::vector<float>> custom_store_{};
+    std::vector<CharacterCustomParamValue> active_custom_values_{};
     mutable std::string cached_roster_json_;
     mutable std::string cached_stats_json_;
 };

@@ -1188,12 +1188,55 @@ inline void ensure_outward_ccw_winding(MeshData& m) noexcept {
 [[nodiscard]] inline MeshData assemble_stylized_bunny_from_base(
     const MeshData& base_body,
     const BunnyCharacterRecipe& recipe,
-    const bunny_sdf::CharacterGeomParams& gp = {})
+    const bunny_sdf::CharacterGeomParams& gp = {},
+    const bunny_sdf::BunnyOutfitCustomParams& outfit_custom = {})
 {
     MeshData m = base_body;
-    bunny_sdf::append_bodysuit_shell_and_trim(m, base_body, recipe.body, gp);
-    bunny_sdf::append_hands_and_body_accessories(m, recipe.body);
+    const bunny_sdf::BodyRigFrame rig = bunny_sdf::BodyRigFrame::from(gp.body);
+    const std::size_t base_vc = base_body.vertices.size();
+    const std::size_t torso_legs_end = (base_vc >= bunny_sdf::kParametricArmVertCount)
+        ? (base_vc - bunny_sdf::kParametricArmVertCount)
+        : base_vc;
+
+    // Encode stocking toggle / density into Channel D uv.x (1.0f at exact default -> bit-exact v0.1.14.5!)
+    const float eff_stock = outfit_custom.stocking_enabled
+        ? clamp_val(outfit_custom.stocking_density, 0.0f, 1.8f)
+        : 0.0f;
+    if (std::fabs(eff_stock - 1.0f) > 1e-4f) {
+        const float enc_u = 0.55f + 0.45f * eff_stock;
+        for (std::size_t i = 0; i < torso_legs_end; ++i) {
+            auto& v = m.vertices[i];
+            if (v.uv.x > 0.5f && v.uv.x <= 1.5f && v.uv.y < 0.45f) {
+                v.uv.x = enc_u;
+            }
+        }
+    }
+
+    // Build bodysuit shell & torso-mounted accessories in canonical Y (flush against canonical SDF!)
+    const std::size_t suit_and_acc_start = m.vertices.size();
+    bunny_sdf::append_bodysuit_shell_and_trim(m, base_body, recipe.body, gp, outfit_custom);
+    bunny_sdf::append_torso_mounted_accessories(m, recipe.body, gp);
+    const std::size_t suit_and_acc_end = m.vertices.size();
+
+    // Apply piecewise-monotonic vertical rig to torso/legs, bodysuit, and torso-mounted accessories
+    // (Note: arms in [torso_legs_end, base_vc) were already built in rigged Y via RiggedArmChain!)
+    if (!gp.body.is_default()) {
+        bunny_sdf::apply_vertical_rig_to_range(m, 0u, torso_legs_end, rig);
+        bunny_sdf::apply_vertical_rig_to_range(m, suit_and_acc_start, suit_and_acc_end, rig);
+    }
+
+    // Append rigged shoes (grounded y = 0), bicep bands, wrist cuffs, scaled hands/fingers & serving tray
+    bunny_sdf::append_rigged_shoes_hands_and_tray(m, recipe.body, gp);
+
+    // Append head, hair, ponytail & ears around canonical head_c, then isotropically rig to neck seat!
+    const std::size_t head_start = m.vertices.size();
     append_anime_head_hair_and_ears(m, recipe.head);
+    if (!gp.body.is_default()) {
+        const Vec3 head_c_canon{bunny_sdf::spine_x(1.44f), 1.545f, bunny_sdf::spine_z(1.44f) + 0.008f};
+        bunny_sdf::apply_head_rig_to_range(m, head_start, m.vertices.size(), head_c_canon, rig);
+        bunny_sdf::apply_height_scale(m, gp.body.height_scale);
+    }
+
     ensure_outward_ccw_winding(m);
     return m;
 }

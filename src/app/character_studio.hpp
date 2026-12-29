@@ -123,8 +123,8 @@ struct StudioCamera {
             case 2: // Face Close-Up
                 yaw = 0.0f;
                 pitch = 0.02f;
-                distance = 0.56f;
-                target = {0.0f, 1.54f, 0.04f};
+                distance = 0.62f;
+                target = {0.0f, 1.62f, 0.04f};
                 fov_deg = 36.0f;
                 break;
             case 3: // Side Profile (Right 3/4-to-90 deg showing nose/philtrum/lip/chin & bust curve)

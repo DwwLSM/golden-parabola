@@ -1312,6 +1312,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
         u.time_sec = app.time_sec;
         u.glossiness = 0.28f;
         u.highlight_boost = 0.0f;
+        u.dawn_mix = 1.0f;
 
         if (app.mesh_dawn_overpass.valid()) {
             app.rhi.draw_scene_mesh(app.mesh_dawn_overpass, u);

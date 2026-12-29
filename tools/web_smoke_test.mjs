@@ -1761,9 +1761,16 @@ try {
 
   // Group 4: Dawn Exit 8 Ascension Finale (golden coastal overpass + Lilith farewell + luminous golden parabola!)
   await page.evaluate(() => window.Module._gp_web_trigger_dawn_ascension());
-  await waitFrames(page, 8);
-  await page.evaluate(() => window.Module._gp_web_trigger_interact());
-  await waitFrames(page, 14);
+  await page.waitForTimeout(260);
+  await waitFrames(page, 6);
+  for (let attempt = 0; attempt < 4; ++attempt) {
+    await page.evaluate(() => window.Module._gp_web_trigger_interact());
+    await waitFrames(page, 4);
+    const launched = await page.evaluate(() => Boolean(window.__gpLastHud?.dawn_parabola_active));
+    if (launched) break;
+    await page.waitForTimeout(160);
+  }
+  await waitFrames(page, 10);
   const dawnHud = await page.evaluate(() => ({
     beat: window.__gpLastHud?.beat,
     dawnMix: window.__gpLastHud?.dawn_mix,

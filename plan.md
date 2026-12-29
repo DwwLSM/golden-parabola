@@ -184,7 +184,7 @@
 
 ---
 
-### Phase 5 — Localization, Font Subset, Builds, Unit Tests & Mandatory Visual Verification `[IN PROGRESS]`
+### Phase 5 — Localization, Font Subset, Builds, Unit Tests & Mandatory Visual Verification `[DONE]`
 
 1. **Localization & Font Subset Rebuild**:
    - Add all new localized strings (Urban Circuit theme/landmarks, car HUD/controls, 7 Seven Deadly Sins clue titles/descriptions/inscriptions, stall graffiti, car radio snippets, Succubus teasing & farewell dialogues, Codex Urban Anomalies tab, Dawn Ascension epilogue) to `assets/i18n/en-US.json`, `assets/i18n/zh-CN.json`, and `assets/i18n/zh-TW.json`.

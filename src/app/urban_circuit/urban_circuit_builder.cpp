@@ -935,8 +935,8 @@ MeshData build_dawn_overpass_mesh() {
     // Radiant Rising Sun Disc + Concentric Warm Dawn Glow on the Horizon (tagged uv.x = -2.0 for unlit emissive!)
     {
         const std::size_t sun_v0 = m.vertices.size();
-        add_sphere(m, {0.0f, 6.5f, -126.0f}, 11.5f, 16, 12, sun_core);
-        add_sphere(m, {0.0f, 6.5f, -132.0f}, 17.5f, 16, 12, sun_halo);
+        add_sphere(m, {0.0f, 6.5f, -124.0f}, 11.5f, 16, 12, sun_core);
+        add_sphere(m, {0.0f, 6.5f, -136.0f}, 16.5f, 16, 12, sun_halo);
         for (std::size_t vi = sun_v0; vi < m.vertices.size(); ++vi) {
             m.vertices[vi].uv = {-2.0f, -2.0f};
         }

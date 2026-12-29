@@ -66,6 +66,15 @@ struct DesktopUiActions {
     float new_sensitivity{1.0f};
     int8_t piano_select_song{-1};
     std::array<bool, 4> piano_lane_clicked{false, false, false, false};
+    // Phase 4: In-Game Dev Console Actions
+    std::string dev_console_cmd;
+    bool dev_console_close_clicked{false};
+};
+
+struct DesktopDevConsoleView {
+    bool open{false};
+    std::string_view input_buffer;
+    std::span<const std::string> log_lines;
 };
 
 class DesktopUiOverlay {
@@ -130,7 +139,8 @@ public:
         int vp_w,
         int vp_h,
         bool fullscreen,
-        float time_sec)
+        float time_sec,
+        const DesktopDevConsoleView* dev_console = nullptr)
     {
         DesktopUiActions act{};
         if (!font_.ready()) return act;
@@ -161,6 +171,9 @@ public:
         // =====================================================================
         if (sn.beat == GameBeat::DawnAscension) {
             draw_dawn_ascension_panel(session, loc, ptr, w, h, act);
+            if (dev_console && dev_console->open) {
+                draw_dev_console_panel(session, loc, ptr, w, h, *dev_console, act);
+            }
             rhi.draw_hud_triangles(solid_verts_, vp_w, vp_h);
             font_.flush(rhi, vp_w, vp_h);
             return act;
@@ -528,6 +541,11 @@ public:
             draw_piano_rhythm_panel(session, loc, ptr, w, h, act);
         } else if (sn.beat == GameBeat::PausedMenu || sn.beat == GameBeat::PausedPointerLost) {
             draw_pause_panel(sn.beat == GameBeat::PausedPointerLost, loc, ptr, w, h, act);
+        }
+
+        // Phase 4: In-Game Dev Console / Command Panel (drawn strictly on top of modals!)
+        if (dev_console && dev_console->open) {
+            draw_dev_console_panel(session, loc, ptr, w, h, *dev_console, act);
         }
 
         // Transient Toast Banner
@@ -1320,6 +1338,94 @@ private:
         if (draw_button(bx, by, bw, 40.0f, loc.get("pause.fullscreen"), ptr)) act.toggle_fullscreen_clicked = true;
         by += 50.0f;
         if (draw_button(bx, by, bw, 40.0f, loc.get("pause.quit"), ptr)) act.quit_clicked = true;
+    }
+
+    void draw_dev_console_panel(
+        const GameSession& session, const LocalizationCatalog& loc,
+        const UiPointerState& ptr, float w, float h,
+        const DesktopDevConsoleView& dc, DesktopUiActions& act)
+    {
+        const auto& sn = session.snapshot();
+        const float pw = clamp_val(w * 0.56f, 540.0f, 700.0f);
+        const float ph = clamp_val(h * 0.72f, 440.0f, 540.0f);
+        const float px = (w - pw) * 0.5f;
+        const float py = (h - ph) * 0.5f;
+
+        add_panel(px, py, pw, ph, {0.05f, 0.08f, 0.11f, 0.95f}, {0.32f, 0.90f, 0.96f, 0.92f}, 2.0f);
+        font_.draw_text(px + 18.0f, py + 12.0f, 19.0f, loc.get("dev.console_title"), {0.34f, 0.92f, 0.98f, 1.0f});
+        if (draw_button(px + pw - 96.0f, py + 10.0f, 80.0f, 28.0f, loc.get("dev.close"), ptr)) {
+            act.dev_console_close_clicked = true;
+        }
+
+        // 1. Live anomaly_level slider + quick buttons
+        float cy = py + 50.0f;
+        char abuf[96];
+        std::snprintf(abuf, sizeof(abuf), "anomaly_level: %.2f (Stage %d, %s)",
+                      sn.anomaly_level, sn.anomaly_stage,
+                      session.is_debug_anomaly_overridden() ? "Manual" : "Auto");
+        font_.draw_text(px + 18.0f, cy, 14.0f, abuf, {0.96f, 0.86f, 0.44f, 1.0f});
+        cy += 22.0f;
+        float an_val = sn.anomaly_level;
+        if (draw_slider(px + 18.0f, cy, pw - 36.0f, an_val, ptr)) {
+            char cbuf[48];
+            std::snprintf(cbuf, sizeof(cbuf), "anomaly %.2f", an_val);
+            act.dev_console_cmd = cbuf;
+        }
+        cy += 28.0f;
+        const char* kAnomLabels[5] = {"0.0", "0.35", "0.65", "1.0", "Auto"};
+        const char* kAnomCmds[5]   = {"anomaly 0.0", "anomaly 0.35", "anomaly 0.65", "anomaly 1.0", "anomaly auto"};
+        const float aw = (pw - 36.0f - 24.0f) / 5.0f;
+        for (int i = 0; i < 5; ++i) {
+            if (draw_button(px + 18.0f + i * (aw + 6.0f), cy, aw, 28.0f, kAnomLabels[i], ptr,
+                            (i == 4 && !session.is_debug_anomaly_overridden()))) {
+                act.dev_console_cmd = kAnomCmds[i];
+            }
+        }
+
+        // 2. Venue / Theme Switcher + Car Toggle
+        cy += 38.0f;
+        font_.draw_text(px + 18.0f, cy, 13.5f, loc.get("dev.venues_heading"), {0.76f, 0.88f, 0.94f, 0.95f});
+        cy += 20.0f;
+        const char* kVenLabels[6] = {"Office", "90s School", "Nightclub", "Comic-Con", "Urban", "Car"};
+        const char* kVenCmds[6]   = {"venue office", "venue school", "venue nightclub", "venue comic_con", "venue urban", "car"};
+        const float vw = (pw - 36.0f - 30.0f) / 6.0f;
+        for (int i = 0; i < 6; ++i) {
+            const bool is_cur = (i < 5) && (static_cast<int>(sn.exterior_venue_kind) == i);
+            if (draw_button(px + 18.0f + i * (vw + 6.0f), cy, vw, 28.0f, kVenLabels[i], ptr, is_cur || (i == 5 && sn.in_vehicle))) {
+                act.dev_console_cmd = kVenCmds[i];
+            }
+        }
+
+        // 3. Clues, Dawn Ascension & Character Studio Shortcuts
+        cy += 38.0f;
+        const char* kActLabels[5] = {"Next Clue", "All 7 Clues", "Reset Clues", "Dawn Exit 8", "Char Studio"};
+        const char* kActCmds[5]   = {"clues next", "clues all", "clues reset", "dawn", "character"};
+        const float qw = (pw - 36.0f - 24.0f) / 5.0f;
+        for (int i = 0; i < 5; ++i) {
+            if (draw_button(px + 18.0f + i * (qw + 6.0f), cy, qw, 30.0f, kActLabels[i], ptr, i >= 3)) {
+                act.dev_console_cmd = kActCmds[i];
+            }
+        }
+
+        // 4. Scrollable Recent Command Output Log
+        cy += 42.0f;
+        const float log_h = std::fmax(100.0f, (py + ph - 58.0f) - cy);
+        add_panel(px + 18.0f, cy, pw - 36.0f, log_h, {0.03f, 0.05f, 0.07f, 0.94f}, {0.35f, 0.50f, 0.58f, 0.48f}, 1.0f);
+        const std::size_t max_lines = static_cast<std::size_t>(std::max(1, static_cast<int>((log_h - 12.0f) / 17.0f)));
+        const std::size_t start_l = (dc.log_lines.size() > max_lines) ? (dc.log_lines.size() - max_lines) : 0u;
+        float ly = cy + 8.0f;
+        for (std::size_t i = start_l; i < dc.log_lines.size(); ++i) {
+            font_.draw_text(px + 26.0f, ly, 13.0f, dc.log_lines[i], {0.80f, 0.92f, 0.95f, 0.96f});
+            ly += 17.0f;
+        }
+
+        // 5. Typed Command Input Bar
+        const float iy = py + ph - 46.0f;
+        add_panel(px + 18.0f, iy, pw - 36.0f, 32.0f, {0.02f, 0.04f, 0.06f, 0.98f}, {0.34f, 0.92f, 0.98f, 0.85f}, 1.5f);
+        std::string prompt = "> ";
+        prompt.append(dc.input_buffer);
+        prompt.push_back('_');
+        font_.draw_text(px + 26.0f, iy + 7.0f, 15.0f, prompt, {0.98f, 0.96f, 0.82f, 1.0f});
     }
 
     FontAtlasRenderer font_{};

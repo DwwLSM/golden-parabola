@@ -638,13 +638,16 @@ void main() {
         float sdf_feather = mix(0.055, 0.026, is_porcelain_anime);
         float fcel = smoothstep(light_ang - sdf_feather, light_ang + sdf_feather, sdf_thresh);
 
-        // Clean 2-tone warm peachy-rose cel ramp (zero muddy gray spherical shadow!)
+        // Clean 2-tone warm peachy-rose cel ramp + delicate warm coral SSS glow right along SDF terminator!
+        float face_sss = exp(-pow((sdf_thresh - light_ang) / 0.052, 2.0)) * is_porcelain_anime;
         vec3 warm_face = mix(face_tex * vec3(0.95, 0.80, 0.78), face_tex, mix(0.24, 1.00, fcel));
+        warm_face += vec3(0.98, 0.48, 0.40) * (face_sss * 0.065);
 
         // Soft scalloped bangs cast shadow across upper forehead so 3D Bezier bangs & 2D face share one world
-        float bang_wave = 0.625 + 0.032 * cos((fuv.x - 0.50) * 26.0) - 0.035 * abs(fuv.x - 0.50);
-        float bangs_shadow = smoothstep(bang_wave - 0.042, bang_wave + 0.038, fuv.y) * is_porcelain_anime;
-        warm_face = mix(warm_face, warm_face * vec3(0.91, 0.84, 0.89), bangs_shadow * 0.48);
+        float bang_wave = 0.618 + 0.030 * cos((fuv.x - 0.50) * 26.0)
+                        + 0.012 * cos((fuv.x - 0.50) * 52.0) - 0.036 * abs(fuv.x - 0.50);
+        float bangs_shadow = smoothstep(bang_wave - 0.038, bang_wave + 0.032, fuv.y) * is_porcelain_anime;
+        warm_face = mix(warm_face, warm_face * vec3(0.89, 0.82, 0.88), bangs_shadow * 0.52);
 
         // Exact v0.1.13 luminous porcelain anime face brightness weights (zero darkening!)
         float face_fill = max(dot(normalize(vHeadFwd), L3), 0.0);
@@ -657,20 +660,81 @@ void main() {
         vec3 face_light = clamp(warm_face_light - face_over + face_over / (vec3(1.0) + face_over * 2.0),
                                 vec3(0.68), vec3(1.06));
         final_rgb = warm_face * face_light
-                  + vec3(0.98, 0.80, 0.88) * (fresnel * 0.042);
+                  + vec3(0.98, 0.80, 0.88) * (fresnel * 0.045);
+    } else if (vUv.x > 6.5) {
+        // =====================================================================
+        // CHANNEL S (uv.x in (6.5, 7.5]): SHEER NYLON STOCKINGS (FRESNEL SHOW-THROUGH)
+        //   Camera-facing surfaces blend smoothly toward warm underlying skin,
+        //   while grazing silhouette edges thicken to deep rich opaque nylon!
+        // =====================================================================
+        float denier = clamp(vUv.y, 0.25, 0.96);
+        float wrap_s = clamp(dot(N, L1) * 0.44 + 0.56, 0.0, 1.0);
+        float s_cel = safe_smoothstep(uSkinCelLo, uSkinCelHi, wrap_s);
+        vec3 skin_under = mix(vec3(0.96, 0.88, 0.87) * vec3(0.94, 0.78, 0.77), vec3(0.96, 0.88, 0.87), mix(0.35, 1.0, s_cel));
+        vec3 skin_lit_s = skin_under * clamp(uAmbientColor * 0.74 + uLightColor * (mix(uSkinCelDark, 1.0, s_cel) * 0.56)
+                                           + vec3(0.22, 0.19, 0.19) * (ndl3 * 0.24), vec3(0.58), vec3(1.02));
+
+        // View-angle Fresnel opacity: sheer warm glow straight-on -> deep rich opaque nylon at rims!
+        float fresnel_show = pow(ndv, 0.82);
+        float nylon_opacity = clamp(mix(0.95, 0.34 * (denier / 0.68), fresnel_show), 0.26, 0.96);
+
+        // Subtle anti-aliased micro-knit nylon sheen
+        float knit_fade = clamp(1.0 - fwidth(vLocalPos.y) * 120.0, 0.0, 1.0);
+        float knit_tex = 0.5 + 0.5 * sin(vLocalPos.y * 520.0) * sin(atan(vLocalPos.x, vLocalPos.z + 1e-5) * 220.0);
+        vec3 nylon_col = vColor.rgb * (0.94 + 0.10 * knit_tex * knit_fade);
+        vec3 nylon_lit = nylon_col * (uAmbientColor * 0.56 + uLightColor * (mix(0.45, 1.00, s_cel) * 0.62)
+                                    + vec3(0.14, 0.12, 0.24) * (ndl2 * 0.28));
+
+        float nylon_spec = pow(max(dot(N, H1), 0.0), 30.0) * 0.24
+                         + pow(max(dot(N, H3), 0.0), 20.0) * 0.14;
+        vec3 sheer_rgb = mix(skin_lit_s, nylon_lit, nylon_opacity)
+                       + mix(vec3(0.88, 0.82, 0.92), vec3(0.98, 0.90, 0.94), fresnel_show) * nylon_spec
+                       + vec3(0.46, 0.42, 0.68) * (pow(1.0 - ndv, 3.0) * 0.16);
+        final_rgb = sheer_rgb;
+    } else if (vUv.x > 5.5) {
+        // =====================================================================
+        // CHANNEL M (uv.x in (5.5, 6.5]): DEDICATED METAL / GOLD CHANNEL
+        //   Crisp 2-band metallic cel contrast, sharp bright specular streaks,
+        //   and warm golden Fresnel grazing reflections!
+        // =====================================================================
+        float polish = clamp(vUv.y, 0.0, 1.0);
+        float m_ndl = dot(N, L1) * 0.5 + 0.5;
+        float m_mid = smoothstep(0.24, 0.34, m_ndl);
+        float m_hi  = smoothstep(0.54, 0.63, m_ndl);
+
+        vec3 dark_bronze = vColor.rgb * vec3(0.38, 0.26, 0.14);
+        vec3 mid_metal   = vColor.rgb * vec3(0.84, 0.75, 0.56);
+        vec3 lit_metal   = vColor.rgb * vec3(1.16, 1.10, 0.92);
+        vec3 metal_band  = mix(mix(dark_bronze, mid_metal, m_mid), lit_metal, m_hi);
+
+        float ndh1 = max(dot(N, H1), 0.0);
+        float ndh2 = max(dot(N, H2), 0.0);
+        float ndh3 = max(dot(N, H3), 0.0);
+        // Crisp anime metallic highlight streak + focused specular sparkle
+        float spec_streak = smoothstep(0.84, 0.91, ndh1) * (0.48 + 0.36 * polish);
+        float spec_sharp  = pow(ndh1, mix(36.0, 115.0, polish)) * (0.78 + 0.42 * polish);
+        float spec_fill   = pow(ndh3, 28.0) * 0.32 + pow(ndh2, 32.0) * 0.28;
+        float metal_rim   = pow(1.0 - ndv, 2.3) * (0.34 + 0.18 * polish);
+
+        vec3 metal_env = uAmbientColor * 0.52 + uLightColor * 0.72 + vec3(0.18, 0.15, 0.10);
+        vec3 glint_col = mix(vec3(1.00, 0.95, 0.76), vec3(1.00, 0.99, 0.94), polish * 0.55);
+        final_rgb = metal_band * metal_env
+                  + glint_col * (spec_streak + spec_sharp + spec_fill)
+                  + mix(vColor.rgb, vec3(1.00, 0.92, 0.62), 0.65) * metal_rim;
     } else if (vUv.x > 4.5) {
         // =====================================================================
-        // CHANNEL F2 (uv.x > 4.5): SHEER TULLE / ORGANZA VEIL (alpha blended)
+        // CHANNEL F2 (uv.x in (4.5, 5.5]): SHEER TULLE / ORGANZA VEIL (alpha blended)
         //   vColor.a = cloth opacity; uv.y = sheen amount [0,1]
         // =====================================================================
         float sheen = clamp(vUv.y, 0.0, 1.0);
         float rim_t = pow(1.0 - ndv, 2.2);
-        vec3 tulle_lit = vColor.rgb * (diffuse_light * 0.92 + vec3(0.05, 0.05, 0.11));
-        float soft_spec = pow(max(dot(N, H1), 0.0), 14.0) * 0.11
+        vec3 tulle_lit = vColor.rgb * (diffuse_light * 0.94 + vec3(0.04, 0.04, 0.08));
+        float soft_spec = pow(max(dot(N, H1), 0.0), 14.0) * 0.12
                         + pow(max(dot(N, H3), 0.0), 10.0) * 0.09;
+        vec3 tulle_sheen_col = mix(vColor.rgb * 1.35 + vec3(0.28, 0.24, 0.34), vec3(0.95, 0.94, 1.00), 0.35 + 0.25 * sheen);
         vec3 tulle_rgb = tulle_lit
-                       + vec3(0.46, 0.56, 0.96) * (soft_spec * (0.45 + 0.55 * sheen))
-                       + vec3(0.54, 0.64, 0.98) * (rim_t * 0.12 * (0.40 + 0.60 * sheen));
+                       + tulle_sheen_col * (soft_spec * (0.45 + 0.55 * sheen))
+                       + tulle_sheen_col * (rim_t * 0.15 * (0.40 + 0.60 * sheen));
         tulle_rgb *= clamp(uLightLevel, 0.25, 1.0);
         tulle_rgb += vec3(0.98, 0.84, 0.26) * (uHighlightBoost * 0.10);
         // Grazing-aware opacity: sheer cloth reads denser toward silhouettes
@@ -679,24 +743,47 @@ void main() {
         return;
     } else if (vUv.x > 3.5) {
         // =====================================================================
-        // CHANNEL F1 (uv.x in (3.5, 4.5]): SATIN / BROCADE / LACE CLOTH
-        //   uv.y = sheen amount (0 = matte lace, 0.5 = brocade, 1 = bright satin)
-        //   Soft cloth specular response only — NO patent-leather hard plastic!
+        // CHANNEL F1 (uv.x in (3.5, 4.5]): UPGRADED SATIN / BROCADE / LACE CLOTH
+        //   Rich hue-shifted cel shadows, albedo-tinted anisotropic fabric sheen,
+        //   and distance-anti-aliased procedural micro-weave tactility!
         // =====================================================================
         float sheen = clamp(vUv.y, 0.0, 1.0);
         float wrap_c = clamp(dot(N, L1) * 0.50 + 0.50, 0.0, 1.0);
-        float cloth_cel = mix(0.78, 1.00, smoothstep(0.34, 0.54, wrap_c));
-        vec3 cloth_light = uAmbientColor * 0.82 + uLightColor * (cloth_cel * 0.58)
-                         + vec3(0.16, 0.15, 0.28) * (ndl2 * 0.32)
-                         + vec3(0.22, 0.20, 0.22) * (ndl3 * 0.28);
-        float sheen_broad = pow(max(dot(N, H1), 0.0), 10.0) * 0.22;
-        float sheen_soft  = pow(max(dot(N, H1), 0.0), 34.0) * 0.10;
-        float sheen_fill  = pow(max(dot(N, H3), 0.0), 16.0) * 0.10;
-        float cloth_rim   = pow(1.0 - ndv, 2.8) * mix(0.08, 0.26, sheen);
-        vec3 cloth_spec = mix(vec3(0.52, 0.62, 1.00), vec3(0.90, 0.94, 1.00), sheen);
-        final_rgb = vColor.rgb * cloth_light
-                  + cloth_spec * ((sheen_broad + sheen_soft + sheen_fill) * (0.30 + 0.70 * sheen))
-                  + cloth_spec * cloth_rim;
+        float cloth_cel = smoothstep(0.33, 0.51, wrap_c);
+
+        // Hue-shifted rich anime cel shadow color based on fabric albedo (NO flat gray!)
+        float c_luma = dot(vColor.rgb, vec3(0.299, 0.587, 0.114));
+        float is_warm_red = smoothstep(0.08, 0.28, vColor.r - vColor.b);
+        float is_dark_fab = 1.0 - smoothstep(0.14, 0.32, c_luma);
+        float is_white_fab = smoothstep(0.68, 0.86, c_luma);
+        vec3 sh_tint = vec3(0.56, 0.55, 0.78);                            // Default cobalt-violet shadow
+        sh_tint = mix(sh_tint, vec3(0.54, 0.28, 0.44), is_warm_red);      // Reds -> deep rich wine/plum!
+        sh_tint = mix(sh_tint, vec3(0.46, 0.42, 0.70), is_dark_fab);      // Dark -> deep indigo-violet!
+        sh_tint = mix(sh_tint, vec3(0.74, 0.78, 0.89), is_white_fab);     // White -> crisp cool blue-gray!
+
+        // Subtle distance-anti-aliased procedural micro-weave / brocade variation (zero external textures!)
+        float weave_fade = clamp(1.0 - fwidth(vLocalPos.y) * 95.0, 0.0, 1.0);
+        float ang_c = atan(vLocalPos.x, vLocalPos.z + 1e-5);
+        float twill_a = sin((vLocalPos.y * 280.0 + ang_c * 68.0));
+        float twill_b = sin((vLocalPos.y * 280.0 - ang_c * 68.0));
+        float brocade = (0.5 + 0.5 * twill_a * twill_b) * weave_fade;
+        vec3 woven_albedo = vColor.rgb * (1.0 + (brocade - 0.5) * mix(0.07, 0.12, sheen));
+
+        vec3 cloth_hue_base = mix(woven_albedo * sh_tint, woven_albedo, mix(0.18, 1.00, cloth_cel));
+        vec3 cloth_light = uAmbientColor * 0.66 + uLightColor * (mix(0.66, 1.04, cloth_cel) * 0.64)
+                         + vec3(0.14, 0.13, 0.24) * (ndl2 * 0.26)
+                         + vec3(0.22, 0.19, 0.19) * (ndl3 * 0.24);
+
+        // Albedo-tinted anisotropic-inspired soft fabric sheen (ZERO dusty-blue glare on crimson/gold!)
+        vec3 sheen_tint = mix(woven_albedo * 0.68 + vec3(0.28, 0.24, 0.26), vec3(1.00, 0.97, 0.93), 0.30 + 0.28 * sheen) * uLightColor;
+        float aniso_band = 0.72 + 0.28 * sin(vLocalPos.y * 190.0 + ndv * 3.14) * weave_fade;
+        float sheen_broad = pow(max(dot(N, H1), 0.0), 11.0) * 0.18 * aniso_band;
+        float sheen_silk  = pow(max(dot(N, H1), 0.0), 34.0) * (0.12 + 0.08 * brocade);
+        float sheen_fill  = pow(max(dot(N, H3), 0.0), 16.0) * 0.09;
+        float cloth_rim   = pow(1.0 - ndv, 2.9) * mix(0.07, 0.22, sheen);
+        final_rgb = cloth_hue_base * cloth_light
+                  + sheen_tint * ((sheen_broad + sheen_silk + sheen_fill) * (0.28 + 0.72 * sheen))
+                  + sheen_tint * cloth_rim;
     } else if (vUv.x > 2.5) {
         // =====================================================================
         // CHANNEL B (uv.x in (2.5, 3.5]): PHYSICAL PATENT-LEATHER BODYSUIT SHELL (+3.4 mm)
@@ -724,24 +811,59 @@ void main() {
                   + vec3(0.76, 0.82, 1.00) * (fresnel * 0.46);
     } else if (vUv.x > 1.5) {
         // =====================================================================
-        // CHANNEL C (uv.x in (1.5, 2.5]): SILKY BEZIER HAIR RIBBONS + 2-TONE CEL
-        //   Cool soft lavender-blue cel shadow + angelic anime hair halo!
+        // CHANNEL C (uv.x in (1.5, 2.5]): SILKY BEZIER HAIR RIBBONS +
+        //   GENSHIN-STYLE SEGMENTED "ANGEL RING" HIGHLIGHTS + EYEBROW BANG TRANSLUCENCY!
         // =====================================================================
+        float y_canon = vLocalPos.y / max(uBodyYScale, 0.5);
         float strand_t = clamp(vUv.y, 0.0, 1.0);
-        float halo_band = exp(-pow((strand_t - 0.30) / 0.16, 2.0)) * 0.55
-                        + exp(-pow((strand_t - 0.64) / 0.18, 2.0)) * 0.30;
-        float hair_spec = pow(max(dot(N, H1), 0.0), 36.0) * (0.28 + 0.42 * halo_band)
-                        + pow(max(dot(N, H3), 0.0), 24.0) * 0.16;
+        float hair_cel = smoothstep(0.35, 0.51, wrap_l);
+
+        // Harmonious cool-lavender / warm-plum shadow tinting
+        float h_luma = dot(vColor.rgb, vec3(0.299, 0.587, 0.114));
+        vec3 h_sh_tint = mix(vec3(0.68, 0.56, 0.86), vec3(0.83, 0.85, 0.98), smoothstep(0.25, 0.72, h_luma));
+        vec3 hair_sh = mix(vColor.rgb * h_sh_tint, vColor.rgb, mix(0.24, 1.00, hair_cel));
+
+        // Graphic Segmented "Angel Ring" Horizontal Cel Hair Highlight wrapping head crown!
+        float head_ang = atan(vLocalPos.x, vLocalPos.z + 1e-5);
+        float ring_wave = 0.0085 * sin(head_ang * 18.0 + strand_t * 3.5)
+                        + 0.0045 * cos(head_ang * 36.0 - strand_t * 6.0);
+        float view_shift = clamp(V.y, -0.45, 0.45) * 0.032;
+        float ring_y1 = (y_canon - 1.588) + view_shift - ring_wave;
+        float ring_y2 = (y_canon - 1.540) + view_shift * 0.8 - ring_wave * 0.7;
+        float shard_gap = smoothstep(-0.35, 0.20, sin(head_ang * 24.0 + 0.6));
+        float crown_mask = smoothstep(1.42, 1.51, y_canon) * (1.0 - smoothstep(1.66, 1.71, y_canon));
+        float angel_primary = (1.0 - smoothstep(0.007, 0.014, abs(ring_y1))) * (0.45 + 0.55 * shard_gap) * crown_mask;
+        float angel_secondary = (1.0 - smoothstep(0.004, 0.009, abs(ring_y2))) * (0.35 + 0.65 * (1.0 - shard_gap)) * crown_mask * 0.55;
+        // Also carry a silky cel band along long flowing ponytails/locks (y < 1.45)
+        float tail_halo = (1.0 - smoothstep(0.06, 0.13, abs(strand_t - 0.34))) * (1.0 - crown_mask) * 0.42;
+
+        float hair_lit_gate = mix(0.32, 1.00, hair_cel);
+        float hair_spec = (angel_primary * 0.62 + angel_secondary * 0.38 + tail_halo * 0.45) * hair_lit_gate
+                        + pow(max(dot(N, H1), 0.0), 40.0) * 0.22
+                        + pow(max(dot(N, H3), 0.0), 26.0) * 0.12;
         float hair_rim  = pow(max(dot(N, H2), 0.0), 22.0) * 0.26;
-        float hair_cel = smoothstep(0.36, 0.52, wrap_l);
-        vec3 hair_sh = mix(vColor.rgb * vec3(0.84, 0.86, 0.98), vColor.rgb, mix(0.22, 1.00, hair_cel));
+        vec3 angel_col = mix(vColor.rgb * 1.45 + vec3(0.32, 0.26, 0.38), vec3(1.00, 0.98, 1.00), 0.62);
+
         final_rgb = hair_sh * (diffuse_light * 0.98)
-                  + vec3(0.98, 0.99, 1.00) * hair_spec
-                  + vec3(0.72, 0.84, 1.00) * (hair_rim + fresnel * 0.22);
+                  + angel_col * hair_spec
+                  + mix(vColor.rgb + vec3(0.35, 0.35, 0.52), vec3(0.76, 0.86, 1.00), 0.55) * (hair_rim + fresnel * 0.22);
+
+        // Hair-over-Eyebrow Translucency (uv.x > 2.20 on front bangs): softly reveals brow & upper lash behind bangs!
+        if (vUv.x > 2.20) {
+            float brow_y = smoothstep(1.522, 1.542, y_canon) * (1.0 - smoothstep(1.578, 1.602, y_canon));
+            float brow_x = 1.0 - smoothstep(0.058, 0.082, abs(vLocalPos.x));
+            float brow_z = smoothstep(0.068, 0.095, vLocalPos.z);
+            float brow_trans = brow_y * brow_x * brow_z;
+            float hair_alpha = mix(1.0, 0.72, brow_trans);
+            final_rgb *= clamp(uLightLevel, 0.25, 1.0);
+            final_rgb += vec3(0.98, 0.84, 0.26) * (uHighlightBoost * 0.24);
+            FragColor = vec4(final_rgb, hair_alpha);
+            return;
+        }
     } else if (vUv.x > 0.5) {
         // =====================================================================
-        // CHANNEL D (uv.x in (0.5, 1.5]): PORCELAIN SKIN (2-TONE CEL) + FISHNETS
-        // (Physical bodysuit shell sits +3.4 mm OUTSIDE this surface!)
+        // CHANNEL D (uv.x in (0.5, 1.5]): LIVING PORCELAIN SKIN (2-TONE CEL +
+        //   WARM CORAL SSS TERMINATOR + SUBTLE ANATOMICAL BLUSH) + FISHNETS
         // =====================================================================
         float y = vLocalPos.y / max(uBodyYScale, 0.5);
         float stock_dens = clamp((vUv.x - 0.55) / 0.45, 0.0, 2.0);
@@ -786,6 +908,13 @@ void main() {
         float shadow_t = 1.0 - skin_cel_step;
         vec3 skin_tint = mix(skin_albedo, skin_albedo * vec3(0.95, 0.80, 0.78), shadow_t * 0.42);
 
+        // Tasteful subtle anatomical blush accents (collarbone/shoulder warmth, knees & elbows!)
+        float blush_collar = exp(-pow((y - 1.335) / 0.036, 2.0)) * smoothstep(0.025, 0.085, abs(lx)) * (1.0 - arm_excl);
+        float blush_knee   = exp(-pow((y - 0.468) / 0.042, 2.0)) * smoothstep(0.01, 0.05, lz);
+        float blush_elbow  = exp(-pow((y - 1.125) / 0.045, 2.0)) * arm_excl;
+        float anat_blush   = clamp(blush_collar * 0.55 + blush_knee * 0.65 + blush_elbow * 0.55, 0.0, 0.75);
+        skin_tint = mix(skin_tint, skin_tint * vec3(1.01, 0.88, 0.87), anat_blush * 0.46);
+
         // Delicate warm peach-rose contact crease AO hugging the smooth cleavage U-groove
         // (monotonically strongest at center x = 0 so the U-groove bottom never reads brighter than its walls)
         float valley_y = safe_smoothstep(uCleavageYLo0, uCleavageYLo1, y)
@@ -801,6 +930,10 @@ void main() {
         // Attenuate occluded grazing rim & back-rim light inside the cleavage groove (ZERO white stitched edges!)
         float groove_rim_atten = 1.0 - clamp(valley_mask * 1.15, 0.0, 1.0);
 
+        // Warm peach/coral subsurface-scattering (SSS) terminator glow right along the cel shadow edge!
+        float cel_mid = 0.5 * (uSkinCelLo + uSkinCelHi);
+        float sss_term = exp(-pow((wrap_skin - cel_mid) / 0.088, 2.0)) * groove_rim_atten;
+
         // Exact v0.1.13 weights outside the groove: uAmbientColor * 0.74, uLightColor * 0.56, ndl2 * 0.22, ndl3 * 0.26
         float ndl2_s = max(dot(N_skin, L2), 0.0) * mix(0.15, 1.0, groove_rim_atten);
         float ndl3_s = max(dot(N_skin, L3), 0.0);
@@ -814,7 +947,8 @@ void main() {
         vec3 skin_light = warm_skin_light - skin_over + skin_over / (vec3(1.0) + skin_over * 2.2);
         skin_light = clamp(skin_light, vec3(0.60), vec3(1.04));
         vec3 skin_rgb = skin_tint * skin_light
-                      + vec3(0.98, 0.78, 0.84) * (fresnel * 0.045 * groove_rim_atten);
+                      + vec3(0.98, 0.44, 0.36) * (sss_term * 0.105)
+                      + vec3(1.00, 0.84, 0.82) * (pow(1.0 - ndv, 3.1) * (0.062 + 0.036 * ndl2_s) * groove_rim_atten);
 
         // Sheer Black Fishnet Stockings (Fresnel skin translucency + fwidth anti-aliased diamond weave!)
         float t_leg = clamp((y - 0.082) / (0.835 - 0.082), 0.0, 1.0);
@@ -869,7 +1003,11 @@ void main() {
             vec3 hl_over = max(warm_hl - vec3(0.95), vec3(0.0));
             vec3 h_light = clamp(warm_hl - hl_over + hl_over / (vec3(1.0) + hl_over * 2.2),
                                  vec3(0.60), vec3(1.04));
-            base_lit = skin_tint * h_light;
+            float h_sss = exp(-pow((wrap_h - 0.5 * (uSkinCelLo + uSkinCelHi)) / 0.09, 2.0));
+            // Subtle warm rosy fingertip glow on lower hands
+            float tip_blush = smoothstep(0.94, 0.84, vLocalPos.y) * 0.32;
+            vec3 hand_tint = mix(skin_tint, skin_tint * vec3(1.02, 0.88, 0.88), tip_blush);
+            base_lit = hand_tint * h_light + vec3(0.98, 0.46, 0.38) * (h_sss * 0.085);
             spec *= 0.15;
         }
         final_rgb = base_lit
@@ -935,6 +1073,12 @@ void main() {
         float out_x = smoothstep(0.34, 0.43, abs(fuv.x - 0.50));
         float out_y = max(smoothstep(0.16, 0.08, fuv.y), smoothstep(0.74, 0.84, fuv.y));
         w = clamp(max(out_x, out_y), 0.0, 1.0) * 0.82;
+    } else if (aUv.x > 6.5) {
+        // Sheer nylon thigh-high stockings: sleek continuous leg contour
+        w = 0.82;
+    } else if (aUv.x > 5.5) {
+        // Dedicated Metal / Gold trim, chains & clasps: delicate fine metallic edge
+        w = 0.50;
     } else if (aUv.x > 4.5) {
         // Sheer tulle/organza: whisper-thin contour (still readable, never heavy)
         w = 0.46;
@@ -1010,6 +1154,12 @@ void main() {
     if (vUv.x < -0.5) {
         // Face silhouette: deep warm brown-rose (never harsh black!)
         out_col = vec3(0.42, 0.22, 0.21);
+    } else if (vUv.x > 6.5) {
+        // Sheer nylon stockings: deep plum-charcoal silhouette line
+        out_col = vec3(0.11, 0.08, 0.16);
+    } else if (vUv.x > 5.5) {
+        // Dedicated Metal / Gold: warm burnished bronze-umber outline (never black!)
+        out_col = max(vColor.rgb * vec3(0.42, 0.30, 0.16), vec3(0.16, 0.10, 0.04));
     } else if (vUv.x > 4.5) {
         // Sheer tulle/organza: soft indigo-navy line
         out_col = vec3(0.11, 0.13, 0.36);

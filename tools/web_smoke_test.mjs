@@ -1782,6 +1782,64 @@ try {
   await maybeCapture(page, '49_dawn_exit8_ascension_finale.png');
   console.log('[smoke] 13. Urban Circuit Racing, Progressive 3D->2D Uncanny, 7 Clues & Dawn Ascension PASSED!');
 
+  // =========================================================================
+  // 14. In-Game Dev Console (` / F10): Live anomaly_level, Venue Switch,
+  //     Clues, Character Studio Button & Group 4 Visual Captures!
+  // =========================================================================
+  await forcePlan(page, 0, 6101, 'urban_circuit_v1', 'classic', 0);
+  await moveMega3D(-1.2, 0.0, 9.4, 0.56, -0.04, null);
+  await page.keyboard.press('F10');
+  await waitFrames(page, 4);
+  const devOpenCheck = await page.evaluate(() => {
+    const p = document.getElementById('dev-console-panel');
+    const studioBtn = document.getElementById('btn-dev-studio');
+    return {
+      open: Boolean(p && p.classList.contains('open')),
+      studioVisible: Boolean(studioBtn && getComputedStyle(studioBtn).display !== 'none'),
+      pointerLocked: document.pointerLockElement !== null,
+    };
+  });
+  if (!devOpenCheck.open || !devOpenCheck.studioVisible || devOpenCheck.pointerLocked) {
+    throw new Error('In-Game Dev Console failed to open cleanly via F10: ' + JSON.stringify(devOpenCheck));
+  }
+
+  // Execute commands via Dev Console API & capture Group 4a: anomaly 0.0
+  const devCmdCheck = await page.evaluate(() => {
+    const rHelp = window.__gpDevConsole.exec('help');
+    const rReset = window.__gpDevConsole.exec('clues reset');
+    const rA0 = window.__gpDevConsole.exec('anomaly 0.0');
+    const rSt = window.__gpDevConsole.exec('status');
+    return { rHelp, rReset, rA0, rSt };
+  });
+  if (!devCmdCheck.rHelp.ok || !devCmdCheck.rA0.ok || !devCmdCheck.rSt.ok) {
+    throw new Error('Dev Console command execution failed: ' + JSON.stringify(devCmdCheck));
+  }
+  await waitFrames(page, 5);
+  await maybeCapture(page, '50_dev_console_anom_00.png');
+
+  // Drive anomaly 0.70 directly through Dev Console & capture Group 4b: live uncanny 3D-to-2D!
+  const devAnom70 = await page.evaluate(() => {
+    const r = window.__gpDevConsole.exec('anomaly 0.70');
+    const hud = JSON.parse(window.Module.UTF8ToString(window.Module._gp_web_get_hud_json()));
+    return { r, anom: hud.anomaly_level, stage: hud.anomaly_stage, ov: hud.anomaly_override };
+  });
+  if (!devAnom70.r.ok || Math.abs(devAnom70.anom - 0.70) > 0.02 || !devAnom70.ov) {
+    throw new Error('Dev Console anomaly 0.70 override failed: ' + JSON.stringify(devAnom70));
+  }
+  await waitFrames(page, 6);
+  await maybeCapture(page, '51_dev_console_anom_70.png');
+
+  // Close Dev Console via F10 and reset anomaly back to auto
+  await page.evaluate(() => window.__gpDevConsole.exec('anomaly auto'));
+  await page.keyboard.press('F10');
+  await waitFrames(page, 3);
+  const devClosedCheck = await page.evaluate(() => {
+    const p = document.getElementById('dev-console-panel');
+    return Boolean(p && !p.classList.contains('open'));
+  });
+  if (!devClosedCheck) throw new Error('In-Game Dev Console failed to close on F10!');
+  console.log('[smoke] 14. In-Game Dev Console (` / F10), Live anomaly_level & Command Parser PASSED!');
+
   if (badResponses.length > 0) throw new Error('HTTP errors detected: ' + badResponses.join('; '));
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s): ' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s): ' + consoleErrors.join('\n'));

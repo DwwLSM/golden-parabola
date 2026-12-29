@@ -32,6 +32,7 @@
 #include "app/bunny_head_hair.hpp"
 #include "app/bunny_sdf_body.hpp"
 #include "app/mesh_builder.hpp"
+#include "app/skin_compression.hpp"
 
 #include <algorithm>
 #include <array>
@@ -91,8 +92,14 @@ inline constexpr Vec4 kWingBone{0.085f, 0.058f, 0.102f, 1.0f};
 inline constexpr Vec4 kHairRoot{0.105f, 0.072f, 0.145f, 1.0f};
 inline constexpr Vec4 kHairTip{0.420f, 0.065f, 0.165f, 1.0f};
 
-inline constexpr float kChSatin = 3.92f;
-inline constexpr float kChTulle = 4.75f;
+inline constexpr float kChSatin    = 3.92f;
+inline constexpr float kChTulle    = 4.75f;
+inline constexpr float kChMetal    = 6.00f;
+inline constexpr float kChStocking = 7.00f;
+
+[[nodiscard]] inline bool is_gold_color(Vec4 c) noexcept {
+    return (c.x > 0.82f && c.y > 0.62f && c.z < 0.58f);
+}
 
 [[nodiscard]] inline Vec4 darken(Vec4 c, float k) noexcept {
     return {c.x * k, c.y * k, c.z * k, c.w};
@@ -228,10 +235,11 @@ inline void append_cutout_bodice_shell(
     auto make_v = [&](Vec3 pos, Vec3 nrm, float d_edge, bool inner) noexcept -> rhi::Vertex3D {
         const Vec3 n = normalize_safe(nrm, {0.0f, 0.0f, 1.0f});
         const Vec4 col = eval_col(pos, d_edge);
+        const Vec2 uv_use = is_gold_color(col) ? Vec2{kChMetal, 0.88f} : (inner ? uv_in : uv_out);
         if (inner) {
-            return {pos + n * std::fmax(0.0008f, offset - thick), n * -1.0f, darken(col, 0.72f), uv_in};
+            return {pos + n * std::fmax(0.0008f, offset - thick), n * -1.0f, darken(col, 0.72f), uv_use};
         }
-        return {pos + n * offset, n, col, uv_out};
+        return {pos + n * offset, n, col, uv_use};
     };
     auto interp_edge = [&](const rhi::Vertex3D& va, float da, const rhi::Vertex3D& vb, float db, bool inner) noexcept -> rhi::Vertex3D {
         float t0 = 0.0f, t1 = 1.0f, f0 = da;
@@ -268,10 +276,10 @@ inline void append_cutout_bodice_shell(
         const Vec3 depth_dir = ea_i.pos - ea_o.pos;
         const Vec3 rn = normalize_safe(cross(edge_dir, depth_dir), ea_o.normal);
         const uint32_t b = static_cast<uint32_t>(m.vertices.size());
-        m.vertices.push_back({ea_o.pos, rn, kGold, {0.0f, 0.86f}});
-        m.vertices.push_back({eb_o.pos, rn, kGold, {0.0f, 0.86f}});
-        m.vertices.push_back({eb_i.pos, rn, kGold, {0.0f, 0.86f}});
-        m.vertices.push_back({ea_i.pos, rn, kGold, {0.0f, 0.86f}});
+        m.vertices.push_back({ea_o.pos, rn, kGold, {kChMetal, 0.90f}});
+        m.vertices.push_back({eb_o.pos, rn, kGold, {kChMetal, 0.90f}});
+        m.vertices.push_back({eb_i.pos, rn, kGold, {kChMetal, 0.90f}});
+        m.vertices.push_back({ea_i.pos, rn, kGold, {kChMetal, 0.90f}});
         m.indices.push_back(b + 0u); m.indices.push_back(b + 1u); m.indices.push_back(b + 2u);
         m.indices.push_back(b + 0u); m.indices.push_back(b + 2u); m.indices.push_back(b + 3u);
     };
@@ -421,16 +429,18 @@ inline void append_succubus_bodice_and_cutouts(
             ring_b.push_back({p.x, p.y - 0.010f, p.z});
         }
         append_tube(m, ring_c, std::vector<float>(ring_c.size(), 0.0085f), 8, kObsidianDeep, kObsidianDeep, {kChSatin, 0.65f}, false, false);
-        append_tube(m, ring_t, std::vector<float>(ring_t.size(), 0.0022f), 6, kGold, kGold, {0.0f, 0.90f}, false, false);
-        append_tube(m, ring_b, std::vector<float>(ring_b.size(), 0.0022f), 6, kGold, kGold, {0.0f, 0.90f}, false, false);
+        append_tube(m, ring_t, std::vector<float>(ring_t.size(), 0.0022f), 6, kGold, kGold, {kChMetal, 0.92f}, false, false);
+        append_tube(m, ring_b, std::vector<float>(ring_b.size(), 0.0022f), 6, kGold, kGold, {kChMetal, 0.92f}, false, false);
 
         // Ruby teardrop pendant hanging right above the diamond chest keyhole!
         const Vec3 p_front = sample_torso_pt(0.0f, 1.372f, 0.0075f, gp);
         const std::size_t sp0 = m.vertices.size();
         m.add_ellipsoid(p_front, {0.011f, 0.014f, 0.006f}, 6, 10, kGold);
+        for (std::size_t i = sp0; i < m.vertices.size(); ++i) m.vertices[i].uv = {kChMetal, 0.94f};
+        const std::size_t sp1 = m.vertices.size();
         m.add_ellipsoid(p_front + Vec3{0.0f, -0.001f, 0.004f}, {0.0065f, 0.0095f, 0.0045f}, 5, 8, kRubyGem);
         m.add_ellipsoid(p_front + Vec3{0.0f, -0.022f, 0.003f}, {0.0050f, 0.0085f, 0.0045f}, 5, 8, kRubyGem);
-        bunny_sdf::tag_accessory_range(m, sp0, 0.92f);
+        bunny_sdf::tag_accessory_range(m, sp1, 0.92f);
 
         // Crisp 3D Gold Halter Neck Straps bridging choker to upper bust keyhole corners
         for (float sgn : {-1.0f, 1.0f}) {
@@ -465,8 +475,10 @@ inline void append_succubus_bodice_and_cutouts(
         const Vec3 mid = sample_torso_pt(sgn * 1.57f, 1.045f, off + 0.0038f, gp);
         const std::size_t sr = m.vertices.size();
         m.add_ellipsoid(mid, {0.0065f, 0.0075f, 0.0065f}, 5, 8, kGold);
+        for (std::size_t i = sr; i < m.vertices.size(); ++i) m.vertices[i].uv = {kChMetal, 0.92f};
+        const std::size_t sr2 = m.vertices.size();
         m.add_ellipsoid(mid + Vec3{sgn * 0.003f, 0.0f, 0.0f}, {0.0032f, 0.0040f, 0.0032f}, 4, 6, kRubyGem);
-        bunny_sdf::tag_accessory_range(m, sr, 0.90f);
+        bunny_sdf::tag_accessory_range(m, sr2, 0.90f);
     }
 
     // --- 1d. Hanging Gold Spine Chain + Crimson Gem Drop in Bare Open-Back! ---
@@ -478,7 +490,7 @@ inline void append_succubus_bodice_and_cutouts(
             const float y = lerp_f(1.380f, 1.135f, t);
             chain_pts.push_back(sample_torso_pt(kPi, y, 0.0040f + 0.0020f * std::sin(t * kPi), gp));
         }
-        append_tube(m, chain_pts, std::vector<float>(chain_pts.size(), 0.0016f), 6, kGold, kGoldHi, {0.0f, 0.92f});
+        append_tube(m, chain_pts, std::vector<float>(chain_pts.size(), 0.0016f), 6, kGold, kGoldHi, {kChMetal, 0.94f});
         // Small beaded chain accents + dangling crimson spine gem at bottom of chain!
         const std::size_t sg = m.vertices.size();
         for (int k : {4, 9, 14}) {
@@ -486,8 +498,10 @@ inline void append_succubus_bodice_and_cutouts(
         }
         const Vec3 tip = chain_pts.back();
         m.add_ellipsoid(tip, {0.0082f, 0.0125f, 0.0055f}, 6, 8, kGold);
+        for (std::size_t i = sg; i < m.vertices.size(); ++i) m.vertices[i].uv = {kChMetal, 0.94f};
+        const std::size_t sg2 = m.vertices.size();
         m.add_ellipsoid(tip + Vec3{0.0f, -0.001f, -0.0032f}, {0.0052f, 0.0088f, 0.0042f}, 5, 8, kRubyGem);
-        bunny_sdf::tag_accessory_range(m, sg, 0.94f);
+        bunny_sdf::tag_accessory_range(m, sg2, 0.94f);
     }
 
     // --- 1e. Crisscrossed Dark-Wine / Gold Straps Across Lower-Back Cutout (y in [1.00, 1.13]) ---
@@ -505,7 +519,7 @@ inline void append_succubus_bodice_and_cutouts(
             }
             const Vec4 scol = (diag == 0) ? kWineBright : kGold;
             append_tube(m, pts, std::vector<float>(pts.size(), (diag == 0) ? 0.0032f : 0.0020f), 6,
-                        scol, scol, (diag == 0) ? Vec2{kChSatin, 0.80f} : Vec2{0.0f, 0.90f});
+                        scol, scol, (diag == 0) ? Vec2{kChSatin, 0.80f} : Vec2{kChMetal, 0.92f});
         }
     }
 
@@ -521,15 +535,17 @@ inline void append_succubus_bodice_and_cutouts(
             b_bot.push_back(sample_torso_pt(th, 0.950f + v_dip, off + 0.0046f, gp));
         }
         append_tube(m, b_mid, std::vector<float>(b_mid.size(), 0.0125f), 8, kObsidianDeep, kObsidianDeep, {kChSatin, 0.74f}, false, false);
-        append_tube(m, b_top, std::vector<float>(b_top.size(), 0.0024f), 6, kGold, kGold, {0.0f, 0.90f}, false, false);
-        append_tube(m, b_bot, std::vector<float>(b_bot.size(), 0.0024f), 6, kGold, kGold, {0.0f, 0.90f}, false, false);
+        append_tube(m, b_top, std::vector<float>(b_top.size(), 0.0024f), 6, kGold, kGold, {kChMetal, 0.92f}, false, false);
+        append_tube(m, b_bot, std::vector<float>(b_bot.size(), 0.0024f), 6, kGold, kGold, {kChMetal, 0.92f}, false, false);
 
         // Front gothic crest clasp at V-dip
         const Vec3 fc = sample_torso_pt(0.0f, 0.950f, off + 0.014f, gp);
         const std::size_t sf = m.vertices.size();
         m.add_ellipsoid(fc, {0.016f, 0.020f, 0.007f}, 6, 10, kGold);
+        for (std::size_t i = sf; i < m.vertices.size(); ++i) m.vertices[i].uv = {kChMetal, 0.94f};
+        const std::size_t sf2 = m.vertices.size();
         m.add_ellipsoid(fc + Vec3{0.0f, 0.0f, 0.005f}, {0.0085f, 0.012f, 0.005f}, 5, 8, kRubyGem);
-        bunny_sdf::tag_accessory_range(m, sf, 0.92f);
+        bunny_sdf::tag_accessory_range(m, sf2, 0.92f);
     }
 }
 
@@ -538,7 +554,8 @@ inline void append_succubus_bodice_and_cutouts(
 //    Stockings & Ornate 3D Top Cuffs + Slender Garter Straps (ZERO Jagged Paint!)
 // =============================================================================
 inline void append_underskirt_stockings_and_boots(
-    MeshData& m, const bunny_sdf::CharacterGeomParams& gp, const SuccubusCustomParams& sp)
+    MeshData& m, const bunny_sdf::CharacterGeomParams& gp, const SuccubusCustomParams& sp,
+    float cuff_groove_inset = 0.0f)
 {
     const float thick = clamp_val(sp.cloth_thickness, 0.0010f, 0.025f);
     const float sk_len = clamp_val(sp.dress_length, 0.10f, 1.15f);
@@ -606,7 +623,7 @@ inline void append_underskirt_stockings_and_boots(
                     const bool is_wine_stripe = (!is_gold_hem) && ((iv == kSV - 2) || (iu == 1) || (iu == kSU - 2));
                     const Vec4 c_out = is_gold_hem ? kGold : (is_wine_stripe ? kWine : kObsidian);
                     const Vec4 c_in  = darken(is_gold_hem ? kGold : kWine, 0.72f);
-                    const Vec2 uv_o  = is_gold_hem ? Vec2{0.0f, 0.88f} : Vec2{kChSatin, 0.76f};
+                    const Vec2 uv_o  = is_gold_hem ? Vec2{kChMetal, 0.90f} : Vec2{kChSatin, 0.76f};
 
                     const std::size_t i00 = at(iu, iv + 1), i10 = at(iu + 1, iv + 1);
                     const std::size_t i01 = at(iu, iv),     i11 = at(iu + 1, iv);
@@ -650,14 +667,14 @@ inline void append_underskirt_stockings_and_boots(
             const float t_leg = lerp_f(t_top, t_bot, u);
             Vec3 c{}; float rx = 0.05f, rz = 0.05f;
             bunny_sdf::sample_leg_spline(is_right, t_leg, c, rx, rz, gp);
-            const float shell_off = (r == 0) ? 0.0044f : 0.0022f;
+            const float shell_off = (r == 0) ? (0.0040f - cuff_groove_inset * 0.65f) : (0.0022f - cuff_groove_inset * 0.25f * std::fmax(0.0f, 1.0f - u * 4.0f));
             const Vec4 col = (r <= 1) ? kObsidianDeep : kStocking;
             for (int s = 0; s <= kLSegs; ++s) {
                 const float ang = kTwoPi * (static_cast<float>(s) / static_cast<float>(kLSegs));
                 const float ca = std::cos(ang), sa = std::sin(ang);
                 const Vec3 pos{c.x + ca * (rx + shell_off), c.y, c.z + sa * (rz + shell_off)};
                 const Vec3 nrm = normalize_safe({ca / std::fmax(rx, 0.01f), 0.0f, sa / std::fmax(rz, 0.01f)}, {ca, 0.0f, sa});
-                m.vertices.push_back({pos, nrm, col, {kChSatin, 0.56f}});
+                m.vertices.push_back({pos, nrm, col, {kChStocking, 0.68f}});
             }
         }
         const uint32_t stride = static_cast<uint32_t>(kLSegs + 1);
@@ -671,20 +688,22 @@ inline void append_underskirt_stockings_and_boots(
         }
 
         // Sculpted 3D Ornate Stocking Top Cuff + Gold Trim Ring + Crimson Clasp!
+        // Hugs tightly into the compressed thigh groove so plush skin bulges visibly over the top rim!
         Vec3 c_cuff{}; float rx_c = 0.07f, rz_c = 0.07f;
         bunny_sdf::sample_leg_spline(is_right, t_top, c_cuff, rx_c, rz_c, gp);
+        const float cuff_cinch = cuff_groove_inset * 0.72f;
         std::vector<Vec3> cuff_band, cuff_gold_t, cuff_gold_b;
         for (int s = 0; s <= kLSegs; ++s) {
             const float ang = kTwoPi * (static_cast<float>(s) / static_cast<float>(kLSegs));
             const float ca = std::cos(ang), sa = std::sin(ang);
             const float sc_wave = 0.0040f * std::sin(ang * 8.0f);
-            cuff_band.push_back({c_cuff.x + ca * (rx_c + 0.0055f), c_cuff.y + 0.004f, c_cuff.z + sa * (rz_c + 0.0055f)});
-            cuff_gold_t.push_back({c_cuff.x + ca * (rx_c + 0.0068f), c_cuff.y + 0.014f + sc_wave, c_cuff.z + sa * (rz_c + 0.0068f)});
-            cuff_gold_b.push_back({c_cuff.x + ca * (rx_c + 0.0062f), c_cuff.y - 0.007f, c_cuff.z + sa * (rz_c + 0.0062f)});
+            cuff_band.push_back({c_cuff.x + ca * (rx_c + 0.0042f - cuff_cinch), c_cuff.y + 0.002f, c_cuff.z + sa * (rz_c + 0.0042f - cuff_cinch)});
+            cuff_gold_t.push_back({c_cuff.x + ca * (rx_c + 0.0052f - cuff_cinch), c_cuff.y + 0.011f + sc_wave, c_cuff.z + sa * (rz_c + 0.0052f - cuff_cinch)});
+            cuff_gold_b.push_back({c_cuff.x + ca * (rx_c + 0.0048f - cuff_cinch), c_cuff.y - 0.008f, c_cuff.z + sa * (rz_c + 0.0048f - cuff_cinch)});
         }
         append_tube(m, cuff_band,   std::vector<float>(cuff_band.size(),   0.0085f), 8, kWine, kWine, {kChSatin, 0.80f}, false, false);
-        append_tube(m, cuff_gold_t, std::vector<float>(cuff_gold_t.size(), 0.0022f), 6, kGold, kGold, {0.0f, 0.90f}, false, false);
-        append_tube(m, cuff_gold_b, std::vector<float>(cuff_gold_b.size(), 0.0020f), 6, kGold, kGold, {0.0f, 0.90f}, false, false);
+        append_tube(m, cuff_gold_t, std::vector<float>(cuff_gold_t.size(), 0.0022f), 6, kGold, kGold, {kChMetal, 0.92f}, false, false);
+        append_tube(m, cuff_gold_b, std::vector<float>(cuff_gold_b.size(), 0.0020f), 6, kGold, kGold, {kChMetal, 0.92f}, false, false);
 
         // Slender Garter Straps (outer-front & outer-back) rising cleanly from cuff to waist belt!
         for (float z_bias : {0.55f, -0.55f}) {
@@ -707,7 +726,7 @@ inline void append_underskirt_stockings_and_boots(
             append_tube(m, gpts, std::vector<float>(gpts.size(), 0.0024f), 6, kObsidianDeep, kObsidianDeep, {kChSatin, 0.78f});
             const std::size_t sc = m.vertices.size();
             m.add_ellipsoid(p_bot, {0.0052f, 0.0065f, 0.0045f}, 4, 6, kGold);
-            bunny_sdf::tag_accessory_range(m, sc, 0.92f);
+            for (std::size_t i = sc; i < m.vertices.size(); ++i) m.vertices[i].uv = {kChMetal, 0.92f};
         }
     }
 }
@@ -869,7 +888,7 @@ inline void append_succubus_arms_sleeves_and_hands(
             }
             const Vec4 bcol = (dir_sign > 0) ? kObsidianDeep : kGold;
             append_tube(m, bpts, std::vector<float>(bpts.size(), (dir_sign > 0) ? 0.0032f : 0.0018f), 6,
-                        bcol, bcol, (dir_sign > 0) ? Vec2{kChSatin, 0.78f} : Vec2{0.0f, 0.90f});
+                        bcol, bcol, (dir_sign > 0) ? Vec2{kChSatin, 0.78f} : Vec2{kChMetal, 0.92f});
         }
 
         // 3c. Curved-Spline Fingerless Forearm Sleeves with Diamond Forearm Cutouts & V-Pointed Hand Cuffs!
@@ -892,7 +911,7 @@ inline void append_succubus_arms_sleeves_and_hands(
 
                     const bool gold_border = (diamond_d < 1.18f) || (r == kR0) || (r == kR1 - 1);
                     const Vec4 scol = gold_border ? kGold : ((r == kR0 + 1 || r == kR1 - 2) ? kWine : kObsidian);
-                    const Vec2 suv  = gold_border ? Vec2{0.0f, 0.88f} : Vec2{kChSatin, 0.78f};
+                    const Vec2 suv  = gold_border ? Vec2{kChMetal, 0.90f} : Vec2{kChSatin, 0.78f};
 
                     auto spt = [&](int ri, float ang) noexcept -> std::pair<Vec3, Vec3> {
                         const Vec3 nrm = normalize_safe(frames_u[ri] * std::cos(ang) + frames_v[ri] * std::sin(ang), frames_u[ri]);
@@ -932,7 +951,7 @@ inline void append_succubus_arms_sleeves_and_hands(
                 m.vertices.push_back({v_r,   h_out, kObsidianDeep, {kChSatin, 0.80f}});
                 m.vertices.push_back({v_tip, h_out, kObsidianDeep, {kChSatin, 0.80f}});
                 m.indices.push_back(vb + 0u); m.indices.push_back(vb + 1u); m.indices.push_back(vb + 2u);
-                append_tube(m, {v_l, v_tip, v_r}, {0.0022f, 0.0024f, 0.0022f}, 6, kGold, kGold, {0.0f, 0.90f});
+                append_tube(m, {v_l, v_tip, v_r}, {0.0022f, 0.0024f, 0.0022f}, 6, kGold, kGold, {kChMetal, 0.92f});
             }
 
             // Sculpted palm & articulated 5 fingers (thumb + 4 graceful gently curled fingers w/ wine tips!)
@@ -1034,7 +1053,7 @@ struct WingFrameData {
 
             // Sculpted gothic thumb claw spur at wing apex + gold accent cuff
             const Vec3 claw_tip = p_apex + Vec3{sgn * 0.025f, 0.052f, 0.018f} * ws;
-            append_tube(m, {p_apex, claw_tip}, {br * 0.72f, br * 0.14f}, 6, kGold, kGoldHi, {0.0f, 0.92f});
+            append_tube(m, {p_apex, claw_tip}, {br * 0.72f, br * 0.14f}, 6, kGold, kGoldHi, {kChMetal, 0.94f});
 
             // Secondary finger struts (apex -> f1, apex -> f2, elbow -> heel)
             auto emit_strut = [&](Vec3 a, Vec3 b, float r0) {
@@ -1105,7 +1124,7 @@ struct WingFrameData {
         // Tiny gold collar ring right behind heart spade
         const std::size_t stc = m.vertices.size();
         m.add_ellipsoid(h_base, {hs_t * 0.28f, hs_t * 0.28f, hs_t * 0.28f}, 5, 8, kGold);
-        bunny_sdf::tag_accessory_range(m, stc, 0.92f);
+        for (std::size_t i = stc; i < m.vertices.size(); ++i) m.vertices[i].uv = {kChMetal, 0.94f};
     }
 
     return wf;
@@ -1171,7 +1190,7 @@ inline void append_succubus_head_horns_and_hair(
                     const float a = kTwoPi * (static_cast<float>(s) / 14.0f);
                     rpts.push_back(cp + (u1 * std::cos(a) + u2 * std::sin(a)) * (cr + 0.0022f));
                 }
-                append_tube(m, rpts, std::vector<float>(rpts.size(), 0.0028f), 6, kGold, kGoldHi, {0.0f, 0.94f}, false, false);
+                append_tube(m, rpts, std::vector<float>(rpts.size(), 0.0028f), 6, kGold, kGoldHi, {kChMetal, 0.94f}, false, false);
             }
         }
     }
@@ -1193,12 +1212,13 @@ inline void append_succubus_head_horns_and_hair(
         };
         for (const auto& b : bangs) {
             const Vec3 out_h = normalize_safe({b.p2.x * 1.4f, 0.25f, 1.0f}, {0.0f, 0.0f, 1.0f});
+            const bool brow_trans = (face_variant == bunny_head::AnimeFaceVariant::NextGenAnime) && (std::fabs(b.p2.x) < 0.088f);
             bunny_head::add_hair_ribbon(m,
                 {hx + b.p0.x, b.p0.y, hz + b.p0.z},
                 {hx + b.p1.x, b.p1.y, hz + b.p1.z},
                 {hx + b.p2.x, b.p2.y, hz + b.p2.z},
                 {hx + b.p3.x, b.p3.y, hz + b.p3.z},
-                out_h, b.wr, b.wm, b.wt, b.th, 10, kHairRoot, kHairTip);
+                out_h, b.wr, b.wm, b.wt, b.th, 10, kHairRoot, kHairTip, brow_trans);
         }
     }
 
@@ -1470,18 +1490,44 @@ inline void append_final_sheer_tulle_and_membranes(
         }
     }
 
+    const std::size_t body_skin_end = m.vertices.size();
     for (auto& v : m.vertices) {
         if (v.uv.x > 0.5f && v.uv.x <= 1.5f) {
             v.color = kMoonSkin;
-            if (v.pos.y < 0.985f) {
-                v.uv = {1.0f, 0.95f}; // Pure moonlit porcelain skin (thigh-high stockings are sculpted 3D meshes!)
-            }
         }
     }
 
+    // 1b. Selective Per-Garment Skin Compression Pass (stocking cuffs, garter straps, corset & waist straps!)
+    //     Executed cleanly BEFORE garment placement so skin bulges softly over cuffs/rims while loose skirt/veil stay untouched!
+    if (!ctx.compression_bands.empty() && ctx.compression.enabled) {
+        (void)skin_comp::apply_skin_compression_to_range(
+            m, 0u, body_skin_end, ctx.compression_bands, ctx.compression, gp);
+    }
+
+    // 1c. Subtle Cloth-to-Skin Contact AO right along corset, keyhole, choker & stocking cuff borders
+    skin_comp::apply_garment_contact_ao(
+        m, 0u, body_skin_end,
+        [&](Vec3 p) noexcept -> float {
+            const float d_choker = std::fabs(p.y - 1.388f);
+            const float d_belt   = std::fabs(p.y - 0.968f);
+            const float d_cuff   = std::fabs(p.y - (p.x >= 0.0f ? 0.573f : 0.597f));
+            return std::fmin(d_choker, std::fmin(d_belt, d_cuff));
+        },
+        0.016f, 0.11f, false);
+
+    // Disable legacy bunny fishnets on lower body (Lilith uses sculpted 3D Fresnel sheer stockings!)
+    for (std::size_t i = 0; i < body_skin_end; ++i) {
+        auto& v = m.vertices[i];
+        if (v.uv.x > 0.5f && v.uv.x <= 1.5f && v.pos.y < 0.985f) {
+            v.uv = {1.0f, 0.95f};
+        }
+    }
+
+    const float cuff_inset = ctx.compression.query_band_groove_depth(ctx.compression_bands, "stocking_cuff");
+
     // 2. Opaque Cutout Bodice, Halter Choker, Gold Spine Chain, Underskirt, Sculpted Stockings, Wing Skeletons & Tail
     append_succubus_bodice_and_cutouts(m, base_body, gp, sp);
-    append_underskirt_stockings_and_boots(m, gp, sp);
+    append_underskirt_stockings_and_boots(m, gp, sp, cuff_inset);
     const WingFrameData wf = append_wings_skeleton_and_tail(m, gp, sp);
 
     // Build sheer tulle veil & wing membranes in canonical space, stored aside so they emit STRICTLY LAST!

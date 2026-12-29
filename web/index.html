@@ -141,11 +141,71 @@
     #dev-channel-badge {
       position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: 14px;
       padding: 4px 10px; border-radius: 99px; font-size: 11px; font-weight: 800;
-      letter-spacing: 1.4px; color: #0e1915;
+      letter-spacing: 1.2px; color: #0e1915;
       background: linear-gradient(90deg, #52e5f5 0%, #f5c838 100%);
       border: 1px solid rgba(255, 255, 255, 0.55);
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
-      display: none; z-index: 45; pointer-events: none;
+      display: none; z-index: 45; pointer-events: auto; cursor: pointer;
+    }
+    /* Lightweight In-Game Dev Console / Command Panel (` / ~ or F10) */
+    #dev-console-panel {
+      position: fixed; top: max(16px, env(safe-area-inset-top)); right: 16px;
+      width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 32px);
+      background: rgba(11, 16, 24, 0.94);
+      border: 1.5px solid rgba(82, 229, 245, 0.65);
+      border-radius: 13px; padding: 12px 14px;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(10px);
+      display: none; flex-direction: column; gap: 9px;
+      z-index: 55; pointer-events: auto; user-select: text;
+      color: #e6f0f8; font-size: 12px;
+    }
+    #dev-console-panel.open { display: flex; }
+    .dc-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      border-bottom: 1px solid rgba(164, 184, 218, 0.18); padding-bottom: 7px;
+    }
+    .dc-title { font-weight: 800; font-size: 13.5px; color: var(--cyan); letter-spacing: 0.4px; }
+    .dc-sec-label {
+      font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.9px;
+      color: #93a7be; display: flex; align-items: center; justify-content: space-between;
+    }
+    .dc-btn-row { display: flex; flex-wrap: wrap; gap: 5px; }
+    .dc-chip {
+      background: rgba(24, 34, 48, 0.92); color: #dce8f5;
+      border: 1px solid rgba(140, 170, 200, 0.28); border-radius: 7px;
+      padding: 5px 8px; font-size: 11px; font-weight: 700; cursor: pointer;
+      transition: border-color 0.1s ease, background 0.1s ease;
+    }
+    .dc-chip:hover { border-color: var(--cyan); background: rgba(38, 56, 76, 0.96); }
+    .dc-chip.active { background: rgba(82, 229, 245, 0.22); border-color: var(--cyan); color: #bdf7ff; }
+    .dc-chip.gold { background: rgba(245, 200, 56, 0.20); border-color: rgba(245, 200, 56, 0.72); color: #ffe788; }
+    .dc-chip.studio {
+      background: linear-gradient(90deg, rgba(82, 229, 245, 0.25) 0%, rgba(245, 200, 56, 0.22) 100%);
+      border-color: var(--cyan); color: #eefaff;
+    }
+    .dc-slider-row { display: flex; align-items: center; gap: 8px; }
+    .dc-slider-row input[type="range"] { flex: 1; accent-color: var(--cyan); cursor: pointer; }
+    #dc-log {
+      background: rgba(6, 9, 14, 0.90); border: 1px solid rgba(140, 170, 200, 0.20);
+      border-radius: 8px; padding: 7px 9px; height: 118px; overflow-y: auto;
+      font-family: ui-monospace, Consolas, monospace; font-size: 11px; line-height: 1.42;
+      color: #c2dce8; white-space: pre-wrap; word-break: break-word;
+    }
+    .dc-log-err { color: #ff8c86; }
+    .dc-log-cmd { color: #f5c838; }
+    .dc-input-row { display: flex; gap: 6px; }
+    #dc-cmd-input {
+      flex: 1; background: rgba(6, 9, 14, 0.96); color: #f6fbff;
+      border: 1.5px solid rgba(82, 229, 245, 0.48); border-radius: 7px;
+      padding: 6px 9px; font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+      outline: none; user-select: text;
+    }
+    #dc-cmd-input:focus { border-color: var(--cyan); }
+    #dc-studio-note {
+      display: none; font-size: 11px; line-height: 1.4; padding: 6px 8px;
+      border-radius: 7px; background: rgba(245, 200, 56, 0.12);
+      border: 1px solid rgba(245, 200, 56, 0.45); color: #ffe699;
     }
     #style-badge {
       display: inline-flex; align-items: center; justify-content: center;
@@ -390,8 +450,59 @@
     </div>
   </div>
 
-  <!-- Subtle DEV Channel Indicator (visible ONLY when served under /dev/) -->
-  <div id="dev-channel-badge">DEV PREVIEW</div>
+  <!-- Subtle DEV Channel Indicator & Quick Dev Console Toggle (visible on /dev/ & localhost) -->
+  <button id="dev-channel-badge" type="button" onclick="toggleDevConsole()" title="Toggle In-Game Dev Console (` or F10)">DEV · Console (`)</button>
+
+  <!-- Lightweight In-Game Dev Console / Command Panel (` / ~ or F10) -->
+  <div id="dev-console-panel" role="dialog" aria-label="In-Game Dev Console">
+    <div class="dc-head">
+      <span class="dc-title" id="dc-title">DEV CONSOLE (` / F10)</span>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <button id="btn-dc-studio" type="button" class="dc-chip studio" onclick="openCharacterStudioFromConsole()">Character Studio</button>
+        <button id="btn-dc-close" type="button" class="dc-chip" onclick="setDevConsoleOpen(false)">✕</button>
+      </div>
+    </div>
+    <div id="dc-studio-note"></div>
+
+    <div class="dc-sec-label">
+      <span>ANOMALY LEVEL</span>
+      <span id="dc-anom-readout" style="color:#f5c838;font-family:monospace;">0.00 (Stage 0 · Auto)</span>
+    </div>
+    <div class="dc-slider-row">
+      <input id="dc-anom-slider" type="range" min="0" max="1" step="0.01" value="0" oninput="onDevAnomalySlider(this.value)" />
+    </div>
+    <div class="dc-btn-row">
+      <button type="button" class="dc-chip" onclick="execDevCmd('anomaly 0.0')">0.0</button>
+      <button type="button" class="dc-chip" onclick="execDevCmd('anomaly 0.35')">0.35</button>
+      <button type="button" class="dc-chip" onclick="execDevCmd('anomaly 0.65')">0.65</button>
+      <button type="button" class="dc-chip" onclick="execDevCmd('anomaly 1.0')">1.0</button>
+      <button id="btn-dc-anom-auto" type="button" class="dc-chip active" onclick="execDevCmd('anomaly auto')">Reset to Auto</button>
+    </div>
+
+    <div class="dc-sec-label"><span>VENUE / THEME &amp; VEHICLE</span><span id="dc-venue-cur" style="color:#52e5f5;"></span></div>
+    <div class="dc-btn-row">
+      <button type="button" class="dc-chip dc-venue-btn" data-venue="institutional_office_v1" onclick="execDevCmd('venue office')">Office</button>
+      <button type="button" class="dc-chip dc-venue-btn" data-venue="retro_school_90s_v1" onclick="execDevCmd('venue school')">90s School</button>
+      <button type="button" class="dc-chip dc-venue-btn" data-venue="cyber_nightclub_v1" onclick="execDevCmd('venue nightclub')">Nightclub</button>
+      <button type="button" class="dc-chip dc-venue-btn" data-venue="comic_con_v1" onclick="execDevCmd('venue comic_con')">Comic-Con</button>
+      <button type="button" class="dc-chip dc-venue-btn" data-venue="urban_circuit_v1" onclick="execDevCmd('venue urban')">Urban Circuit</button>
+      <button id="btn-dc-car" type="button" class="dc-chip gold" onclick="execDevCmd('car')">Toggle Car</button>
+    </div>
+
+    <div class="dc-sec-label"><span>URBAN ANOMALY CLUES &amp; FINALE</span><span id="dc-clues-cur" style="color:#38e078;">0/7</span></div>
+    <div class="dc-btn-row">
+      <button type="button" class="dc-chip" onclick="execDevCmd('clues next')">Discover Next Clue</button>
+      <button type="button" class="dc-chip" onclick="execDevCmd('clues all')">Unlock All 7 Clues</button>
+      <button type="button" class="dc-chip" onclick="execDevCmd('clues reset')">Reset Clues</button>
+      <button type="button" class="dc-chip gold" onclick="execDevCmd('dawn')">Launch Dawn Exit 8</button>
+    </div>
+
+    <div id="dc-log"></div>
+    <div class="dc-input-row">
+      <input id="dc-cmd-input" type="text" placeholder="help | anomaly 0.70 | venue urban | clues all | dawn | car | character" autocomplete="off" spellcheck="false" />
+      <button id="btn-dc-run" type="button" class="dc-chip active" onclick="submitDevCmdInput()">Run</button>
+    </div>
+  </div>
 
   <!-- Dedicated Unobstructed Hold-It Tension Gauge (Cleanly positioned below #hud-top!) -->
   <div id="hud-hold-wrap">
@@ -631,7 +742,8 @@
     window.addEventListener('touchend', resumeWebAudioOnGesture, { passive: true });
     window.addEventListener('pointerup', resumeWebAudioOnGesture, { passive: true });
 
-    const IS_DEV_CHANNEL = /(?:^|\/)dev(?:\/|$)/.test(window.location.pathname);
+    const IS_DEV_CHANNEL = /(?:^|\/)dev(?:\/|$)/.test(window.location.pathname) ||
+      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
     window.__gpIsDevChannel = IS_DEV_CHANNEL;
     if (IS_DEV_CHANNEL) {
       const devBadge = document.getElementById('dev-channel-badge');
@@ -922,9 +1034,162 @@
       }
     });
 
-    // Keyboard shortcuts: Esc closes open Web modals cleanly; quiet F9 toggles 9:16 dev safe-frame
+    // =========================================================================
+    // Phase 4: In-Game Dev Console / Command Panel (` / ~ or F10)
+    // =========================================================================
+    let devConsoleOpen = false;
+    const devCmdHistory = [];
+    let devCmdHistIdx = -1;
+
+    function isLocalDevHost() {
+      const h = (location && location.hostname) || '';
+      return h === 'localhost' || h === '127.0.0.1' || h === '[::1]';
+    }
+
+    function appendDevLog(text, cls = '') {
+      const box = document.getElementById('dc-log');
+      if (!box) return;
+      const div = document.createElement('div');
+      if (cls) div.className = cls;
+      div.textContent = text;
+      box.appendChild(div);
+      while (box.childNodes.length > 80) box.removeChild(box.firstChild);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function openCharacterStudioFromConsole() {
+      const note = document.getElementById('dc-studio-note');
+      if (isLocalDevHost()) {
+        if (note) note.style.display = 'none';
+        appendDevLog('Opening local Character Studio -> /character/');
+        window.open('/character/', '_blank');
+      } else {
+        const msg = 'Character Studio is local-only (omitted from public GitHub Pages). Run `python tools/serve_local.py --dir build-web --port 8080` and open http://localhost:8080/character/';
+        if (note) {
+          note.textContent = msg;
+          note.style.display = 'block';
+        }
+        appendDevLog(msg, 'dc-log-cmd');
+      }
+    }
+
+    function setDevConsoleOpen(open) {
+      devConsoleOpen = Boolean(open);
+      const panel = document.getElementById('dev-console-panel');
+      if (panel) panel.classList.toggle('open', devConsoleOpen);
+      if (engineReady && window.Module && Module._gp_web_set_console_open) {
+        Module._gp_web_set_console_open(devConsoleOpen ? 1 : 0);
+      }
+      if (devConsoleOpen) {
+        releaseBrowserPointerLockIfNeeded();
+        const box = document.getElementById('dc-log');
+        if (box && box.childNodes.length === 0) {
+          appendDevLog('Dev Console ready. Type "help" or use quick controls above.');
+        }
+        const inp = document.getElementById('dc-cmd-input');
+        if (inp) setTimeout(() => inp.focus(), 10);
+      }
+    }
+
+    function toggleDevConsole() {
+      setDevConsoleOpen(!devConsoleOpen);
+    }
+
+    function execDevCmd(rawCmd) {
+      const cmd = String(rawCmd || '').trim();
+      if (!cmd) return null;
+      appendDevLog('> ' + cmd, 'dc-log-cmd');
+      if (!engineReady || !window.Module || !Module._gp_web_exec_dev_command) {
+        appendDevLog('Engine not ready yet.', 'dc-log-err');
+        return null;
+      }
+      try {
+        const raw = Module.ccall('gp_web_exec_dev_command', 'string', ['string'], [cmd]);
+        const res = JSON.parse(raw);
+        if (res.clear_log) {
+          const box = document.getElementById('dc-log');
+          if (box) box.innerHTML = '';
+        }
+        if (res.output) appendDevLog(res.output, res.ok ? '' : 'dc-log-err');
+        if (res.open_character_studio) openCharacterStudioFromConsole();
+        return res;
+      } catch (err) {
+        appendDevLog('Exec error: ' + String(err), 'dc-log-err');
+        return null;
+      }
+    }
+
+    function onDevAnomalySlider(val) {
+      const n = Number(val);
+      if (!Number.isFinite(n) || !engineReady || !window.Module) return;
+      if (Module._gp_web_set_anomaly_level) {
+        Module._gp_web_set_anomaly_level(n);
+      }
+      const ro = document.getElementById('dc-anom-readout');
+      if (ro) ro.textContent = `${n.toFixed(2)} (Manual)`;
+    }
+
+    function submitDevCmdInput() {
+      const inp = document.getElementById('dc-cmd-input');
+      if (!inp) return;
+      const val = inp.value.trim();
+      if (!val) return;
+      devCmdHistory.push(val);
+      devCmdHistIdx = devCmdHistory.length;
+      inp.value = '';
+      execDevCmd(val);
+    }
+
+    const dcInpEl = document.getElementById('dc-cmd-input');
+    if (dcInpEl) {
+      dcInpEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submitDevCmdInput();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (devCmdHistory.length > 0) {
+            devCmdHistIdx = Math.max(0, devCmdHistIdx - 1);
+            dcInpEl.value = devCmdHistory[devCmdHistIdx] || '';
+          }
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (devCmdHistory.length > 0) {
+            devCmdHistIdx = Math.min(devCmdHistory.length, devCmdHistIdx + 1);
+            dcInpEl.value = devCmdHistory[devCmdHistIdx] || '';
+          }
+        }
+      });
+    }
+
+    window.__gpDevConsole = {
+      open: () => setDevConsoleOpen(true),
+      close: () => setDevConsoleOpen(false),
+      toggle: () => toggleDevConsole(),
+      exec: (cmd) => execDevCmd(cmd),
+      isOpen: () => devConsoleOpen,
+    };
+
+    // Keyboard shortcuts: ` / ~ or F10 toggles Dev Console; Esc closes Dev Console or Web modals; quiet F9 toggles 9:16 safe-frame
     window.addEventListener('keydown', e => {
       if (!engineReady) return;
+      if (e.key === '`' || e.key === '~' || e.code === 'Backquote' || e.key === 'F10') {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleDevConsole();
+        return;
+      }
+      if (devConsoleOpen) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          setDevConsoleOpen(false);
+          return;
+        }
+        // Keep typed characters strictly inside Dev Console input — NEVER leak to gameplay/SDL!
+        e.stopPropagation();
+        return;
+      }
       if (e.key === 'F9') {
         e.preventDefault();
         gpCall('gp_web_toggle_portrait');
@@ -943,7 +1208,7 @@
         else if (k === 'KeyJ') hitPianoLane(2);
         else if (k === 'KeyK') hitPianoLane(3);
       }
-    });
+    }, true);
 
     function hitPianoLane(lane) {
       if (!engineReady || !Module._gp_web_piano_lane_hit) return;
@@ -1738,6 +2003,32 @@
             }
           } else {
             pianoModal.style.display = 'none';
+          }
+
+          // Live In-Game Dev Console Readout Sync (when open)
+          if (devConsoleOpen) {
+            const al = Number(data.anomaly_level || 0);
+            const stg = Number(data.anomaly_stage || 0);
+            const isManual = Boolean(data.anomaly_override);
+            const sl = document.getElementById('dc-anom-slider');
+            if (sl && document.activeElement !== sl) sl.value = al.toFixed(2);
+            const ro = document.getElementById('dc-anom-readout');
+            if (ro) ro.textContent = `${al.toFixed(2)} (Stage ${stg} · ${isManual ? 'Manual' : 'Auto'})`;
+            const autoBtn = document.getElementById('btn-dc-anom-auto');
+            if (autoBtn) autoBtn.classList.toggle('active', !isManual);
+            const vCur = document.getElementById('dc-venue-cur');
+            if (vCur) vCur.textContent = data.theme_id || '';
+            document.querySelectorAll('.dc-venue-btn').forEach(b => {
+              b.classList.toggle('active', b.dataset.venue === data.theme_id);
+            });
+            const cCur = document.getElementById('dc-clues-cur');
+            if (cCur) cCur.textContent = `${data.urban_clues_found || 0}/7` + (data.exit8_unlocked ? ' · EXIT 8 OPEN' : '');
+            const carBtn = document.getElementById('btn-dc-car');
+            if (carBtn) {
+              carBtn.disabled = !data.car_present;
+              carBtn.style.opacity = data.car_present ? '1' : '0.45';
+              carBtn.classList.toggle('active', Boolean(data.in_vehicle));
+            }
           }
 
           lastModalBeat = data.beat;

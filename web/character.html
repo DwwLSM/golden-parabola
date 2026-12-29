@@ -265,12 +265,27 @@
     .grp-badge.custom { background: rgba(255, 110, 138, 0.18); color: #ff9ab0; }
     .grp-badge.body { background: rgba(56, 224, 120, 0.16); color: #7af5a8; }
     .grp-badge.pose { background: rgba(168, 130, 255, 0.20); color: #cbb2ff; }
+    .grp-badge.comp { background: rgba(255, 136, 178, 0.20); color: #ffb2cf; }
     .param-unit {
       font-size: 9.5px; color: var(--text-dim); font-weight: 500;
     }
     .param-row.custom-row input[type="range"].param-slider { accent-color: #ff6e8a; }
     .param-row.body-row input[type="range"].param-slider { accent-color: #38e078; }
     .param-row.pose-row input[type="range"].param-slider { accent-color: #b48aff; }
+    .param-row.comp-row input[type="range"].param-slider { accent-color: #ff88b2; }
+    .comp-band-box {
+      padding: 6px 8px; border-radius: 7px; background: rgba(12, 16, 24, 0.48);
+      border: 1px solid rgba(164, 184, 218, 0.12); display: flex; flex-direction: column; gap: 4px;
+    }
+    .comp-band-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .comp-band-label {
+      display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+      font-size: 11px; color: #dbe6f7; font-weight: 600;
+    }
+    .comp-band-box.modified .comp-band-label { color: var(--gold); }
+    .comp-band-box.modified .param-diff-btn { display: inline-flex; }
     .pose-subhead {
       font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
       color: var(--text-dim); padding-top: 6px; margin-top: 2px;
@@ -855,15 +870,20 @@
       customSchema: [],
       customDefaults: {},
       custom: {},
+      compressionSchema: [],
+      compressionDefaults: { enabled: true, global_strength: 1.0, bands: {} },
+      compression: { enabled: true, global_strength: 1.0, bands: {} },
       roster: [],
       stats: null,
     };
 
     const controlRefs = new Map();
     const customControlRefs = new Map();
+    const compressionControlRefs = new Map();
     const poseControlRefs = new Map();
     let geomDebounceTimer = null;
     let customDebounceTimer = null;
+    let compDebounceTimer = null;
     let toastTimer = null;
 
     function showToast(msg) {
@@ -902,6 +922,14 @@
       if (domain === 'pose') {
         if (!(key in POSE_DEFAULTS)) return false;
         return Math.abs(Number(state.pose[key]) - Number(POSE_DEFAULTS[key])) > 1e-4;
+      }
+      if (domain === 'compression') {
+        if (key === 'enabled') return Boolean(state.compression.enabled) !== Boolean(state.compressionDefaults.enabled);
+        if (key === 'global_strength') return Math.abs(Number(state.compression.global_strength) - Number(state.compressionDefaults.global_strength)) > 1e-4;
+        const d = state.compressionDefaults.bands[key];
+        const c = state.compression.bands[key];
+        if (!d || !c) return false;
+        return (Boolean(c.enabled) !== Boolean(d.enabled)) || (Math.abs(Number(c.strength) - Number(d.strength)) > 1e-4);
       }
       const cur = state[domain][key];
       const def = (domain === 'geom' ? state.geomDefaults : SHADER_DEFAULTS)[key];
@@ -945,6 +973,19 @@
         const ref = poseControlRefs.get(key);
         const disp = ref ? formatDisplayVal(ref.item, def) : String(def);
         showToast(`Reset pose.${key} → ${disp}`);
+        return;
+      }
+      if (domain === 'compression') {
+        if (key === 'enabled') {
+          state.compression.enabled = Boolean(state.compressionDefaults.enabled);
+        } else if (key === 'global_strength') {
+          state.compression.global_strength = Number(state.compressionDefaults.global_strength);
+        } else if (key in state.compressionDefaults.bands) {
+          state.compression.bands[key] = { ...state.compressionDefaults.bands[key] };
+        }
+        syncInputsFromState();
+        pushCompressionParamsImmediate();
+        showToast(`Reset compression.${key} to default`);
         return;
       }
       const def = (domain === 'geom' ? state.geomDefaults : SHADER_DEFAULTS)[key];
@@ -1032,6 +1073,49 @@
       const poseDet = document.getElementById('grp-pose-action');
       if (poseDet) poseDet.classList.toggle('has-modified', poseMod > 0 || state.pose_idle_anim);
 
+      // Skin Compression / Fit group
+      let compMod = 0;
+      if (state.compressionSchema.length > 0) {
+        const masterMod = isParamModified('compression', 'enabled');
+        const globalMod = isParamModified('compression', 'global_strength');
+        if (masterMod) { compMod++; totalMod++; }
+        if (globalMod) { compMod++; totalMod++; }
+        const mRef = compressionControlRefs.get('__master__');
+        if (mRef) {
+          mRef.row.classList.toggle('modified', masterMod);
+          if (mRef.diffBtn) {
+            mRef.diffBtn.innerHTML =
+              `<span>${state.compressionDefaults.enabled ? 'ON' : 'OFF'}</span><span class="diff-arrow">&rarr;</span><span class="diff-cur">${state.compression.enabled ? 'ON' : 'OFF'}</span><span class="diff-reset">&#8634;</span>`;
+          }
+        }
+        const gRef = compressionControlRefs.get('__global__');
+        if (gRef) {
+          gRef.row.classList.toggle('modified', globalMod);
+          if (gRef.diffBtn) {
+            gRef.diffBtn.innerHTML =
+              `<span>${Number(state.compressionDefaults.global_strength).toFixed(2)}</span><span class="diff-arrow">&rarr;</span><span class="diff-cur">${Number(state.compression.global_strength).toFixed(2)}</span><span class="diff-reset">&#8634;</span>`;
+          }
+        }
+        for (const def of state.compressionSchema) {
+          const bMod = isParamModified('compression', def.key);
+          if (bMod) { compMod++; totalMod++; }
+          const bRef = compressionControlRefs.get(def.key);
+          if (bRef && bRef.box) {
+            bRef.box.classList.toggle('modified', bMod);
+            if (bRef.diffBtn) {
+              const d = state.compressionDefaults.bands[def.key];
+              const c = state.compression.bands[def.key];
+              const dTxt = `${d.enabled ? 'ON' : 'OFF'} ${Number(d.strength).toFixed(2)}x`;
+              const cTxt = `${c.enabled ? 'ON' : 'OFF'} ${Number(c.strength).toFixed(2)}x`;
+              bRef.diffBtn.innerHTML =
+                `<span>${dTxt}</span><span class="diff-arrow">&rarr;</span><span class="diff-cur">${cTxt}</span><span class="diff-reset">&#8634;</span>`;
+            }
+          }
+        }
+        const compDet = document.getElementById('grp-skin-compression');
+        if (compDet) compDet.classList.toggle('has-modified', compMod > 0);
+      }
+
       document.getElementById('mod-counter').textContent =
         totalMod === 0 ? '0 modified' : `${totalMod} modified`;
     }
@@ -1078,6 +1162,25 @@
       });
       const idleCb = document.getElementById('ctrl-pose-idle-anim');
       if (idleCb) idleCb.checked = Boolean(state.pose_idle_anim);
+      // Sync Skin Compression controls
+      const cmRef = compressionControlRefs.get('__master__');
+      if (cmRef && cmRef.checkbox) cmRef.checkbox.checked = Boolean(state.compression.enabled);
+      const cgRef = compressionControlRefs.get('__global__');
+      if (cgRef) {
+        cgRef.slider.value = String(state.compression.global_strength);
+        cgRef.num.value = Number(state.compression.global_strength).toFixed(2);
+      }
+      for (const def of state.compressionSchema) {
+        const bRef = compressionControlRefs.get(def.key);
+        const bVal = state.compression.bands[def.key];
+        if (bRef && bVal) {
+          bRef.checkbox.checked = Boolean(bVal.enabled);
+          bRef.slider.value = String(bVal.strength);
+          bRef.num.value = Number(bVal.strength).toFixed(2);
+          bRef.slider.disabled = !state.compression.enabled || !bVal.enabled;
+          bRef.num.disabled = !state.compression.enabled || !bVal.enabled;
+        }
+      }
       // Sync top toggles & debug mode buttons
       document.querySelectorAll('#debug-views .tb-btn').forEach((b) => {
         b.classList.toggle('active', Number(b.dataset.debug) === Number(state.shader.debug_view));
@@ -1169,6 +1272,219 @@
     function scheduleCustomRebuild() {
       clearTimeout(customDebounceTimer);
       customDebounceTimer = setTimeout(pushCustomParamsImmediate, 100);
+    }
+
+    function pushCompressionParamsImmediate() {
+      clearTimeout(compDebounceTimer);
+      compDebounceTimer = null;
+      if (!state.ready || !window.Module || !window.Module._gp_studio_set_compression_params) return;
+      window.Module.ccall('gp_studio_set_compression_params', null, ['string'], [JSON.stringify(state.compression)]);
+      refreshStats();
+    }
+
+    function scheduleCompressionRebuild() {
+      clearTimeout(compDebounceTimer);
+      compDebounceTimer = setTimeout(pushCompressionParamsImmediate, 80);
+    }
+
+    function rebuildCompressionPanelDom(schema, currentValues) {
+      const mount = document.getElementById('compression-params-mount');
+      if (!mount) return;
+      mount.innerHTML = '';
+      compressionControlRefs.clear();
+
+      const arr = Array.isArray(schema) ? schema : [];
+      state.compressionSchema = arr;
+      state.compressionDefaults = { enabled: true, global_strength: 1.0, bands: {} };
+      state.compression = {
+        enabled: (currentValues && typeof currentValues.enabled === 'boolean') ? currentValues.enabled : true,
+        global_strength: (currentValues && typeof currentValues.global_strength === 'number') ? Number(currentValues.global_strength) : 1.0,
+        bands: {},
+      };
+
+      if (arr.length === 0) {
+        updateModifiedBadges();
+        return;
+      }
+
+      for (const def of arr) {
+        state.compressionDefaults.bands[def.key] = {
+          enabled: Boolean(def.default_enabled),
+          strength: Number(def.default_strength ?? 1.0),
+        };
+        const curBand = (currentValues && currentValues.bands && currentValues.bands[def.key]) || null;
+        state.compression.bands[def.key] = {
+          enabled: curBand ? Boolean(curBand.enabled) : Boolean(def.default_enabled),
+          strength: curBand ? Number(curBand.strength) : Number(def.default_strength ?? 1.0),
+        };
+      }
+
+      const det = document.createElement('details');
+      det.className = 'param-group';
+      det.id = 'grp-skin-compression';
+      det.open = true;
+
+      const sum = document.createElement('summary');
+      sum.innerHTML = `<span>Skin Compression / Fit</span><span class="grp-meta"><span class="mod-dot"></span><span class="grp-badge comp">${arr.length} Bands</span></span>`;
+      det.appendChild(sum);
+
+      const body = document.createElement('div');
+      body.className = 'param-body';
+
+      // Master Enable Toggle
+      {
+        const wrap = document.createElement('div');
+        wrap.className = 'toggle-wrap';
+        const row = document.createElement('div');
+        row.className = 'toggle-row';
+        const lbl = document.createElement('label');
+        lbl.htmlFor = 'ctrl-comp-enabled';
+        lbl.textContent = 'Enable Skin Compression';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.id = 'ctrl-comp-enabled';
+        cb.checked = Boolean(state.compression.enabled);
+        cb.addEventListener('change', () => {
+          state.compression.enabled = cb.checked;
+          syncInputsFromState();
+          pushCompressionParamsImmediate();
+        });
+        const diffBtn = document.createElement('button');
+        diffBtn.type = 'button';
+        diffBtn.className = 'param-diff-btn';
+        diffBtn.addEventListener('click', () => resetSingleParam('compression', 'enabled'));
+        row.appendChild(lbl);
+        row.appendChild(cb);
+        wrap.appendChild(row);
+        wrap.appendChild(diffBtn);
+        body.appendChild(wrap);
+        compressionControlRefs.set('__master__', { row: wrap, checkbox: cb, diffBtn });
+      }
+
+      // Global Strength Slider [0.00 .. 2.50]
+      {
+        const row = document.createElement('div');
+        row.className = 'param-row comp-row';
+        const head = document.createElement('div');
+        head.className = 'param-head';
+        const nameEl = document.createElement('span');
+        nameEl.className = 'param-name';
+        nameEl.innerHTML = `global_strength <span class="param-unit">(x)</span>`;
+        const num = document.createElement('input');
+        num.type = 'number';
+        num.className = 'param-val-input';
+        num.id = 'num-comp-global';
+        num.min = '0.00'; num.max = '2.50'; num.step = '0.05';
+        num.value = Number(state.compression.global_strength).toFixed(2);
+        const diffBtn = document.createElement('button');
+        diffBtn.type = 'button';
+        diffBtn.className = 'param-diff-btn';
+        diffBtn.addEventListener('click', () => resetSingleParam('compression', 'global_strength'));
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.className = 'param-slider';
+        slider.id = 'slider-comp-global';
+        slider.min = '0.00'; slider.max = '2.50'; slider.step = '0.05';
+        slider.value = String(state.compression.global_strength);
+        const applyGlobal = (raw, imm) => {
+          let v = Number(raw);
+          if (!Number.isFinite(v)) return;
+          v = Math.max(0.0, Math.min(2.5, v));
+          state.compression.global_strength = v;
+          slider.value = String(v);
+          num.value = v.toFixed(2);
+          updateModifiedBadges();
+          if (imm) pushCompressionParamsImmediate();
+          else scheduleCompressionRebuild();
+        };
+        slider.addEventListener('input', () => applyGlobal(slider.value, false));
+        slider.addEventListener('change', () => applyGlobal(slider.value, true));
+        slider.addEventListener('dblclick', () => resetSingleParam('compression', 'global_strength'));
+        num.addEventListener('change', () => applyGlobal(num.value, true));
+        head.appendChild(nameEl);
+        head.appendChild(num);
+        row.appendChild(head);
+        row.appendChild(diffBtn);
+        row.appendChild(slider);
+        body.appendChild(row);
+        compressionControlRefs.set('__global__', { row, slider, num, diffBtn });
+      }
+
+      // Per-Band Independent Controls
+      for (const def of arr) {
+        const bVal = state.compression.bands[def.key];
+        const box = document.createElement('div');
+        box.className = 'comp-band-box';
+        box.dataset.compBand = def.key;
+
+        const head = document.createElement('div');
+        head.className = 'comp-band-head';
+
+        const lbl = document.createElement('label');
+        lbl.className = 'comp-band-label';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.id = `ctrl-comp-band-${def.key}`;
+        cb.checked = Boolean(bVal.enabled);
+        cb.addEventListener('change', () => {
+          state.compression.bands[def.key].enabled = cb.checked;
+          syncInputsFromState();
+          pushCompressionParamsImmediate();
+        });
+        const span = document.createElement('span');
+        span.textContent = def.label || def.key;
+        span.title = `${def.key} (baseline ${Number(def.depth_mm || 4).toFixed(1)} mm)`;
+        lbl.appendChild(cb);
+        lbl.appendChild(span);
+
+        const num = document.createElement('input');
+        num.type = 'number';
+        num.className = 'param-val-input';
+        num.id = `num-comp-band-${def.key}`;
+        num.min = '0.00'; num.max = '2.50'; num.step = '0.05';
+        num.value = Number(bVal.strength).toFixed(2);
+
+        const diffBtn = document.createElement('button');
+        diffBtn.type = 'button';
+        diffBtn.className = 'param-diff-btn';
+        diffBtn.addEventListener('click', () => resetSingleParam('compression', def.key));
+
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.className = 'param-slider';
+        slider.id = `slider-comp-band-${def.key}`;
+        slider.min = '0.00'; slider.max = '2.50'; slider.step = '0.05';
+        slider.value = String(bVal.strength);
+        slider.style.accentColor = '#ff88b2';
+
+        const applyBand = (raw, imm) => {
+          let v = Number(raw);
+          if (!Number.isFinite(v)) return;
+          v = Math.max(0.0, Math.min(2.5, v));
+          state.compression.bands[def.key].strength = v;
+          slider.value = String(v);
+          num.value = v.toFixed(2);
+          updateModifiedBadges();
+          if (imm) pushCompressionParamsImmediate();
+          else scheduleCompressionRebuild();
+        };
+        slider.addEventListener('input', () => applyBand(slider.value, false));
+        slider.addEventListener('change', () => applyBand(slider.value, true));
+        slider.addEventListener('dblclick', () => resetSingleParam('compression', def.key));
+        num.addEventListener('change', () => applyBand(num.value, true));
+
+        head.appendChild(lbl);
+        head.appendChild(num);
+        box.appendChild(head);
+        box.appendChild(diffBtn);
+        box.appendChild(slider);
+        body.appendChild(box);
+        compressionControlRefs.set(def.key, { box, checkbox: cb, slider, num, diffBtn, def });
+      }
+
+      det.appendChild(body);
+      mount.appendChild(det);
+      syncInputsFromState();
     }
 
     function rebuildCustomParamsDom(schema, currentValues) {
@@ -1481,6 +1797,9 @@
       const customMount = document.createElement('div');
       customMount.id = 'custom-params-mount';
       container.appendChild(customMount);
+      const compMount = document.createElement('div');
+      compMount.id = 'compression-params-mount';
+      container.appendChild(compMount);
       buildPosePanelDom(container);
       for (const grp of PARAM_GROUPS) {
         const det = document.createElement('details');
@@ -1704,7 +2023,7 @@
       const st = refreshStats();
       if (st) {
         state.geomDefaults = { ...GEOM_DEFAULTS };
-        if (id === 'kurenai_kunoichi') {
+        if (id === 'kurenai_kunoichi' || id === 'succubus_anomaly') {
           state.geomDefaults.spine_sway_x = 0.0;
           state.geomDefaults.spine_sway_z = 0.0;
         }
@@ -1714,6 +2033,7 @@
           }
         }
         rebuildCustomParamsDom(st.custom_schema || [], st.custom || {});
+        rebuildCompressionPanelDom(st.compression_schema || [], st.compression || {});
         syncInputsFromState();
       }
       const wbScroll = document.getElementById('wb-scroll');
@@ -1803,6 +2123,14 @@
         }
         lines.push('};');
       }
+      if (state.compressionSchema.length > 0) {
+        lines.push('', `// Selective Skin Compression (${state.character_id}):`);
+        lines.push(`//   enabled=${state.compression.enabled}, global_strength=${formatFloatCpp(state.compression.global_strength, 2)}`);
+        for (const def of state.compressionSchema) {
+          const b = state.compression.bands[def.key];
+          if (b) lines.push(`//   band["${def.key}"] = { .enabled = ${b.enabled ? 'true' : 'false'}, .strength = ${formatFloatCpp(b.strength, 2)} }`);
+        }
+      }
       lines.push(`// Studio Lighting: azimuth=${state.shader.light_azimuth_deg} deg, elevation=${state.shader.light_elevation_deg} deg, preset=${state.shader.light_preset}`);
       const text = lines.join('\n');
       window.__gpStudioLastCppExport = text;
@@ -1819,6 +2147,11 @@
         geom: { ...state.geom },
         shader: { ...state.shader },
         custom: { ...state.custom },
+        compression: {
+          enabled: Boolean(state.compression.enabled),
+          global_strength: Number(state.compression.global_strength),
+          bands: JSON.parse(JSON.stringify(state.compression.bands || {})),
+        },
         pose: { ...state.pose },
         pose_idle_anim: Boolean(state.pose_idle_anim),
       };
@@ -1864,12 +2197,26 @@
         const stAfterSel = refreshStats();
         if (stAfterSel) {
           rebuildCustomParamsDom(stAfterSel.custom_schema || [], stAfterSel.custom || {});
+          rebuildCompressionPanelDom(stAfterSel.compression_schema || [], stAfterSel.compression || {});
         }
       }
       if (obj.custom && typeof obj.custom === 'object') {
         for (const def of state.customSchema) {
           if (def.key in obj.custom) {
             state.custom[def.key] = (def.kind === 'bool') ? Boolean(obj.custom[def.key]) : Number(obj.custom[def.key]);
+          }
+        }
+      }
+      if (obj.compression && typeof obj.compression === 'object') {
+        if (typeof obj.compression.enabled === 'boolean') state.compression.enabled = obj.compression.enabled;
+        if (typeof obj.compression.global_strength === 'number') state.compression.global_strength = Number(obj.compression.global_strength);
+        if (obj.compression.bands && typeof obj.compression.bands === 'object') {
+          for (const def of state.compressionSchema) {
+            const b = obj.compression.bands[def.key];
+            if (b && typeof b === 'object') {
+              if (typeof b.enabled === 'boolean') state.compression.bands[def.key].enabled = b.enabled;
+              if (typeof b.strength === 'number') state.compression.bands[def.key].strength = Number(b.strength);
+            }
           }
         }
       }
@@ -1884,6 +2231,7 @@
       if (state.ready && window.Module) {
         pushGeomParamsImmediate();
         pushCustomParamsImmediate();
+        pushCompressionParamsImmediate();
         pushPoseParams();
         pushShaderParams();
       }
@@ -1979,7 +2327,10 @@
       if (state.ready && window.Module) {
         window.Module._gp_studio_reset_defaults();
         const st = refreshStats();
-        if (st) rebuildCustomParamsDom(st.custom_schema || [], st.custom || {});
+        if (st) {
+          rebuildCustomParamsDom(st.custom_schema || [], st.custom || {});
+          rebuildCompressionPanelDom(st.compression_schema || [], st.compression || {});
+        }
       }
       showToast('Reset all params to defaults');
     });
@@ -2266,6 +2617,11 @@
         geom: { ...state.geom },
         shader: { ...state.shader },
         custom: { ...state.custom },
+        compression: {
+          enabled: Boolean(state.compression.enabled),
+          global_strength: Number(state.compression.global_strength),
+          bands: JSON.parse(JSON.stringify(state.compression.bands || {})),
+        },
         pose: { ...state.pose },
         pose_preset: state.pose_preset,
         pose_idle_anim: Boolean(state.pose_idle_anim),
@@ -2295,6 +2651,33 @@
       resetPose: () => { resetPoseOnly(); return refreshStats(); },
       getCustomSchema: () => state.customSchema.map((d) => ({ ...d })),
       getCustom: () => ({ ...state.custom }),
+      getCompression: () => JSON.parse(JSON.stringify(state.compression)),
+      setCompression: (partial) => {
+        if (partial && typeof partial === 'object') {
+          if (typeof partial.enabled === 'boolean') state.compression.enabled = partial.enabled;
+          if (typeof partial.global_strength === 'number') state.compression.global_strength = Math.max(0, Math.min(2.5, Number(partial.global_strength)));
+          if (partial.bands && typeof partial.bands === 'object') {
+            for (const [k, bv] of Object.entries(partial.bands)) {
+              if (k in state.compression.bands && bv && typeof bv === 'object') {
+                if (typeof bv.enabled === 'boolean') state.compression.bands[k].enabled = bv.enabled;
+                if (typeof bv.strength === 'number') state.compression.bands[k].strength = Math.max(0, Math.min(2.5, Number(bv.strength)));
+              }
+            }
+          }
+        }
+        syncInputsFromState();
+        pushCompressionParamsImmediate();
+        return refreshStats();
+      },
+      resetCompression: () => {
+        if (state.ready && window.Module && window.Module._gp_studio_reset_compression) {
+          window.Module._gp_studio_reset_compression();
+          const st = refreshStats();
+          if (st) rebuildCompressionPanelDom(st.compression_schema || [], st.compression || {});
+          return st;
+        }
+        return refreshStats();
+      },
       setCustom: (partial) => {
         if (partial && typeof partial === 'object') {
           for (const [k, v] of Object.entries(partial)) {
@@ -2454,6 +2837,7 @@
       const initStats = refreshStats();
       if (initStats) {
         rebuildCustomParamsDom(initStats.custom_schema || [], initStats.custom || {});
+        rebuildCompressionPanelDom(initStats.compression_schema || [], initStats.compression || {});
       }
       console.info('[Golden Parabola Character Studio] Ready! Run gpStudio.help() in DevTools for live body, outfit & camera API.');
 

@@ -40,6 +40,7 @@
 #include "app/bunny_head_hair.hpp"
 #include "app/bunny_sdf_body.hpp"
 #include "app/exterior_mesh_builder.hpp"
+#include "app/skin_compression.hpp"
 #include "rhi/rhi.hpp"
 
 #include <nlohmann/json.hpp>
@@ -117,6 +118,9 @@ struct CharacterBuildContext {
     bunny_sdf::BakeStats* out_bake_stats{nullptr};
     // Active per-character custom parameter overrides (zero heap allocation)
     std::span<const CharacterCustomParamValue> custom_params{};
+    // Active selective skin compression parameters & per-character band specs
+    skin_comp::SkinCompressionParams compression{};
+    std::span<const skin_comp::CompressionBandDef> compression_bands{};
 
     [[nodiscard]] float custom_param(std::string_view key, float fallback) const noexcept {
         for (const auto& kv : custom_params) {
@@ -154,6 +158,7 @@ struct CharacterSpec {
     uint8_t face_variant{0}; // 0 = porcelain-blue, 1 = warm-amber, 2 = warm-brown, 3 = Lilith crimson-gold
     std::span<const CharacterParamDef> custom_params{};
     uint8_t default_face_gen{0}; // 0 = ClassicAnime (bit-exact baseline), 1 = NextGenAnime
+    std::span<const skin_comp::CompressionBandDef> compression_bands{};
 };
 
 } // namespace gp::app
@@ -229,6 +234,36 @@ inline constexpr std::array<CharacterParamDef, 9> kSuccubusCustomParams = {{
     {"hair_length",     "Flowing Hair Length","Hair",                0.30f,   2.60f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
 }};
 
+// =============================================================================
+// Selective Opt-In Skin Compression Band Registrations (Per Character!)
+// =============================================================================
+inline constexpr std::array<skin_comp::CompressionBandDef, 2> kAnimeBunnyCompressionBands = {{
+    {"bodysuit_top",  "Bodysuit Neckline Rim", skin_comp::BandRegion::BodysuitTopCut,
+     1.22f, -1.0f, 0.010f, 0.024f, 0.0036f, 0.44f, 0.28f, 0.080f, 0.0f, kPi + 1.0f, false, false, 1.0f},
+    {"bodysuit_legs", "Bodysuit High-Cut Legs", skin_comp::BandRegion::BodysuitLegCut,
+     0.82f, -1.0f, 0.010f, 0.024f, 0.0038f, 0.36f, 0.42f, 0.085f, 0.0f, kPi + 1.0f, false, false, 1.0f},
+}};
+
+inline constexpr std::array<skin_comp::CompressionBandDef, 2> kKurenaiCompressionBands = {{
+    {"obi_waist", "Obi Sash Waist Rim", skin_comp::BandRegion::TorsoY,
+     1.016f, -1.0f, 0.044f, 0.032f, 0.0044f, 0.44f, 0.42f, 0.090f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+    {"armbands",  "Upper Armbands",     skin_comp::BandRegion::BothArmsY,
+     1.258f, -1.0f, 0.014f, 0.022f, 0.0034f, 0.40f, 0.38f, 0.080f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+}};
+
+inline constexpr std::array<skin_comp::CompressionBandDef, 5> kSuccubusCompressionBands = {{
+    {"stocking_cuff",    "Thigh-High Stocking Cuffs", skin_comp::BandRegion::BothLegsY,
+     0.597f, 0.573f, 0.011f, 0.032f, 0.0048f, 0.46f, 0.34f, 0.100f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+    {"garter_straps",    "Garter Straps",             skin_comp::BandRegion::BothLegsY,
+     0.735f, 0.720f, 0.009f, 0.022f, 0.0030f, 0.38f, 0.36f, 0.075f, 1.10f, 0.95f, false, true, 1.0f},
+    {"corset_top",       "Corset Top Rim",            skin_comp::BandRegion::TorsoY,
+     1.248f, -1.0f,  0.011f, 0.026f, 0.0034f, 0.44f, 0.28f, 0.080f, 0.0f, 1.35f, false, true, 1.0f},
+    {"corset_waist",     "Corset Waist Belt",         skin_comp::BandRegion::TorsoY,
+     0.968f, -1.0f,  0.018f, 0.030f, 0.0048f, 0.42f, 0.44f, 0.095f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+    {"side_back_straps", "Side-Waist & Back Straps",  skin_comp::BandRegion::TorsoY,
+     1.046f, -1.0f,  0.013f, 0.024f, 0.0035f, 0.38f, 0.38f, 0.085f, 1.95f, 1.25f, true, true, 1.0f},
+}};
+
 [[nodiscard]] constexpr bunny_sdf::CharacterGeomParams make_kurenai_default_geom() noexcept {
     bunny_sdf::CharacterGeomParams g{};
     g.body.spine_sway_x = 0.0f;
@@ -268,11 +303,14 @@ namespace detail {
     custom.stocking_enabled  = ctx.custom_bool("stocking_enabled",   true);
     custom.stocking_density  = ctx.custom_param("stocking_density",  1.00f);
 
+    const std::span<const skin_comp::CompressionBandDef> bands =
+        ctx.compression_bands.empty() ? std::span<const skin_comp::CompressionBandDef>(kAnimeBunnyCompressionBands) : ctx.compression_bands;
+
     if (ctx.cached_sdf_base) {
-        return bunny_head::assemble_stylized_bunny_from_base(*ctx.cached_sdf_base, recipe, gp, custom);
+        return bunny_head::assemble_stylized_bunny_from_base(*ctx.cached_sdf_base, recipe, gp, custom, bands, ctx.compression);
     }
     const MeshData base = bunny_sdf::bake_body_surface_nets(ctx.out_bake_stats, gp);
-    return bunny_head::assemble_stylized_bunny_from_base(base, recipe, gp, custom);
+    return bunny_head::assemble_stylized_bunny_from_base(base, recipe, gp, custom, bands, ctx.compression);
 }
 
 [[nodiscard]] inline MeshData build_char_anime_straight_drop(const CharacterBuildContext& ctx) {
@@ -319,7 +357,9 @@ inline constexpr std::array<CharacterSpec, 14> kCharacterRegistry = {{
         rhi::CharacterShaderParams{},
         &detail::build_char_anime_straight_drop,
         0,
-        kAnimeBunnyCustomParams
+        kAnimeBunnyCustomParams,
+        0,
+        kAnimeBunnyCompressionBands
     },
     {
         "anime_high_scoop",
@@ -338,7 +378,9 @@ inline constexpr std::array<CharacterSpec, 14> kCharacterRegistry = {{
         rhi::CharacterShaderParams{},
         &detail::build_char_anime_high_scoop,
         0,
-        kAnimeBunnyCustomParams
+        kAnimeBunnyCustomParams,
+        0,
+        kAnimeBunnyCompressionBands
     },
     {
         "classic_deadpan",
@@ -538,7 +580,8 @@ inline constexpr std::array<CharacterSpec, 14> kCharacterRegistry = {{
         &kurenai::build_kurenai_kunoichi,
         1,
         kKurenaiCustomParams,
-        0
+        0,
+        kKurenaiCompressionBands
     },
     {
         "succubus_anomaly",
@@ -558,7 +601,8 @@ inline constexpr std::array<CharacterSpec, 14> kCharacterRegistry = {{
         &succubus::build_succubus_anomaly,
         3,
         kSuccubusCustomParams,
-        1
+        1,
+        kSuccubusCompressionBands
     }
 }};
 
@@ -602,7 +646,25 @@ struct CharacterRegistry {
         const CharacterBuildContext& ctx = {})
     {
         if (!spec.build_mesh) return MeshData{};
-        return spec.build_mesh(ctx);
+        CharacterBuildContext resolved = ctx;
+        if (resolved.compression_bands.empty()) {
+            resolved.compression_bands = spec.compression_bands;
+        }
+        return spec.build_mesh(resolved);
+    }
+
+    [[nodiscard]] static nlohmann::json compression_schema_json(const CharacterSpec& spec) {
+        nlohmann::json bands = nlohmann::json::array();
+        for (const auto& b : spec.compression_bands) {
+            bands.push_back({
+                {"key", b.key},
+                {"label", b.label},
+                {"default_enabled", b.default_enabled},
+                {"default_strength", b.default_strength},
+                {"depth_mm", b.depth_m * 1000.0f}
+            });
+        }
+        return bands;
     }
 
     [[nodiscard]] static nlohmann::json custom_schema_json(const CharacterSpec& spec) {
@@ -639,7 +701,8 @@ struct CharacterRegistry {
                 {"supports_sdf_geom", spec.supports_geom_sliders},
                 {"supports_npr_shader", spec.supports_npr_shader},
                 {"supports_ear_face", spec.supports_ear_face},
-                {"custom_params", custom_schema_json(spec)}
+                {"custom_params", custom_schema_json(spec)},
+                {"compression_bands", compression_schema_json(spec)}
             });
         }
         return arr.dump();

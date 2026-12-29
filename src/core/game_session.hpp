@@ -1226,6 +1226,50 @@ public:
         refresh_anomaly_state();
     }
 
+    [[nodiscard]] bool is_debug_anomaly_overridden() const noexcept {
+        return debug_anomaly_override_ >= 0.0f;
+    }
+
+    void reset_urban_clues() noexcept {
+        save_.discovered_urban_clue_ids.clear();
+        refresh_anomaly_state();
+    }
+
+    int discover_next_urban_clue(AudioCueEvents* out_cues = nullptr) {
+        for (uint8_t i = 0; i < static_cast<uint8_t>(kUrbanClueCount); ++i) {
+            if (!save_.has_urban_clue(kUrbanClues[i].id)) {
+                (void)discover_urban_clue_by_index(i, out_cues);
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    }
+
+    int unlock_all_urban_clues(AudioCueEvents* out_cues = nullptr) {
+        int added = 0;
+        for (uint8_t i = 0; i < static_cast<uint8_t>(kUrbanClueCount); ++i) {
+            if (!save_.has_urban_clue(kUrbanClues[i].id)) {
+                if (discover_urban_clue_by_index(i, out_cues)) ++added;
+            }
+        }
+        refresh_anomaly_state();
+        return added;
+    }
+
+    // Dev Console instant car toggle (works anywhere in Urban Circuit Lobby without proximity check!)
+    bool force_toggle_vehicle(AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby || !car_.present) return false;
+        if (snap_.in_vehicle) return toggle_vehicle(out_cues);
+        snap_.in_vehicle = true;
+        snap_.lobby_door_open = true;
+        snap_.player_outside_restroom = true;
+        sync_vehicle_snapshot();
+        if (out_cues) out_cues->car_door_thud = true;
+        else pending_car_door_cue_ = true;
+        emit_banter("banter.urban.car_enter", true);
+        return true;
+    }
+
     void trigger_dawn_ascension(AudioCueEvents* out_cues = nullptr) noexcept {
         snap_.in_vehicle = false;
         car_.speed = 0.0f;

@@ -687,6 +687,7 @@ try {
   assertBuffersDistinct(bufLilith3Q, bufLilithBack, 'Lilith 3/4 vs Open-Back Wings');
 
   // Face Variant A/B Close-Up Comparison (NextGenAnime vs Classic using true 'face' preset!)
+  // Group 1 Mandatory Captures: Front, 3/4, and Profile close-ups showing recessed 3D eyes, 3D lashes, eyebrow translucency & Angel Ring hair!
   await page.evaluate(() => {
     window.gpStudio.setCameraPreset('face');
   });
@@ -697,8 +698,86 @@ try {
   await waitFrames(page, 5);
   const bufFaceClassic = await captureViewportPng(page, 'face_ab_02_classic.png');
   assertBuffersDistinct(bufFaceNextGen, bufFaceClassic, 'NextGenAnime vs Classic Face A/B');
+
+  await page.click('[data-face-gen="1"]');
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('face');
+    window.gpStudio.orbit(-62, 6);
+  });
+  await waitFrames(page, 5);
+  const bufFaceNg34 = await captureViewportPng(page, 'face_ab_03_nextgen_34.png');
+  assertBuffersDistinct(bufFaceNextGen, bufFaceNg34, 'NextGen Face Front vs 3/4');
+
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('face');
+    window.gpStudio.orbit(-148, 0);
+  });
+  await waitFrames(page, 5);
+  const bufFaceNgProf = await captureViewportPng(page, 'face_ab_04_nextgen_profile.png');
+  assertBuffersDistinct(bufFaceNg34, bufFaceNgProf, 'NextGen Face 3/4 vs Profile');
   await page.click('[data-face-gen="-1"]');
-  console.log('[studio-e2e] 11. Captured Lilith (front, 3/4, open-back) + Classic vs NextGenAnime Face A/B');
+
+  // Group 2 Mandatory Captures: Selective SkinCompressionPass (OFF vs ON 1.0x vs HIGH 2.0x) on Lilith thigh-high cuff & corset!
+  const compUiCheck = await page.evaluate(() => {
+    const mount = document.getElementById('compression-params-mount');
+    const master = document.getElementById('toggle-comp-enabled');
+    const glob = document.getElementById('slider-comp-global_strength');
+    const cuff = document.getElementById('slider-comp-band-stocking_cuff');
+    const st = window.gpStudio.getCompression();
+    return {
+      hasMount: Boolean(mount && mount.children.length > 0),
+      hasMaster: Boolean(master),
+      hasGlob: Boolean(glob),
+      hasCuff: Boolean(cuff),
+      enabled: st.enabled,
+      bandCount: (st.bands || []).length,
+    };
+  });
+  if (!compUiCheck.hasMount || !compUiCheck.hasMaster || !compUiCheck.hasGlob || !compUiCheck.hasCuff ||
+      !compUiCheck.enabled || compUiCheck.bandCount !== 5) {
+    throw new Error('Skin Compression Studio UI check failed on Lilith: ' + JSON.stringify(compUiCheck));
+  }
+
+  // Frame Lilith's thighs & corset close-up for crisp stocking-cuff + waist squish comparison
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('full');
+    window.gpStudio.zoom(-5.2);
+    window.gpStudio.pan(0, -14);
+    window.gpStudio.orbit(-28, 4);
+    window.gpStudio.setCompression({ enabled: false, global_strength: 1.0 });
+  });
+  await waitFrames(page, 5);
+  const bufCompOff = await captureViewportPng(page, 'comp_01_lilith_off.png');
+
+  await page.evaluate(() => {
+    window.gpStudio.setCompression({ enabled: true, global_strength: 1.0 });
+  });
+  await waitFrames(page, 5);
+  const bufComp1x = await captureViewportPng(page, 'comp_02_lilith_on_1x.png');
+  assertBuffersDistinct(bufCompOff, bufComp1x, 'Skin Compression OFF vs ON (1.0x)');
+
+  await page.evaluate(() => {
+    window.gpStudio.setCompression({ enabled: true, global_strength: 2.0 });
+  });
+  await waitFrames(page, 5);
+  const bufComp2x = await captureViewportPng(page, 'comp_03_lilith_high_2x.png');
+  assertBuffersDistinct(bufComp1x, bufComp2x, 'Skin Compression ON (1.0x) vs HIGH (2.0x)');
+
+  // Verify Compression appears in diff/C++/JSON export and resets cleanly!
+  const compExportCheck = await page.evaluate(() => {
+    const diff = window.gpStudio.getDiff();
+    const cpp = window.gpStudio.exportCpp();
+    const js = JSON.parse(window.gpStudio.exportJson());
+    return { diff, cpp, js };
+  });
+  if (!('comp:global_strength' in compExportCheck.diff) ||
+      !compExportCheck.cpp.includes('comp.global_strength = 2.00f') ||
+      Math.abs((compExportCheck.js.compression?.global_strength ?? 0) - 2.0) > 1e-3) {
+    throw new Error('Skin Compression diff/export check failed: ' + JSON.stringify(compExportCheck.diff));
+  }
+  await page.evaluate(() => window.gpStudio.resetCompression());
+  await waitFrames(page, 3);
+  console.log('[studio-e2e] 11. Captured Lilith (front, 3/4, open-back) + NextGen Face Front/3Q/Profile + Skin Compression OFF/1x/2x');
 
   await page.evaluate(() => window.gpStudio.reset());
   await waitFrames(page, 3);

@@ -364,6 +364,7 @@ public:
             geom_.body.spine_sway_z = next.default_geom.body.spine_sway_z;
         }
         sync_active_custom_values();
+        sync_active_compression_values();
         // Preserve current camera angle, pose & lighting when switching characters!
         rebuild_active_character(rhi, false, start_ms, start_ms);
     }
@@ -453,6 +454,68 @@ public:
         }
     }
 
+    // Selective Skin Compression Controls (per-character master toggle, global_strength & per-band!)
+    void set_compression_params_json(std::string_view json_str, rhi::IRenderBackend* rhi, double start_ms = 0.0) {
+        const auto j = nlohmann::json::parse(json_str.begin(), json_str.end(), nullptr, false);
+        if (j.is_discarded() || !j.is_object()) return;
+        auto& cs = ensure_compression_store_for(*active_entry_);
+        bool changed = false;
+        if (auto it = j.find("enabled"); it != j.end() && it->is_boolean()) {
+            const bool nv = it->get<bool>();
+            if (nv != cs.enabled) { cs.enabled = nv; changed = true; }
+        }
+        if (auto it = j.find("global_strength"); it != j.end() && it->is_number()) {
+            const float raw = it->get<float>();
+            if (std::isfinite(raw)) {
+                const float nv = clamp_val(raw, 0.0f, 2.5f);
+                if (std::fabs(nv - cs.global_strength) > 1e-5f) { cs.global_strength = nv; changed = true; }
+            }
+        }
+        if (auto bit = j.find("bands"); bit != j.end() && bit->is_object()) {
+            for (std::size_t i = 0; i < active_entry_->compression_bands.size(); ++i) {
+                const std::string key_str(active_entry_->compression_bands[i].key);
+                if (auto bi = bit->find(key_str); bi != bit->end() && bi->is_object()) {
+                    if (auto ei = bi->find("enabled"); ei != bi->end() && ei->is_boolean()) {
+                        const bool nv = ei->get<bool>();
+                        if (nv != cs.bands[i].enabled) { cs.bands[i].enabled = nv; changed = true; }
+                    }
+                    if (auto si = bi->find("strength"); si != bi->end() && si->is_number()) {
+                        const float raw = si->get<float>();
+                        if (std::isfinite(raw)) {
+                            const float nv = clamp_val(raw, 0.0f, 2.5f);
+                            if (std::fabs(nv - cs.bands[i].strength) > 1e-5f) { cs.bands[i].strength = nv; changed = true; }
+                        }
+                    }
+                }
+            }
+        }
+        sync_active_compression_values();
+        if (changed || !has_mesh_) {
+            // Re-use cached SDF base body -> fast rebuild (~2 ms) without Surface Nets rebake!
+            rebuild_active_character(rhi, false, start_ms, start_ms);
+        }
+    }
+
+    void reset_compression(rhi::IRenderBackend* rhi, double start_ms = 0.0) {
+        auto& cs = ensure_compression_store_for(*active_entry_);
+        bool changed = (!cs.enabled) || (std::fabs(cs.global_strength - 1.0f) > 1e-5f);
+        cs.enabled = true;
+        cs.global_strength = 1.0f;
+        for (std::size_t i = 0; i < active_entry_->compression_bands.size(); ++i) {
+            const auto& def = active_entry_->compression_bands[i];
+            if (cs.bands[i].enabled != def.default_enabled ||
+                std::fabs(cs.bands[i].strength - def.default_strength) > 1e-5f) {
+                cs.bands[i].enabled = def.default_enabled;
+                cs.bands[i].strength = def.default_strength;
+                changed = true;
+            }
+        }
+        sync_active_compression_values();
+        if (changed || !has_mesh_) {
+            rebuild_active_character(rhi, false, start_ms, start_ms);
+        }
+    }
+
     void set_character_options(int ear_pose, int face_style, int holding_drink, rhi::IRenderBackend* rhi, double start_ms = 0.0) {
         const auto ep = (ear_pose == 1) ? BunnyEarPose::Drooped : BunnyEarPose::Upright;
         const auto fs = (face_style == 1) ? BunnyFaceStyle::LegacyClassic : BunnyFaceStyle::ProceduralAnime;
@@ -513,6 +576,14 @@ public:
             vals[i] = active_entry_->custom_params[i].default_val;
         }
         sync_active_custom_values();
+        auto& cs = ensure_compression_store_for(*active_entry_);
+        cs.enabled = true;
+        cs.global_strength = 1.0f;
+        for (std::size_t i = 0; i < active_entry_->compression_bands.size(); ++i) {
+            cs.bands[i].enabled = active_entry_->compression_bands[i].default_enabled;
+            cs.bands[i].strength = active_entry_->compression_bands[i].default_strength;
+        }
+        sync_active_compression_values();
         if (geom_changed || !has_mesh_) {
             rebuild_active_character(rhi, true, start_ms, start_ms);
         } else {
@@ -535,7 +606,8 @@ public:
         rhi::TextureHandle tex_face2 = {},
         rhi::TextureHandle tex_succubus_face = {},
         rhi::TextureHandle tex_nextgen_face = {},
-        rhi::TextureHandle tex_nextgen_alt_face = {}) noexcept
+        rhi::TextureHandle tex_nextgen_alt_face = {},
+        rhi::TextureHandle tex_succubus_classic_face = {}) noexcept
     {
         if (vp_w <= 0) vp_w = 1;
         if (vp_h <= 0) vp_h = 1;
@@ -622,7 +694,7 @@ public:
                 if (is_uncle) {
                     ftex = tex_uncle_face;
                 } else if (active_entry_->face_variant == 3u && tex_succubus_face.valid()) {
-                    ftex = tex_succubus_face;
+                    ftex = (!use_ng && tex_succubus_classic_face.valid()) ? tex_succubus_classic_face : tex_succubus_face;
                 } else if (active_entry_->face_variant == 2u && tex_face2.valid()) {
                     ftex = tex_face2;
                 } else if (active_entry_->face_variant == 1u) {
@@ -747,6 +819,8 @@ public:
             {"pose", pose_params_to_json(pose_)},
             {"custom_schema", CharacterRegistry::custom_schema_json(*active_entry_)},
             {"custom", build_active_custom_values_json()},
+            {"compression_schema", CharacterRegistry::compression_schema_json(*active_entry_)},
+            {"compression", build_active_compression_values_json()},
             {"shader", {
                 {"skin_cel_lo", s.skin_cel_lo},
                 {"skin_cel_hi", s.skin_cel_hi},
@@ -823,8 +897,64 @@ private:
         return obj;
     }
 
+    struct CompressionBandState {
+        bool enabled{true};
+        float strength{1.0f};
+    };
+    struct CompressionStoreEntry {
+        bool enabled{true};
+        float global_strength{1.0f};
+        std::vector<CompressionBandState> bands;
+    };
+
+    CompressionStoreEntry& ensure_compression_store_for(const CharacterSpec& spec) {
+        const std::string key(spec.id);
+        auto& entry = compression_store_[key];
+        if (entry.bands.size() != spec.compression_bands.size()) {
+            entry.enabled = true;
+            entry.global_strength = 1.0f;
+            entry.bands.resize(spec.compression_bands.size());
+            for (std::size_t i = 0; i < spec.compression_bands.size(); ++i) {
+                entry.bands[i].enabled = spec.compression_bands[i].default_enabled;
+                entry.bands[i].strength = spec.compression_bands[i].default_strength;
+            }
+        }
+        return entry;
+    }
+
+    void sync_active_compression_values() {
+        const auto& cs = ensure_compression_store_for(*active_entry_);
+        active_compression_enabled_ = cs.enabled;
+        active_compression_global_ = cs.global_strength;
+        active_compression_overrides_.resize(active_entry_->compression_bands.size());
+        for (std::size_t i = 0; i < active_entry_->compression_bands.size(); ++i) {
+            active_compression_overrides_[i] = {
+                active_entry_->compression_bands[i].key,
+                cs.bands[i].enabled,
+                cs.bands[i].strength
+            };
+        }
+    }
+
+    [[nodiscard]] nlohmann::json build_active_compression_values_json() const {
+        nlohmann::json bands_obj = nlohmann::json::object();
+        const auto it = compression_store_.find(std::string(active_entry_->id));
+        const bool master_on = (it != compression_store_.end()) ? it->second.enabled : true;
+        const float g_str = (it != compression_store_.end()) ? it->second.global_strength : 1.0f;
+        for (std::size_t i = 0; i < active_entry_->compression_bands.size(); ++i) {
+            const auto& def = active_entry_->compression_bands[i];
+            const bool en = (it != compression_store_.end() && i < it->second.bands.size())
+                ? it->second.bands[i].enabled : def.default_enabled;
+            const float st = (it != compression_store_.end() && i < it->second.bands.size())
+                ? it->second.bands[i].strength : def.default_strength;
+            bands_obj[std::string(def.key)] = {{"enabled", en}, {"strength", st}};
+        }
+        return {{"enabled", master_on}, {"global_strength", g_str}, {"bands", bands_obj}};
+    }
+
     void rebuild_active_character(rhi::IRenderBackend* rhi, bool force_sdf, double /*start_ms*/, double /*end_ms*/) {
         sync_active_custom_values();
+        sync_active_compression_values();
         CharacterBuildContext ctx{};
         ctx.geom = &geom_;
         ctx.ear_pose = ear_pose_;
@@ -832,6 +962,10 @@ private:
         ctx.face_variant_override = static_cast<int8_t>(face_variant_override_);
         ctx.holding_drink = holding_drink_;
         ctx.custom_params = active_custom_values_;
+        ctx.compression.enabled = active_compression_enabled_;
+        ctx.compression.global_strength = active_compression_global_;
+        ctx.compression.overrides = active_compression_overrides_;
+        ctx.compression_bands = active_entry_->compression_bands;
 
         if (active_entry_->supports_geom_sliders) {
             if (!has_cached_base_body_ || force_sdf || !(cached_base_geom_ == geom_)) {
@@ -912,6 +1046,10 @@ private:
     rhi::MeshHandle mesh_wire_{};
     std::unordered_map<std::string, std::vector<float>> custom_store_{};
     std::vector<CharacterCustomParamValue> active_custom_values_{};
+    std::unordered_map<std::string, CompressionStoreEntry> compression_store_{};
+    bool active_compression_enabled_{true};
+    float active_compression_global_{1.0f};
+    std::vector<skin_comp::CompressionBandOverride> active_compression_overrides_{};
     mutable std::string cached_roster_json_;
     mutable std::string cached_stats_json_;
 };

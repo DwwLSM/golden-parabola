@@ -29,6 +29,7 @@
 #include "app/urban_circuit/urban_circuit_builder.hpp"
 #include "audio/audio_engine.hpp"
 #include "core/config_loader.hpp"
+#include "core/dev_console.hpp"
 #include "core/game_session.hpp"
 #include "rhi/rhi_gl.hpp"
 
@@ -95,6 +96,7 @@ struct AppState {
     gp::rhi::TextureHandle tex_studio_alt_face{};
     gp::rhi::TextureHandle tex_studio_face2{};
     gp::rhi::TextureHandle tex_succubus_face{};
+    gp::rhi::TextureHandle tex_succubus_classic_face{};
     gp::rhi::TextureHandle tex_nextgen_face{};
     gp::rhi::TextureHandle tex_nextgen_alt_face{};
     gp::rhi::TextureHandle tex_school_atlas{};
@@ -279,6 +281,12 @@ struct AppState {
     int studio_vp_w{0};
     int studio_vp_h{0};
     gp::app::CharacterStudioController studio{};
+
+    // Phase 4: In-Game Dev Console State (Desktop & Web parity!)
+    bool dev_console_open{false};
+    std::string dev_console_input;
+    std::vector<std::string> dev_console_log;
+    std::string cached_dev_cmd_json;
 };
 
 std::unique_ptr<AppState> g_app_owner;
@@ -342,7 +350,7 @@ bool is_pointer_locked_authoritative(const AppState& app) noexcept {
 
 void set_pointer_lock(AppState& app, bool lock) {
     if (!app.window) return;
-    if (app.touch_mode || is_modal_or_pause_beat(app.session.snapshot().beat)) {
+    if (app.touch_mode || app.dev_console_open || is_modal_or_pause_beat(app.session.snapshot().beat)) {
         lock = false;
     }
 
@@ -692,6 +700,55 @@ void trigger_gamepad_haptics(AppState& app, const gp::SessionSnapshot& sn, const
     }
 }
 
+#if !defined(__EMSCRIPTEN__)
+void set_desktop_dev_console_open(AppState& app, bool open) {
+    if (app.dev_console_open == open) return;
+    app.dev_console_open = open;
+    if (open) {
+        set_pointer_lock(app, false);
+        if (app.window) SDL_StartTextInput(app.window);
+        if (app.dev_console_log.empty()) {
+            app.dev_console_log.push_back("Golden Parabola Dev Console ready. Type 'help' or click quick controls.");
+        }
+    } else {
+        if (app.window) SDL_StopTextInput(app.window);
+    }
+}
+
+void run_desktop_dev_command(AppState& app, std::string_view cmd) {
+    if (cmd.empty()) return;
+    app.dev_console_log.push_back(std::string("> ") + std::string(cmd));
+    const auto res = gp::execute_dev_command(app.session, cmd);
+    if (res.clear_log) {
+        app.dev_console_log.clear();
+    }
+    if (res.theme_changed) {
+        app.particles.reset();
+        app.cam_initialized = false;
+        apply_active_theme(app);
+    }
+    if (res.open_character_studio) {
+        if (!SDL_OpenURL("http://localhost:8080/character/")) {
+            app.dev_console_log.push_back("Run `python tools/serve_local.py` or launch with `--character-studio`.");
+        }
+    }
+    if (!res.output.empty()) {
+        std::size_t pos = 0;
+        while (pos <= res.output.size()) {
+            const std::size_t nl = res.output.find('\n', pos);
+            app.dev_console_log.push_back(res.output.substr(pos, nl == std::string::npos ? nl : (nl - pos)));
+            if (nl == std::string::npos) break;
+            pos = nl + 1u;
+        }
+    }
+    if (app.dev_console_log.size() > 64u) {
+        app.dev_console_log.erase(app.dev_console_log.begin(),
+                                  app.dev_console_log.begin() + static_cast<std::ptrdiff_t>(app.dev_console_log.size() - 64u));
+    }
+    gp::app::save_progress_platform(app.session.save_data());
+}
+#endif
+
 void poll_events(AppState& app) {
     app.frame_input = gp::SemanticInputFrame{};
     app.frame_input.mode = app.touch_mode ? gp::InputMode::Touch : gp::InputMode::Desktop;
@@ -718,7 +775,39 @@ void poll_events(AppState& app) {
                 app.running = false;
                 break;
 
+            case SDL_EVENT_TEXT_INPUT: {
+#if !defined(__EMSCRIPTEN__)
+                if (app.dev_console_open && ev.text.text) {
+                    const char* s = ev.text.text;
+                    if (s[0] != '`' && s[0] != '~' && app.dev_console_input.size() < 96u) {
+                        app.dev_console_input.append(s);
+                    }
+                }
+#endif
+                break;
+            }
+
             case SDL_EVENT_KEY_DOWN: {
+#if !defined(__EMSCRIPTEN__)
+                if (ev.key.scancode == SDL_SCANCODE_GRAVE || ev.key.scancode == SDL_SCANCODE_F10) {
+                    if (!ev.key.repeat) set_desktop_dev_console_open(app, !app.dev_console_open);
+                    break;
+                }
+                if (app.dev_console_open) {
+                    if (ev.key.scancode == SDL_SCANCODE_ESCAPE) {
+                        set_desktop_dev_console_open(app, false);
+                    } else if (ev.key.scancode == SDL_SCANCODE_BACKSPACE) {
+                        if (!app.dev_console_input.empty()) app.dev_console_input.pop_back();
+                    } else if (ev.key.scancode == SDL_SCANCODE_RETURN || ev.key.scancode == SDL_SCANCODE_KP_ENTER) {
+                        std::string cmd = app.dev_console_input;
+                        app.dev_console_input.clear();
+                        run_desktop_dev_command(app, cmd);
+                    }
+                    break;
+                }
+#else
+                if (app.dev_console_open) break;
+#endif
                 if (ev.key.repeat) break;
                 const SDL_Scancode sc = ev.key.scancode;
                 const bool alt_down = (ev.key.mod & SDL_KMOD_ALT) != 0;
@@ -850,7 +939,7 @@ void poll_events(AppState& app) {
                     app.lobby_tap_filter.on_mouse_move(ev.motion.x, ev.motion.y, ev.motion.xrel, ev.motion.yrel);
                 }
                 float fdx = 0.0f, fdy = 0.0f;
-                if (!is_modal_or_pause_beat(cur_beat) &&
+                if (!app.dev_console_open && !is_modal_or_pause_beat(cur_beat) &&
                     app.mouse_filter.filter_motion(ev.motion.xrel, ev.motion.yrel, rel_locked, lmb_held, fdx, fdy)) {
                     app.frame_input.look_delta_x += fdx;
                     app.frame_input.look_delta_y -= fdy;
@@ -880,7 +969,7 @@ void poll_events(AppState& app) {
                     app.ui_ptr.mouse_down = true;
                     app.ui_ptr.mouse_clicked = true;
 
-                    if (is_modal_or_pause_beat(cur_beat)) {
+                    if (app.dev_console_open || is_modal_or_pause_beat(cur_beat)) {
                         // Click handled by DesktopUiOverlay interactive panels!
                     } else if (cur_beat == gp::GameBeat::Aiming && !is_pointer_locked_authoritative(app)) {
                         app.mouse_filter.on_mouse_button_down(true);
@@ -911,7 +1000,7 @@ void poll_events(AppState& app) {
                 if (ev.button.button == SDL_BUTTON_LEFT) {
                     app.ui_ptr.mouse_down = false;
                     app.mouse_filter.on_mouse_button_up();
-                    if (cur_beat == gp::GameBeat::Lobby) {
+                    if (!app.dev_console_open && cur_beat == gp::GameBeat::Lobby) {
                         const auto& sn = app.session.snapshot();
                         const bool has_target = (sn.hovered_target != gp::LobbyTarget::None ||
                                                  sn.held_tissue != gp::HeldTissueState::None);
@@ -1048,7 +1137,7 @@ void poll_events(AppState& app) {
     // Continuous keyboard & mouse hold polling (suppressed while in menus)
     const bool* keys = SDL_GetKeyboardState(nullptr);
     const auto cur_beat = app.session.snapshot().beat;
-    if (keys && !is_modal_or_pause_beat(cur_beat)) {
+    if (keys && !app.dev_console_open && !is_modal_or_pause_beat(cur_beat)) {
         if (keys[SDL_SCANCODE_W]) {
             app.frame_input.move_forward += 1.0f;
             app.frame_input.stance_lean_axis -= 1.0f;
@@ -1217,6 +1306,12 @@ void process_desktop_ui_actions(AppState& app, const gp::app::DesktopUiActions& 
             app.session.trigger_piano_lane(l);
         }
     }
+    if (act.dev_console_close_clicked) {
+        set_desktop_dev_console_open(app, false);
+    }
+    if (!act.dev_console_cmd.empty()) {
+        run_desktop_dev_command(app, act.dev_console_cmd);
+    }
 }
 #endif
 
@@ -1363,8 +1458,9 @@ void render_scene(AppState& app, int w, int h, float dt) {
         }
 
 #if !defined(__EMSCRIPTEN__)
+        const gp::app::DesktopDevConsoleView dc_view{app.dev_console_open, app.dev_console_input, app.dev_console_log};
         const auto ui_actions = app.desktop_ui.render(
-            app.rhi, app.session, app.loc, app.ui_ptr, w, h, app.fullscreen, app.time_sec);
+            app.rhi, app.session, app.loc, app.ui_ptr, w, h, app.fullscreen, app.time_sec, &dc_view);
         process_desktop_ui_actions(app, ui_actions);
 #endif
         app.rhi.end_frame();
@@ -2585,10 +2681,11 @@ void render_scene(AppState& app, int w, int h, float dt) {
         app.rhi, sn, w, h, app.portrait_preview, app.time_sec, app.perfect_flash,
         app.last_dpi_scale, app.hud_top_inset_css);
 
-    // 7. Flagship Desktop In-Viewport Typography, Menus, Exhibition Card & Cringe UI
+    // 7. Flagship Desktop In-Viewport Typography, Menus, Exhibition Card, Cringe & Dev Console UI
 #if !defined(__EMSCRIPTEN__)
+    const gp::app::DesktopDevConsoleView dc_view{app.dev_console_open, app.dev_console_input, app.dev_console_log};
     const auto ui_actions = app.desktop_ui.render(
-        app.rhi, app.session, app.loc, app.ui_ptr, w, h, app.fullscreen, app.time_sec);
+        app.rhi, app.session, app.loc, app.ui_ptr, w, h, app.fullscreen, app.time_sec, &dc_view);
     process_desktop_ui_actions(app, ui_actions);
 #endif
 
@@ -2656,7 +2753,8 @@ void tick_one_frame(void* arg) {
         app.studio.render(
             app.rhi, app.tex_bunny_face, app.tex_bunny_face_sdf, app.tex_uncle_face,
             w, h, app.time_sec, app.tex_studio_alt_face, app.tex_studio_face2,
-            app.tex_succubus_face, app.tex_nextgen_face, app.tex_nextgen_alt_face);
+            app.tex_succubus_face, app.tex_nextgen_face, app.tex_nextgen_alt_face,
+            app.tex_succubus_classic_face);
         SDL_GL_SwapWindow(app.window);
 #if defined(__EMSCRIPTEN__)
         if (!app.running) emscripten_cancel_main_loop();
@@ -3148,6 +3246,40 @@ EMSCRIPTEN_KEEPALIVE int gp_web_talk_succubus() {
     return g_app->session.interact_succubus_guide() ? 1 : 0;
 }
 
+EMSCRIPTEN_KEEPALIVE void gp_web_set_console_open(int open) {
+    if (!g_app) return;
+    g_app->dev_console_open = (open != 0);
+    if (g_app->dev_console_open) {
+        set_pointer_lock(*g_app, false);
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE const char* gp_web_exec_dev_command(const char* cmd) {
+    if (!g_app || !cmd) return "{\"ok\":false,\"output\":\"Engine not ready\"}";
+    g_app->audio.resume_from_user_gesture();
+    const auto res = gp::execute_dev_command(g_app->session, cmd);
+    if (res.theme_changed) {
+        g_app->particles.reset();
+        g_app->cam_initialized = false;
+        apply_active_theme(*g_app);
+    }
+    gp::app::save_progress_platform(g_app->session.save_data());
+    nlohmann::json j = {
+        {"ok", res.ok},
+        {"output", res.output},
+        {"clear_log", res.clear_log},
+        {"open_character_studio", res.open_character_studio},
+        {"theme_changed", res.theme_changed},
+        {"anomaly_level", g_app->session.snapshot().anomaly_level},
+        {"anomaly_stage", g_app->session.snapshot().anomaly_stage},
+        {"anomaly_override", g_app->session.is_debug_anomaly_overridden()},
+        {"urban_clues_found", g_app->session.snapshot().urban_clues_found_count},
+        {"theme_id", g_app->session.current_theme().id}
+    };
+    g_app->cached_dev_cmd_json = j.dump();
+    return g_app->cached_dev_cmd_json.c_str();
+}
+
 EMSCRIPTEN_KEEPALIVE int gp_web_reply_succubus() {
     if (!g_app) return 0;
     g_app->audio.resume_from_user_gesture();
@@ -3605,6 +3737,7 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"car_radio_text", car_radio_text},
         {"anomaly_level", sn.anomaly_level},
         {"anomaly_stage", sn.anomaly_stage},
+        {"anomaly_override", g_app->session.is_debug_anomaly_overridden()},
         {"urban_clues_found", sn.urban_clues_found_count},
         {"exit8_unlocked", sn.exit8_unlocked},
         {"succubus_present", sn.succubus_present},
@@ -3667,6 +3800,22 @@ EMSCRIPTEN_KEEPALIVE void gp_studio_reset_custom_params() {
     if (!g_app) return;
     const uint64_t t0 = SDL_GetTicksNS();
     g_app->studio.reset_custom_params(&g_app->rhi);
+    const double ms = static_cast<double>(SDL_GetTicksNS() - t0) * 1e-6;
+    g_app->studio.set_rebuild_ms(ms);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_studio_set_compression_params(const char* json_str) {
+    if (!g_app || !json_str) return;
+    const uint64_t t0 = SDL_GetTicksNS();
+    g_app->studio.set_compression_params_json(json_str, &g_app->rhi);
+    const double ms = static_cast<double>(SDL_GetTicksNS() - t0) * 1e-6;
+    g_app->studio.set_rebuild_ms(ms);
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_studio_reset_compression() {
+    if (!g_app) return;
+    const uint64_t t0 = SDL_GetTicksNS();
+    g_app->studio.reset_compression(&g_app->rhi);
     const double ms = static_cast<double>(SDL_GetTicksNS() - t0) * 1e-6;
     g_app->studio.set_rebuild_ms(ms);
 }
@@ -3854,6 +4003,10 @@ int main(int argc, char* argv[]) {
             const auto sf_img = gp::app::bunny_head::generate_anime_face_texture(gp::app::succubus::face_recipe());
             app.tex_succubus_face = app.rhi.create_texture_rgba8(
                 sf_img.width, sf_img.height, sf_img.pixels.data(), true);
+            const auto sf_cl_img = gp::app::bunny_head::generate_anime_face_texture(
+                gp::app::succubus::face_recipe(gp::app::bunny_head::AnimeFaceVariant::ClassicAnime));
+            app.tex_succubus_classic_face = app.rhi.create_texture_rgba8(
+                sf_cl_img.width, sf_cl_img.height, sf_cl_img.pixels.data(), true);
             // Next-Gen A/B face textures for porcelain-blue & warm-amber characters!
             gp::app::bunny_head::BunnyHeadRecipe ng_blue{};
             ng_blue.face_variant = gp::app::bunny_head::AnimeFaceVariant::NextGenAnime;

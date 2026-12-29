@@ -31,6 +31,7 @@
 #include "app/bunny_head_hair.hpp"
 #include "app/bunny_sdf_body.hpp"
 #include "app/mesh_builder.hpp"
+#include "app/skin_compression.hpp"
 
 #include <algorithm>
 #include <array>
@@ -215,6 +216,9 @@ inline void append_crisp_cloth_patch(
             const float um = 0.5f * (u_knots[static_cast<std::size_t>(iu)] + u_knots[static_cast<std::size_t>(iu + 1)]);
             const Vec4 c_out = cell_col_fn(um, vm);
             const Vec4 c_in  = darken(c_out, 0.72f);
+            const bool is_gold_cell = (c_out.x > 0.82f && c_out.y > 0.62f && c_out.z < 0.48f);
+            const Vec2 cell_uv_out = is_gold_cell ? Vec2{6.00f, 0.90f} : uv_out;
+            const Vec2 cell_uv_in  = is_gold_cell ? Vec2{6.00f, 0.70f} : uv_in;
 
             const std::size_t i00 = at(iu,     iv);
             const std::size_t i10 = at(iu + 1, iv);
@@ -222,18 +226,18 @@ inline void append_crisp_cloth_patch(
             const std::size_t i11 = at(iu + 1, iv + 1);
 
             const uint32_t ob = static_cast<uint32_t>(m.vertices.size());
-            m.vertices.push_back({P[i00], N[i00], c_out, uv_out});
-            m.vertices.push_back({P[i10], N[i10], c_out, uv_out});
-            m.vertices.push_back({P[i11], N[i11], c_out, uv_out});
-            m.vertices.push_back({P[i01], N[i01], c_out, uv_out});
+            m.vertices.push_back({P[i00], N[i00], c_out, cell_uv_out});
+            m.vertices.push_back({P[i10], N[i10], c_out, cell_uv_out});
+            m.vertices.push_back({P[i11], N[i11], c_out, cell_uv_out});
+            m.vertices.push_back({P[i01], N[i01], c_out, cell_uv_out});
             m.indices.push_back(ob + 0u); m.indices.push_back(ob + 1u); m.indices.push_back(ob + 2u);
             m.indices.push_back(ob + 0u); m.indices.push_back(ob + 2u); m.indices.push_back(ob + 3u);
 
             const uint32_t ib = static_cast<uint32_t>(m.vertices.size());
-            m.vertices.push_back({P[i00] - N[i00] * thick, N[i00] * -1.0f, c_in, uv_in});
-            m.vertices.push_back({P[i10] - N[i10] * thick, N[i10] * -1.0f, c_in, uv_in});
-            m.vertices.push_back({P[i11] - N[i11] * thick, N[i11] * -1.0f, c_in, uv_in});
-            m.vertices.push_back({P[i01] - N[i01] * thick, N[i01] * -1.0f, c_in, uv_in});
+            m.vertices.push_back({P[i00] - N[i00] * thick, N[i00] * -1.0f, c_in, cell_uv_in});
+            m.vertices.push_back({P[i10] - N[i10] * thick, N[i10] * -1.0f, c_in, cell_uv_in});
+            m.vertices.push_back({P[i11] - N[i11] * thick, N[i11] * -1.0f, c_in, cell_uv_in});
+            m.vertices.push_back({P[i01] - N[i01] * thick, N[i01] * -1.0f, c_in, cell_uv_in});
             m.indices.push_back(ib + 0u); m.indices.push_back(ib + 2u); m.indices.push_back(ib + 1u);
             m.indices.push_back(ib + 0u); m.indices.push_back(ib + 3u); m.indices.push_back(ib + 2u);
         }
@@ -1230,9 +1234,11 @@ inline void append_kunoichi_arms_hands_and_fan(
         }
         const Vec3 t_top = pivot + Vec3{0.0f, -0.014f * thick_scale, 0.0f};
         m.add_tapered_limb(pivot, t_top, 0.0022f * thick_scale, 0.0022f * thick_scale, 5, kGold, true);
+        for (std::size_t i = sf_acc; i < m.vertices.size(); ++i) m.vertices[i].uv = {6.00f, 0.90f};
+        const std::size_t sf_tas = m.vertices.size();
         m.add_tapered_limb(t_top, t_top + Vec3{0.004f * thick_scale, -0.062f * thick_scale, 0.004f * thick_scale},
                            0.0045f * thick_scale, 0.0095f * thick_scale, 8, kCrimson, true);
-        bunny_sdf::tag_accessory_range(m, sf_acc, 0.84f);
+        bunny_sdf::tag_accessory_range(m, sf_tas, 0.55f);
 
         const auto u_fan = build_knot_grid(24, {});
         const auto v_fan = build_knot_grid(10, {0.71f, 0.76f});
@@ -1302,7 +1308,11 @@ inline void append_kunoichi_footwear(
                                lerp_v3(ankle_rig, midcalf_rig, t1),
                                rb, rb + 0.0008f, 18, (b == 3) ? kGold : kCrimson, true);
         }
-        for (std::size_t i = s_wrap; i < m.vertices.size(); ++i) m.vertices[i].uv = {kChSatin, 0.62f};
+        for (std::size_t i = s_wrap; i < m.vertices.size(); ++i) {
+            const auto& vc = m.vertices[i].color;
+            const bool is_g = (vc.x > 0.82f && vc.y > 0.62f && vc.z < 0.48f);
+            m.vertices[i].uv = is_g ? Vec2{6.00f, 0.90f} : Vec2{kChSatin, 0.62f};
+        }
     }
 }
 
@@ -1349,10 +1359,11 @@ inline void append_kunoichi_head_and_hair(
         };
         for (const auto& b : bangs) {
             const Vec3 out_h = normalize_safe({b.x2 * 1.4f, 0.22f, 1.0f}, {0.0f, 0.0f, 1.0f});
+            const bool brow_trans = (face_variant == bunny_head::AnimeFaceVariant::NextGenAnime) && (std::fabs(b.x2) < 0.080f);
             bunny_head::add_hair_ribbon(m,
                 {hx + b.x0, b.y0, hz + b.z0}, {hx + b.x1, b.y1, hz + b.z1},
                 {hx + b.x2, b.y2, hz + b.z2}, {hx + b.x3, b.y3, hz + b.z3},
-                out_h, b.wr, b.wm, b.wt, b.th, 10, kHairRoot, kHairTip);
+                out_h, b.wr, b.wm, b.wt, b.th, 10, kHairRoot, kHairTip, brow_trans);
         }
     }
 
@@ -1371,7 +1382,11 @@ inline void append_kunoichi_head_and_hair(
         }
         m.add_tapered_limb(tie_c + Vec3{-0.095f, -0.032f, -0.012f}, tie_c + Vec3{0.105f, 0.044f, -0.012f}, 0.0038f, 0.0026f, 6, kGold, true);
         m.add_ellipsoid(tie_c + Vec3{0.108f, 0.046f, -0.012f}, {0.009f, 0.009f, 0.009f}, 5, 8, kCrimson);
-        bunny_sdf::tag_accessory_range(m, st, 0.78f);
+        for (std::size_t i = st; i < m.vertices.size(); ++i) {
+            const auto& vc = m.vertices[i].color;
+            const bool is_g = (vc.x > 0.82f && vc.y > 0.62f && vc.z < 0.48f);
+            m.vertices[i].uv = is_g ? Vec2{6.00f, 0.92f} : Vec2{0.0f, 0.78f};
+        }
     }
 
     {
@@ -1459,14 +1474,16 @@ inline void append_kunoichi_head_and_hair(
         }
     }
 
-    // Pure porcelain skin everywhere (disable bunny fishnet stockings cleanly!)
+    // Pure porcelain skin everywhere + Selective Skin Compression (obi waist rim; loose skirt stays uncompressed!)
+    const std::size_t body_skin_end = m.vertices.size();
     for (auto& v : m.vertices) {
         if (v.uv.x > 0.5f && v.uv.x <= 1.5f) {
             v.color = kSkin;
-            if (v.pos.y < 0.985f) {
-                v.uv = {1.0f, 0.95f};
-            }
         }
+    }
+    if (!ctx.compression_bands.empty() && ctx.compression.enabled) {
+        (void)skin_comp::apply_skin_compression_to_range(
+            m, 0u, body_skin_end, ctx.compression_bands, ctx.compression, gp);
     }
 
     // 2. Real 3D Layered Kimono Outfit (built in canonical Y against canonical SDF!)
@@ -1474,6 +1491,22 @@ inline void append_kunoichi_head_and_hair(
     const float obi_yc = 1.016f;
     const float obi_y_bot = std::fmax(0.78f, obi_yc - 0.5f * obi_h);
     const float obi_y_top = std::fmin(1.28f, obi_yc + 0.5f * obi_h);
+
+    // Subtle cloth-to-skin contact AO right under obi top/bottom rims!
+    skin_comp::apply_garment_contact_ao(
+        m, 0u, body_skin_end,
+        [&](Vec3 p) noexcept -> float {
+            return std::fmin(std::fabs(p.y - obi_y_top), std::fabs(p.y - obi_y_bot));
+        },
+        0.015f, 0.11f, false);
+
+    // Disable legacy bunny fishnets on legs cleanly
+    for (std::size_t i = 0; i < body_skin_end; ++i) {
+        auto& v = m.vertices[i];
+        if (v.uv.x > 0.5f && v.uv.x <= 1.5f && v.pos.y < 0.985f) {
+            v.uv = {1.0f, 0.95f};
+        }
+    }
 
     append_kunoichi_undershorts(m, gp, obi_y_bot);
     append_kimono_bodice_and_collar(m, gp, kp, obi_yc, obi_y_top);
@@ -1486,7 +1519,12 @@ inline void append_kunoichi_head_and_hair(
     }
 
     // 3. Dedicated Rigged Kunoichi Arms, Curved-Spline Kote, Natural Left Hand & Folding Fan
+    const std::size_t arms_start = m.vertices.size();
     append_kunoichi_arms_hands_and_fan(m, gp, kp);
+    if (!ctx.compression_bands.empty() && ctx.compression.enabled) {
+        (void)skin_comp::apply_skin_compression_to_range(
+            m, arms_start, m.vertices.size(), ctx.compression_bands, ctx.compression, gp);
+    }
 
     // 4. Grounded Kunoichi Footwear + Shin Wraps (y = 0.0 m!)
     append_kunoichi_footwear(m, gp);

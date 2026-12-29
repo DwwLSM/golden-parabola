@@ -12,10 +12,12 @@
 #include "app/mesh_builder.hpp"
 #include "app/particle_system.hpp"
 #include "app/school_graphics.hpp"
+#include "app/skin_compression.hpp"
 #include "app/urban_circuit/urban_circuit_builder.hpp"
 #include "core/acoustics.hpp"
 #include "core/ad_service.hpp"
 #include "core/config_loader.hpp"
+#include "core/dev_console.hpp"
 #include "core/exhibition_card.hpp"
 #include "core/fluid_sim.hpp"
 #include "core/game_session.hpp"
@@ -5482,13 +5484,13 @@ TEST_CASE("Phase 2: Next-Gen Anime Face Variant & Lilith Urban Anomaly Succubus 
             y_min = std::fmin(y_min, v.pos.y);
             y_max = std::fmax(y_max, v.pos.y);
             if (v.uv.x < -0.5f) ++face_v;
-            else if (v.uv.x > 4.5f) {
+            else if (v.uv.x > 4.5f && v.uv.x <= 5.5f) {
                 ++tulle_v;
                 if (i < first_tulle_idx) first_tulle_idx = i;
             } else {
                 last_opaque_idx = i;
-                if (v.uv.x > 3.5f) ++satin_v;
-                else if (v.uv.x > 1.5f) ++hair_v;
+                if (v.uv.x > 3.5f && v.uv.x <= 4.5f) ++satin_v;
+                else if (v.uv.x > 1.5f && v.uv.x <= 2.5f) ++hair_v;
             }
         }
         CHECK(y_min >= -0.02f);
@@ -5727,6 +5729,282 @@ TEST_CASE("Phase 4: Progressive anomaly_level (0->1), 7 Seven Deadly Sins Clues,
     CHECK(sess.snapshot().anomaly_level == doctest::Approx(0.72f));
     sess.set_debug_anomaly_level(-1.0f);
     CHECK(sess.snapshot().anomaly_level > 0.75f);
+}
+
+TEST_CASE("Phase 1: Selective SkinCompressionPass (Opt-In Bands, Zero Delta When Off, Loose Garments Untouched, Safe Extremes)") {
+    using namespace gp::app;
+
+    // 1. Analytic volume-preserving squish profile: inward groove at dy=0, soft outward bulge at shoulder
+    {
+        float d_center = 0.0f, ao_center = 0.0f;
+        float d_bulge = 0.0f, ao_bulge = 0.0f;
+        float d_far = 0.0f, ao_far = 0.0f;
+        skin_comp::detail::eval_squish_profile(0.0f,   0.015f, 0.025f, 0.004f, 0.42f, 0.36f, d_center, ao_center);
+        skin_comp::detail::eval_squish_profile(0.025f, 0.015f, 0.025f, 0.004f, 0.42f, 0.36f, d_bulge,  ao_bulge);
+        skin_comp::detail::eval_squish_profile(0.12f,  0.015f, 0.025f, 0.004f, 0.42f, 0.36f, d_far,    ao_far);
+        CHECK(d_center == doctest::Approx(-0.004f));
+        CHECK(ao_center == doctest::Approx(1.0f));
+        CHECK(d_bulge > 0.0004f);
+        CHECK(d_bulge <= 0.004f * 0.43f);
+        CHECK(std::fabs(d_far) < 1e-6f);
+        CHECK(std::fabs(ao_far) < 1e-6f);
+    }
+
+    // 2. Lilith (succubus_anomaly): 5 opt-in tight bands ON by default, 0 delta when OFF,
+    //    loose tulle veil (uv.x in (4.5, 5.5]) 100% untouched, extreme strengths finite & unit-normal!
+    const CharacterSpec* lilith_spec = CharacterRegistry::find("succubus_anomaly");
+    REQUIRE(lilith_spec != nullptr);
+    REQUIRE(lilith_spec->compression_bands.size() == 5u);
+
+    const bunny_sdf::CharacterGeomParams default_geom{};
+    auto make_ctx = [&default_geom](const CharacterSpec& spec, bool enabled, float global_s,
+                                    std::span<const skin_comp::CompressionBandOverride> ovs = {}) {
+        CharacterBuildContext ctx{};
+        ctx.geom = &default_geom;
+        ctx.compression.enabled = enabled;
+        ctx.compression.global_strength = global_s;
+        ctx.compression.overrides = ovs;
+        ctx.compression_bands = spec.compression_bands;
+        return ctx;
+    };
+
+    const auto ctx_off  = make_ctx(*lilith_spec, false, 1.0f);
+    const auto ctx_zero = make_ctx(*lilith_spec, true, 0.0f);
+    const auto ctx_on   = make_ctx(*lilith_spec, true, 1.0f);
+    const auto ctx_hi   = make_ctx(*lilith_spec, true, 2.5f);
+
+    const MeshData m_off  = lilith_spec->build_mesh(ctx_off);
+    const MeshData m_zero = lilith_spec->build_mesh(ctx_zero);
+    const MeshData m_on   = lilith_spec->build_mesh(ctx_on);
+    const MeshData m_hi   = lilith_spec->build_mesh(ctx_hi);
+
+    REQUIRE(m_off.vertices.size() == m_zero.vertices.size());
+    REQUIRE(m_off.vertices.size() == m_on.vertices.size());
+    REQUIRE(m_off.vertices.size() == m_hi.vertices.size());
+
+    // Disabled vs global_strength==0.0 must be bit-exact 0 vertex delta!
+    float max_off_zero_delta = 0.0f;
+    for (std::size_t i = 0; i < m_off.vertices.size(); ++i) {
+        max_off_zero_delta = std::fmax(max_off_zero_delta, length(m_off.vertices[i].pos - m_zero.vertices[i].pos));
+    }
+    CHECK(max_off_zero_delta == 0.0f);
+
+    // Enabled (1.0x) genuinely deforms skin around thigh cuff / corset while keeping sheer tulle veil 100% unchanged!
+    float max_skin_delta_1x = 0.0f;
+    float max_veil_delta_1x = 0.0f;
+    float max_skin_delta_hi = 0.0f;
+    std::size_t metal_verts = 0u;
+    std::size_t stocking_verts = 0u;
+    for (std::size_t i = 0; i < m_off.vertices.size(); ++i) {
+        const auto& v0 = m_off.vertices[i];
+        const auto& v1 = m_on.vertices[i];
+        const auto& vh = m_hi.vertices[i];
+        const float d1 = length(v1.pos - v0.pos);
+        const float dh = length(vh.pos - v0.pos);
+        if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f) {
+            max_skin_delta_1x = std::fmax(max_skin_delta_1x, d1);
+            max_skin_delta_hi = std::fmax(max_skin_delta_hi, dh);
+        } else if (v0.uv.x > 4.5f && v0.uv.x <= 5.5f) {
+            max_veil_delta_1x = std::fmax(max_veil_delta_1x, d1);
+        }
+        if (v1.uv.x > 5.5f && v1.uv.x <= 6.5f) ++metal_verts;
+        if (v1.uv.x > 6.5f) ++stocking_verts;
+
+        // Every vertex at extreme 2.5x must remain finite with valid unit normal!
+        CHECK(std::isfinite(vh.pos.x));
+        CHECK(std::isfinite(vh.pos.y));
+        CHECK(std::isfinite(vh.pos.z));
+        const float nl = length(vh.normal);
+        CHECK(std::isfinite(nl));
+        CHECK(nl == doctest::Approx(1.0f).epsilon(0.02f));
+    }
+    CHECK(max_skin_delta_1x > 0.0020f);
+    CHECK(max_skin_delta_hi >= max_skin_delta_1x);
+    CHECK(max_skin_delta_hi <= 0.0155f); // Strictly bounded by safety clamp!
+    CHECK(max_veil_delta_1x == 0.0f);   // Loose tulle veil NEVER compressed!
+    CHECK(metal_verts > 120u);          // Dedicated CHANNEL M gold trim present
+    CHECK(stocking_verts > 200u);       // Dedicated CHANNEL S sheer thigh-high stockings present
+
+    // 3. Per-band independent toggle test on Kurenai: obi_waist vs armbands, loose skirt untouched!
+    const CharacterSpec* kurenai_spec = CharacterRegistry::find("kurenai_kunoichi");
+    REQUIRE(kurenai_spec != nullptr);
+    REQUIRE(kurenai_spec->compression_bands.size() == 2u);
+    const std::array<skin_comp::CompressionBandOverride, 1> disable_armbands = {{
+        {"armbands", false, 1.0f},
+    }};
+    const auto k_off = make_ctx(*kurenai_spec, false, 1.0f);
+    const auto k_obi_only = make_ctx(*kurenai_spec, true, 1.0f, disable_armbands);
+    const MeshData km_off = kurenai_spec->build_mesh(k_off);
+    const MeshData km_obi = kurenai_spec->build_mesh(k_obi_only);
+    REQUIRE(km_off.vertices.size() == km_obi.vertices.size());
+    float k_waist_delta = 0.0f;
+    float k_arm_delta = 0.0f;
+    float k_skirt_delta = 0.0f;
+    for (std::size_t i = 0; i < km_off.vertices.size(); ++i) {
+        const auto& v0 = km_off.vertices[i];
+        const auto& v1 = km_obi.vertices[i];
+        const float d = length(v1.pos - v0.pos);
+        if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f) {
+            if (v0.pos.y >= 0.90f && v0.pos.y <= 1.15f && std::fabs(v0.pos.x) < 0.16f) {
+                k_waist_delta = std::fmax(k_waist_delta, d);
+            }
+            if (std::fabs(v0.pos.x) > 0.19f && v0.pos.y > 0.95f) {
+                k_arm_delta = std::fmax(k_arm_delta, d);
+            }
+        } else if (v0.uv.x > 3.5f && v0.uv.x <= 4.5f && v0.pos.y < 0.95f) {
+            k_skirt_delta = std::fmax(k_skirt_delta, d);
+        }
+    }
+    CHECK(k_waist_delta > 0.0018f);
+    CHECK(k_arm_delta == 0.0f);   // Armbands disabled -> zero arm deformation!
+    CHECK(k_skirt_delta == 0.0f); // Loose kunoichi skirt -> zero deformation!
+
+    // 4. AnimeBunnyGirl default compression bands are OFF -> 0 delta vs disabled!
+    const CharacterSpec* bunny_spec = CharacterRegistry::find("anime_straight_drop");
+    REQUIRE(bunny_spec != nullptr);
+    const auto b_def = make_ctx(*bunny_spec, true, 1.0f);
+    const auto b_off = make_ctx(*bunny_spec, false, 1.0f);
+    const MeshData bm_def = bunny_spec->build_mesh(b_def);
+    const MeshData bm_off = bunny_spec->build_mesh(b_off);
+    REQUIRE(bm_def.vertices.size() == bm_off.vertices.size());
+    float b_delta = 0.0f;
+    for (std::size_t i = 0; i < bm_def.vertices.size(); ++i) {
+        b_delta = std::fmax(b_delta, length(bm_def.vertices[i].pos - bm_off.vertices[i].pos));
+    }
+    CHECK(b_delta == 0.0f);
+}
+
+TEST_CASE("Phase 3: Genshin-Grade NextGenAnime Recessed Eye Sockets, 3D Lashes & Eyebrow-Translucent Bangs (Classic Preserved)") {
+    using namespace gp::app;
+
+    const CharacterSpec* bunny_spec = CharacterRegistry::find("anime_straight_drop");
+    REQUIRE(bunny_spec != nullptr);
+    const bunny_sdf::CharacterGeomParams default_geom{};
+
+    CharacterBuildContext ctx_classic{};
+    ctx_classic.geom = &default_geom;
+    ctx_classic.face_variant_override = 0;
+
+    CharacterBuildContext ctx_nextgen{};
+    ctx_nextgen.geom = &default_geom;
+    ctx_nextgen.face_variant_override = 1;
+
+    const MeshData m_classic = bunny_spec->build_mesh(ctx_classic);
+    const MeshData m_nextgen = bunny_spec->build_mesh(ctx_nextgen);
+
+    CHECK(m_classic.vertices.size() > 10000u);
+    CHECK(m_nextgen.vertices.size() > m_classic.vertices.size()); // Recessed eye layer + socket rim + 3D lashes + fold
+
+    std::size_t face_verts_ng = 0u;
+    std::size_t translucent_bang_verts_ng = 0u;
+    std::size_t translucent_bang_verts_cl = 0u;
+    for (const auto& v : m_nextgen.vertices) {
+        CHECK(std::isfinite(v.pos.x));
+        CHECK(std::isfinite(v.pos.y));
+        CHECK(std::isfinite(v.pos.z));
+        const float nl = length(v.normal);
+        CHECK(std::isfinite(nl));
+        CHECK(nl == doctest::Approx(1.0f).epsilon(0.02f));
+        if (v.uv.x < -0.5f) ++face_verts_ng;
+        if (v.uv.x > 2.20f && v.uv.x <= 2.50f) ++translucent_bang_verts_ng;
+    }
+    for (const auto& v : m_classic.vertices) {
+        if (v.uv.x > 2.20f && v.uv.x <= 2.50f) ++translucent_bang_verts_cl;
+    }
+    CHECK(face_verts_ng > 2400u);
+    CHECK(translucent_bang_verts_ng > 200u); // Eyebrow-overlapping front bangs tagged for subtle alpha blend!
+    CHECK(translucent_bang_verts_cl == 0u);  // ClassicAnime remains cleanly untouched!
+}
+
+TEST_CASE("Phase 4: Headless In-Game Dev Console Command Parser & Safety Bounds") {
+    const auto cfg_res = gp::load_game_config_from_dir(GP_ASSETS_DIR);
+    REQUIRE(cfg_res.has_value());
+    const gp::GameConfig& cfg = cfg_res.value();
+
+    gp::SaveData fresh{};
+    gp::PortalStubAdService ads(cfg.ads, false);
+    gp::GameSession sess;
+    sess.init(cfg, fresh, &ads);
+
+    // 1. Help & status
+    const auto r_help = gp::execute_dev_command(sess, "help");
+    CHECK(r_help.ok);
+    CHECK(r_help.output.find("anomaly") != std::string::npos);
+
+    const auto r_empty = gp::execute_dev_command(sess, "   ");
+    CHECK(!r_empty.ok);
+
+    // 2. Anomaly override + clamping + auto reset + malformed error handling
+    const auto r_a70 = gp::execute_dev_command(sess, "anomaly 0.70");
+    CHECK(r_a70.ok);
+    CHECK(sess.is_debug_anomaly_overridden());
+    CHECK(sess.snapshot().anomaly_level == doctest::Approx(0.70f));
+
+    const auto r_ahi = gp::execute_dev_command(sess, "anomaly 2.5");
+    CHECK(r_ahi.ok);
+    CHECK(sess.snapshot().anomaly_level == doctest::Approx(1.0f));
+
+    const auto r_abad = gp::execute_dev_command(sess, "anomaly notanumber");
+    CHECK(!r_abad.ok);
+
+    const auto r_aauto = gp::execute_dev_command(sess, "anomaly auto");
+    CHECK(r_aauto.ok);
+    CHECK(!sess.is_debug_anomaly_overridden());
+    CHECK(sess.snapshot().anomaly_level == doctest::Approx(0.0f));
+
+    // 3. Venue switching + invalid venue safety
+    const auto r_v_urb = gp::execute_dev_command(sess, "venue urban");
+    CHECK(r_v_urb.ok);
+    CHECK(sess.snapshot().exterior_venue_kind == gp::ExteriorVenueKind::UrbanCircuit);
+
+    const auto r_v_bad = gp::execute_dev_command(sess, "venue mars_base");
+    CHECK(!r_v_bad.ok);
+
+    // 4. Car toggle in Urban Circuit
+    const auto r_car1 = gp::execute_dev_command(sess, "car");
+    CHECK(r_car1.ok);
+    CHECK(sess.snapshot().in_vehicle);
+    const auto r_car2 = gp::execute_dev_command(sess, "car");
+    CHECK(r_car2.ok);
+    CHECK(!sess.snapshot().in_vehicle);
+
+    // 5. Clues next / add / out-of-range / all / reset
+    const auto r_cn = gp::execute_dev_command(sess, "clues next");
+    CHECK(r_cn.ok);
+    CHECK(sess.snapshot().urban_clues_found_count == 1u);
+
+    const auto r_c3 = gp::execute_dev_command(sess, "clues add 3");
+    CHECK(r_c3.ok);
+    CHECK(sess.snapshot().urban_clues_found_count == 2u);
+
+    const auto r_cbad = gp::execute_dev_command(sess, "clues add 99");
+    CHECK(!r_cbad.ok);
+
+    const auto r_call = gp::execute_dev_command(sess, "clues all");
+    CHECK(r_call.ok);
+    CHECK(sess.snapshot().urban_clues_found_count == 7u);
+    CHECK(sess.snapshot().exit8_unlocked);
+
+    const auto r_crst = gp::execute_dev_command(sess, "clues reset");
+    CHECK(r_crst.ok);
+    CHECK(sess.snapshot().urban_clues_found_count == 0u);
+    CHECK(!sess.snapshot().exit8_unlocked);
+
+    // 6. Character Studio shortcut, Clear, Dawn Ascension, Unknown command
+    const auto r_char = gp::execute_dev_command(sess, "character");
+    CHECK(r_char.ok);
+    CHECK(r_char.open_character_studio);
+
+    const auto r_clr = gp::execute_dev_command(sess, "clear");
+    CHECK(r_clr.ok);
+    CHECK(r_clr.clear_log);
+
+    const auto r_dawn = gp::execute_dev_command(sess, "dawn");
+    CHECK(r_dawn.ok);
+    CHECK(sess.snapshot().beat == gp::GameBeat::DawnAscension);
+
+    const auto r_unk = gp::execute_dev_command(sess, "sudo_make_sandwich");
+    CHECK(!r_unk.ok);
 }
 
 

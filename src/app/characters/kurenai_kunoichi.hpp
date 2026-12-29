@@ -1310,7 +1310,8 @@ inline void append_kunoichi_footwear(
 // 7. Anime Head + Dark Chestnut High Flowing Kunoichi Ponytail + Floral Kanzashi
 // =============================================================================
 inline void append_kunoichi_head_and_hair(
-    MeshData& m, const bunny_sdf::CharacterGeomParams& gp, const KurenaiCustomParams& kp)
+    MeshData& m, const bunny_sdf::CharacterGeomParams& gp, const KurenaiCustomParams& kp,
+    bunny_head::AnimeFaceVariant face_variant = bunny_head::AnimeFaceVariant::ClassicAnime)
 {
     const float hx = bunny_sdf::spine_x_for(1.44f, gp);
     const float hz = bunny_sdf::spine_z_for(1.44f, gp);
@@ -1318,6 +1319,7 @@ inline void append_kunoichi_head_and_hair(
 
     bunny_head::BunnyHeadRecipe hr{};
     hr.face_style = BunnyFaceStyle::ProceduralAnime;
+    hr.face_variant = face_variant;
     hr.skin_color = kSkin;
     hr.hair_root  = kHairRoot;
     hr.hair_tip   = kHairTip;
@@ -1491,7 +1493,10 @@ inline void append_kunoichi_head_and_hair(
 
     // 5. Sculpted Anime Head + High Flowing Ponytail + Kanzashi (isotropically rigged to neck seat!)
     const std::size_t head_start = m.vertices.size();
-    append_kunoichi_head_and_hair(m, gp, kp);
+    const auto k_fv = (ctx.face_variant_override == 1)
+        ? bunny_head::AnimeFaceVariant::NextGenAnime
+        : bunny_head::AnimeFaceVariant::ClassicAnime;
+    append_kunoichi_head_and_hair(m, gp, kp, k_fv);
     if (!gp.body.is_default()) {
         const Vec3 head_c_canon{bunny_sdf::spine_x_for(1.44f, gp), 1.545f, bunny_sdf::spine_z_for(1.44f, gp) + 0.008f};
         bunny_sdf::apply_head_rig_to_range(m, head_start, m.vertices.size(), head_c_canon, rig);

@@ -110,6 +110,7 @@ struct CharacterBuildContext {
     const bunny_sdf::CharacterGeomParams* geom{nullptr};
     BunnyEarPose ear_pose{BunnyEarPose::Upright};
     BunnyFaceStyle face_style{BunnyFaceStyle::ProceduralAnime};
+    int8_t face_variant_override{-1}; // -1 = character default, 0 = ClassicAnime, 1 = NextGenAnime
     bool holding_drink{true};
     // Optional caller-cached SDF base body (nullptr => standalone one-shot bake)
     const MeshData* cached_sdf_base{nullptr};
@@ -150,8 +151,9 @@ struct CharacterSpec {
     bunny_sdf::CharacterGeomParams default_geom{};
     rhi::CharacterShaderParams default_shader{};
     BuildCharacterMeshFn build_mesh{nullptr};
-    uint8_t face_variant{0}; // 0 = shared porcelain-blue anime face, 1 = alternate warm-amber face, 2 = own warm-brown face
+    uint8_t face_variant{0}; // 0 = porcelain-blue, 1 = warm-amber, 2 = warm-brown, 3 = Lilith crimson-gold
     std::span<const CharacterParamDef> custom_params{};
+    uint8_t default_face_gen{0}; // 0 = ClassicAnime (bit-exact baseline), 1 = NextGenAnime
 };
 
 } // namespace gp::app
@@ -161,6 +163,7 @@ struct CharacterSpec {
 #include "app/characters/suyue_sapphire.hpp"
 #include "app/characters/comic_con_cosers.hpp"
 #include "app/characters/kurenai_kunoichi.hpp"
+#include "app/characters/succubus_anomaly.hpp"
 
 namespace gp::app {
 
@@ -214,7 +217,26 @@ inline constexpr std::array<CharacterParamDef, 15> kKurenaiCustomParams = {{
     {"fan_scale",          "Folding Fan Scale",  "Hair & Fan Prop",   0.00f,   15.00f,  0.10f,   1.00f,   "x", CharacterParamKind::Float},
 }};
 
+inline constexpr std::array<CharacterParamDef, 9> kSuccubusCustomParams = {{
+    {"horn_scale",      "Curved Horn Scale", "Supernatural Anatomy", 0.00f,   4.00f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
+    {"wing_scale",      "Bat Wing Scale",    "Supernatural Anatomy", 0.00f,   4.00f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
+    {"wing_spread",     "Wing Fold / Spread","Supernatural Anatomy", 0.00f,   2.20f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
+    {"tail_length",     "Heart Tail Length", "Supernatural Anatomy", 0.00f,   3.50f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
+    {"dress_length",    "Slit Skirt Length", "Cutout Dress & Veil",  0.100f,  1.150f,  0.010f,  0.360f,  "m", CharacterParamKind::Float},
+    {"dress_width",     "Veil & Skirt Flare","Cutout Dress & Veil",  0.40f,   2.40f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
+    {"tulle_alpha",     "Sheer Tulle Alpha", "Cutout Dress & Veil",  0.00f,   1.00f,   0.02f,   0.62f,   "",  CharacterParamKind::Float},
+    {"cloth_thickness", "Cloth Thickness",   "Cutout Dress & Veil",  0.0010f, 0.0250f, 0.0002f, 0.0038f, "m", CharacterParamKind::Float},
+    {"hair_length",     "Flowing Hair Length","Hair",                0.30f,   2.60f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
+}};
+
 [[nodiscard]] constexpr bunny_sdf::CharacterGeomParams make_kurenai_default_geom() noexcept {
+    bunny_sdf::CharacterGeomParams g{};
+    g.body.spine_sway_x = 0.0f;
+    g.body.spine_sway_z = 0.0f;
+    return g;
+}
+
+[[nodiscard]] constexpr bunny_sdf::CharacterGeomParams make_succubus_default_geom() noexcept {
     bunny_sdf::CharacterGeomParams g{};
     g.body.spine_sway_x = 0.0f;
     g.body.spine_sway_z = 0.0f;
@@ -235,6 +257,9 @@ namespace detail {
     recipe.body.cut = cut;
     recipe.body.holding_tray_drink = ctx.holding_drink;
     recipe.head.face_style = ctx.face_style;
+    recipe.head.face_variant = (ctx.face_variant_override == 1)
+        ? bunny_head::AnimeFaceVariant::NextGenAnime
+        : bunny_head::AnimeFaceVariant::ClassicAnime;
     recipe.head.ear_pose = ctx.ear_pose;
 
     bunny_sdf::BunnyOutfitCustomParams custom{};
@@ -276,7 +301,7 @@ namespace detail {
 // Central Data-Driven Character Registry Table
 // (Append upcoming Comic-Con Cosers, School NPCs, or GlbAsset characters here!)
 // =============================================================================
-inline constexpr std::array<CharacterSpec, 13> kCharacterRegistry = {{
+inline constexpr std::array<CharacterSpec, 14> kCharacterRegistry = {{
     {
         "anime_straight_drop",
         "Anime Bunny — StraightDrop",
@@ -512,7 +537,28 @@ inline constexpr std::array<CharacterSpec, 13> kCharacterRegistry = {{
         rhi::CharacterShaderParams{},
         &kurenai::build_kurenai_kunoichi,
         1,
-        kKurenaiCustomParams
+        kKurenaiCustomParams,
+        0
+    },
+    {
+        "succubus_anomaly",
+        "Lilith — Urban Anomaly Succubus",
+        "UrbanAnomaly",
+        "urban_circuit",
+        "Seven Deadly Sins Guide · Next-Gen Face · Open-Back Cutouts, Bat Wings, Horns & Sheer Veil",
+        CharacterMeshSource::Procedural,
+        "",
+        13,
+        true,
+        true,
+        false,
+        CharacterRenderPath::StylizedAnimeNPR,
+        make_succubus_default_geom(),
+        rhi::CharacterShaderParams{},
+        &succubus::build_succubus_anomaly,
+        3,
+        kSuccubusCustomParams,
+        1
     }
 }};
 
@@ -542,6 +588,7 @@ struct CharacterRegistry {
         if (id_or_alias == "Suyue" || id_or_alias == "SapphireFiligree" || id_or_alias == "6") return &kCharacterRegistry[6];
         if (id_or_alias == "Mimi" || id_or_alias == "NekoIdol" || id_or_alias == "11") return &kCharacterRegistry[11];
         if (id_or_alias == "Kurenai" || id_or_alias == "CrimsonKunoichi" || id_or_alias == "12") return &kCharacterRegistry[12];
+        if (id_or_alias == "Lilith" || id_or_alias == "Succubus" || id_or_alias == "13") return &kCharacterRegistry[13];
         return nullptr;
     }
 

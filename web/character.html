@@ -428,6 +428,14 @@
             <button type="button" class="seg-btn" data-ear="1">Drooped</button>
           </div>
         </div>
+        <div class="opt-row" id="opt-face-gen-row">
+          <span class="opt-label">Face Gen</span>
+          <div class="seg-group">
+            <button type="button" class="seg-btn active" data-face-gen="-1">Auto</button>
+            <button type="button" class="seg-btn" data-face-gen="0">Classic</button>
+            <button type="button" class="seg-btn" data-face-gen="1">Next-Gen</button>
+          </div>
+        </div>
         <div class="opt-row" id="opt-face-row">
           <span class="opt-label">Face Style</span>
           <div class="seg-group">
@@ -836,6 +844,7 @@
       character_id: '',
       ear_pose: 0,
       face_style: 0,
+      face_variant: -1,
       holding_drink: 1,
       geom: { ...GEOM_DEFAULTS },
       geomDefaults: { ...GEOM_DEFAULTS },
@@ -1085,6 +1094,9 @@
       });
       document.querySelectorAll('[data-face]').forEach((b) => {
         b.classList.toggle('active', Number(b.dataset.face) === Number(state.face_style));
+      });
+      document.querySelectorAll('[data-face-gen]').forEach((b) => {
+        b.classList.toggle('active', Number(b.dataset.faceGen) === Number(state.face_variant));
       });
       document.querySelectorAll('[data-drink]').forEach((b) => {
         b.classList.toggle('active', Number(b.dataset.drink) === Number(state.holding_drink));
@@ -1961,6 +1973,7 @@
       state.custom = { ...state.customDefaults };
       state.ear_pose = 0;
       state.face_style = 0;
+      state.face_variant = -1;
       state.holding_drink = 1;
       syncInputsFromState();
       if (state.ready && window.Module) {
@@ -2013,6 +2026,14 @@
     }));
     document.querySelectorAll('[data-face]').forEach((b) => b.addEventListener('click', () => {
       state.face_style = Number(b.dataset.face); pushCharacterOptions();
+    }));
+    document.querySelectorAll('[data-face-gen]').forEach((b) => b.addEventListener('click', () => {
+      state.face_variant = Number(b.dataset.faceGen);
+      syncInputsFromState();
+      if (state.ready && window.Module && window.Module._gp_studio_set_face_variant) {
+        window.Module._gp_studio_set_face_variant(state.face_variant);
+        refreshStats();
+      }
     }));
     document.querySelectorAll('[data-drink]').forEach((b) => b.addEventListener('click', () => {
       state.holding_drink = Number(b.dataset.drink); pushCharacterOptions();
@@ -2353,6 +2374,12 @@
           if ('ear_pose' in opts) state.ear_pose = opts.ear_pose ? 1 : 0;
           if ('face_style' in opts) state.face_style = opts.face_style ? 1 : 0;
           if ('holding_drink' in opts) state.holding_drink = opts.holding_drink ? 1 : 0;
+          if ('face_variant' in opts) {
+            state.face_variant = Math.max(-1, Math.min(1, Number(opts.face_variant)));
+            if (state.ready && window.Module && window.Module._gp_studio_set_face_variant) {
+              window.Module._gp_studio_set_face_variant(state.face_variant);
+            }
+          }
           pushCharacterOptions();
         }
         return refreshStats();

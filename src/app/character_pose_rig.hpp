@@ -413,7 +413,11 @@ struct HumanoidSkinCache {
             const bool is_suit = (u_ch > 2.5f && u_ch <= 3.5f);
             const float sx_top = spx(clamp_val(y / hs, 0.74f, 1.44f));
             const bool in_head_col = (std::fabs(p.x - sx_top) < 0.22f * hs && std::fabs(p.z) < 0.22f * hs);
-            if (is_face || (y >= y_head + 0.015f * hs && in_head_col && u_ch <= 2.5f)) {
+            // Curved demon horns / head ornaments extending cleanly above head crown (z > -0.26*hs, not giant fan!)
+            const bool is_head_horn = (!is_skin && !is_suit && u_ch <= 0.5f &&
+                                       y >= y_head + 0.04f * hs && p.z > -0.24f * hs && p.z < 0.14f * hs &&
+                                       std::fabs(p.x - sx_top) < 0.45f * hs);
+            if (is_face || is_head_horn || (y >= y_head + 0.015f * hs && in_head_col && u_ch <= 2.5f)) {
                 w_acc[static_cast<std::size_t>(B::Head)] = 1.0f;
             } else if (is_hair) {
                 const float h_w = smooth_t(y_chest, y_neck, y);
@@ -440,9 +444,17 @@ struct HumanoidSkinCache {
                 const float d_arm_r = std::fmin(dr_up, dr_lo);
                 const float r_cyl_xz = std::hypot(dx, p.z - spz(clamp_val(y / hs, 0.74f, 1.44f)));
 
-                // Hand-held prop on +X wrist (serving tray, drinks, folding fan — including giant ~3m fan!)
+                // Back-mounted supernatural bat wings (z < -0.055*hs, above spine) -> Chest (NEVER stolen by arm/prop!)
+                const bool is_back_wing = (!is_skin && !is_suit && !is_hair &&
+                                           p.z < -0.055f * hs && y > y_spine + 0.02f * hs &&
+                                           (std::fabs(dx) > 0.14f * hs || p.z < -0.115f * hs));
+                // Lower-back S-curved heart-tipped tail (z < -0.115*hs, below spine) -> Pelvis
+                const bool is_rear_tail = (!is_skin && !is_suit && !is_hair && u_ch <= 0.5f &&
+                                           p.z < -0.115f * hs && y <= y_spine + 0.04f * hs && y > y_knee);
+
+                // Hand-held prop on +X wrist (serving tray, drinks, folding fan — excluding rear wings/tail!)
                 const bool is_r_wrist_prop =
-                    (!is_skin && !is_suit) &&
+                    (!is_skin && !is_suit && !is_back_wing && !is_rear_tail && p.z > -0.05f * hs) &&
                     (
                         (u_ch <= 0.5f && p.z > 0.195f * hs && y > y_hip + 0.18f * hs && p.x > -0.04f * hs) || // Serving tray & drinks
                         (p.z > 0.220f * hs && y > y_hip + 0.16f * hs && p.x > -0.05f * hs) ||                 // Fan blades in front
@@ -455,7 +467,7 @@ struct HumanoidSkinCache {
                     (u_ch <= 0.5f && v.color.x > 0.62f && v.color.y < 0.26f && v.color.z < 0.26f && y < y_chest - 0.04f * hs);
                 // Accessory mounted directly on an arm (armbands, cuffs, hands + curled fingertips, kote wrist guards)
                 const bool is_arm_acc =
-                    (!is_skin && !is_suit && !is_suit_piping) && !is_r_wrist_prop &&
+                    (!is_skin && !is_suit && !is_suit_piping && !is_back_wing && !is_rear_tail) && !is_r_wrist_prop &&
                     (
                         (d_arm_l < 0.070f * hs && dx < -0.125f * sw * hs && y > y_hip + 0.02f * hs) ||
                         (u_ch <= 0.5f && dl_wr < 0.155f * hs && dx < -0.070f * sw * hs && y > y_hip - 0.10f * hs && y < y_chest - 0.06f * hs) ||
@@ -501,7 +513,11 @@ struct HumanoidSkinCache {
                     }
                 };
 
-                if (is_r_wrist_prop) {
+                if (is_back_wing) {
+                    w_acc[static_cast<std::size_t>(B::Chest)] = 1.0f;
+                } else if (is_rear_tail) {
+                    w_acc[static_cast<std::size_t>(B::Pelvis)] = 1.0f;
+                } else if (is_r_wrist_prop) {
                     // Rigid 100% wrist attachment for cocktail tray, glasses & folding fan (never stretches!)
                     w_acc[static_cast<std::size_t>(B::RWrist)] = 1.0f;
                 } else if (is_arm_skin || is_arm_acc) {

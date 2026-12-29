@@ -93,6 +93,9 @@ struct AppState {
     gp::rhi::TextureHandle tex_uncle_face{};
     gp::rhi::TextureHandle tex_studio_alt_face{};
     gp::rhi::TextureHandle tex_studio_face2{};
+    gp::rhi::TextureHandle tex_succubus_face{};
+    gp::rhi::TextureHandle tex_nextgen_face{};
+    gp::rhi::TextureHandle tex_nextgen_alt_face{};
     gp::rhi::TextureHandle tex_school_atlas{};
     gp::rhi::TextureHandle tex_comic_con_atlas{};
     std::array<gp::rhi::MeshHandle, gp::app::comic_con::kChunkCount> mesh_comic_con_chunks{};
@@ -403,6 +406,10 @@ void ensure_comic_con_assets(AppState& app) {
     if (!app.tex_studio_face2.valid()) {
         const auto f2_img = gp::app::bunny_head::generate_anime_face_texture(gp::app::suyue::face_recipe());
         app.tex_studio_face2 = app.rhi.create_texture_rgba8(f2_img.width, f2_img.height, f2_img.pixels.data(), true);
+    }
+    if (!app.tex_succubus_face.valid()) {
+        const auto sf_img = gp::app::bunny_head::generate_anime_face_texture(gp::app::succubus::face_recipe());
+        app.tex_succubus_face = app.rhi.create_texture_rgba8(sf_img.width, sf_img.height, sf_img.pixels.data(), true);
     }
 
     // Lazily build & cache every CharacterRegistry entry referenced by Comic-Con CoserSlots ONCE!
@@ -1456,7 +1463,8 @@ void render_scene(AppState& app, int w, int h, float dt) {
                     u.spine_sway_x = spec->default_geom.body.spine_sway_x;
                     u.spine_sway_z = spec->default_geom.body.spine_sway_z;
                     gp::rhi::TextureHandle ftex = app.tex_bunny_face;
-                    if (spec->face_variant == 1u && app.tex_studio_alt_face.valid()) ftex = app.tex_studio_alt_face;
+                    if (spec->face_variant == 3u && app.tex_succubus_face.valid()) ftex = app.tex_succubus_face;
+                    else if (spec->face_variant == 1u && app.tex_studio_alt_face.valid()) ftex = app.tex_studio_alt_face;
                     else if (spec->face_variant == 2u && app.tex_studio_face2.valid()) ftex = app.tex_studio_face2;
                     app.rhi.draw_bunny_mesh(app.mesh_registry_chars[ridx], ftex, app.tex_bunny_face_sdf, u, true);
                 } else {
@@ -2334,7 +2342,8 @@ void tick_one_frame(void* arg) {
         }
         app.studio.render(
             app.rhi, app.tex_bunny_face, app.tex_bunny_face_sdf, app.tex_uncle_face,
-            w, h, app.time_sec, app.tex_studio_alt_face, app.tex_studio_face2);
+            w, h, app.time_sec, app.tex_studio_alt_face, app.tex_studio_face2,
+            app.tex_succubus_face, app.tex_nextgen_face, app.tex_nextgen_alt_face);
         SDL_GL_SwapWindow(app.window);
 #if defined(__EMSCRIPTEN__)
         if (!app.running) emscripten_cancel_main_loop();
@@ -3237,6 +3246,14 @@ EMSCRIPTEN_KEEPALIVE void gp_studio_set_character_options(int ear_pose, int face
     g_app->studio.set_rebuild_ms(ms);
 }
 
+EMSCRIPTEN_KEEPALIVE void gp_studio_set_face_variant(int variant_override) {
+    if (!g_app) return;
+    const uint64_t t0 = SDL_GetTicksNS();
+    g_app->studio.set_face_variant(variant_override, &g_app->rhi);
+    const double ms = static_cast<double>(SDL_GetTicksNS() - t0) * 1e-6;
+    g_app->studio.set_rebuild_ms(ms);
+}
+
 EMSCRIPTEN_KEEPALIVE void gp_studio_set_geom_params(const char* json_str) {
     if (!g_app || !json_str) return;
     const uint64_t t0 = SDL_GetTicksNS();
@@ -3438,6 +3455,23 @@ int main(int argc, char* argv[]) {
             const auto f2_img = gp::app::bunny_head::generate_anime_face_texture(gp::app::suyue::face_recipe());
             app.tex_studio_face2 = app.rhi.create_texture_rgba8(
                 f2_img.width, f2_img.height, f2_img.pixels.data(), true);
+        }
+        {
+            // Next-Gen crimson-gold face texture for Lilith (`succubus_anomaly`, face_variant == 3)
+            const auto sf_img = gp::app::bunny_head::generate_anime_face_texture(gp::app::succubus::face_recipe());
+            app.tex_succubus_face = app.rhi.create_texture_rgba8(
+                sf_img.width, sf_img.height, sf_img.pixels.data(), true);
+            // Next-Gen A/B face textures for porcelain-blue & warm-amber characters!
+            gp::app::bunny_head::BunnyHeadRecipe ng_blue{};
+            ng_blue.face_variant = gp::app::bunny_head::AnimeFaceVariant::NextGenAnime;
+            const auto ngb_img = gp::app::bunny_head::generate_anime_face_texture(ng_blue);
+            app.tex_nextgen_face = app.rhi.create_texture_rgba8(
+                ngb_img.width, ngb_img.height, ngb_img.pixels.data(), true);
+            auto ng_alt = gp::app::linglong::face_recipe();
+            ng_alt.face_variant = gp::app::bunny_head::AnimeFaceVariant::NextGenAnime;
+            const auto nga_img = gp::app::bunny_head::generate_anime_face_texture(ng_alt);
+            app.tex_nextgen_alt_face = app.rhi.create_texture_rgba8(
+                nga_img.width, nga_img.height, nga_img.pixels.data(), true);
         }
 
         const uint64_t t0 = SDL_GetTicksNS();

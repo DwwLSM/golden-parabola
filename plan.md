@@ -56,7 +56,7 @@
 
 ---
 
-### Phase 2 — Next-Gen Anime Face (`face_variant`) & Succubus Urban Anomaly Heroine `[IN PROGRESS]`
+### Phase 2 — Next-Gen Anime Face (`face_variant`) & Succubus Urban Anomaly Heroine `[DONE]`
 
 **Files**: `src/app/bunny_head_hair.hpp`, `src/app/characters/succubus_anomaly.hpp` *(NEW)*, `src/app/character_registry.hpp`, `src/app/character_pose_rig.hpp`, `src/app/character_studio.hpp`, `src/app/main.cpp`, `web/character.html`, `CMakeLists.txt`
 
@@ -92,7 +92,7 @@
 
 ---
 
-### Phase 3 — 5th Venue "Urban Circuit" Outdoor City & Drivable Arcade Race Car `[PENDING]`
+### Phase 3 — 5th Venue "Urban Circuit" Outdoor City & Drivable Arcade Race Car `[IN PROGRESS]`
 
 **Files**: `assets/data/themes.json`, `src/core/config_loader.hpp`, `src/core/exterior_venue.hpp`, `src/core/urban_circuit.hpp` *(NEW)*, `src/core/input_semantics.hpp`, `src/core/game_session.hpp`, `src/app/urban_circuit/urban_circuit_builder.hpp` *(NEW)*, `src/app/urban_circuit/urban_circuit_builder.cpp` *(NEW)*, `src/audio/audio_engine.hpp`, `src/app/main.cpp`, `CMakeLists.txt`
 

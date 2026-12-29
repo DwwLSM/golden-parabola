@@ -4084,7 +4084,7 @@ TEST_CASE("v0.1.14.4 Tuned Character Baseline, PCHIP Torso Spline, Smooth Cleava
     }
 
     // 2. Roster & Controller Headless Verification (all 13 variants + camera preservation + wireframe edges)
-    REQUIRE(kStudioCharacterRoster.size() == 13u);
+    REQUIRE(kStudioCharacterRoster.size() == 14u);
     CharacterStudioController ctrl;
     ctrl.rebuild_headless(true);
     const uint32_t v0 = ctrl.vertex_count();
@@ -4139,7 +4139,7 @@ TEST_CASE("v0.1.14.4 Tuned Character Baseline, PCHIP Torso Spline, Smooth Cleava
     // Roster & stats JSON serialize cleanly and parse back (including cleavage_u_smin)
     const auto rj = nlohmann::json::parse(ctrl.roster_json(), nullptr, false);
     REQUIRE(!rj.is_discarded());
-    CHECK(rj.size() == 13u);
+    CHECK(rj.size() == 14u);
     const auto sj = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
     REQUIRE(!sj.is_discarded());
     CHECK(sj["geom"]["lobe_rx"].get<float>() == doctest::Approx(0.092f));
@@ -5148,7 +5148,7 @@ TEST_CASE("Full-Body Proportion Params, Data-Driven Per-Character Custom Params 
         // Roster JSON exposes data-driven custom_params schemas cleanly
         const auto roster = nlohmann::json::parse(ctrl.roster_json(), nullptr, false);
         REQUIRE(!roster.is_discarded());
-        REQUIRE(roster.size() == 13u);
+        REQUIRE(roster.size() == 14u);
         bool saw_mimi_schema = false, saw_kurenai_schema = false, saw_bunny_schema = false;
         for (const auto& entry : roster) {
             const std::string id = entry.value("id", std::string{});
@@ -5427,6 +5427,121 @@ TEST_CASE("Phase 1: Kurenai New Defaults (0.73 / 0.300 / 0.090 / 0.100), Monoton
         }
         CHECK(back_skirt_outer_verts > 100);
         CHECK(back_skirt_inverted == 0);
+    }
+}
+
+TEST_CASE("Phase 2: Next-Gen Anime Face Variant & Lilith Urban Anomaly Succubus Heroine (Defaults, Extremes & Pose Rig)") {
+    using namespace gp::app;
+
+    // 1. Next-Gen 512x512 face texture & head geometry build cleanly with smooth ellipsoid normals
+    {
+        bunny_head::BunnyHeadRecipe ng_rec = succubus::face_recipe(bunny_head::AnimeFaceVariant::NextGenAnime);
+        const auto ng_tex = bunny_head::generate_anime_face_texture(ng_rec);
+        CHECK(ng_tex.width == 512u);
+        CHECK(ng_tex.height == 512u);
+        CHECK(ng_tex.pixels.size() == 512u * 512u * 4u);
+
+        // Verify Classic vs Next-Gen produce genuinely distinct head silhouettes on Bunny Girl A/B!
+        const CharacterSpec* bspec = CharacterRegistry::find("anime_straight_drop");
+        REQUIRE(bspec != nullptr);
+        CharacterBuildContext ctx_c{}; ctx_c.face_variant_override = 0;
+        CharacterBuildContext ctx_n{}; ctx_n.face_variant_override = 1;
+        const MeshData m_classic = CharacterRegistry::build_mesh(*bspec, ctx_c);
+        const MeshData m_nextgen = CharacterRegistry::build_mesh(*bspec, ctx_n);
+        CHECK(m_nextgen.vertices.size() > m_classic.vertices.size()); // Higher-resolution NextGen head grid!
+    }
+
+    // 2. Lilith (`succubus_anomaly`) registration, default build, CHANNEL F1 + F2 draw order, and extreme params!
+    {
+        const CharacterSpec* lspec = CharacterRegistry::find("succubus_anomaly");
+        REQUIRE(lspec != nullptr);
+        CHECK(CharacterRegistry::find("Lilith") == lspec);
+        CHECK(lspec->face_variant == 3u);
+        CHECK(lspec->default_face_gen == 1u);
+        CHECK(lspec->render_path == CharacterRenderPath::StylizedAnimeNPR);
+        CHECK(lspec->custom_params.size() == 9u);
+
+        const MeshData ldef = CharacterRegistry::build_mesh(*lspec);
+        REQUIRE(ldef.vertices.size() > 8000u);
+
+        uint32_t face_v = 0u, hair_v = 0u, satin_v = 0u, tulle_v = 0u;
+        std::size_t first_tulle_idx = ldef.vertices.size();
+        std::size_t last_opaque_idx = 0u;
+        float y_min = 1e9f, y_max = -1e9f;
+        for (std::size_t i = 0; i < ldef.vertices.size(); ++i) {
+            const auto& v = ldef.vertices[i];
+            CHECK(std::isfinite(v.pos.x));
+            CHECK(std::isfinite(v.pos.y));
+            CHECK(std::isfinite(v.pos.z));
+            const float nl = gp::length(v.normal);
+            CHECK(nl >= 0.94f);
+            CHECK(nl <= 1.06f);
+            y_min = std::fmin(y_min, v.pos.y);
+            y_max = std::fmax(y_max, v.pos.y);
+            if (v.uv.x < -0.5f) ++face_v;
+            else if (v.uv.x > 4.5f) {
+                ++tulle_v;
+                if (i < first_tulle_idx) first_tulle_idx = i;
+            } else {
+                last_opaque_idx = i;
+                if (v.uv.x > 3.5f) ++satin_v;
+                else if (v.uv.x > 1.5f) ++hair_v;
+            }
+        }
+        CHECK(y_min >= -0.02f);
+        CHECK(y_min <= 0.03f);
+        CHECK(y_max > 1.75f); // Includes curved horns!
+        CHECK(face_v > 1000u);
+        CHECK(hair_v > 1000u);
+        CHECK(satin_v > 2000u);
+        CHECK(tulle_v > 800u);
+        // Sheer CHANNEL F2 pass emitted STRICTLY AFTER all opaque geometry for clean 360-deg rotation!
+        CHECK(first_tulle_idx > last_opaque_idx);
+
+        // Extreme custom parameters: giant wings/horns/tail + folded zero-tulle extremes produce zero NaN/Inf!
+        const std::array<CharacterCustomParamValue, 9> extreme_hi{{
+            {"horn_scale", 3.5f}, {"wing_scale", 3.5f}, {"wing_spread", 2.1f},
+            {"tail_length", 3.2f}, {"dress_length", 1.05f}, {"dress_width", 2.2f},
+            {"tulle_alpha", 0.95f}, {"hair_length", 2.4f}, {"cloth_thickness", 0.020f}
+        }};
+        const std::array<CharacterCustomParamValue, 9> extreme_lo{{
+            {"horn_scale", 0.0f}, {"wing_scale", 0.0f}, {"wing_spread", 0.0f},
+            {"tail_length", 0.0f}, {"dress_length", 0.12f}, {"dress_width", 0.45f},
+            {"tulle_alpha", 0.0f}, {"hair_length", 0.35f}, {"cloth_thickness", 0.0012f}
+        }};
+        for (const auto& arr : {extreme_hi, extreme_lo}) {
+            CharacterBuildContext ctx{};
+            ctx.custom_params = arr;
+            const MeshData me = CharacterRegistry::build_mesh(*lspec, ctx);
+            REQUIRE(!me.vertices.empty());
+            for (const auto& v : me.vertices) {
+                CHECK(std::isfinite(v.pos.x));
+                CHECK(std::isfinite(v.pos.y));
+                CHECK(std::isfinite(v.pos.z));
+                const float nl = gp::length(v.normal);
+                CHECK(nl >= 0.94f);
+                CHECK(nl <= 1.06f);
+            }
+        }
+
+        // 3. Pose Rig compatibility + Studio A/B face_variant round-trip on Lilith!
+        CharacterStudioController ctrl;
+        ctrl.select_character("succubus_anomaly", nullptr);
+        CHECK(ctrl.effective_face_gen() == 1);
+        for (int p = 0; p <= 4; ++p) {
+            ctrl.apply_pose_preset(p, nullptr);
+            const auto& pm = ctrl.posed_mesh();
+            REQUIRE(!pm.vertices.empty());
+            for (const auto& v : pm.vertices) {
+                CHECK(std::isfinite(v.pos.x));
+                CHECK(std::isfinite(v.pos.y));
+                CHECK(std::isfinite(v.pos.z));
+            }
+        }
+        ctrl.set_face_variant(0, nullptr);
+        CHECK(ctrl.effective_face_gen() == 0);
+        ctrl.set_face_variant(1, nullptr);
+        CHECK(ctrl.effective_face_gen() == 1);
     }
 }
 

@@ -464,6 +464,19 @@ public:
         rebuild_active_character(rhi, false, start_ms, start_ms);
     }
 
+    // A/B Face Generation toggle (-1 = Character Default, 0 = ClassicAnime, 1 = NextGenAnime)
+    void set_face_variant(int variant_override, rhi::IRenderBackend* rhi, double start_ms = 0.0) {
+        const int clamped = clamp_val(variant_override, -1, 1);
+        if (face_variant_override_ == clamped && has_mesh_) return;
+        face_variant_override_ = clamped;
+        rebuild_active_character(rhi, false, start_ms, start_ms);
+    }
+
+    [[nodiscard]] int effective_face_gen() const noexcept {
+        if (face_variant_override_ == 0 || face_variant_override_ == 1) return face_variant_override_;
+        return static_cast<int>(active_entry_->default_face_gen);
+    }
+
     void set_geom_params_json(std::string_view json_str, rhi::IRenderBackend* rhi, double start_ms = 0.0) {
         bunny_sdf::CharacterGeomParams next = geom_;
         apply_geom_params_json(next, json_str);
@@ -493,6 +506,7 @@ public:
         pose_idle_anim_ = false;
         ear_pose_ = BunnyEarPose::Upright;
         face_style_ = BunnyFaceStyle::ProceduralAnime;
+        face_variant_override_ = -1;
         holding_drink_ = true;
         auto& vals = ensure_store_for(*active_entry_);
         for (std::size_t i = 0; i < active_entry_->custom_params.size(); ++i) {
@@ -518,7 +532,10 @@ public:
         int vp_w, int vp_h,
         float time_sec,
         rhi::TextureHandle tex_alt_face = {},
-        rhi::TextureHandle tex_face2 = {}) noexcept
+        rhi::TextureHandle tex_face2 = {},
+        rhi::TextureHandle tex_succubus_face = {},
+        rhi::TextureHandle tex_nextgen_face = {},
+        rhi::TextureHandle tex_nextgen_alt_face = {}) noexcept
     {
         if (vp_w <= 0) vp_w = 1;
         if (vp_h <= 0) vp_h = 1;
@@ -600,11 +617,20 @@ public:
                  rp == CharacterRenderPath::StylizedUncleNPR);
             if (uses_bunny_shader) {
                 const bool is_uncle = (rp == CharacterRenderPath::StylizedUncleNPR);
-                const bool use_alt_face = (active_entry_->face_variant == 1u) && tex_alt_face.valid();
-                const bool use_face2 = (active_entry_->face_variant == 2u) && tex_face2.valid();
-                const rhi::TextureHandle ftex = is_uncle ? tex_uncle_face
-                                                         : (use_face2 ? tex_face2
-                                                                      : (use_alt_face ? tex_alt_face : tex_anime_face));
+                const bool use_ng = (effective_face_gen() == 1);
+                rhi::TextureHandle ftex = tex_anime_face;
+                if (is_uncle) {
+                    ftex = tex_uncle_face;
+                } else if (active_entry_->face_variant == 3u && tex_succubus_face.valid()) {
+                    ftex = tex_succubus_face;
+                } else if (active_entry_->face_variant == 2u && tex_face2.valid()) {
+                    ftex = tex_face2;
+                } else if (active_entry_->face_variant == 1u) {
+                    ftex = (use_ng && tex_nextgen_alt_face.valid()) ? tex_nextgen_alt_face
+                                                                    : (tex_alt_face.valid() ? tex_alt_face : tex_anime_face);
+                } else {
+                    ftex = (use_ng && tex_nextgen_face.valid()) ? tex_nextgen_face : tex_anime_face;
+                }
                 rhi.draw_bunny_mesh(mesh_char_, ftex, tex_face_sdf, u, !is_uncle);
             } else {
                 rhi.draw_scene_mesh(mesh_char_, u, false);
@@ -649,6 +675,8 @@ public:
             {"rebuild_count", rebuild_count_},
             {"ear_pose", ear_pose_ == BunnyEarPose::Drooped ? 1 : 0},
             {"face_style", face_style_ == BunnyFaceStyle::LegacyClassic ? 1 : 0},
+            {"face_variant_override", face_variant_override_},
+            {"effective_face_gen", effective_face_gen()},
             {"holding_drink", holding_drink_},
             {"debug_view", shader_ctrl_.debug_view},
             {"light_azimuth_deg", shader_ctrl_.light_azimuth_deg},
@@ -801,6 +829,7 @@ private:
         ctx.geom = &geom_;
         ctx.ear_pose = ear_pose_;
         ctx.face_style = face_style_;
+        ctx.face_variant_override = static_cast<int8_t>(face_variant_override_);
         ctx.holding_drink = holding_drink_;
         ctx.custom_params = active_custom_values_;
 
@@ -861,6 +890,7 @@ private:
     StudioShaderControlState shader_ctrl_{};
     BunnyEarPose ear_pose_{BunnyEarPose::Upright};
     BunnyFaceStyle face_style_{BunnyFaceStyle::ProceduralAnime};
+    int face_variant_override_{-1};
     bool holding_drink_{true};
 
     bool has_cached_base_body_{false};

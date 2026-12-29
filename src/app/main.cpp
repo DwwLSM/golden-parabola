@@ -1336,10 +1336,10 @@ void render_scene(AppState& app, int w, int h, float dt) {
                 const float z = -0.70f - t * 14.5f;
                 const float y = 1.04f + 2.45f * t - 4.40f * t * t;
                 const float x = 0.14f * std::sin(t * 2.4f + app.time_sec * 1.6f);
-                dawn_chain.nodes[i].pos = {x, y, z};
-                dawn_chain.nodes[i].vel = {0.0f, 2.45f - 8.80f * t, -14.5f};
-                dawn_chain.nodes[i].age = t * 1.2f;
+                dawn_chain.nodes[i].position = {x, y, z};
+                dawn_chain.nodes[i].velocity = {0.0f, 2.45f - 8.80f * t, -14.5f};
                 dawn_chain.nodes[i].radius = 0.026f + 0.018f * std::sin(t * gp::kPi);
+                dawn_chain.nodes[i].active = true;
             }
             const gp::Vec4 gold_tint{1.00f, 0.88f, 0.34f, 0.96f};
             app.ribbon_primary.build(dawn_chain, {1.0f, 1.0f, 1.0f, 1.0f}, app.time_sec, 1.0f);
@@ -1350,7 +1350,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
             app.particle_emit_accum += dt;
             if (app.particle_emit_accum >= 0.05f) {
                 app.particle_emit_accum = 0.0f;
-                const auto& tip = dawn_chain.nodes[kN - 1u].pos;
+                const auto& tip = dawn_chain.nodes[kN - 1u].position;
                 app.particles.emit_impact(tip, {0.0f, 1.0f, 0.0f}, gp::HitZone::BonusRing, gold_tint);
             }
         }

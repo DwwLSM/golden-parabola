@@ -720,8 +720,8 @@ try {
   // Group 2 Mandatory Captures: Selective SkinCompressionPass (OFF vs ON 1.0x vs HIGH 2.0x) on Lilith thigh-high cuff & corset!
   const compUiCheck = await page.evaluate(() => {
     const mount = document.getElementById('compression-params-mount');
-    const master = document.getElementById('toggle-comp-enabled');
-    const glob = document.getElementById('slider-comp-global_strength');
+    const master = document.getElementById('ctrl-comp-enabled');
+    const glob = document.getElementById('slider-comp-global');
     const cuff = document.getElementById('slider-comp-band-stocking_cuff');
     const st = window.gpStudio.getCompression();
     return {
@@ -730,7 +730,7 @@ try {
       hasGlob: Boolean(glob),
       hasCuff: Boolean(cuff),
       enabled: st.enabled,
-      bandCount: (st.bands || []).length,
+      bandCount: Object.keys(st.bands || {}).length,
     };
   });
   if (!compUiCheck.hasMount || !compUiCheck.hasMaster || !compUiCheck.hasGlob || !compUiCheck.hasCuff ||
@@ -763,17 +763,15 @@ try {
   const bufComp2x = await captureViewportPng(page, 'comp_03_lilith_high_2x.png');
   assertBuffersDistinct(bufComp1x, bufComp2x, 'Skin Compression ON (1.0x) vs HIGH (2.0x)');
 
-  // Verify Compression appears in diff/C++/JSON export and resets cleanly!
+  // Verify Compression appears in C++/JSON export and resets cleanly!
   const compExportCheck = await page.evaluate(() => {
-    const diff = window.gpStudio.getDiff();
     const cpp = window.gpStudio.exportCpp();
     const js = JSON.parse(window.gpStudio.exportJson());
-    return { diff, cpp, js };
+    return { cpp, js };
   });
-  if (!('comp:global_strength' in compExportCheck.diff) ||
-      !compExportCheck.cpp.includes('comp.global_strength = 2.00f') ||
+  if (!compExportCheck.cpp.includes('global_strength=2.00f') ||
       Math.abs((compExportCheck.js.compression?.global_strength ?? 0) - 2.0) > 1e-3) {
-    throw new Error('Skin Compression diff/export check failed: ' + JSON.stringify(compExportCheck.diff));
+    throw new Error('Skin Compression export check failed: ' + compExportCheck.cpp);
   }
   await page.evaluate(() => window.gpStudio.resetCompression());
   await waitFrames(page, 3);

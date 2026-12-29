@@ -1792,7 +1792,7 @@ try {
   await waitFrames(page, 4);
   const devOpenCheck = await page.evaluate(() => {
     const p = document.getElementById('dev-console-panel');
-    const studioBtn = document.getElementById('btn-dev-studio');
+    const studioBtn = document.getElementById('btn-dc-studio');
     return {
       open: Boolean(p && p.classList.contains('open')),
       studioVisible: Boolean(studioBtn && getComputedStyle(studioBtn).display !== 'none'),

@@ -742,10 +742,9 @@
     window.addEventListener('touchend', resumeWebAudioOnGesture, { passive: true });
     window.addEventListener('pointerup', resumeWebAudioOnGesture, { passive: true });
 
-    const IS_DEV_CHANNEL = /(?:^|\/)dev(?:\/|$)/.test(window.location.pathname) ||
-      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    const IS_DEV_CHANNEL = /(?:^|\/)dev(?:\/|$)/.test(window.location.pathname);
     window.__gpIsDevChannel = IS_DEV_CHANNEL;
-    if (IS_DEV_CHANNEL) {
+    if (IS_DEV_CHANNEL || window.location.hostname === 'localhost') {
       const devBadge = document.getElementById('dev-channel-badge');
       if (devBadge) devBadge.style.display = 'inline-block';
     }

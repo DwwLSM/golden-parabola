@@ -5091,7 +5091,7 @@ TEST_CASE("Full-Body Proportion Params, Data-Driven Per-Character Custom Params 
         CHECK(kspec->render_path == CharacterRenderPath::StylizedAnimeNPR);
         CHECK(kspec->supports_geom_sliders);
         CHECK(kspec->supports_npr_shader);
-        CHECK(kspec->custom_params.size() == 12u);
+        CHECK(kspec->custom_params.size() == 15u);
         CHECK(kspec->default_geom.body.spine_sway_x == doctest::Approx(0.0f));
         CHECK(kspec->default_geom.body.spine_sway_z == doctest::Approx(0.0f));
 
@@ -5157,7 +5157,7 @@ TEST_CASE("Full-Body Proportion Params, Data-Driven Per-Character Custom Params 
             } else if (id == "coser_neko_idol") {
                 saw_mimi_schema = entry["custom_params"].is_array() && entry["custom_params"].size() == 8u;
             } else if (id == "kurenai_kunoichi") {
-                saw_kurenai_schema = entry["custom_params"].is_array() && entry["custom_params"].size() == 12u;
+                saw_kurenai_schema = entry["custom_params"].is_array() && entry["custom_params"].size() == 15u;
             }
         }
         CHECK(saw_bunny_schema);
@@ -5168,15 +5168,16 @@ TEST_CASE("Full-Body Proportion Params, Data-Driven Per-Character Custom Params 
         ctrl.select_character("kurenai_kunoichi", nullptr);
         const uint32_t kv0 = ctrl.vertex_count();
         ctrl.set_geom_params_json(R"({"height_scale": 1.12, "shoulder_width_scale": 1.14, "finger_length_scale": 1.25})", nullptr);
-        ctrl.set_custom_params_json(R"({"kimono_hem_length": 0.36, "back_bow_scale": 1.45, "fan_scale": 0.0})", nullptr);
+        ctrl.set_custom_params_json(R"({"front_hem_length": 0.36, "back_hem_length": 0.42, "back_bow_scale": 1.45, "fan_scale": 0.0})", nullptr);
 
         const auto st_k = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
         REQUIRE(!st_k.is_discarded());
         CHECK(st_k["geom"]["height_scale"].get<float>() == doctest::Approx(1.12f));
         CHECK(st_k["geom"]["shoulder_width_scale"].get<float>() == doctest::Approx(1.14f));
         CHECK(st_k["geom"]["finger_length_scale"].get<float>() == doctest::Approx(1.25f));
-        CHECK(st_k["custom_schema"].size() == 12u);
-        CHECK(st_k["custom"]["kimono_hem_length"].get<float>() == doctest::Approx(0.36f));
+        CHECK(st_k["custom_schema"].size() == 15u);
+        CHECK(st_k["custom"]["front_hem_length"].get<float>() == doctest::Approx(0.36f));
+        CHECK(st_k["custom"]["back_hem_length"].get<float>() == doctest::Approx(0.42f));
         CHECK(st_k["custom"]["back_bow_scale"].get<float>() == doctest::Approx(1.45f));
         CHECK(st_k["custom"]["fan_scale"].get<float>() == doctest::Approx(0.0f));
         CHECK(ctrl.vertex_count() < kv0 - 400u); // Fan removed!
@@ -5347,6 +5348,85 @@ TEST_CASE("Spacebar Rush Removal, Parameterized Spine Sway, Humanoid Pose Rig, K
             }
         }
         CHECK(coplanar_riser_tops == 0);
+    }
+}
+
+TEST_CASE("Phase 1: Kurenai New Defaults (0.73 / 0.300 / 0.090 / 0.100), Monotonic Skirt Mapping & Trim/Hem Controls") {
+    using namespace gp::app;
+    const CharacterSpec* kspec = CharacterRegistry::find("kurenai_kunoichi");
+    REQUIRE(kspec != nullptr);
+
+    // 1. Verify exact updated defaults in CharacterParamDef registry AND KurenaiCustomParams struct
+    kurenai::KurenaiCustomParams def_kp{};
+    CHECK(def_kp.front_bodice_width == doctest::Approx(0.73f));
+    CHECK(def_kp.collar_depth       == doctest::Approx(0.300f));
+    CHECK(def_kp.front_skirt_width  == doctest::Approx(0.090f));
+    CHECK(def_kp.back_skirt_width   == doctest::Approx(0.100f));
+    CHECK(def_kp.lapel_width        == doctest::Approx(1.00f));
+    CHECK(def_kp.bodice_trim_width  == doctest::Approx(1.00f));
+
+    auto find_def = [&](std::string_view key) -> const CharacterParamDef* {
+        for (const auto& d : kspec->custom_params) {
+            if (d.key == key) return &d;
+        }
+        return nullptr;
+    };
+    REQUIRE(find_def("front_bodice_width") != nullptr);
+    REQUIRE(find_def("collar_depth")       != nullptr);
+    REQUIRE(find_def("front_skirt_width")  != nullptr);
+    REQUIRE(find_def("back_skirt_width")   != nullptr);
+    REQUIRE(find_def("lapel_width")        != nullptr);
+    REQUIRE(find_def("bodice_trim_width")  != nullptr);
+    REQUIRE(find_def("front_hem_length")   != nullptr);
+    REQUIRE(find_def("back_hem_length")    != nullptr);
+
+    CHECK(find_def("front_bodice_width")->default_val == doctest::Approx(0.73f));
+    CHECK(find_def("collar_depth")->default_val       == doctest::Approx(0.300f));
+    CHECK(find_def("front_skirt_width")->default_val  == doctest::Approx(0.090f));
+    CHECK(find_def("back_skirt_width")->default_val   == doctest::Approx(0.100f));
+    CHECK(find_def("lapel_width")->max_val            >= 2.50f);
+    CHECK(find_def("bodice_trim_width")->max_val      >= 2.50f);
+
+    // 2. Sweep extreme skirt widths [0.04 .. 0.45 m] + collar_depth=0.35 + lapel/trim/hem extremes:
+    //    verify zero NaN/Inf, unit normals, and strictly outward-facing back-skirt outer quads (ZERO self-folding!)
+    for (float w : {0.040f, 0.100f, 0.220f, 0.340f, 0.450f}) {
+        const std::array<CharacterCustomParamValue, 7> params{{
+            {"front_skirt_width", w},
+            {"back_skirt_width",  w},
+            {"front_hem_length",  0.180f},
+            {"back_hem_length",   0.520f},
+            {"lapel_width",       w > 0.30f ? 2.40f : (w < 0.06f ? 0.0f : 1.0f)},
+            {"bodice_trim_width", w > 0.30f ? 2.50f : (w < 0.06f ? 0.0f : 1.0f)},
+            {"collar_depth",      w > 0.30f ? 0.350f : 0.300f},
+        }};
+        CharacterBuildContext ctx{};
+        ctx.custom_params = params;
+        const MeshData md = CharacterRegistry::build_mesh(*kspec, ctx);
+        REQUIRE(!md.vertices.empty());
+        REQUIRE(md.indices.size() >= 3u);
+
+        int back_skirt_outer_verts = 0;
+        int back_skirt_inverted = 0;
+        for (const auto& v : md.vertices) {
+            CHECK(std::isfinite(v.pos.x));
+            CHECK(std::isfinite(v.pos.y));
+            CHECK(std::isfinite(v.pos.z));
+            const float nl = gp::length(v.normal);
+            CHECK(nl >= 0.94f);
+            CHECK(nl <= 1.06f);
+            // Outer satin skirt vertices below obi (y in [0.55, 0.90], z < -0.05, uv.y in [0.76, 0.80], non-bottom-rim)
+            // must face strictly outward radially (ZERO self-folding / ZERO +Z normal fallback!)
+            if (v.uv.x > 3.5f && v.uv.x < 4.5f && v.uv.y > 0.76f && v.uv.y < 0.80f &&
+                v.pos.y > 0.55f && v.pos.y < 0.90f && v.pos.z < -0.05f && std::fabs(v.normal.y) < 0.70f) {
+                ++back_skirt_outer_verts;
+                const gp::Vec3 radial = gp::normalize_safe({v.pos.x, 0.0f, v.pos.z}, {0.0f, 0.0f, -1.0f});
+                if (gp::dot(v.normal, radial) < 0.05f) {
+                    ++back_skirt_inverted;
+                }
+            }
+        }
+        CHECK(back_skirt_outer_verts > 100);
+        CHECK(back_skirt_inverted == 0);
     }
 }
 

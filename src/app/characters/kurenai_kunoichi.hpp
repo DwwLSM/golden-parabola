@@ -41,13 +41,16 @@
 namespace gp::app::kurenai {
 
 struct KurenaiCustomParams {
-    float kimono_hem_length{0.275f};  // Skirt drop below obi bottom (m) [0.05 .. 1.20]
+    float front_hem_length{0.275f};   // Front skirt drop below obi bottom (m) [0.05 .. 1.20]
+    float back_hem_length{0.275f};    // Back skirt drop below obi bottom (m) [0.05 .. 1.20]
     float cloth_thickness{0.0040f};   // Double-sided kimono cloth thickness (m) [0.001 .. 0.030]
-    float collar_depth{0.105f};       // V-neck collar plunge depth (m) [0.010 .. 0.350]
-    float front_bodice_width{1.00f};  // Front kimono top fabric width multiplier [0.35 .. 1.65]
+    float collar_depth{0.300f};       // V-neck collar plunge depth (m) [0.010 .. 0.350]
+    float front_bodice_width{0.73f};  // Front kimono top fabric width multiplier [0.35 .. 1.65]
     float back_bodice_width{1.00f};   // Back kimono top fabric width multiplier [0.35 .. 1.65]
-    float front_skirt_width{0.145f};  // Front rectangular skirt half-width (m) [0.04 .. 0.45]
-    float back_skirt_width{0.155f};   // Back rectangular skirt half-width (m) [0.04 .. 0.45]
+    float lapel_width{1.00f};         // Front white `eri` collar lapel width multiplier [0.00 .. 3.00]
+    float bodice_trim_width{1.00f};   // White/gold trim width on bodice, back collar & straps [0.00 .. 3.00]
+    float front_skirt_width{0.090f};  // Front rectangular skirt half-width (m) [0.04 .. 0.45]
+    float back_skirt_width{0.100f};   // Back rectangular skirt half-width (m) [0.04 .. 0.45]
     float skirt_flare{0.000f};        // Skirt bottom width expansion (m, 0 = straight vertical) [-0.08 .. 0.45]
     float obi_height{0.112f};         // Wide obi waist sash vertical height (m) [0.030 .. 0.380]
     float back_bow_scale{1.05f};      // Sculpted 3D back ribbon bow scale [0.00 .. 4.50]
@@ -192,8 +195,12 @@ inline void append_crisp_cloth_patch(
         for (int iu = 0; iu < su; ++iu) {
             const float u = u_knots[static_cast<std::size_t>(iu)];
             const Vec3 p = pos_fn(u, v);
-            const Vec3 du = pos_fn(std::fmin(1.0f, u + eps), v) - pos_fn(std::fmax(0.0f, u - eps), v);
-            const Vec3 dv = pos_fn(u, std::fmin(1.0f, v + eps)) - pos_fn(u, std::fmax(0.0f, v - eps));
+            const Vec3 du = normalize_safe(
+                pos_fn(std::fmin(1.0f, u + eps), v) - pos_fn(std::fmax(0.0f, u - eps), v),
+                {1.0f, 0.0f, 0.0f});
+            const Vec3 dv = normalize_safe(
+                pos_fn(u, std::fmin(1.0f, v + eps)) - pos_fn(u, std::fmax(0.0f, v - eps)),
+                {0.0f, 1.0f, 0.0f});
             const Vec3 n = normalize_safe(cross(du, dv), {0.0f, 0.0f, 1.0f});
             const std::size_t idx = at(iu, iv);
             P[idx] = p;
@@ -383,9 +390,12 @@ inline void append_kimono_bodice_and_collar(
     const float base_off = std::fmax(0.0056f, thick + 0.0018f);
     const float y_bot = 0.992f;
     const float y_top = 1.352f;
-    const float y_v_apex = clamp_val(1.318f - kp.collar_depth, 0.960f, 1.315f);
+    // Lower clamp at 0.920 m guarantees collar_depth up to 0.350 m (including new 0.300 m default -> 1.018 m) is NEVER capped!
+    const float y_v_apex = clamp_val(1.318f - kp.collar_depth, 0.920f, 1.315f);
     const float front_bw = clamp_val(kp.front_bodice_width, 0.35f, 1.65f);
     const float back_bw  = clamp_val(kp.back_bodice_width,  0.35f, 1.65f);
+    const float lapel_w_mult = clamp_val(kp.lapel_width, 0.00f, 3.00f);
+    const float trim_w_mult  = clamp_val(kp.bodice_trim_width, 0.00f, 3.00f);
 
     // Helper: evaluate SDF surface point at (theta, y) with smooth fabric bridging + strict under-bust clearance
     auto eval_bodice_pt = [&](float theta, float y, float extra_off) noexcept -> Vec3 {
@@ -440,8 +450,12 @@ inline void append_kimono_bodice_and_collar(
         return eval_bodice_pt(th, y, 0.0f);
     };
 
-    // --- 2a. Front Left-Over-Right Overlapping Kimono Bodice Panels (Crisp Hard-Edged Trim!) ---
-    const auto u_front_knots = build_knot_grid(20, {0.06f, 0.10f, 0.90f, 0.94f});
+    // --- 2a. Front Left-Over-Right Overlapping Kimono Bodice Panels (Crisp Dynamic Hard-Edged Trim!) ---
+    const float f_w_band = clamp_val(0.06f * trim_w_mult, 0.0f, 0.30f);
+    const float f_g_band = clamp_val(0.04f * trim_w_mult, 0.0f, 0.16f);
+    const float f_w_cut  = 1.0f - f_w_band;
+    const float f_g_cut  = 1.0f - f_w_band - f_g_band;
+    const auto u_front_knots = build_knot_grid(20, {f_w_band, f_w_band + f_g_band, f_g_cut, f_w_cut});
     const auto v_front_knots = build_knot_grid(22, {});
     const auto u_lapel_knots = build_knot_grid(8,  {0.18f, 0.82f});
     const auto v_lapel_knots = build_knot_grid(20, {});
@@ -457,8 +471,8 @@ inline void append_kimono_bodice_and_collar(
         };
         auto panel_col = [&](float u, float) noexcept -> Vec4 {
             const float u_ord = is_over ? (1.0f - u) : u;
-            if (u_ord > 0.94f) return kWhiteSilk;
-            if (u_ord > 0.90f) return kGold;
+            if (f_w_band > 1e-4f && u_ord > f_w_cut) return kWhiteSilk;
+            if (f_g_band > 1e-4f && u_ord > f_g_cut) return kGold;
             return kCrimson;
         };
         append_crisp_cloth_patch(
@@ -467,45 +481,52 @@ inline void append_kimono_bodice_and_collar(
             true, true, false, false);
 
         // --- Layered 3D White Silk Collar Lapel (`Eri`) — Cleanly Tucked Inside Upper Obi! ---
-        // Terminates cleanly inside obi interior (y_lapel_bot > obi_y_bot) and tapers offset inward at obi rim
-        // so ZERO dangling white tongue protrudes over the black obi!
-        const float y_lapel_bot = clamp_val(obi_yc + 0.008f, y_bot + 0.015f, obi_y_top - 0.008f);
-        auto lapel_pos = [&](float u, float v) noexcept -> Vec3 {
-            const float u_ord = is_over ? (1.0f - u) : u;
-            const float y = lerp_f(y_lapel_bot, y_top + 0.003f, v);
-            const float above_v = clamp_val((y - y_v_apex) / std::fmax(y_top - y_v_apex, 0.03f), 0.0f, 1.0f);
-            const float below_v = clamp_val((y_v_apex - y) / std::fmax(y_v_apex - y_bot, 0.03f), 0.0f, 1.0f);
-            const float th_inner = sgn * (crest_inner_abs * std::pow(above_v, 0.92f) - 0.44f * below_v);
-            const float lapel_w = lerp_f(0.17f, 0.23f, v);
-            const float th = th_inner + sgn * (u_ord * lapel_w - 0.032f);
-            // Smoothly tuck lapel flush inside upper obi near y <= obi_y_top + 0.014f
-            const float tuck_w = bunny_sdf::smoothstep_f(y_lapel_bot, obi_y_top + 0.016f, y);
-            const float proud_off = (layer_off + thick * 0.62f + 0.0018f) * tuck_w + layer_off * (1.0f - tuck_w) * 0.35f;
-            return eval_bodice_pt(th, y, proud_off);
-        };
-        auto lapel_col = [&](float u, float) noexcept -> Vec4 {
-            const float u_ord = is_over ? (1.0f - u) : u;
-            if (u_ord > 0.82f) return kGold;
-            return kWhiteSilk;
-        };
-        append_crisp_cloth_patch(
-            m, u_lapel_knots, v_lapel_knots, thick * 0.80f, lapel_pos, lapel_col,
-            {kChSatin, 0.84f}, {kChSatin, 0.36f},
-            true, true, false, true);
+        // Terminates cleanly inside obi interior (y_lapel_bot > obi_y_bot) and tapers offset flush
+        // underneath obi rim even when collar_depth = 0.300..0.350 m pushes y_v_apex <= y_lapel_bot!
+        if (lapel_w_mult > 0.02f) {
+            const float y_lapel_bot = clamp_val(obi_yc + 0.008f, y_bot + 0.010f, obi_y_top - 0.010f);
+            const float inner_tuck_shift = 0.032f * clamp_val(lapel_w_mult, 0.25f, 1.25f);
+            auto lapel_pos = [&](float u, float v) noexcept -> Vec3 {
+                const float u_ord = is_over ? (1.0f - u) : u;
+                const float y = lerp_f(y_lapel_bot, y_top + 0.003f, v);
+                const float above_v = clamp_val((y - y_v_apex) / std::fmax(y_top - y_v_apex, 0.03f), 0.0f, 1.0f);
+                const float below_v = clamp_val((y_v_apex - y) / std::fmax(y_v_apex - y_bot, 0.03f), 0.0f, 1.0f);
+                const float th_inner = sgn * (crest_inner_abs * std::pow(above_v, 0.92f) - 0.44f * below_v);
+                const float lapel_w = lerp_f(0.17f, 0.23f, v) * lapel_w_mult;
+                const float th = clamp_val(th_inner + sgn * (u_ord * lapel_w - inner_tuck_shift), -1.56f, 1.56f);
+                // Smoothly tuck lapel cleanly inside upper obi below obi_y_top + 0.018f (ZERO protrusion over black obi!)
+                const float tuck_w = bunny_sdf::smoothstep_f(obi_y_top - 0.004f, obi_y_top + 0.020f, y);
+                const float proud_off = (layer_off + thick * 0.62f + 0.0018f) * tuck_w + layer_off * (1.0f - tuck_w) * 0.15f;
+                return eval_bodice_pt(th, y, proud_off);
+            };
+            auto lapel_col = [&](float u, float) noexcept -> Vec4 {
+                const float u_ord = is_over ? (1.0f - u) : u;
+                if (u_ord > 0.82f) return kGold;
+                return kWhiteSilk;
+            };
+            append_crisp_cloth_patch(
+                m, u_lapel_knots, v_lapel_knots, thick * 0.80f, lapel_pos, lapel_col,
+                {kChSatin, 0.84f}, {kChSatin, 0.36f},
+                true, true, false, true);
+        }
     }
 
-    // --- 2b. Back Sleeveless Kimono Bodice Panel (Hard-Edged White/Gold Collar & Side Borders!) ---
+    // --- 2b. Back Sleeveless Kimono Bodice Panel (Dynamic Hard-Edged White/Gold Collar & Side Borders!) ---
     {
-        const auto u_back_knots = build_knot_grid(24, {0.06f, 0.10f, 0.90f, 0.94f});
-        const auto v_back_knots = build_knot_grid(20, {0.84f, 0.88f});
+        const float b_sw = clamp_val(0.06f * trim_w_mult, 0.0f, 0.28f);
+        const float b_sg = clamp_val(0.04f * trim_w_mult, 0.0f, 0.14f);
+        const float b_tw = clamp_val(0.12f * trim_w_mult, 0.0f, 0.32f);
+        const float b_tg = clamp_val(0.04f * trim_w_mult, 0.0f, 0.14f);
+        const auto u_back_knots = build_knot_grid(24, {b_sw, b_sw + b_sg, 1.0f - b_sw - b_sg, 1.0f - b_sw});
+        const auto v_back_knots = build_knot_grid(20, {1.0f - b_tw - b_tg, 1.0f - b_tw});
         auto back_pos = [&](float u, float v) noexcept -> Vec3 {
             return eval_back_panel(lerp_f(-1.0f, 1.0f, u), v);
         };
-        auto back_col = [](float u, float v) noexcept -> Vec4 {
-            if (v > 0.88f) return kWhiteSilk;
-            if (v > 0.84f) return kGold;
-            if (u < 0.06f || u > 0.94f) return kWhiteSilk;
-            if (u < 0.10f || u > 0.90f) return kGold;
+        auto back_col = [&](float u, float v) noexcept -> Vec4 {
+            if (b_tw > 1e-4f && v > 1.0f - b_tw) return kWhiteSilk;
+            if (b_tg > 1e-4f && v > 1.0f - b_tw - b_tg) return kGold;
+            if (b_sw > 1e-4f && (u < b_sw || u > 1.0f - b_sw)) return kWhiteSilk;
+            if (b_sg > 1e-4f && (u < b_sw + b_sg || u > 1.0f - b_sw - b_sg)) return kGold;
             return kCrimson;
         };
         append_crisp_cloth_patch(
@@ -515,7 +536,19 @@ inline void append_kimono_bodice_and_collar(
     }
 
     // --- 2c. Continuously Stitched Shoulder Straps (EXACT Match to Front & Back Top Rings!) ---
-    const auto u_sh_knots = build_knot_grid(12, {0.20f, 0.25f, 0.88f, 0.92f});
+    float si_w = clamp_val(0.20f * trim_w_mult, 0.0f, 0.38f);
+    float si_g = clamp_val(0.05f * trim_w_mult, 0.0f, 0.11f);
+    float so_w = clamp_val(0.08f * trim_w_mult, 0.0f, 0.24f);
+    float so_g = clamp_val(0.04f * trim_w_mult, 0.0f, 0.10f);
+    const float sh_sum = si_w + si_g + so_w + so_g;
+    if (sh_sum > 0.90f) {
+        const float sc = 0.90f / sh_sum;
+        si_w *= sc; si_g *= sc; so_w *= sc; so_g *= sc;
+    }
+    const auto u_sh_knots = build_knot_grid(12, {
+        si_w, si_w + si_g, 1.0f - so_w - so_g, 1.0f - so_w,
+        so_w, so_w + so_g, 1.0f - si_w - si_g, 1.0f - si_w
+    });
     const auto v_sh_knots = build_knot_grid(14, {});
     for (int pass = 0; pass < 2; ++pass) {
         const bool is_over = (pass == 1); // Left shoulder (-X) meets over-panel; right (+X) meets under-panel
@@ -551,10 +584,10 @@ inline void append_kimono_bodice_and_collar(
         };
         auto sh_col = [&](float u, float) noexcept -> Vec4 {
             const float u_ord = (sgn > 0.0f) ? u : (1.0f - u);
-            if (u_ord < 0.20f) return kWhiteSilk;
-            if (u_ord < 0.25f) return kGold;
-            if (u_ord > 0.92f) return kWhiteSilk;
-            if (u_ord > 0.88f) return kGold;
+            if (si_w > 1e-4f && u_ord < si_w) return kWhiteSilk;
+            if (si_g > 1e-4f && u_ord < si_w + si_g) return kGold;
+            if (so_w > 1e-4f && u_ord > 1.0f - so_w) return kWhiteSilk;
+            if (so_g > 1e-4f && u_ord > 1.0f - so_w - so_g) return kGold;
             return kCrimson;
         };
         append_crisp_cloth_patch(
@@ -741,25 +774,32 @@ struct ObiAnchors {
     anc.back_bow_nrm = normalize_safe(oN_out[kORings / 2][back_idx], {0.0f, 0.0f, -1.0f});
 
     // --- 3b. Independent Rectangular Front & Back Hanging Skirt Panels! ---
-    //     Physical half-width controls (`front_skirt_width`, `back_skirt_width`) keep
-    //     left/right edges straight vertical drapes (ZERO fan/trapezoid flare by default!).
-    const float hem_len = clamp_val(kp.kimono_hem_length, 0.050f, 1.200f);
+    //     Single C-inf smooth strictly-monotonic lateral wrap across [0.04 .. 0.45 m]
+    //     eliminates discontinuous back-skirt self-folding & normal inversion at all widths/flares!
     const float y_sk_top = anc.y_bot + 0.018f;
-    const float y_sk_bot = std::fmax(0.04f, anc.y_bot - hem_len);
     const float sk_thick = clamp_val(thick * 0.92f, 0.0010f, 0.025f);
     const float sk_flare = clamp_val(kp.skirt_flare, -0.080f, 0.450f);
 
     const auto u_sk_knots = build_knot_grid(26, {0.055f, 0.088f, 0.912f, 0.945f});
     const auto v_sk_knots = build_knot_grid(18, {0.075f, 0.120f});
 
-    auto build_rect_skirt_panel = [&](bool is_back, float base_half_w) {
+    auto build_rect_skirt_panel = [&](bool is_back, float base_half_w, float hem_len_in) {
         const float hw0 = clamp_val(base_half_w, 0.040f, 0.450f);
+        const float hem_len = clamp_val(hem_len_in, 0.050f, 1.200f);
+        const float y_sk_bot = std::fmax(0.04f, anc.y_bot - hem_len);
         static constexpr int kGU = 32;
         static constexpr int kGV = 20;
-        const float z_sgn = is_back ? -1.0f : 1.0f;
 
-        // Precompute clean straight rectangular 3D grid (sx +- hw(v), y, z_drape) with strict SDF clearance!
+        // One consistent per-panel reference wrap radius so lateral angle stays straight vertically when flare == 0!
+        const float y_hip_ref = clamp_val(anc.y_bot - 0.10f, 0.72f, 0.96f);
+        const float r_body_hip = sample_torso_r(is_back ? kPi : 0.0f, y_hip_ref, gp);
+        const float r_panel = std::fmax(0.125f * gp.body.hip_width_scale, r_body_hip + 0.024f);
+        constexpr float kMaxWrapAngle = 1.44f; // Strictly < pi/2 -> strictly monotonic sin(a) & cos(a) > 0.13!
+
         std::array<std::array<Vec3, kGU + 1>, kGV + 1> grid{};
+        std::array<float, kGU + 1> prev_r{};
+        prev_r.fill(0.0f);
+
         for (int iv = 0; iv <= kGV; ++iv) {
             const float v_down = static_cast<float>(iv) / static_cast<float>(kGV); // 0 = top, 1 = bottom hem
             const float y = lerp_f(y_sk_top, y_sk_bot, v_down);
@@ -773,55 +813,36 @@ struct ObiAnchors {
                 const float u_signed = is_back ? (1.0f - 2.0f * u) : (2.0f * u - 1.0f);
                 const float x_off = u_signed * target_hw;
 
-                // Map horizontal physical width onto body curve cleanly without fanning!
-                const float r_body_mid = sample_torso_r(is_back ? kPi : 0.0f, y, gp);
-                const float r_wrap_ref = std::fmax(0.115f * gp.body.hip_width_scale, r_body_mid + 0.025f);
-                float th = is_back ? kPi : 0.0f;
-                float r_req = 0.0f;
-                if (std::fabs(x_off) <= r_wrap_ref * 0.90f) {
-                    const float sin_a = clamp_val(x_off / r_wrap_ref, -0.92f, 0.92f);
-                    const float a = std::asin(sin_a);
-                    th = is_back ? (kPi - a) : a;
-                    r_req = sample_torso_r(th, y, gp) + 0.0155f + std::fmax(0.0f, sk_flare) * 0.22f * v_down;
-                    r_req = enforce_sdf_clear_r(th, y, r_req, 0.0145f, gp);
-                    // Preserve exact physical X = sx + x_off while computing safe outward Z!
-                    const float z_cyl = std::sqrt(std::fmax(0.0025f, r_req * r_req - x_off * x_off));
-                    const float z_body_clear = sample_torso_r(th, y, gp) * std::fabs(std::cos(a)) + 0.0155f;
-                    float z_out = std::fmax(z_cyl, z_body_clear);
-                    // Subtle vertical silk drape ripple (keeps straight rectangular silhouette!)
-                    const float drape = 0.0028f * std::sin((u * 3.0f - 1.5f) * kPi) * bunny_sdf::smoothstep_f(0.10f, 0.85f, v_down);
-                    z_out += drape;
-                    Vec3 pt{sx + x_off, y, sz + z_sgn * z_out};
-                    // Gravity hang: never cave inward below hip/glute apex as fabric drops straight down!
-                    if (iv > 0) {
-                        const Vec3 prev = grid[static_cast<std::size_t>(iv - 1)][static_cast<std::size_t>(iu)];
-                        if (is_back) pt.z = std::fmin(pt.z, prev.z - std::fmax(0.0f, sk_flare) * 0.006f);
-                        else         pt.z = std::fmax(pt.z, prev.z + std::fmax(0.0f, sk_flare) * 0.006f);
+                // Single smooth strictly-monotonic wrap angle (ZERO piecewise jump / ZERO self-fold!)
+                const float a = kMaxWrapAngle * std::tanh(x_off / (r_panel * kMaxWrapAngle));
+                const float th = is_back ? (kPi - a) : a;
+
+                const float width_excess = std::fmax(0.0f, std::fabs(x_off) - r_panel * 1.02f);
+                const float base_clear = 0.0155f + width_excess * 0.48f + std::fmax(0.0f, sk_flare) * 0.24f * v_down;
+                float r = sample_torso_r(th, y, gp) + base_clear;
+                r = enforce_sdf_clear_r(th, y, r, 0.0145f, gp);
+                // Subtle vertical silk drape ripple preserving clean rectangular silhouette
+                const float drape = 0.0024f * std::sin((u * 3.0f - 1.5f) * kPi) * bunny_sdf::smoothstep_f(0.10f, 0.85f, v_down);
+                r = std::fmax(0.04f, r + drape);
+
+                // Gravity hang: never cave inward below hip/glute apex as fabric drops straight down
+                if (iv > 0) {
+                    const float flare_step = std::fmax(0.0f, sk_flare) * (0.28f / static_cast<float>(kGV));
+                    if (r < prev_r[static_cast<std::size_t>(iu)] + flare_step) {
+                        r = prev_r[static_cast<std::size_t>(iu)] + flare_step;
                     }
-                    // Final 3D SDF push strictly along outward Z if thigh protrudes forward
-                    for (int it = 0; it < 4; ++it) {
-                        const float d = bunny_sdf::evaluate_torso_shell_sdf(pt, gp);
-                        if (d >= 0.0140f) break;
-                        pt.z += z_sgn * (0.0148f - d);
-                    }
-                    grid[static_cast<std::size_t>(iv)][static_cast<std::size_t>(iu)] = pt;
-                } else {
-                    // Wide wrap-around mode when user cranks width beyond hip diameter
-                    const float a = clamp_val(x_off / r_wrap_ref, -1.52f, 1.52f);
-                    th = is_back ? (kPi - a) : a;
-                    float r = sample_torso_r(th, y, gp) + 0.016f + std::fmax(0.0f, sk_flare) * 0.35f * v_down;
-                    r = enforce_sdf_clear_r(th, y, r, 0.015f, gp);
-                    Vec3 pt{sx + std::sin(th) * r, y, sz + std::cos(th) * r};
-                    if (iv > 0) {
-                        const Vec3 prev = grid[static_cast<std::size_t>(iv - 1)][static_cast<std::size_t>(iu)];
-                        const float r_prev = std::hypot(prev.x - sx, prev.z - sz);
-                        if (r < r_prev) {
-                            pt.x = sx + std::sin(th) * r_prev;
-                            pt.z = sz + std::cos(th) * r_prev;
-                        }
-                    }
-                    grid[static_cast<std::size_t>(iv)][static_cast<std::size_t>(iu)] = pt;
                 }
+
+                Vec3 pt{sx + std::sin(th) * r, y, sz + std::cos(th) * r};
+                for (int it = 0; it < 3; ++it) {
+                    const float d = bunny_sdf::evaluate_torso_shell_sdf(pt, gp);
+                    if (d >= 0.0140f) break;
+                    r += (0.0148f - d);
+                    pt.x = sx + std::sin(th) * r;
+                    pt.z = sz + std::cos(th) * r;
+                }
+                prev_r[static_cast<std::size_t>(iu)] = r;
+                grid[static_cast<std::size_t>(iv)][static_cast<std::size_t>(iu)] = pt;
             }
         }
 
@@ -865,8 +886,8 @@ struct ObiAnchors {
         }
     };
 
-    build_rect_skirt_panel(false, kp.front_skirt_width);
-    build_rect_skirt_panel(true,  kp.back_skirt_width);
+    build_rect_skirt_panel(false, kp.front_skirt_width, kp.front_hem_length);
+    build_rect_skirt_panel(true,  kp.back_skirt_width,  kp.back_hem_length);
     return anc;
 }
 
@@ -1396,13 +1417,17 @@ inline void append_kunoichi_head_and_hair(
     const bunny_sdf::BodyRigFrame rig = bunny_sdf::BodyRigFrame::from(gp.body);
 
     KurenaiCustomParams kp{};
-    kp.kimono_hem_length  = ctx.custom_param("kimono_hem_length",  0.275f);
+    const float legacy_hem = ctx.custom_param("kimono_hem_length", 0.275f);
+    kp.front_hem_length   = ctx.custom_param("front_hem_length",   legacy_hem);
+    kp.back_hem_length    = ctx.custom_param("back_hem_length",    legacy_hem);
     kp.cloth_thickness    = ctx.custom_param("cloth_thickness",    0.0040f);
-    kp.collar_depth       = ctx.custom_param("collar_depth",       0.105f);
-    kp.front_bodice_width = ctx.custom_param("front_bodice_width", 1.00f);
+    kp.collar_depth       = ctx.custom_param("collar_depth",       0.300f);
+    kp.front_bodice_width = ctx.custom_param("front_bodice_width", 0.73f);
     kp.back_bodice_width  = ctx.custom_param("back_bodice_width",  1.00f);
-    kp.front_skirt_width  = ctx.custom_param("front_skirt_width",  0.145f);
-    kp.back_skirt_width   = ctx.custom_param("back_skirt_width",   0.155f);
+    kp.lapel_width        = ctx.custom_param("lapel_width",        1.00f);
+    kp.bodice_trim_width  = ctx.custom_param("bodice_trim_width",  1.00f);
+    kp.front_skirt_width  = ctx.custom_param("front_skirt_width",  0.090f);
+    kp.back_skirt_width   = ctx.custom_param("back_skirt_width",   0.100f);
     kp.skirt_flare        = ctx.custom_param("skirt_flare",        0.000f);
     kp.obi_height         = ctx.custom_param("obi_height",         0.112f);
     kp.back_bow_scale     = ctx.custom_param("back_bow_scale",     1.05f);

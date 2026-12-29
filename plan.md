@@ -1,123 +1,214 @@
-# `plan.md` — Golden Parabola (`dev`) Engineering Plan: Mega-Venue Bugfix & Density + Spacebar Cleanup + Spine Sway & Skeletal Pose System + Kurenai Craft Polish
+# `plan.md` — Golden Parabola (`dev`) Deep Engineering Plan: Kurenai Polish, Next-Gen Anime Face & Succubus Heroine, 5th Venue "Urban Circuit" Racing, Progressive 3D-to-2D Uncanny Escalation & Dawn Exit 8 Ascension
 
 > [!IMPORTANT]
-> **Governance & Branch Discipline**
+> **Governance, Sync & Branch Discipline**
 > - Priority hierarchy: **Proposal (player intent & visual craft) → Actual Codebase Reality (verified facts) → `plan.md` (working plan)**.
-> - **STRICT `dev`-ONLY**: Synced on `dev@c88a380`. All commits push **ONLY to `dev`** — never merge to `main`, push to `main`, or create/tag any GitHub Release.
+> - **STRICT `dev`-ONLY**: Synced cleanly on `dev@ee25835` (`origin/dev` verified up to date). All commits push **ONLY to `dev`** and **STOP** — never merge to `main`, push to `main`, or create/tag any GitHub Release.
 > - **Local-First Character Studio**: Keep `/character/` served locally via `tools/serve_local.py` (`http://localhost:8080/character/`) and omitted from public GitHub Pages.
-> - **Zero-Regression Defaults**: Every existing character (`AnimeBunnyGirl`, `Mimi`, `Linglong`, `Suyue`) and classic venue keeps its verified baseline look at default parameters.
+> - **Core Technical Invariants**:
+>   - `src/core/` stays 100% headless & deterministic (two-tier determinism, zero hot-path heap allocs, `-fno-exceptions`, `JSON_NOEXCEPTION=1`, zero SDL/GL/audio deps).
+>   - WebAssembly stays single-threaded (no `SharedArrayBuffer` / pthreads), heap-allocated `AppState`, 1 MiB stack headroom.
+>   - Every shader & RHI feature stays strictly within the **OpenGL 3.3 / 4.1 Core, WebGL 2, and GLES 3.0 common subset**.
+>   - Zero-regression defaults: all existing characters (`AnimeBunnyGirl`, `Mimi`, `Linglong`, `Suyue`) keep their verified baseline look untouched, and fresh runs (`anomaly_level == 0.0`) remain 100% pure lighthearted comedy with zero uncanny filters or post-processing cost.
 
 ---
 
-## Codebase Fact Audit (Verified Before Coding)
+## Codebase Fact Audit (Verified on `dev@ee25835`)
 
-| Area | Verified Root Cause in Current `dev@c88a380` | Exact File & Lines |
+| Area | Verified Codebase Reality | Exact File & Lines |
 | :--- | :--- | :--- |
-| **Stair Tread Z-Fighting** | `add_staircase_mesh()` places riser top at `sy_mid + sy_hh == sy_top` AND tread top at `(sy_top - 0.025f) + 0.025f == sy_top` (exact coplanar overlap on every step!), plus adjacent steps overlap by `+0.01..0.02 m` along run and neon nosing sits inside the tread front edge. | `src/app/mega_venues/mega_venue_types.hpp:78-115` |
-| **Office `[RF]` & MegaB Buried Stairwells** | `add_rooftop_deck_furniture()` emits a single solid slab covering the entire rooftop (`[-22,22]×[2,36]` in MegaA; `[-26,26]×[6,41.6]` in MegaB), burying Flight 3 (`[2.4,5.8]×[15.4,23.0]`) and North Glass Stair (`[-2.2,2.2]×[32.0,39.6]`). MegaA 2F/3F West/East slabs also overlap South/North slabs by `0.2 m` (`z = 15.2..15.4`, `23.0..23.2`). MegaB 2F/3F West/East wing slabs (`[-26,-6.4]`, `[6.4,26]`) completely bury all four atrium stairs (`1F→2F`, `2F→3F`). | `src/app/mega_venues/mega_office.cpp:176-178, 309-313, 332, 360-361, 389` |
-| **Nightclub `[2F]` Buried Stairwells** | MegaA 2F Mezzanine slabs (`[-19.4,-13.2]×[10.0,44.4]` and `[13.2,19.4]×[10.0,44.4]`) are solid continuous boxes burying both neon staircases (`[-19.0,-15.6]×[34.2,41.4]` and `[15.6,19.0]×[34.2,41.4]`). | `src/app/mega_venues/mega_nightclub.cpp:234-235` |
-| **School MegaB `2F` Stair Headroom** | In Twin-Wing Campus (`MegaB`), the `3F` top landing (`z ∈ [31.2, 34.4]`, `y = 7.46..7.60`) extends `2.2 m` North directly over the `2F→3F` staircase (`z ∈ [32.2, 39.4]`), crushing headroom while the HUD reads `[2F]`. The `2F` North landing (`z ∈ [39.2, 42.4]`) overlaps the `1F→2F` stair top (`z = 39.4`) by `0.2 m` and lacks perimeter guardrails. The red-tiled academic roof (`roof_tile`, `z ∈ [3.2, 32.8]`) overhangs the stair arrival (`z = 32.2`), and the basketball court (`court_cz = 49.8`) overlaps the running track (`track_cz = 54.0`). | `src/core/mega_venue_layout.hpp:233-234`, `src/app/mega_venues/mega_school.cpp:438, 482-492` |
-| **Sparse Mega Interiors** | Nightclub `2F` mezzanine has only 4 bare cylinders and 4 pink strips; Office `RF` has only 2 benches, 2 telescopes, and a helipad; Office/School corridors & rooms have minimal prop density. | `mega_nightclub.cpp:242-258`, `mega_office.cpp:175-218`, `mega_school.cpp:158-281` |
-| **Spacebar Restroom Rush** | `GameSession` triggers restroom rush on `in.rush_pressed \|\| pulse` in Lobby and accelerates Approach on `pulse \|\| in.rush_pressed`. Stale Space rush strings exist in `hud.rush` & `hud.lobby_controls` across 3 locales. | `src/core/game_session.hpp:2799, 2873`, `assets/i18n/{en-US,zh-CN,zh-TW}.json` |
-| **Hardcoded Spine Sway** | `spine_x(y)` & `spine_z(y)` are hardcoded in both `bunny_sdf_body.hpp` and `shaders.hpp` (`CHANNEL B` & `CHANNEL D`). | `src/app/bunny_sdf_body.hpp:264-278`, `src/rhi/shaders.hpp:674-676, 717-726` |
-| **Kurenai 5 Defects + Coupled Widths** | (1) Front/back/shoulder patches (`2a`/`2b`/`2c`) have mismatched crest endpoints; (2) `append_kunoichi_undershorts` filters raw SDF triangles by centroid (`yc <= 0.942`), producing a black sawtooth ring poking through the back skirt & tearing the side slit; (3) per-vertex color switches (`if (u_ord > 0.90f)`) on coarse grids cause linear GPU color bleed; (4) white `Eri` lapels extend down past obi top with proud offset, creating a dangling tongue & crossover gap; (5) `kote` guard interpolates linearly `keys[3]→keys[5]`, skipping forearm bend `keys[4]` so skin pokes through; (6) skirt uses coupled angular `side_slit_width` + A-line flare (trapezoid fan), bodice widths are hardcoded, and custom/proportion clamps are narrow (`fan_scale <= 1.5`). | `src/app/characters/kurenai_kunoichi.hpp:251-425, 612-675, 890-928, 955` |
+| **Kurenai Back-Skirt Fold Bug** | `build_rect_skirt_panel()` switches abruptly at `|x_off| == r_wrap_ref * 0.90f`: inside uses `asin(x_off / r_wrap_ref)` (`1.120 rad` at `0.90`, `x = 0.90*r`); outside uses `a = x_off / r_wrap_ref = 0.90 rad` (`sin(0.90)*r ≈ 0.783*r`). That `-0.22 rad` / `-13%` backward X jump folds outer back-skirt columns over themselves, flipping normals and exposing dark inner-lining triangles. | `src/app/characters/kurenai_kunoichi.hpp:781-824` |
+| **Kurenai Defaults & Hardcoded Trim** | Current defaults are `front_bodice_width = 1.00f`, `collar_depth = 0.105f`, `front_skirt_width = 0.145f`, `back_skirt_width = 0.155f`, and a single coupled `kimono_hem_length = 0.275f`. White `Eri` lapel width (`lerp_f(0.17f, 0.23f, v)`) and bodice/back/shoulder white-gold trim knots (`0.06/0.10/0.90/0.94`, `v > 0.84/0.88`, `0.20/0.25/0.88/0.92`) are hardcoded. | `src/app/characters/kurenai_kunoichi.hpp:43-55, 444-559, 1403-1414`, `src/app/character_registry.hpp:193-206` |
+| **Face Pipeline & `face_variant`** | `append_sculpted_anime_head()` uses a sharp lower chin taper (`rx *= 1 - 0.39 * lower_t`) and raw tangent normals without ellipsoid guide blending. `CharacterSpec::face_variant` currently only selects 3 face textures (`0` blue, `1` warm-amber, `2` warm-brown); `BunnyFaceStyle` toggles `ProceduralAnime` vs `LegacyClassic`. | `src/app/bunny_head_hair.hpp:97-285, 720-875`, `src/app/character_registry.hpp:137`, `src/app/character_studio.hpp:339-348`, `src/app/main.cpp:3421-3442` |
+| **Pose Rig Segmentation** | `HumanoidSkinCache` classifies vertices by rest position + UV channel into 19 bones. Adding Succubus curved horns, back-mounted foldable bat wings, and lower-back tail requires clean bone-assignment rules (horns → `Head`, wings → `Chest` excluding arm capture, tail → `Pelvis` excluding leg/arm capture) so Studio posing has zero drift or stretching. | `src/app/character_pose_rig.hpp:180-340` |
+| **Venues, Interior Mapping & Themes** | 4 themes exist in `assets/data/themes.json` & `config_loader.hpp` (`institutional_office_v1`, `retro_school_90s_v1`, `cyber_nightclub_v1`, `comic_con_v1`). `ExteriorVenueKind` has 4 entries. `GlRenderBackend` already has `prog_interior_map_` (`draw_interior_mapping_mesh`), `prog_tex3d_`, `prog_bunny_`, and chunked 6-plane frustum culling in `main.cpp`. | `assets/data/themes.json`, `src/core/config_loader.hpp`, `src/core/exterior_venue.hpp:40-46`, `src/rhi/shaders.hpp:1110-1285`, `src/app/main.cpp:1374-1468` |
+| **RHI & Post-Processing** | `GlRenderBackend` resolves 31 GL 3.3 Core entry points via `SDL_GL_GetProcAddress` on Win/Linux and uses native `<GLES3/gl3.h>` / `<OpenGL/gl3.h>` on Web/macOS. No FBO procs are loaded yet; adding 10 core GL 3.3 / ES 3.0 FBO procs enables a clean **conditional** offscreen post-process pass (engaged ONLY when `anomaly_level >= 0.45`, zero cost at `0.0`, automatic graceful fallback if unavailable). | `src/rhi/rhi_gl.hpp:41-125`, `src/rhi/rhi.hpp:73-93` |
+| **Codex, Save & Audio** | `SaveData` (`save_version = 1`) stores `discovered_anomaly_ids` cleanly with `JSON_NOEXCEPTION=1`. `DesktopUiOverlay::draw_hygiene_board_panel` and `web/index.html` (`#codex-grid`) render only the 15 restroom anomalies. `ProceduralAudioEngine` uses lock-free atomics + 8-slot one-shot pool + 12-voice 88-key piano synth — trivial to extend with engine/drift/radio static + ocean wind/sunrise piano. | `src/core/save_system.hpp:45-202`, `src/app/ui_overlay.hpp:914-965`, `web/index.html:506-520, 1168-1195`, `src/audio/audio_engine.hpp:118-350` |
 
 ---
 
 ## Phased Implementation Plan
 
-### Phase 1 — Mega-Venue Structural Bugfixes & Spacebar Rush Removal [DONE]
-1. **Zero Z-Fighting Staircase Builder (`src/app/mega_venues/mega_venue_types.hpp`)**:
-   - Refactor `add_staircase_mesh()` so each step's riser terminates cleanly at `sy_top - 0.040f` (inset `0.015 m` horizontally from tread edges), each solid tread occupies `[sy_top - 0.040f, sy_top]` with exact non-overlapping run boundaries (`sz0..sz1` / `sx0..sx1`), and optional `neon_nosing` mounts cleanly proud of the front riser face (`>= 0.014 m` clear separation, never coplanar with tread top).
-2. **Exact Non-Overlapping Slab-With-Openings & Stairwell Guardrail Helpers (`src/app/mega_venues/mega_venue_types.hpp`)**:
-   - Add `SlabOpening { float x0, x1, z0, z1; uint8_t open_side; }` (`0=-Z, 1=+Z, 2=-X, 3=+X` indicating the stair arrival side left open).
-   - Add `add_slab_with_openings(...)` to recursively partition any slab rectangle around 1..N openings into strictly disjoint sub-rectangles (zero coplanar overlap anywhere).
-   - Add `add_stairwell_opening_guardrails(...)` to frame the 3 non-entry edges of each opening with matching glass/metal balustrades.
-3. **Cut Real Openings Across Office & Nightclub (`mega_office.cpp`, `mega_nightclub.cpp`)**:
-   - **Office MegaA**: Cut exact non-overlapping central core openings on `2F`/`3F` (`[-6.0, 6.0]×[15.4, 23.0]`, fixing existing `0.2 m` overlap) and cut Flight 3 opening (`[2.35, 5.85]×[15.35, 23.05]`, North open) in the `RF` Rooftop slab with 3-side glass guardrails.
-   - **Office MegaB**: Cut exact stairwell openings in `2F` & `3F` West/East wing slabs around all 4 atrium staircases (`1F→2F`, `2F→3F`) and cut the North Glass Stair opening (`[-2.25, 2.25]×[31.95, 39.65]`, North open) in the `RF` Rooftop slab with 3-side glass guardrails.
-   - **Nightclub MegaA (`Atrium Megaclub [2F]`)**: Cut exact stairwell openings (`[-19.05, -15.55]×[34.15, 41.45]` & `[15.55, 19.05]×[34.15, 41.45]`, North open) in West & East `2F` Mezzanine slabs and frame the 3 non-entry sides with neon-trimmed glass guardrails.
-   - **Nightclub MegaB**: Add clean edge guardrails along the `2F` Elevated Deck non-entry boundary (`z = 35.2` outside `[-22.2, -18.8]`).
-4. **Fix School `2F` Stair Headroom & Landings (`src/core/mega_venue_layout.hpp`, `src/app/mega_venues/mega_school.cpp`)**:
-   - Relocate `School MegaB` `3F` stair top landings from `z ∈ [31.2, 34.4]` to `z ∈ [29.0, 32.2]` (flush with `2F→3F` stair top at `z = 32.2`, zero overhang over the staircase!) and update the `3F` portal accordingly.
-   - Align `2F` North stair landings flush at `z ∈ [39.4, 42.6]` (zero `0.2 m` overlap with `1F→2F` stairs) and add waist-high safety parapets around the open landing perimeter.
-   - Raise red-tiled roof slabs cleanly (`y_roof = kF3 + kH + 0.45f = 11.50f`) and trim their north overhang cleanly back (`z <= 31.8` in MegaB; `z <= 29.8` in MegaA) so **every** stair step and landing has `>= 3.4 m` (`>> 2.8 m`) clear headroom.
-   - Separate `MegaB` basketball court (`court_cz = 43.2f`) and running track (`track_cz = 56.5f`) cleanly on the north playground.
-5. **Remove Spacebar "Rush to Restroom" Binding (`src/core/game_session.hpp`, `assets/i18n/{en-US,zh-CN,zh-TW}.json`)**:
-   - In `step_lobby()` (`game_session.hpp:2799`): change `if (in.rush_pressed || pulse)` → `if (in.rush_pressed)`.
-   - In `step_approach()` (`game_session.hpp:2873`): change `if (pulse || in.rush_pressed)` → `if (in.rush_pressed)` (also syncing `snap_.approach_rushing = true;`).
-   - Keep all other `pulse_pressed` interactions intact (Final Drop, cough, QTE, NPC/Coser dialogue, faucet/stealth-wash, door push, next-round/retry).
-   - Remove stale `Space` rush hints from `hud.rush` (`[R]` rush) and `hud.lobby_controls` in `en-US.json`, `zh-CN.json`, `zh-TW.json`; verified `tools/subset_fonts.py --verify-font` (`1917` glyphs, `0` missing).
+### Phase 1 — Kurenai Skirt-Fold Fix, New Defaults & White Trim / Hem Controls `[DONE]`
+
+**Files**: `src/app/characters/kurenai_kunoichi.hpp`, `src/app/character_registry.hpp`, `web/character.html` (auto-reads custom schema; verify zero hardcoded Kurenai overrides)
+
+1. **Eliminate Back-Skirt Discontinuous Self-Folding (`build_rect_skirt_panel`)**:
+   - Replace the two-branch `if (|x_off| <= r_wrap_ref * 0.90f) ... else ...` split with a **single $C^\infty$ smooth, strictly monotonic lateral-wrap parameterization** valid across `[0.04 .. 0.45 m]`:
+     - Compute one consistent reference wrap radius per panel `r_panel` from the torso hip/glute envelope (`r_panel = max(0.125f * hip_scale, sample_torso_r(center_th, y_hip, gp) + 0.024f)`).
+     - Map signed physical lateral offset `x_off = u_signed * target_hw` smoothly into wrap angle `a`:
+       - `const float a_cap = 1.46f;` (~83.6°, strictly `< π/2` so `sin(a)` is strictly increasing and `cos(a) > 0.11 > 0` everywhere!)
+       - `const float a = a_cap * std::tanh(x_off / (r_panel * a_cap));`
+       - Smooth outward radial/wing allowance when `|x_off|` exceeds the natural half-circumference (`const float excess = std::fmax(0.0f, std::fabs(x_off) - r_panel * 1.05f);`), gently expanding `r_base += excess * 0.52f` so pushing width to `0.45 m` visibly widens into a dramatic wrap skirt without collapsing or crossing 90°.
+     - Derive `th = is_back ? (kPi - a) : a`, sample SDF-cleared radius `r = enforce_sdf_clear_r(th, y, r_req, 0.0145f, gp)`, enforce gravity hang monotonically down each column (`r >= r_prev + max(0, sk_flare) * 0.008f`), and add subtle silk drape ripple along radial normal.
+     - **Mathematical Guarantee**: Because `da/du` has strictly constant sign and `r(u, v) > 0`, adjacent columns NEVER jump backward, NEVER self-intersect, and `cross(du, dv)` NEVER inverts normals at any width `[0.04..0.45 m]` or flare `[-0.08..0.45 m]`.
+2. **Update Kurenai Default Parameters Consistently**:
+   - Update `KurenaiCustomParams`, `build_kurenai_kunoichi` `ctx.custom_param(...)` fallbacks, and `kKurenaiCustomParams`:
+     - `front_bodice_width`: `1.00f` → **`0.73f`**
+     - `collar_depth`: `0.105f` → **`0.300f`**
+     - `front_skirt_width`: `0.145f` → **`0.090f`**
+     - `back_skirt_width`: `0.155f` → **`0.100f`**
+   - Audit `y_v_apex` (`1.318 - 0.300 = 1.018 m`) and `y_lapel_bot` (`obi_yc + 0.008 = 1.024 m`) so the deep V-plunge tucks cleanly into the upper obi with zero gap or overlap artifacts.
+3. **Expose White Collar / Trim Width & Independent Front/Back Skirt Lengths**:
+   - Add **`lapel_width`** (`"Collar Lapel Width"`, group `"Kimono Top & Cut"`, range `[0.00, 3.00]`, step `0.05`, default `1.00`, unit `"x"`): scales `lapel_w = lerp_f(0.17f, 0.23f, v) * lapel_width` (cleanly skips emitting lapels if `< 0.04f`, clamps angular span safely at `3.00f`).
+   - Add **`bodice_trim_width`** (`"Bodice Trim Width"`, group `"Kimono Top & Cut"`, range `[0.00, 3.00]`, step `0.05`, default `1.00`, unit `"x"`): scales the white & gold border fractions on front bodice side edge, back bodice side & upper collar, and shoulder strap inner/outer edges—clamping inner/outer border sums cleanly below `0.46` and passing the **exact dynamic knot thresholds** into `build_knot_grid(...)` so every edge remains razor-crisp with zero color bleed!
+   - Split skirt lengths into **`front_hem_length`** (`"Front Skirt Length"`, `[0.05, 1.20]`, default `0.275f`, `"m"`) and **`back_hem_length`** (`"Back Skirt Length"`, `[0.05, 1.20]`, default `0.275f`, `"m"`), with `build_kurenai_kunoichi` gracefully falling back to legacy `"kimono_hem_length"` if an older JSON preset only supplies that key.
 
 ---
 
-### Phase 2 — Mega-Venue Seed-Randomized Rich Interior & Rooftop Density [DONE]
-All dressing uses deterministic `Pcg32` seeded from `ev.mega_seed` while strictly respecting walkable paths and stairwells:
-1. **Mega Nightclub (`src/app/mega_venues/mega_nightclub.cpp`)**:
-   - **`2F` Mezzanine & Overlook Deck**: Replace the 4 bare cylinders with lush seed-varied zones along both West & East `2F` wings (L-shaped/curved velvet VIP lounge booths, glowing cocktail tables with bottles, glasses & ice buckets, brass velvet-rope stanchions, retro arcade cabinets with lit screens/marquees, compact neon side-bars with stools & backlit bottle shelves, glowing wall posters/light frames, speaker stacks, and overhead steel lighting trusses with angled colored spotlight cones).
-   - **Sky-Bar & `1F` Foyer/Alley**: Upgrade the `2F` South Sky-Bar with barstools, tiered glowing bottle racks, overhead hanging glass rack & neon frame; enrich `1F` dancefloor edges and `MegaB` neon back-alley with seed-varied tables, vending/poster clusters, and neon accents.
-2. **Mega Office (`src/app/mega_venues/mega_office.cpp`)**:
-   - **Furnished Rooftop Terrace (`RF`, MegaA & MegaB)**: Add twin detailed industrial HVAC chiller units with metallic ductwork & fan grilles, mechanical penthouse door/louvers, elevated rooftop water tower on steel legs, wooden perimeter planter boxes with stylized trees/shrubs, patio café table sets with angled sun umbrellas & chairs, rooftop vending/hydration station, warm bollard path lights, and seed-varied lounge/garden arrangements.
-   - **Dense Office Floors (`1F..3F`)**: Upgrade `add_office_department_props()` with seed-randomized desk/chair clusters, keyboard/mug/paper props, office chairs, tall potted plants, water coolers, conference projection screens/whiteboards, and hallway filing/bench/plant accents.
-3. **Mega School (`src/app/mega_venues/mega_school.cpp`)**:
-   - Enrich corridors & `2F`/`3F` balconies with bulletin/honor boards, potted hallway plants, trash cans, drinking fountains, and extra locker runs; enrich classrooms with denser desk/chair rows, book stacks, and seed-varied props; enrich courtyard & sports field with team benches, scoreboard board, parked bicycles under the shed, and tuck-shop patio tables/umbrellas.
+### Phase 2 — Next-Gen Anime Face (`face_variant`) & Succubus Urban Anomaly Heroine `[IN PROGRESS]`
+
+**Files**: `src/app/bunny_head_hair.hpp`, `src/app/characters/succubus_anomaly.hpp` *(NEW)*, `src/app/character_registry.hpp`, `src/app/character_pose_rig.hpp`, `src/app/character_studio.hpp`, `src/app/main.cpp`, `web/character.html`, `CMakeLists.txt`
+
+1. **Next-Gen Anime Face Architecture (`AnimeFaceVariant` in `bunny_head_hair.hpp`)**:
+   - Add `enum class AnimeFaceVariant : uint8_t { ClassicAnime = 0, NextGenAnime = 1 };` to `BunnyHeadRecipe` (default `ClassicAnime` so every existing character is 100% bit-exact unchanged!).
+   - **`append_sculpted_anime_head_nextgen()`**:
+     - **Balanced Jawline & Cheeks**: Softer rounded-V anime contour (`rx *= 1 - 0.27 * lower_t` with smooth quadratic chin fillet instead of sharp triangular point), gentle cheek fullness (`|theta| ∈ [0.42, 0.94]`, `sp ∈ [-0.36, -0.02]`), and continuous jaw-to-ear curve across front, 3/4, and profile silhouettes.
+     - **Sculpted Nose & Lip Relief**: Crisp petite anime nose bridge + subtly upturned tip highlight plane + clean cupid's-bow upper/lower lip sculpting so close-ups read genuinely three-dimensional.
+     - **Smooth Ellipsoid Face Normal Blending**: Blend analytic mesh normals across the facial hemisphere toward a smooth forward ellipsoid guide `n_guide = normalize((p - head_c) / {0.098, 0.112, 0.104})` (`blend ≈ 0.72` on cheeks/forehead/chin, softened slightly on nose tip & lip crest) so cel-shaded side light sweeps cleanly with zero harsh triangular cheek/nose shadows.
+     - **Matching 3D Curved Lashes**: Aligned directly to the Next-Gen upturned almond upper-lid contour (`arch_top_ng`).
+   - **`generate_nextgen_anime_face_texture(const BunnyHeadRecipe&)` (512×512, 2×2 SSAA, zero external files)**:
+     - Slightly upturned alluring almond upper lid + crisp sweeping dark winged liner + delicate double-eyelid fold.
+     - Multi-tone jewel-gradient irises (deep top canopy → rich mid-hue → bright lower crescent luminescence → dark limbal ring → refined dark pupil with subtle inner highlight ring).
+     - Crisp asymmetric primary catchlight + lower rim sparkle + delicate **4-point starlight accent**!
+     - Subtle warm **`aegyo-sal` (lower-eyelid cushion)** highlight & shadow line beneath the eyes.
+     - Soft sculpted lip gradient (gentle cupid's-bow tint, soft lower-lip gloss highlight, natural smile corners) + delicate nose bridge/tip micro-highlight.
+   - **Character Studio A/B Comparison (`character_studio.hpp`, `main.cpp`, `web/character.html`)**:
+     - Add `face_variant_override` (`-1 = Character Default`, `0 = Classic Anime`, `1 = Next-Gen Anime`) alongside `tex_nextgen_face` (porcelain-blue), `tex_nextgen_alt_face` (warm-amber), `tex_nextgen_face2` (warm-brown), and `tex_succubus_face` (crimson-violet/gold).
+     - Add clean `Face Gen: [Default] [Classic] [Next-Gen]` segmented toggle in Character Studio (`web/character.html`) and `gp_studio_set_face_variant(int)` / `window.gpStudio.setOptions({ face_variant })` so users can A/B compare Classic vs. Next-Gen close-up on ANY stylized character in one click!
+
+2. **New Character: Succubus Urban Anomaly Heroine — "Lilith" (`src/app/characters/succubus_anomaly.hpp` NEW)**:
+   - Registered in `kCharacterRegistry` as `id = "succubus_anomaly"`, `display_name = "Lilith — Urban Anomaly Succubus"`, `category = "UrbanAnomaly"`, `theme_tag = "urban_circuit"`, `render_path = StylizedAnimeNPR`, `supports_geom_sliders = true`, `supports_npr_shader = true`, `default_face_gen = NextGenAnime`, `face_variant = 3` (hypnotic moonlit-pale skin contrast, upturned crimson-to-gold eyes with crisp 4-point starlight catchlights, faintly uncanny knowing smile), clean symmetric rest pose (`spine_sway_x = 0.0f`, `spine_sway_z = 0.0f` by default, tunable via `BodyProportionParams`).
+   - **Purely Supernatural / Otherworldly Sculptural Design (Rich Cutouts, Dedicated Arms & Clean `CHANNEL F2` Draw Order)**:
+     - Strip legacy SDF tray arms (matching Kurenai/Linglong) and build **dedicated curved-spline arms + articulated 5-finger hands**, fitted with upper-arm crossed bands and curved-spline fingerless sleeves featuring diamond forearm cutouts and V-pointed hand cuffs.
+     - **Deep Diamond Open-Back & Front Keyhole Cutout Bodice (`CHANNEL F1` obsidian/dark-wine satin + crisp gold trim)**: Front halter choker with a diamond chest keyhole cutout, symmetrical side-waist cutouts bridged by slender crossed straps, and a deep diamond open-back framing the bare upper back around the bat-wing roots (ZERO cloth clipping!), accented by a delicate hanging gold spine chain + crimson gem drop down the upper back and crisscrossed dark-wine/gold straps across the lower-back cutout.
+     - **Next-Gen Anime Head + Wing-Cleared Flowing Hair (`hair_length`)**: Asymmetric side-swept bangs, cheek-framing locks, and flowing obsidian-to-wine back hair parted cleanly around the wing roots so zero strands clip into the wings.
+     - **Curved Demon Horns (`horn_scale`)**: Smooth tapered cubic-Bezier obsidian-to-crimson ridged horns curving back-and-up from temples with gold base cuffs.
+     - **Articulated Foldable Bat Wings (`wing_scale`, `wing_spread`)**: Emerging directly from the bare upper back inside the diamond cutout; curved skeletal wing arm + 3 finger struts + taut translucent burgundy-obsidian membranes (`CHANNEL F2`) that fold/unfurl cleanly via `wing_spread`.
+     - **Slender Heart-Tipped Tail (`tail_length`)**: Smooth S-curved Bezier tail curving gracefully out past the hip with a sculpted 3D crimson-gold heart spade tip.
+     - **High-Slit Satin Underskirt, Sculpted Stockings & Open-Front High-Low Trailing Sheer Tulle Veil (`dress_length`, `dress_width`, `tulle_alpha`, `cloth_thickness`)**: Fitted high-slit obsidian/wine satin underskirt (`CHANNEL F1`) with crisp gold trim, slender garter straps, smooth sculpted 3D thigh-high stocking top cuffs (zero jagged vertex-paint edges), grounded gothic-heeled boots, and an **open-front high-low trailing `CHANNEL F2` sheer tulle veil** parting cleanly around the S-curved heart-tipped tail (emitted LAST following `linglong_azure.hpp`'s proven `CHANNEL F2` order + optional subtle dark-crimson sheer mist wisps near the hem!).
+   - **Pose Rig Integration (`src/app/character_pose_rig.hpp`)**:
+     - Exclude rear back-wings (`z < -0.06 && y > y_spine`) from `is_r_wrist_prop` & bind cleanly to `Chest`; bind lower-back tail (`z < -0.10 && y <= y_spine`) to `Pelvis`; bind horns (`y > 1.44`) to `Head` — zero stretching under all 5 pose presets!
 
 ---
 
-### Phase 3 — Synchronized `spine_sway` + Lightweight Humanoid Pose Rig & Studio Controls [DONE]
-1. **Parameterized Spine Curvature (`bunny_sdf_body.hpp`, `rhi.hpp`, `rhi_gl.hpp`, `shaders.hpp`)**:
-   - Add `float spine_sway_x{1.0f};` and `float spine_sway_z{1.0f};` to `BodyProportionParams` (wide range `[-2.5f, 3.5f]`; `AnimeBunnyGirl` keeps `1.0f` default for zero visual regression; `Kurenai` defaults to `spine_sway_x = 0.0f`, `spine_sway_z = 0.0f` clean symmetric rest stance).
-   - Add `spine_x(y, sway_x)` / `spine_z(y, sway_z)` overloads (retaining 1-arg `spine_x(y)` / `spine_z(y)` at `1.0f` for backward compatibility) and thread active sway through SDF evaluation, body/limb/head/outfit builders (`bunny_sdf_body.hpp`, `bunny_head_hair.hpp`, `kurenai_kunoichi.hpp`, `comic_con_cosers.hpp`).
-   - Add `spine_sway_x` / `spine_sway_z` to `rhi::SceneUniforms` → `uSpineSwayX`, `uSpineSwayZ` uniforms in `kBunnyFragBody` (`CHANNEL B` & `CHANNEL D`) so bodysuit princess seams and fishnet stockings stay 1:1 synchronized at every sway value.
-2. **Lightweight POD Humanoid Pose Rig & Skinning Layer (`src/app/character_pose_rig.hpp` NEW)**:
-   - Define POD `CharacterPoseParams` (pelvis vertical offset + pitch/yaw/roll; spine, chest, neck, head pitch/yaw/roll; L/R shoulder, upper arm, elbow bend/twist, wrist, hip, knee bend, ankle rotations) with `is_identity()` fast-path and named preset table (`Straight Rest / A-Pose`, `Classic Contrapposto`, `Idle Breath`, `Wave`, `Hip-Hand`).
-   - Build a clean anatomical `HumanoidSkinCache` computed once per mesh build (assigning smooth normalized 4-bone weights from rest-pose vertex position + UV channel hints so body, bodice, skirt, obi, bow, arms, `kote`, fan, sandals, and hair deform cohesively together with zero drift or tearing).
-   - Provide fast CPU Linear-Blend Skinning (`apply_humanoid_pose()` + safe normal re-normalization + foot grounding option) running in `< 0.5 ms` per tweak/frame — **no SDF rebake needed** on pose edits or live Idle Animation!
-3. **Character Studio Controller & UI (`character_studio.hpp`, `main.cpp`, `CMakeLists.txt`, `web/character.html`)**:
-   - Cache `rest_mesh_` + `skin_cache_` inside `CharacterStudioController`; pose tweaks and optional live `Idle Animation Preview` deform `rest_mesh_` → `posed_mesh_` and update GPU buffers via `replace_static_mesh`.
-   - Export `_gp_studio_set_pose_params`, `_gp_studio_apply_pose_preset`, `_gp_studio_reset_pose` to WebAssembly; expose `pose` state in `stats_json()`.
-   - Add collapsible **"Pose & Action"** panel in `web/character.html` with one-click Pose Presets, Idle Animation toggle, grouped joint sliders with `default → current` click-to-reset diff pills, Copy C++ struct, JSON preset export/import (`gp_character_studio_v3`), and `window.gpStudio` pose methods.
-   - Increase Studio camera max zoom distance (`5.5 m → 15.0 m`) so extreme props (e.g. 3 m giant fan or tall scales) can be inspected comfortably.
+### Phase 3 — 5th Venue "Urban Circuit" Outdoor City & Drivable Arcade Race Car `[PENDING]`
+
+**Files**: `assets/data/themes.json`, `src/core/config_loader.hpp`, `src/core/exterior_venue.hpp`, `src/core/urban_circuit.hpp` *(NEW)*, `src/core/input_semantics.hpp`, `src/core/game_session.hpp`, `src/app/urban_circuit/urban_circuit_builder.hpp` *(NEW)*, `src/app/urban_circuit/urban_circuit_builder.cpp` *(NEW)*, `src/audio/audio_engine.hpp`, `src/app/main.cpp`, `CMakeLists.txt`
+
+1. **5th Theme & Transform-Anchored Outdoor City Masterplan (`urban_circuit_v1`)**:
+   - Add `urban_circuit_v1` to `assets/data/themes.json` and `make_default_config()` (modern urban slate/teal/amber restroom palette; weighted alongside Office, School, Nightclub, and Comic-Con).
+   - Add `ExteriorVenueKind::UrbanCircuit` and build its deterministic layout in `src/core/urban_circuit.hpp` strictly in `FloorPlanSpec::door_pose` outward local frame (`z >= 0.06`), so it mounts seamlessly onto **all 9 restroom floor plans**:
+     - **Street-Corner Restroom Entry Plaza (`x ∈ [-10, 10]`, `z ∈ [0.06, 8.5]`)**: Walkable plaza directly outside the restroom door with glowing `"PUBLIC RESTROOM"` sign, streetlamps, vending machine, and the **drivable sports coupe** parked curbside (`x = 3.8, z = 6.2`, heading `+X`).
+     - **Closed-Loop Dual-Lane City Circuit (`120 m × 116 m`)**:
+       - South Avenue (`z ∈ [8.5, 22.5]`), East Boulevard (`x ∈ [32, 46]`), North Crosstown (`z ∈ [78.5, 92.5]`), West Promenade (`x ∈ [-46, -32]`), complete with lane stripes, crosswalks, sidewalks, guardrails, streetlights, and 4 yellow/black speed bumps.
+       - **Pedestrian Alley Shortcuts** bisecting the central block (open on foot, vehicle-blocked by bollards) + **Elevated Pedestrian Overpass** spanning South Avenue (`y = 4.4 m`, climbable stairs on both sidewalks).
+       - **Blocked Fog-Shrouded "Exit 8" Overpass Ramp** extending north from North Crosstown (`x ∈ [-8, +8]`, `z ∈ [92.5, 114.0]`, rising smoothly `y = 0 → 4.2 m` via walkable/drivable `StairRamp`), crowned by a highway `"EXIT 8"` gantry.
+     - **Street-Level Landmarks & Pickups**:
+       - **24H Convenience Store** (West side), **Neon Ramen Shop** (East side), **Retro Arcade** (Northeast), **Bus Stop + Blank-Wall Escalator** (Northwest), **Vending Machines**, and a **Corner Pit-Stop Restroom Kiosk** near the Northeast corner (approaching/interacting lets you sprint straight inside to relieve tension!).
+     - **Interior Mapping Skyscraper Skyline**:
+       - Dense multi-height urban towers framing all 4 avenue horizons + inner block mid-rises rendered in a single batched `InteriorMappingSkyline` chunk via `draw_interior_mapping_mesh` + dedicated 512×512 procedural urban neon signage texture atlas (normal copy on top half, uncanny alternate copy on bottom half for Stage 1 flicker!).
+
+2. **Drivable Arcade Race Car (`ArcadeRaceCar` in `src/core/urban_circuit.hpp`)**:
+   - **Semantic Input Extensions (`input_semantics.hpp`, `main.cpp`)**:
+     - Add `bool vehicle_toggle_pressed{false};` (`F` key on desktop, plus `E` when targeting car door or already driving, plus Touch button when in Urban Circuit!).
+     - Keep `R` mapped to car unstuck/upright reset when `in_vehicle == true` (never rushes to restroom while driving!).
+   - **120 Hz Deterministic Arcade Physics**:
+     - State: `local_pos (x, y, z)`, `yaw`, `speed`, `steer_angle`, `lateral_vel`, `body_roll`, `body_pitch`, `wheel_spin`, `drift_intensity`, `braking`, `speed_bump_impulse`, `headlights_on`.
+     - `WASD` throttle/brake/steer (`v ∈ [-9, +28] m/s`), `Shift` handbrake drift (increased yaw rate, controlled lateral slide, drift skid particles), clean glancing collision against city blocks & perimeter guardrails, smooth ramp elevation following onto Exit 8 ramp, `R` instant snap back to nearest avenue lane facing forward.
+     - **Core Gameplay Integration**: Hard braking, driving over speed bumps, and high-speed drifting inject lively camera shake and mild bladder Hold-It pressure (`+0.015` per speed bump, `+0.008/s` sustained drift); braking/drifting up to the corner restroom and tapping `E`/`F` places the player cleanly beside the driver door ready to sprint straight inside!
+   - **3D Vehicle & Street-Density Floor (`urban_circuit_builder.cpp`, `main.cpp`)**:
+     - Sleek anime sports coupe silhouette (sloped windshield/cabin glass, recessed wheel wells, sculpted hood/bumpers, side mirrors, rear spoiler, distinct headlights & brake taillights, 4 rotating/front-steering wheels, plus dark tire-skid/smoke particles via `FluidParticleSystem`).
+     - Continuous street dressing along all 120 m × 116 m sidewalks: parked static cars, rhythmic streetlamp rows, utility poles, trees/planters, bollards, trash bins, crosswalks, and glowing signs so zero avenue segments feel barren.
+   - **Chase Camera & `miniaudio` Vehicle Audio (`main.cpp`, `audio_engine.hpp`)**:
+     - Smooth 3rd-person spring chase camera behind the car (`dist ~ 5.6 m`, `height ~ 2.25 m`, subtle speed FOV boost `66° → 75°`, optional mouse look-around that smoothly re-centers while moving).
+     - Lock-free engine purr (dual filtered saw/tri synth scaled by `car_rpm`), band-pass tire drift screech, speed-bump thump, and door thud one-shots.
 
 ---
 
-### Phase 4 — Kurenai (`kurenai_kunoichi.hpp`) Mesh/Trim Polish, Independent Rectangular Skirt/Bodice Widths & Generous Ranges [DONE]
-1. **Fix All 5 Verified Defects in `src/app/characters/kurenai_kunoichi.hpp`**:
-   - **Connected Shoulder Straps**: Derive the top rings of front bodice panels (`2a`) and back panel (`2b`) and the front/back boundary curves of shoulder straps (`2c`) from one shared crest anchor helper (exact matching inner/outer X, Y, Z across any `front_bodice_width` / `back_bodice_width`), closing the bare-skin gap completely front and back.
-   - **Smooth Parametric Undershorts**: Replace raw centroid-filtered SDF triangles in `append_kunoichi_undershorts` with a smooth parametric SDF-sampled garment shell with a clean horizontal waist rim tucked strictly inside the obi/skirt clearance (`y_top = anc.y_bot - 0.012f`, tight `0.0018 m` body offset vs skirt's `>= 0.014 m` clearance), eliminating the black sawtooth triangle ring and right-hip side-slit tearing completely.
-   - **Hard-Edged Zero-Bleed Trim Borders**: Add crisp duplicated-boundary strip emission (`append_crisp_cloth_patch`) so Crimson → Gold → White transitions along bodice side cutouts, white `Eri` lapels, back panel, shoulder straps, skirt panels, back bow, and folding fan have razor-sharp hard edges with zero GPU vertex-color bleed halo.
-   - **Cleanly Tucked Front White `Eri` Lapel**: End both lapels cleanly inside the upper obi (`y_bot = obi_yc + 0.006f`) with smoothly tapered offset into the obi interior and flush left-over-right V-crossover overlap (zero dangling white tongue, zero red triangle gap).
-   - **Curved-Spline Forearm Guard (`Kote`) & Natural Left Hand**: Loft each `kote` directly along the curved Catmull-Rom forearm spline segments (sampling the exact `centers[r]` & `rads[r] + 0.0055f` clear of `keys[4]`) so zero skin pokes through; give the left hand natural gentle finger splay and ergonomic knuckle curl.
-2. **Independent Rectangular Front/Back Skirt Panels & Adjustable Bodice Widths**:
-   - Replace coupled `side_slit_width` with:
-     - `front_skirt_width` (physical half-width in meters, default `0.145f`)
-     - `back_skirt_width` (physical half-width in meters, default `0.155f`)
-     - `skirt_flare` (default `0.00f` — straight rectangular vertical drape maintaining only minimum SDF hip/glute clearance)
-     - `front_bodice_width` (default `1.00f` — independent front top fabric width multiplier)
-     - `back_bodice_width` (default `1.00f` — independent back top fabric width multiplier)
-   - Map `u ∈ [0, 1]` at each skirt ring `y` to physical horizontal half-width `hw(y) = target_hw + skirt_flare * v_down` converted cleanly to angle `asin(clamp(hw(y) / r_ring, ...))` so the side edges hang near-vertically as crisp rectangular kimono drapes rather than wide trapezoid fans.
-3. **Generously Widened Parameter Bounds Across Custom, Body & Pose Sliders**:
-   - Widen `kKurenaiCustomParams` (including `fan_scale ∈ [0.0, 15.0]` supporting a ~3 m comedic fan, `kimono_hem_length ∈ [0.05, 1.20]`, `cloth_thickness ∈ [0.001, 0.030]`, `collar_depth ∈ [0.01, 0.35]`, `front_skirt_width`/`back_skirt_width ∈ [0.04, 0.45]`, `skirt_flare ∈ [-0.08, 0.45]`, `front_bodice_width`/`back_bodice_width ∈ [0.35, 1.65]`, `obi_height ∈ [0.03, 0.38]`, `back_bow_scale ∈ [0.0, 4.5]`, `ponytail_length ∈ [0.20, 3.5]`), plus all other `CharacterParamDef` entries (`AnimeBunny`, `Linglong`, `Suyue`, `Mimi`), `BodyProportionParams` (`height_scale ∈ [0.35, 3.0]`, `spine_sway_x`/`z ∈ [-2.5, 3.5]`, limb/head/waist/hip scales `∈ [0.35, 2.8]`), and `CharacterPoseParams` (`[-180, 180]` deg) in `character_registry.hpp`, `character_studio.hpp`, builder headers, and `web/character.html`.
-   - Preserve exact tasteful defaults on load and keep safety guards against `NaN`/`Inf`, divide-by-zero, or inverted degenerate triangles.
+### Phase 4 — Progressive 3D-to-2D Uncanny Escalation (`anomaly_level`), 7 Hidden Clues, Codex Tab & Dawn Exit 8 Ascension `[PENDING]`
+
+**Files**: `src/core/save_system.hpp`, `src/core/urban_circuit.hpp`, `src/core/game_session.hpp`, `src/rhi/rhi.hpp`, `src/rhi/rhi_gl.hpp`, `src/rhi/shaders.hpp`, `src/app/urban_circuit/urban_circuit_builder.cpp`, `src/app/ui_overlay.hpp`, `src/audio/audio_engine.hpp`, `src/app/main.cpp`, `web/index.html`
+
+1. **Progressive `anomaly_level` (`0.0 -> 1.0`) & Persistent Save Fields**:
+   - Extend `SaveData` cleanly (`save_version = 1`, backward-compatible optional JSON keys):
+     - `discovered_urban_clue_ids` (7 semantic IDs: `sin_gluttony`, `sin_greed`, `sin_pride`, `sin_wrath`, `sin_sloth`, `sin_envy`, `sin_lust`)
+     - `urban_sin_actions` (`uint32_t`)
+     - `dawn_ascension_completed` (`bool`)
+   - Deterministic `compute_anomaly_level(save, round)`:
+     - Fresh start (`0` clues, `0` sin actions, `0` completed rounds) → **`0.0f` exact** (zero uncanny effects anywhere!).
+     - Scales smoothly with clues (`+0.115f` each), cumulative runs (starting softly from round 2+), and sin actions → naturally crosses Stage 1 (`0.25–0.45`), Stage 2 (`0.50–0.75`), and Stage 3 (`0.80–1.00`, 7/7 clues unlocks Exit 8!).
+   - Clean test/debug override (`set_anomaly_level_override`, `discover_urban_clue`, `trigger_dawn_ascension`) exposed in `GameSession` + Web C ABI (`_gp_web_set_anomaly_level`, `_gp_web_discover_urban_clue`, `_gp_web_trigger_dawn_ascension`) for deterministic unit & Playwright visual testing.
+
+2. **Stage-by-Stage Audio-Visual Uncanny Escalation (GL 3.3 / WebGL2 / GLES 3.0 Safe)**:
+   - **Stage 1 (`0.25–0.45`)**:
+     - **Interior Mapping Anomaly Windows (`kInteriorMapFragBody`)**: Add `uAnomalyLevel` and `uCamFwd` uniforms. When `uAnomalyLevel > 0.20`, ~1.5–3% of skyscraper windows deterministically display:
+       1. *Upside-down room* (flipped vertical room coordinates, ceiling light glowing on the floor);
+       2. *Frozen `04:44` glowing red digital clock* (procedural 7-segment digits on the back room wall);
+       3. *Motionless tall dark silhouette* staring straight out behind the glass;
+       4. *Look-back blackout wave*: specific corridor rows snap abruptly off as the view azimuth sweeps past!
+     - **Neon Sign Flicker (`kTex3DFragBody`)**: Add `uAnomalyLevel` + `uTime`; brief ~0.10s periodic micro-flickers shift flagged neon sign quads from the normal top atlas strip to the uncanny alternate bottom atlas strip (e.g., `"24H OPEN"` → `"04:44 STAY"`, `"RAMEN"` → `"NO EXIT"`).
+     - **Car Radio Static Bursts (`audio_engine.hpp` + `game_session.hpp`)**: Periodic ~0.55s procedural static hiss + eerie detuned radio chime paired with a brief localized radio subtitle line.
+   - **Stage 2 (`0.50–0.75`) — 3D-to-2D Semi-Uncanny Pipeline**:
+     - **Crisp 2–3-Band NPR Cel & Cyan-Violet Shadow Shift (`kSceneFragBody`, `kInteriorMapFragBody`)**: Smoothly tighten cel bands, shift shadows toward cool cyan-violet (`vec3(0.42, 0.56, 0.84)`), and blend subtle screen-space `fwidth(N)`/`fwidth(vWorldPos)` architectural ink edge lines directly in fragment shaders!
+     - **Conditional Offscreen FBO Post-Process Pass (`rhi_gl.hpp`, `shaders.hpp`)**:
+       - Load core GL 3.3 / ES 3.0 FBO entry points (`glGenFramebuffers`, `glBindFramebuffer`, `glFramebufferTexture2D`, `glGenRenderbuffers`, `glBindRenderbuffer`, `glRenderbufferStorage`, `glFramebufferRenderbuffer`, `glCheckFramebufferStatus`, `glDeleteFramebuffers`, `glDeleteRenderbuffers`).
+       - Add `begin_scene_post_target(w, h)` / `present_scene_post_pass(w, h, anomaly_level, zone_prox, time_sec, dawn_mix)`:
+         - **Bypassed completely (`fbo = 0`, zero overhead)** whenever `anomaly_level < 0.45` and `zone_prox <= 0.01`!
+         - Recreates RGBA8 color texture & DEPTH24 renderbuffer cleanly whenever viewport `(w, h)` changes; validates `GL_FRAMEBUFFER_COMPLETE`; restores framebuffer `0` + `glViewport(0, 0, w, h)` strictly BEFORE 2D HUD rendering so text/UI stays razor-sharp! Automatic graceful fallback if FBO is incomplete.
+     - **Succubus Urban Anomaly Cameos**: At `anomaly_level >= 0.45`, render `succubus_anomaly` (from `CharacterRegistry`, `draw_bunny_mesh` with her `NextGenAnime` face & `CHANNEL F1`/`F2` sheer tulle!) perched cleanly on the Pedestrian Overpass / 24H Convenience Store corner / Exit 8 barrier, interactable with `E`/click for teasing Seven Deadly Sins banter + subtle clue hint!
+   - **Stage 3 (`0.80–1.00`)**:
+     - Heavy dreamlike cyan-violet mist envelope around the blocked Exit 8 overpass ramp; attempting to cross before 7/7 clues smoothly turns the player/car back with a deadpan *"Looping back... Exit 8 still sealed (X/7 clues)"* cue.
+
+3. **7 Hidden Seven Deadly Sins Clues + Codex "Urban Anomalies" Tab**:
+   - Build 7 bespoke visual micro-scenes + raycast/proximity inspection triggers across the Urban Circuit (all inspectable on foot; glinted/glimpsed from the road while driving):
+     1. **Gluttony (`sin_gluttony`)**: Dead-end alley vending machine endlessly spilling a pile of empty/crushed soda cans + sticky note.
+     2. **Greed (`sin_greed`)**: Glowing heap of Dignity Coins behind a fenced highway pillar + chalk inscription.
+     3. **Pride (`sin_pride`)**: Gilded `"VIP 0 dB Silent Stall"` kiosk containing only a gleaming full-length mirror facing the player.
+     4. **Wrath (`sin_wrath`)**: Permanently red traffic light at the East intersection covered in scratch marks.
+     5. **Sloth (`sin_sloth`)**: Escalator ascending straight into a solid concrete wall next to the West bus stop (*"Next bus: maybe later."*).
+     6. **Envy (`sin_envy`)**: Glowing Retro Arcade cabinet leaderboard dynamically reading `max(best_score_desktop, best_score_touch) + 1`.
+     7. **Lust / Vanity (`sin_lust`)**: Fluttering Comic-Con flyer pinned on the Pedestrian Overpass corner (*"Nobody was actually staring at you."*).
+   - Add restroom stall graffiti prompts & car radio lore snippets tied to `anomaly_level`.
+   - **Codex "Urban Anomalies" (`都市异闻`) Tab**:
+     - Add tab toggle (`Restroom Anomalies 15` | `Urban Anomalies 7`) to BOTH `DesktopUiOverlay::draw_hygiene_board_panel` (`ui_overlay.hpp`) and `web/index.html` (`#modal-board`), rendering each discovered sin clue as a styled collectible card, showing `X/7` Exit 8 unlock progress, and highlighting when Exit 8 is open!
+
+4. **Dawn Ascension Finale ("Exit 8 — The True Golden Parabola")**:
+   - Add `GameBeat::DawnAscension` to `GameBeat`.
+   - At `7/7` clues (or via test hook), Exit 8's mist barrier dissolves into warm sunrise light; driving or walking past `z >= 103 m` on the Exit 8 ramp transitions seamlessly into `GameBeat::DawnAscension`!
+   - **Dawn Coastal Overpass Scene (`build_dawn_overpass_mesh`)**:
+     - Warm golden sunrise sky & horizon gradient, shimmering golden ocean expanse below the concrete highway railing, sunlit guardrail + distant lighthouse silhouette, warm golden directional key light (`dawn_mix = 1.0`, zero uncanny post-FX, zero `dB` meter, zero embarrassment).
+     - **Succubus Farewell**: `Lilith` stands peacefully beside the coastal guardrail bathed in morning gold, delivering a warm, gentle farewell line.
+     - **Serene Audio**: `ProceduralAudioEngine` crossfades cleanly into stereo coastal ocean waves + gentle slow sunrise piano arpeggio.
+     - **Final Unhurried Golden Parabola**: Pressing `[Space]` / click traces an unhurried, glowing luminous golden parabola arching across the sunrise ocean with golden shimmer particles, unlocks the Dawn Ascension epilogue card + achievement, saves progress, and lets the player return cleanly to the world via `[Space]` / button.
 
 ---
 
-### Phase 5 — Full Build, Unit Tests & Mandatory Visual Verification [DONE]
-1. **Headless Unit Tests (`tests/test_core.cpp`, MSYS2 `g++ -std=c++23 -Werror`) [DONE — 47/47 cases, 19,899,152 assertions PASS]**:
-   - Spacebar (`pulse_pressed`) does NOT rush/teleport in `Lobby` or `Approach`, while `rush_pressed` (`R`) and all other contextual `pulse_pressed` actions still pass.
-   - `spine_sway_x = 0.0f` yields `spine_x(y, 0.0f) == 0.0f`; `1.0f` matches legacy baseline; `CharacterPoseParams` joint rotations produce finite coordinates & unit normals.
-   - Kurenai builds cleanly with defaults AND extreme values (`fan_scale = 14.0f` yielding ~3 m fan span, independent `front_skirt_width` / `back_skirt_width`, `front_bodice_width` / `back_bodice_width`) with zero `NaN`/`Inf` or zero-length normals.
-   - Mega-Venue stair treads have zero coplanar riser/tread overlap and School `2F` stair headroom is `>= 2.8 m`.
-2. **Font Charset & 4-Platform CI + Pages Verification [DONE]**:
-   - Verified `tools/subset_fonts.py --verify-font assets/fonts/gp_ui_subset.ttf` (`1917` glyphs, `0` missing).
-   - Pushed to `dev` only; verified `CI — 4-Platform Build & Headless Tests` (4/4 green) and `Deploy WebAssembly to GitHub Pages` (2/2 green).
-3. **Mandatory Visual Re-Check (`tools/web_smoke_test.mjs` & `tools/character_studio_test.mjs`) [DONE]**:
-   - Inspected all 7 required visual verification suites from CI `visual-craft-frames`:
-     1. Office `2F` stairs (`40_mega_office_2f_stairs.png`) — zero Z-fighting.
-     2. Office `RF` open stairwell & furnished rooftop (`41_mega_office_rf_open_stairwell_and_deck.png`, `37_v01151_mega_office_a_rooftop_skyline.png`).
-     3. Twin-Wing School `2F` stair landing clearance (`42_mega_school_b_2f_stair_headroom.png`) — open sky above `2F→3F` stairs & `3F` landing.
-     4. Nightclub `2F` open stairwell (`43_mega_club_2f_open_stairwell.png`).
-     5. Nightclub `2F` furnished interior density (`44_mega_club_2f_furnished_density.png`).
-     6. Character Studio posing (`pose_01_straight_rest.png`, `pose_02_contrapposto.png`, `pose_03_wave.png`) — clean strict arm/hip/bust/piping skinning.
-     7. Kurenai front, back, side-slit close-ups + extreme showcase shot (`kurenai_01..06`, including giant ~3 m `fan_scale = 13.5`).
-   - Re-staged updated `dev` Wasm + `web/character.html` into `build-web/` so the running `http://localhost:8080/character/` server serves the latest build immediately.
+### Phase 5 — Localization, Font Subset, Builds, Unit Tests & Mandatory Visual Verification `[PENDING]`
+
+1. **Localization & Font Subset Rebuild**:
+   - Add all new localized strings (Urban Circuit theme/landmarks, car HUD/controls, 7 Seven Deadly Sins clue titles/descriptions/inscriptions, stall graffiti, car radio snippets, Succubus teasing & farewell dialogues, Codex Urban Anomalies tab, Dawn Ascension epilogue) to `assets/i18n/en-US.json`, `assets/i18n/zh-CN.json`, and `assets/i18n/zh-TW.json`.
+   - Rebuild `assets/fonts/gp_ui_subset.ttf` via `python tools/subset_fonts.py --i18n-dir assets/i18n --data-dir assets/data --out assets/fonts/gp_ui_subset.ttf` and verify `0` missing glyphs!
+2. **Headless Unit Tests (`tests/test_core.cpp`, MSYS2 `g++ -std=c++23 -Werror`)**:
+   - **Kurenai**: Assert exact updated defaults (`0.73 / 0.300 / 0.090 / 0.100`), verify monotonic back-skirt X/angle progression with zero inverted normals across `[0.04 .. 0.45 m]`, and verify `lapel_width`, `bodice_trim_width`, `front_hem_length`, `back_hem_length` extremes produce zero `NaN`/`Inf`/degenerate triangles.
+   - **Next-Gen Face & Succubus**: Assert `AnimeFaceVariant::NextGenAnime` builds finite unit-normal geometry & 512×512 texture; assert `succubus_anomaly` builds cleanly across default & extreme custom params (`horn_scale`, `wing_scale`, `wing_spread`, `tail_length`, `dress_length`, `dress_width`, `tulle_alpha`) AND under all 5 `CharacterPosePreset` poses with zero `NaN`/degenerate triangles.
+   - **Urban Circuit & Anomaly/Ascension**: Assert car enter/exit/accelerate/steer/drift/speed-bump/unstuck-reset physics are deterministic & bounded; assert fresh save gives exact `anomaly_level == 0.0f`; assert clue discovery increments `anomaly_level`, persists cleanly through `serialize_save_json` / `deserialize_save_json`, unlocks Exit 8 at `7/7`, and transitions cleanly into `GameBeat::DawnAscension`.
+3. **CI, Smoke Tests & Mandatory Visual Inspection**:
+   - Update `tools/character_studio_test.mjs` & `tools/web_smoke_test.mjs` to capture every required screenshot:
+     1. Kurenai front & back confirming new defaults (`0.73 / 0.300 / 0.090 / 0.100`), zero back-skirt self-folding, and adjustable white lapel/trim widths.
+     2. Character Studio A/B close-up of Classic vs. `NextGenAnime` `face_variant`, plus full-body front & back shots of the Succubus Urban Anomaly heroine (`CHANNEL F1` satin + `CHANNEL F2` sheer tulle + horns/wings/tail).
+     3. Urban Circuit at `anomaly_level = 0.0` (bright normal city + drivable race car on road) vs. `anomaly_level >= 0.65` (3D-to-2D cool cyan-violet cel shading + ink edges + chromatic aberration/halftone vignette + Interior Mapping anomaly windows + hidden clue spot + Succubus cameo).
+     4. Dawn Exit 8 Ascension finale vista (golden coastal overpass + Succubus farewell + luminous golden parabola across sunrise).
+   - Commit & push **ONLY to `dev`**, monitor 4-platform CI + Pages deploy to 100% green, download & visually inspect every screenshot via `read_file`, fix any visual blemish before concluding, and stage the fresh `dev` Wasm into `build-web/` for the local no-cache Character Studio preview server.
+
+---
+
+## Key Risks & Engineering Mitigations
+
+| Risk | Mitigation |
+| :--- | :--- |
+| **WebGL 2 / macOS FBO incompatibilities** | Conditional FBO post-pass activates strictly at `anomaly_level >= 0.45`, uses only standard `GL_RGBA8` + `GL_DEPTH_COMPONENT24`, validates `GL_FRAMEBUFFER_COMPLETE`, and auto-falls back to direct framebuffer `0` + 2D HUD halftone vignette if incomplete. |
+| **Wasm bundle size / startup time** | Keep all new textures procedural in RAM (zero external PNGs/GLBs); build Urban Circuit & Dawn Overpass lazily on theme entry via chunk cache just like Comic-Con & Mega Venues; single-thread Wasm stays lean and 60 FPS. |
+| **Save migration regression** | All new `SaveData` fields (`discovered_urban_clue_ids`, `urban_sin_actions`, `dawn_ascension_completed`) are optional with zero-initialized defaults inside `save_version = 1`, ensuring existing saves load cleanly and fresh saves always start at `anomaly_level == 0.0f`. |
+| **Car collision snagging across 9 restroom topologies** | Entire Urban Circuit + car physics live in `FloorPlanSpec::door_pose` local coordinates (`z >= 0.06`), cleanly decoupled from global restroom rotation; `R` instant unstuck always snaps to the nearest clear avenue lane centerline. |
+| **Font subset missing CJK glyphs** | Always run `tools/subset_fonts.py` immediately after Phase 5 i18n edits and verify `0` missing glyphs before committing. |

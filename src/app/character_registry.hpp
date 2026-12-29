@@ -196,15 +196,18 @@ inline constexpr std::array<CharacterParamDef, 8> kMimiCustomParams = {{
     {"cat_ear_scale",   "Cat Ear Size",      "Accessories",         0.00f,   5.00f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
 }};
 
-inline constexpr std::array<CharacterParamDef, 12> kKurenaiCustomParams = {{
-    {"front_bodice_width", "Front Bodice Width", "Kimono Top & Cut",  0.35f,   1.65f,   0.02f,   1.00f,   "x", CharacterParamKind::Float},
+inline constexpr std::array<CharacterParamDef, 15> kKurenaiCustomParams = {{
+    {"front_bodice_width", "Front Bodice Width", "Kimono Top & Cut",  0.35f,   1.65f,   0.02f,   0.73f,   "x", CharacterParamKind::Float},
     {"back_bodice_width",  "Back Bodice Width",  "Kimono Top & Cut",  0.35f,   1.65f,   0.02f,   1.00f,   "x", CharacterParamKind::Float},
-    {"collar_depth",       "Collar V-Depth",     "Kimono Top & Cut",  0.010f,  0.350f,  0.004f,  0.105f,  "m", CharacterParamKind::Float},
+    {"collar_depth",       "Collar V-Depth",     "Kimono Top & Cut",  0.010f,  0.350f,  0.004f,  0.300f,  "m", CharacterParamKind::Float},
+    {"lapel_width",        "White Lapel Width",  "Kimono Top & Cut",  0.00f,   3.00f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
+    {"bodice_trim_width",  "Bodice Trim Width",  "Kimono Top & Cut",  0.00f,   3.00f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
     {"cloth_thickness",    "Cloth Thickness",    "Kimono Top & Cut",  0.0010f, 0.0300f, 0.0002f, 0.0040f, "m", CharacterParamKind::Float},
-    {"front_skirt_width",  "Front Skirt Width",  "Skirt & Obi",       0.040f,  0.450f,  0.005f,  0.145f,  "m", CharacterParamKind::Float},
-    {"back_skirt_width",   "Back Skirt Width",   "Skirt & Obi",       0.040f,  0.450f,  0.005f,  0.155f,  "m", CharacterParamKind::Float},
+    {"front_skirt_width",  "Front Skirt Width",  "Skirt & Obi",       0.040f,  0.450f,  0.005f,  0.090f,  "m", CharacterParamKind::Float},
+    {"back_skirt_width",   "Back Skirt Width",   "Skirt & Obi",       0.040f,  0.450f,  0.005f,  0.100f,  "m", CharacterParamKind::Float},
+    {"front_hem_length",   "Front Skirt Length", "Skirt & Obi",       0.050f,  1.200f,  0.010f,  0.275f,  "m", CharacterParamKind::Float},
+    {"back_hem_length",    "Back Skirt Length",  "Skirt & Obi",       0.050f,  1.200f,  0.010f,  0.275f,  "m", CharacterParamKind::Float},
     {"skirt_flare",        "Skirt Flare",        "Skirt & Obi",      -0.080f,  0.450f,  0.005f,  0.000f,  "m", CharacterParamKind::Float},
-    {"kimono_hem_length",  "Kimono Hem Length",  "Skirt & Obi",       0.050f,  1.200f,  0.010f,  0.275f,  "m", CharacterParamKind::Float},
     {"obi_height",         "Obi Sash Height",    "Skirt & Obi",       0.030f,  0.380f,  0.004f,  0.112f,  "m", CharacterParamKind::Float},
     {"back_bow_scale",     "Back Bow Scale",     "Skirt & Obi",       0.00f,   4.50f,   0.05f,   1.05f,   "x", CharacterParamKind::Float},
     {"ponytail_length",    "Ponytail Length",    "Hair & Fan Prop",   0.20f,   3.50f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},

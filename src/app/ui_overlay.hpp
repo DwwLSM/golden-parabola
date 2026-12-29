@@ -1363,15 +1363,13 @@ private:
         std::snprintf(abuf, sizeof(abuf), "anomaly_level: %.2f (Stage %d, %s)",
                       sn.anomaly_level, sn.anomaly_stage,
                       session.is_debug_anomaly_overridden() ? "Manual" : "Auto");
-        font_.draw_text(px + 18.0f, cy, 14.0f, abuf, {0.96f, 0.86f, 0.44f, 1.0f});
-        cy += 22.0f;
-        float an_val = sn.anomaly_level;
-        if (draw_slider(px + 18.0f, cy, pw - 36.0f, an_val, ptr)) {
+        float an_out = sn.anomaly_level;
+        if (draw_slider(px + 18.0f, cy, pw - 36.0f, 40.0f, abuf, sn.anomaly_level, 0.0f, 1.0f, ptr, an_out)) {
             char cbuf[48];
-            std::snprintf(cbuf, sizeof(cbuf), "anomaly %.2f", an_val);
+            std::snprintf(cbuf, sizeof(cbuf), "anomaly %.2f", an_out);
             act.dev_console_cmd = cbuf;
         }
-        cy += 28.0f;
+        cy += 48.0f;
         const char* kAnomLabels[5] = {"0.0", "0.35", "0.65", "1.0", "Auto"};
         const char* kAnomCmds[5]   = {"anomaly 0.0", "anomaly 0.35", "anomaly 0.65", "anomaly 1.0", "anomaly auto"};
         const float aw = (pw - 36.0f - 24.0f) / 5.0f;

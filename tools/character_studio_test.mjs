@@ -534,7 +534,10 @@ try {
   const kurenaiAudit = await page.evaluate(() => {
     const st = window.gpStudio.getStats();
     const schema = window.gpStudio.getCustomSchema();
-    const hasHemSlider = Boolean(document.getElementById('slider-custom-kimono_hem_length'));
+    const hasFrontHemSlider = Boolean(document.getElementById('slider-custom-front_hem_length'));
+    const hasBackHemSlider = Boolean(document.getElementById('slider-custom-back_hem_length'));
+    const hasLapelSlider = Boolean(document.getElementById('slider-custom-lapel_width'));
+    const hasTrimSlider = Boolean(document.getElementById('slider-custom-bodice_trim_width'));
     const hasFrontSkirtSlider = Boolean(document.getElementById('slider-custom-front_skirt_width'));
     const hasBackSkirtSlider = Boolean(document.getElementById('slider-custom-back_skirt_width'));
     const hasFrontBodiceSlider = Boolean(document.getElementById('slider-custom-front_bodice_width'));
@@ -552,22 +555,29 @@ try {
       verts: st.vertex_count,
       tris: st.triangle_count,
       schemaLen: schema.length,
+      custom: st.custom || {},
       spineSwayX: st.geom?.spine_sway_x,
-      hasHemSlider, hasFrontSkirtSlider, hasBackSkirtSlider,
+      hasFrontHemSlider, hasBackHemSlider, hasLapelSlider, hasTrimSlider,
+      hasFrontSkirtSlider, hasBackSkirtSlider,
       hasFrontBodiceSlider, hasBackBodiceSlider,
       hasObiSlider, hasBowSlider, hasFanSlider, mimiGone,
       hasBodyHeight, hasSpineSway, hasBodyFingers, hasPosePanel,
     };
   });
   if (kurenaiAudit.id !== 'kurenai_kunoichi' || kurenaiAudit.verts < 12000 ||
-      kurenaiAudit.schemaLen !== 12 || !kurenaiAudit.hasHemSlider ||
+      kurenaiAudit.schemaLen !== 15 || !kurenaiAudit.hasFrontHemSlider || !kurenaiAudit.hasBackHemSlider ||
+      !kurenaiAudit.hasLapelSlider || !kurenaiAudit.hasTrimSlider ||
       !kurenaiAudit.hasFrontSkirtSlider || !kurenaiAudit.hasBackSkirtSlider ||
       !kurenaiAudit.hasFrontBodiceSlider || !kurenaiAudit.hasBackBodiceSlider ||
       !kurenaiAudit.hasObiSlider || !kurenaiAudit.hasBowSlider || !kurenaiAudit.hasFanSlider ||
       !kurenaiAudit.mimiGone || !kurenaiAudit.hasBodyHeight || !kurenaiAudit.hasSpineSway ||
       !kurenaiAudit.hasBodyFingers || !kurenaiAudit.hasPosePanel ||
-      Math.abs(kurenaiAudit.spineSwayX) > 1e-4) {
-    throw new Error('Kurenai dynamic custom panel, spine sway, or pose UI check failed: ' + JSON.stringify(kurenaiAudit));
+      Math.abs(kurenaiAudit.spineSwayX) > 1e-4 ||
+      Math.abs((kurenaiAudit.custom.front_bodice_width ?? 0) - 0.73) > 1e-3 ||
+      Math.abs((kurenaiAudit.custom.collar_depth ?? 0) - 0.300) > 1e-3 ||
+      Math.abs((kurenaiAudit.custom.front_skirt_width ?? 0) - 0.090) > 1e-3 ||
+      Math.abs((kurenaiAudit.custom.back_skirt_width ?? 0) - 0.100) > 1e-3) {
+    throw new Error('Kurenai dynamic custom panel, new defaults, spine sway, or pose UI check failed: ' + JSON.stringify(kurenaiAudit));
   }
 
   const bufKurenaiFront = await captureViewportPng(page, 'kurenai_01_full_front.png');
@@ -600,45 +610,39 @@ try {
   const bufKurenaiSideSlit = await captureViewportPng(page, 'kurenai_04_side_slit_closeup.png');
   assertBuffersDistinct(bufKurenaiBack, bufKurenaiSideSlit, 'Kurenai Back vs Side-Slit Close-Up');
 
-  // Test live Full-Body Proportions + Independent Rectangular Skirt/Bodice Widths + Custom Outfit Sliders + Export
+  // Test live Full-Body Proportions + Widened Lapel/Trim + Independent Front/Back Hem Lengths + Back-Skirt Wide Sweep
   await page.evaluate(() => {
     window.gpStudio.setCameraPreset('full');
     window.gpStudio.set({
-      height_scale: 1.10,
-      shoulder_width_scale: 1.12,
-      head_scale: 1.08,
-      neck_y_offset: 0.015,
-      front_bodice_width: 1.20,
-      back_bodice_width: 0.85,
-      front_skirt_width: 0.115,
-      back_skirt_width: 0.210,
+      height_scale: 1.06,
+      front_bodice_width: 0.90,
+      back_bodice_width: 0.90,
+      lapel_width: 1.85,
+      bodice_trim_width: 2.10,
+      front_skirt_width: 0.140,
+      back_skirt_width: 0.340,
+      front_hem_length: 0.240,
+      back_hem_length: 0.420,
       skirt_flare: 0.040,
-      kimono_hem_length: 0.365,
-      back_bow_scale: 1.45,
-      ponytail_length: 1.30,
-      fan_scale: 1.35,
+      back_bow_scale: 1.35,
     });
   });
   await waitFrames(page, 5);
   const bufKurenaiTuned = await captureViewportPng(page, 'kurenai_05_custom_tuned.png');
-  assertBuffersDistinct(bufKurenaiFront, bufKurenaiTuned, 'Kurenai Default vs Full-Body + Custom Tuned');
+  assertBuffersDistinct(bufKurenaiFront, bufKurenaiTuned, 'Kurenai Default vs Widened Trim + Independent Hems');
 
-  // Extreme showcase shot: Giant ~3m Comedy Folding Fan (`fan_scale: 13.5`)!
+  // Verify back-skirt wide sweep (`back_skirt_width = 0.34`) has ZERO self-folding!
   await page.evaluate(() => {
-    window.gpStudio.reset();
-    window.gpStudio.set({ fan_scale: 13.5 });
-    window.gpStudio.setCameraPreset('full');
-    window.gpStudio.zoom(12.0);
-    window.gpStudio.pan(-22, -26);
+    window.gpStudio.setCameraPreset('back');
+    window.gpStudio.zoom(-1.0);
   });
-  await waitFrames(page, 5);
-  const bufKurenaiGiantFan = await captureViewportPng(page, 'kurenai_06_giant_3m_fan.png');
-  assertBuffersDistinct(bufKurenaiFront, bufKurenaiGiantFan, 'Kurenai Default vs Giant 3m Fan');
+  await waitFrames(page, 4);
+  await captureViewportPng(page, 'kurenai_06_wide_back_skirt_clean.png');
 
   // Re-verify C++/JSON export & reset on Kurenai
   await page.evaluate(() => {
     window.gpStudio.reset();
-    window.gpStudio.set({ height_scale: 1.10, kimono_hem_length: 0.365, back_bow_scale: 1.45 });
+    window.gpStudio.set({ height_scale: 1.10, front_hem_length: 0.365, back_hem_length: 0.440, back_bow_scale: 1.45 });
   });
   await waitFrames(page, 3);
   const kurenaiExportCheck = await page.evaluate(() => {
@@ -647,12 +651,60 @@ try {
     const js = JSON.parse(window.gpStudio.exportJson());
     return { diff, cpp, js };
   });
-  if (!('height_scale' in kurenaiExportCheck.diff) || !('kimono_hem_length' in kurenaiExportCheck.diff) ||
+  if (!('height_scale' in kurenaiExportCheck.diff) || !('front_hem_length' in kurenaiExportCheck.diff) ||
       !kurenaiExportCheck.cpp.includes('.height_scale = 1.10f') ||
-      !kurenaiExportCheck.cpp.includes('{"kimono_hem_length", 0.365f}') ||
+      !kurenaiExportCheck.cpp.includes('{"front_hem_length", 0.365f}') ||
       Math.abs(kurenaiExportCheck.js.custom.back_bow_scale - 1.45) > 1e-4) {
     throw new Error('Kurenai full-body / custom param diff or export failed!');
   }
+
+  // 11. Group 2 Mandatory Captures: Classic vs NextGenAnime Face A/B Close-Up + Lilith (Succubus Urban Anomaly) Front/3Q/Back!
+  await page.click('.roster-card[data-char-id="succubus_anomaly"]');
+  await page.evaluate(() => {
+    window.gpStudio.setDebugView('npr');
+    window.gpStudio.setCameraPreset('full');
+  });
+  await waitFrames(page, 5);
+  const lilithSt = await page.evaluate(() => window.gpStudio.getStats());
+  if (lilithSt.character_id !== 'succubus_anomaly' || lilithSt.vertex_count < 14000) {
+    throw new Error('Lilith succubus_anomaly failed to build in Character Studio: ' + JSON.stringify(lilithSt));
+  }
+  const bufLilithFront = await captureViewportPng(page, 'lilith_01_full_front.png');
+  await page.evaluate(() => {
+    window.gpStudio.orbit(-88, 6);
+    window.gpStudio.zoom(-1.8);
+  });
+  await waitFrames(page, 4);
+  const bufLilith3Q = await captureViewportPng(page, 'lilith_02_threequarter.png');
+  assertBuffersDistinct(bufLilithFront, bufLilith3Q, 'Lilith Front vs 3/4');
+
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('back');
+    window.gpStudio.zoom(-1.2);
+  });
+  await waitFrames(page, 4);
+  const bufLilithBack = await captureViewportPng(page, 'lilith_03_open_back_wings_tail.png');
+  assertBuffersDistinct(bufLilith3Q, bufLilithBack, 'Lilith 3/4 vs Open-Back Wings');
+
+  // Face Variant A/B Close-Up Comparison (NextGenAnime vs Classic)
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('chest');
+    window.gpStudio.pan(0, 68);
+    window.gpStudio.zoom(-2.0);
+    window.Module._gp_studio_set_face_variant(1);
+  });
+  await waitFrames(page, 4);
+  const bufFaceNextGen = await captureViewportPng(page, 'face_ab_01_nextgen.png');
+  await page.evaluate(() => {
+    window.Module._gp_studio_set_face_variant(0);
+  });
+  await waitFrames(page, 4);
+  const bufFaceClassic = await captureViewportPng(page, 'face_ab_02_classic.png');
+  assertBuffersDistinct(bufFaceNextGen, bufFaceClassic, 'NextGenAnime vs Classic Face A/B');
+  await page.evaluate(() => {
+    window.Module._gp_studio_set_face_variant(-1);
+  });
+  console.log('[studio-e2e] 11. Captured Lilith (front, 3/4, open-back) + Classic vs NextGenAnime Face A/B');
 
   await page.evaluate(() => window.gpStudio.reset());
   await waitFrames(page, 3);

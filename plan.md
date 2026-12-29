@@ -126,7 +126,7 @@
 
 ---
 
-### Phase 4 — Progressive 3D-to-2D Uncanny Escalation (`anomaly_level`), 7 Hidden Clues, Codex Tab & Dawn Exit 8 Ascension `[IN PROGRESS]`
+### Phase 4 — Progressive 3D-to-2D Uncanny Escalation (`anomaly_level`), 7 Hidden Clues, Codex Tab & Dawn Exit 8 Ascension `[DONE]`
 
 **Files**: `src/core/save_system.hpp`, `src/core/urban_circuit.hpp`, `src/core/game_session.hpp`, `src/rhi/rhi.hpp`, `src/rhi/rhi_gl.hpp`, `src/rhi/shaders.hpp`, `src/app/urban_circuit/urban_circuit_builder.cpp`, `src/app/ui_overlay.hpp`, `src/audio/audio_engine.hpp`, `src/app/main.cpp`, `web/index.html`
 
@@ -184,7 +184,7 @@
 
 ---
 
-### Phase 5 — Localization, Font Subset, Builds, Unit Tests & Mandatory Visual Verification `[PENDING]`
+### Phase 5 — Localization, Font Subset, Builds, Unit Tests & Mandatory Visual Verification `[IN PROGRESS]`
 
 1. **Localization & Font Subset Rebuild**:
    - Add all new localized strings (Urban Circuit theme/landmarks, car HUD/controls, 7 Seven Deadly Sins clue titles/descriptions/inscriptions, stall graffiti, car radio snippets, Succubus teasing & farewell dialogues, Codex Urban Anomalies tab, Dawn Ascension epilogue) to `assets/i18n/en-US.json`, `assets/i18n/zh-CN.json`, and `assets/i18n/zh-TW.json`.

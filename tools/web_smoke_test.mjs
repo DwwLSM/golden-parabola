@@ -1696,6 +1696,86 @@ try {
   });
   console.log('[smoke] 12. v0.1.15.1 Mega School / Nightclub / Office Editions & Interior Mapping Skyline PASSED!');
 
+  // =========================================================================
+  // 13. 5th Venue "Urban Circuit" Racing + Progressive 3D-to-2D Uncanny
+  //     Escalation (0.0 vs 0.72) + 7 Clues / Codex Tab + Dawn Exit 8 Ascension!
+  // =========================================================================
+  await forcePlan(page, 0, 6101, 'urban_circuit_v1', 'classic', 0);
+  await page.evaluate(() => {
+    window.Module._gp_web_set_anomaly_level(0.0);
+  });
+  await waitFrames(page, 4);
+
+  const urbanInit = await page.evaluate(() => ({
+    venue: window.__gpLastHud?.exterior_venue,
+    car: window.__gpLastHud?.car_present,
+    anom: window.__gpLastHud?.anomaly_level,
+  }));
+  if (urbanInit.venue !== 'urban_circuit' || !urbanInit.car || Math.abs(urbanInit.anom) > 1e-4) {
+    throw new Error('Urban Circuit baseline init failed: ' + JSON.stringify(urbanInit));
+  }
+
+  // Group 3a: Bright normal city (anomaly_level = 0.0) with sleek anime sports coupe!
+  await moveMega3D(-1.2, 0.0, 9.4, 0.62, -0.05, '45_urban_circuit_normal_car.png');
+
+  // Test enter car -> drive -> exit car cleanly
+  await page.evaluate(() => window.Module._gp_web_toggle_vehicle());
+  await waitFrames(page, 4);
+  const drivingHud = await page.evaluate(() => ({
+    in_veh: window.__gpLastHud?.in_vehicle,
+  }));
+  if (!drivingHud.in_veh) throw new Error('Failed to enter Urban Circuit arcade race car!');
+  await maybeCapture(page, '45b_urban_circuit_driving_chase.png');
+  await page.evaluate(() => window.Module._gp_web_toggle_vehicle());
+  await waitFrames(page, 3);
+
+  // Group 3b: Uncanny Stage 2+ (anomaly_level = 0.72) — 3D-to-2D cyan-violet cel + ink edges + FBO post + Interior Mapping anomalies!
+  await page.evaluate(() => window.Module._gp_web_set_anomaly_level(0.72));
+  await waitFrames(page, 5);
+  await moveMega3D(-1.2, 0.0, 9.4, 0.48, 0.06, '46_urban_circuit_uncanny_city.png');
+
+  // Hidden Seven Deadly Sins Clue Vignette (Gluttony alley vending spill) + Lilith Succubus Cameo!
+  await moveMega3D(0.4, 0.0, 34.8, -1.55, -0.10, '47_urban_circuit_clue_vignette.png');
+  await moveMega3D(0.0, 4.40, 12.2, 0.0, -0.04, '48_urban_circuit_succubus_cameo.png');
+
+  // Discover all 7 Seven Deadly Sins clues & verify Codex "Urban Anomalies" tab!
+  for (let ci = 0; ci < 7; ++ci) {
+    await page.evaluate((idx) => window.Module._gp_web_discover_urban_clue(idx), ci);
+  }
+  await waitFrames(page, 3);
+  const cluesCheck = await page.evaluate(() => ({
+    found: window.__gpLastHud?.urban_clues_found,
+    exit8: window.__gpLastHud?.exit8_unlocked,
+    cluesLen: (window.__gpLastHud?.urban_clues || []).length,
+  }));
+  if (cluesCheck.found !== 7 || !cluesCheck.exit8 || cluesCheck.cluesLen !== 7) {
+    throw new Error('7 Seven Deadly Sins clues / Exit 8 unlock failed: ' + JSON.stringify(cluesCheck));
+  }
+  await page.evaluate(() => {
+    window.Module._gp_web_interact_board();
+    if (typeof window.setCodexTab === 'function') window.setCodexTab(1);
+  });
+  await waitFrames(page, 3);
+  await page.evaluate(() => window.Module._gp_web_close_modal());
+  await waitFrames(page, 2);
+
+  // Group 4: Dawn Exit 8 Ascension Finale (golden coastal overpass + Lilith farewell + luminous golden parabola!)
+  await page.evaluate(() => window.Module._gp_web_trigger_dawn_ascension());
+  await page.waitForTimeout(550);
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(950);
+  await waitFrames(page, 4);
+  const dawnHud = await page.evaluate(() => ({
+    beat: window.__gpLastHud?.beat,
+    dawnMix: window.__gpLastHud?.dawn_mix,
+    parabola: window.__gpLastHud?.dawn_parabola_active,
+  }));
+  if (dawnHud.beat !== 16 || dawnHud.dawnMix < 0.9 || !dawnHud.parabola) {
+    throw new Error('Dawn Exit 8 Ascension finale state check failed: ' + JSON.stringify(dawnHud));
+  }
+  await maybeCapture(page, '49_dawn_exit8_ascension_finale.png');
+  console.log('[smoke] 13. Urban Circuit Racing, Progressive 3D->2D Uncanny, 7 Clues & Dawn Ascension PASSED!');
+
   if (badResponses.length > 0) throw new Error('HTTP errors detected: ' + badResponses.join('; '));
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s): ' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s): ' + consoleErrors.join('\n'));

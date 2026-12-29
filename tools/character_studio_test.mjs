@@ -686,24 +686,18 @@ try {
   const bufLilithBack = await captureViewportPng(page, 'lilith_03_open_back_wings_tail.png');
   assertBuffersDistinct(bufLilith3Q, bufLilithBack, 'Lilith 3/4 vs Open-Back Wings');
 
-  // Face Variant A/B Close-Up Comparison (NextGenAnime vs Classic)
+  // Face Variant A/B Close-Up Comparison (NextGenAnime vs Classic using true 'face' preset!)
   await page.evaluate(() => {
-    window.gpStudio.setCameraPreset('chest');
-    window.gpStudio.pan(0, 68);
-    window.gpStudio.zoom(-2.0);
-    window.Module._gp_studio_set_face_variant(1);
+    window.gpStudio.setCameraPreset('face');
   });
-  await waitFrames(page, 4);
+  await page.click('[data-face-gen="1"]');
+  await waitFrames(page, 5);
   const bufFaceNextGen = await captureViewportPng(page, 'face_ab_01_nextgen.png');
-  await page.evaluate(() => {
-    window.Module._gp_studio_set_face_variant(0);
-  });
-  await waitFrames(page, 4);
+  await page.click('[data-face-gen="0"]');
+  await waitFrames(page, 5);
   const bufFaceClassic = await captureViewportPng(page, 'face_ab_02_classic.png');
   assertBuffersDistinct(bufFaceNextGen, bufFaceClassic, 'NextGenAnime vs Classic Face A/B');
-  await page.evaluate(() => {
-    window.Module._gp_studio_set_face_variant(-1);
-  });
+  await page.click('[data-face-gen="-1"]');
   console.log('[studio-e2e] 11. Captured Lilith (front, 3/4, open-back) + Classic vs NextGenAnime Face A/B');
 
   await page.evaluate(() => window.gpStudio.reset());

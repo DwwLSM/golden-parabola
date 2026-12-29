@@ -475,31 +475,31 @@ MegaVenueBundle build_urban_circuit_bundle(const ExteriorVenueSpec& /*ev*/, uint
     // -------------------------------------------------------------------------
     // C. Interior Mapping Skyscrapers (4 Inner City Blocks + 16 Outer Skyline Towers!)
     // -------------------------------------------------------------------------
-    // 4 Iconic Inner Blocks framed by the 4-avenue loop & cross alleys
-    add_interior_mapped_tower(sk, -17.8f, 34.8f, 0.0f, 23.2f, 20.0f, 28.0f, 2.6f, 3.4f, {0.66f, 0.72f, 0.80f}, 11.3f, true);
-    add_interior_mapped_tower(sk,  17.8f, 34.8f, 0.0f, 23.2f, 20.0f, 34.0f, 2.6f, 3.5f, {0.74f, 0.76f, 0.82f}, 27.9f, true);
-    add_interior_mapped_tower(sk, -17.8f, 66.2f, 0.0f, 23.2f, 20.0f, 38.0f, 2.5f, 3.5f, {0.62f, 0.70f, 0.78f}, 43.1f, true);
-    add_interior_mapped_tower(sk,  15.2f, 66.2f, 0.0f, 18.0f, 20.0f, 31.0f, 2.6f, 3.4f, {0.78f, 0.74f, 0.72f}, 59.7f, true);
+    // 4 Iconic Inner Blocks framed by the 4-avenue loop & cross alleys (unique normalized seeds in [0.06..0.94]!)
+    add_interior_mapped_tower(sk, -17.8f, 34.8f, 0.0f, 23.2f, 20.0f, 28.0f, 2.6f, 3.4f, {0.66f, 0.72f, 0.80f}, 0.08f, true);
+    add_interior_mapped_tower(sk,  17.8f, 34.8f, 0.0f, 23.2f, 20.0f, 34.0f, 2.6f, 3.5f, {0.74f, 0.76f, 0.82f}, 0.14f, true);
+    add_interior_mapped_tower(sk, -17.8f, 66.2f, 0.0f, 23.2f, 20.0f, 38.0f, 2.5f, 3.5f, {0.62f, 0.70f, 0.78f}, 0.20f, true);
+    add_interior_mapped_tower(sk,  15.2f, 66.2f, 0.0f, 18.0f, 20.0f, 31.0f, 2.6f, 3.4f, {0.78f, 0.74f, 0.72f}, 0.26f, true);
 
     // 16 Surrounding Outer-Perimeter Skyline Towers (creates a genuine NTE mega-metropolis horizon!)
     struct OuterTower { float cx, cz, wx, dz, h; Vec3 rgb; float s; };
     const OuterTower outer_towers[] = {
-        {-65.0f,  16.0f, 20.0f, 22.0f, 44.0f, {0.60f,0.68f,0.78f}, 101.f},
-        {-65.0f,  46.0f, 22.0f, 24.0f, 52.0f, {0.68f,0.72f,0.80f}, 117.f},
-        {-65.0f,  78.0f, 20.0f, 26.0f, 40.0f, {0.64f,0.66f,0.76f}, 131.f},
-        { 65.0f,  16.0f, 20.0f, 22.0f, 48.0f, {0.72f,0.74f,0.80f}, 149.f},
-        { 65.0f,  46.0f, 22.0f, 24.0f, 58.0f, {0.58f,0.66f,0.78f}, 163.f},
-        { 65.0f,  78.0f, 20.0f, 26.0f, 45.0f, {0.74f,0.72f,0.76f}, 179.f},
-        {-38.0f, 108.0f, 24.0f, 20.0f, 54.0f, {0.62f,0.70f,0.82f}, 193.f},
-        {-18.0f, 114.0f, 16.0f, 18.0f, 46.0f, {0.70f,0.74f,0.82f}, 211.f},
-        { 18.0f, 114.0f, 16.0f, 18.0f, 50.0f, {0.66f,0.70f,0.78f}, 227.f},
-        { 38.0f, 108.0f, 24.0f, 20.0f, 62.0f, {0.60f,0.68f,0.80f}, 241.f},
-        {-36.0f, -14.0f, 24.0f, 18.0f, 36.0f, {0.68f,0.72f,0.78f}, 257.f},
-        { 36.0f, -14.0f, 24.0f, 18.0f, 42.0f, {0.64f,0.70f,0.78f}, 271.f},
-        {-78.0f, 104.0f, 24.0f, 24.0f, 68.0f, {0.56f,0.64f,0.76f}, 283.f},
-        { 78.0f, 104.0f, 24.0f, 24.0f, 64.0f, {0.58f,0.66f,0.78f}, 299.f},
-        {-76.0f, -12.0f, 22.0f, 20.0f, 46.0f, {0.62f,0.68f,0.76f}, 313.f},
-        { 76.0f, -12.0f, 22.0f, 20.0f, 48.0f, {0.66f,0.70f,0.78f}, 331.f}
+        {-65.0f,  16.0f, 20.0f, 22.0f, 44.0f, {0.60f,0.68f,0.78f}, 0.31f},
+        {-65.0f,  46.0f, 22.0f, 24.0f, 52.0f, {0.68f,0.72f,0.80f}, 0.35f},
+        {-65.0f,  78.0f, 20.0f, 26.0f, 40.0f, {0.64f,0.66f,0.76f}, 0.39f},
+        { 65.0f,  16.0f, 20.0f, 22.0f, 48.0f, {0.72f,0.74f,0.80f}, 0.43f},
+        { 65.0f,  46.0f, 22.0f, 24.0f, 58.0f, {0.58f,0.66f,0.78f}, 0.47f},
+        { 65.0f,  78.0f, 20.0f, 26.0f, 45.0f, {0.74f,0.72f,0.76f}, 0.51f},
+        {-38.0f, 108.0f, 24.0f, 20.0f, 54.0f, {0.62f,0.70f,0.82f}, 0.55f},
+        {-18.0f, 114.0f, 16.0f, 18.0f, 46.0f, {0.70f,0.74f,0.82f}, 0.59f},
+        { 18.0f, 114.0f, 16.0f, 18.0f, 50.0f, {0.66f,0.70f,0.78f}, 0.63f},
+        { 38.0f, 108.0f, 24.0f, 20.0f, 62.0f, {0.60f,0.68f,0.80f}, 0.67f},
+        {-36.0f, -14.0f, 24.0f, 18.0f, 36.0f, {0.68f,0.72f,0.78f}, 0.71f},
+        { 36.0f, -14.0f, 24.0f, 18.0f, 42.0f, {0.64f,0.70f,0.78f}, 0.75f},
+        {-78.0f, 104.0f, 24.0f, 24.0f, 68.0f, {0.56f,0.64f,0.76f}, 0.79f},
+        { 78.0f, 104.0f, 24.0f, 24.0f, 64.0f, {0.58f,0.66f,0.78f}, 0.83f},
+        {-76.0f, -12.0f, 22.0f, 20.0f, 46.0f, {0.62f,0.68f,0.76f}, 0.87f},
+        { 76.0f, -12.0f, 22.0f, 20.0f, 48.0f, {0.66f,0.70f,0.78f}, 0.91f}
     };
     for (const auto& t : outer_towers) {
         add_interior_mapped_tower(sk, t.cx, t.cz, 0.0f, t.wx, t.dz, t.h, 2.8f, 3.6f, t.rgb, t.s, true);
@@ -932,9 +932,15 @@ MeshData build_dawn_overpass_mesh() {
         m.add_box({0.0f, -8.46f, wz}, {hw, 0.04f, 2.2f + t * 1.4f}, sh_c);
     }
 
-    // Radiant Rising Sun Disc + Concentric Warm Dawn Glow on the Horizon
-    add_sphere(m, {0.0f, 6.5f, -126.0f}, 11.5f, 16, 12, sun_core);
-    add_sphere(m, {0.0f, 6.5f, -130.0f}, 18.5f, 16, 12, sun_halo);
+    // Radiant Rising Sun Disc + Concentric Warm Dawn Glow on the Horizon (tagged uv.x = -2.0 for unlit emissive!)
+    {
+        const std::size_t sun_v0 = m.vertices.size();
+        add_sphere(m, {0.0f, 6.5f, -126.0f}, 11.5f, 16, 12, sun_core);
+        add_sphere(m, {0.0f, 6.5f, -132.0f}, 17.5f, 16, 12, sun_halo);
+        for (std::size_t vi = sun_v0; vi < m.vertices.size(); ++vi) {
+            m.vertices[vi].uv = {-2.0f, -2.0f};
+        }
+    }
 
     // Distant Coastal Breakwater & Peaceful Lighthouse Silhouette on the left horizon
     m.add_box({-44.0f, -7.8f, -54.0f}, {14.0f, 0.85f, 2.4f}, {0.36f, 0.34f, 0.38f, 1.0f});

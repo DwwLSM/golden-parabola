@@ -4488,7 +4488,8 @@ private:
                 const auto& fp = round_.floor_plan;
                 const std::size_t spot_idx = snap_.exit8_unlocked
                     ? 2u
-                    : static_cast<std::size_t>(round_.round_index % urban_layout::kSuccubusSpots.size());
+                    : static_cast<std::size_t>((round_.round_index > 0u ? (round_.round_index - 1u) : 0u) %
+                                               urban_layout::kSuccubusSpots.size());
                 const auto& spot = urban_layout::kSuccubusSpots[spot_idx];
                 snap_.succubus_present = true;
                 snap_.succubus_pos = fp.door_pose.to_world(spot.local_pos);

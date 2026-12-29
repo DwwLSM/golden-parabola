@@ -127,6 +127,11 @@ void main() {
 
     // Golden-hour Dawn Ascension warm radiance (clean & serene)
     if (uDawnMix > 0.01) {
+        if (vUv.x < -1.5) {
+            // Radiant unlit emissive sunrise sun disc & warm halo
+            FragColor = vec4(vColor.rgb * 1.12, vColor.a);
+            return;
+        }
         float warm_rim = pow(1.0 - max(dot(N, vec3(0.0, 0.0, 1.0)), 0.0), 2.0);
         final_rgb = mix(final_rgb, final_rgb * vec3(1.12, 0.97, 0.82) + vec3(0.24, 0.14, 0.05) * warm_rim, uDawnMix * 0.55);
     }
@@ -1254,8 +1259,9 @@ void main() {
         return;
     }
 
-    // Per-window deterministic seed combining integer cell + building ID (vColor.a)
-    vec2 wseed = cell_id + vec2(vColor.a * 113.7, vColor.a * 57.3);
+    // Quantize interpolated building ID to integer bucket [0..255] so perspective 1/w float jitter NEVER scrambles im_hash!
+    float b_id = floor(vColor.a * 255.0 + 0.5);
+    vec2 wseed = cell_id + vec2(b_id * 17.0, b_id * 31.0);
     float h1 = im_hash(wseed);
     float h2 = im_hash(wseed + vec2(19.3, 41.9));
     float h3 = im_hash(wseed + vec2(73.1, 11.7));
@@ -1284,8 +1290,10 @@ void main() {
     vec3 rd = vec3(dot(V, T), dot(V, B), max(dot(V, -N), 0.10));
     vec3 p0 = vec3(pane_uv * 2.0 - 1.0, 0.0);
 
-    float tx = ((rd.x >= 0.0 ? 1.0 : -1.0) - p0.x) / (abs(rd.x) > 1e-4 ? rd.x : 1e-4);
-    float ty = ((rd.y >= 0.0 ? 1.0 : -1.0) - p0.y) / (abs(rd.y) > 1e-4 ? rd.y : 1e-4);
+    float s_rx = (rd.x >= 0.0) ? 1.0 : -1.0;
+    float s_ry = (rd.y >= 0.0) ? 1.0 : -1.0;
+    float tx = (s_rx - p0.x) / (s_rx * max(abs(rd.x), 1e-4));
+    float ty = (s_ry - p0.y) / (s_ry * max(abs(rd.y), 1e-4));
     float tz = depth / rd.z;
     float t_hit = min(min(tx, ty), tz);
     vec3 hp = p0 + rd * t_hit;

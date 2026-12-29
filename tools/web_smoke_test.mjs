@@ -203,7 +203,7 @@ async function assertPointerUnlocked(page, label) {
 }
 
 async function maybeCapture(page, filename) {
-  if (!captureDir) return;
+  if (!captureDir || !filename) return;
   const outPath = path.join(captureDir, filename);
   await page.screenshot({ path: outPath });
   console.log(`[smoke] Captured visual craft frame -> ${outPath}`);

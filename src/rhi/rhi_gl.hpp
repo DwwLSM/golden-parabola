@@ -77,6 +77,16 @@ struct Procs {
     PFNGLDELETEBUFFERSPROC DeleteBuffers{nullptr};
     PFNGLENABLEVERTEXATTRIBARRAYPROC EnableVertexAttribArray{nullptr};
     PFNGLVERTEXATTRIBPOINTERPROC VertexAttribPointer{nullptr};
+    PFNGLGENFRAMEBUFFERSPROC GenFramebuffers{nullptr};
+    PFNGLBINDFRAMEBUFFERPROC BindFramebuffer{nullptr};
+    PFNGLFRAMEBUFFERTEXTURE2DPROC FramebufferTexture2D{nullptr};
+    PFNGLGENRENDERBUFFERSPROC GenRenderbuffers{nullptr};
+    PFNGLBINDRENDERBUFFERPROC BindRenderbuffer{nullptr};
+    PFNGLRENDERBUFFERSTORAGEPROC RenderbufferStorage{nullptr};
+    PFNGLFRAMEBUFFERRENDERBUFFERPROC FramebufferRenderbuffer{nullptr};
+    PFNGLCHECKFRAMEBUFFERSTATUSPROC CheckFramebufferStatus{nullptr};
+    PFNGLDELETEFRAMEBUFFERSPROC DeleteFramebuffers{nullptr};
+    PFNGLDELETERENDERBUFFERSPROC DeleteRenderbuffers{nullptr};
 
     template <typename Fn>
     static bool load_one(Fn& dst, const char* name) noexcept {
@@ -117,6 +127,17 @@ struct Procs {
         ok &= load_one(DeleteBuffers, "glDeleteBuffers");
         ok &= load_one(EnableVertexAttribArray, "glEnableVertexAttribArray");
         ok &= load_one(VertexAttribPointer, "glVertexAttribPointer");
+        // Optional core GL 3.3 FBO procs for conditional Stage 2+ post-processing (graceful fallback if null)
+        (void)load_one(GenFramebuffers, "glGenFramebuffers");
+        (void)load_one(BindFramebuffer, "glBindFramebuffer");
+        (void)load_one(FramebufferTexture2D, "glFramebufferTexture2D");
+        (void)load_one(GenRenderbuffers, "glGenRenderbuffers");
+        (void)load_one(BindRenderbuffer, "glBindRenderbuffer");
+        (void)load_one(RenderbufferStorage, "glRenderbufferStorage");
+        (void)load_one(FramebufferRenderbuffer, "glFramebufferRenderbuffer");
+        (void)load_one(CheckFramebufferStatus, "glCheckFramebufferStatus");
+        (void)load_one(DeleteFramebuffers, "glDeleteFramebuffers");
+        (void)load_one(DeleteRenderbuffers, "glDeleteRenderbuffers");
         if (!ok) {
             return Result<void>::err("Failed to resolve required OpenGL 3.3 Core entry points via SDL_GL_GetProcAddress");
         }
@@ -184,6 +205,10 @@ public:
         if (!p10) return Result<void>::err(p10.error());
         prog_interior_map_ = p10.value();
 
+        auto p11 = build_program("PostUncanny", shaders::kPostVertBody, shaders::kPostFragBody);
+        if (!p11) return Result<void>::err(p11.error());
+        prog_post_ = p11.value();
+
         u_scene_vp_ = get_loc(prog_scene_, "uViewProj");
         u_scene_model_ = get_loc(prog_scene_, "uModel");
         u_scene_ldir_ = get_loc(prog_scene_, "uLightDir");
@@ -194,6 +219,8 @@ public:
         u_scene_gloss_ = get_loc(prog_scene_, "uGlossiness");
         u_scene_hl_ = get_loc(prog_scene_, "uHighlightBoost");
         u_scene_dbg_ = get_loc(prog_scene_, "uDebugView");
+        u_scene_anom_ = get_loc(prog_scene_, "uAnomalyLevel");
+        u_scene_dawn_ = get_loc(prog_scene_, "uDawnMix");
 
         u_fluid_vp_ = get_loc(prog_fluid_, "uViewProj");
         u_fluid_model_ = get_loc(prog_fluid_, "uModel");
@@ -271,6 +298,8 @@ public:
         u_tex3d_llvl_ = get_loc(prog_tex3d_, "uLightLevel");
         u_tex3d_hl_ = get_loc(prog_tex3d_, "uHighlightBoost");
         u_tex3d_tex_ = get_loc(prog_tex3d_, "uTex");
+        u_tex3d_anom_ = get_loc(prog_tex3d_, "uAnomalyLevel");
+        u_tex3d_time_ = get_loc(prog_tex3d_, "uTime");
 
         u_im_vp_ = get_loc(prog_interior_map_, "uViewProj");
         u_im_model_ = get_loc(prog_interior_map_, "uModel");
@@ -283,6 +312,17 @@ public:
         u_im_llvl_ = get_loc(prog_interior_map_, "uLightLevel");
         u_im_time_ = get_loc(prog_interior_map_, "uTime");
         u_im_atlas_ = get_loc(prog_interior_map_, "uAtlasTex");
+        u_im_anom_ = get_loc(prog_interior_map_, "uAnomalyLevel");
+        u_im_cam_fwd_ = get_loc(prog_interior_map_, "uCamFwd");
+
+        u_post_tex_ = get_loc(prog_post_, "uSceneTex");
+        u_post_texel_ = get_loc(prog_post_, "uTexelSize");
+        u_post_anom_ = get_loc(prog_post_, "uAnomalyLevel");
+        u_post_prox_ = get_loc(prog_post_, "uZoneProx");
+        u_post_time_ = get_loc(prog_post_, "uTime");
+        u_post_dawn_ = get_loc(prog_post_, "uDawnMix");
+
+        gl_gen_vaos(1, &post_vao_);
 
         u_hud_vp_ = get_loc(prog_hud_, "uViewport");
         u_tex2d_vp_ = get_loc(prog_tex2d_, "uViewport");
@@ -333,6 +373,8 @@ public:
         if (hud_vbo_) { gl_del_bufs(1, &hud_vbo_); hud_vbo_ = 0; }
         if (tex2d_vao_) { gl_del_vaos(1, &tex2d_vao_); tex2d_vao_ = 0; }
         if (tex2d_vbo_) { gl_del_bufs(1, &tex2d_vbo_); tex2d_vbo_ = 0; }
+        if (post_vao_) { gl_del_vaos(1, &post_vao_); post_vao_ = 0; }
+        destroy_post_fbo();
         if (prog_scene_) { gl_del_prog(prog_scene_); prog_scene_ = 0; }
         if (prog_fluid_) { gl_del_prog(prog_fluid_); prog_fluid_ = 0; }
         if (prog_particle_) { gl_del_prog(prog_particle_); prog_particle_ = 0; }
@@ -343,18 +385,71 @@ public:
         if (prog_wireframe_) { gl_del_prog(prog_wireframe_); prog_wireframe_ = 0; }
         if (prog_tex3d_) { gl_del_prog(prog_tex3d_); prog_tex3d_ = 0; }
         if (prog_interior_map_) { gl_del_prog(prog_interior_map_); prog_interior_map_ = 0; }
+        if (prog_post_) { gl_del_prog(prog_post_); prog_post_ = 0; }
         if (prog_hud_) { gl_del_prog(prog_hud_); prog_hud_ = 0; }
         if (prog_tex2d_) { gl_del_prog(prog_tex2d_); prog_tex2d_ = 0; }
         initialized_ = false;
     }
 
     void begin_frame(int viewport_w, int viewport_h, Vec4 clear_color) noexcept override {
+        post_fbo_active_ = false;
+        if (has_fbo_support()) gl_bind_fbo(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, viewport_w > 0 ? viewport_w : 1, viewport_h > 0 ? viewport_h : 1);
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
         glDisable(GL_CULL_FACE);
         glClearColor(clear_color.x, clear_color.y, clear_color.z, clear_color.w);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    }
+
+    bool begin_scene_post_target(int viewport_w, int viewport_h, Vec4 clear_color) noexcept override {
+        const int vw = viewport_w > 0 ? viewport_w : 1;
+        const int vh = viewport_h > 0 ? viewport_h : 1;
+        if (!has_fbo_support() || !prog_post_ || !ensure_post_fbo(vw, vh)) {
+            begin_frame(vw, vh, clear_color);
+            return false;
+        }
+        gl_bind_fbo(GL_FRAMEBUFFER, post_fbo_);
+        post_fbo_active_ = true;
+        glViewport(0, 0, vw, vh);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LESS);
+        glDisable(GL_CULL_FACE);
+        glClearColor(clear_color.x, clear_color.y, clear_color.z, clear_color.w);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        return true;
+    }
+
+    void present_scene_post_pass(
+        int viewport_w, int viewport_h,
+        float anomaly_level, float zone_prox, float time_sec, float dawn_mix) noexcept override
+    {
+        if (!post_fbo_active_) return;
+        const int vw = viewport_w > 0 ? viewport_w : 1;
+        const int vh = viewport_h > 0 ? viewport_h : 1;
+        // STRICT INVARIANT: Always restore default framebuffer 0 + exact viewport BEFORE 2D HUD!
+        gl_bind_fbo(GL_FRAMEBUFFER, 0);
+        post_fbo_active_ = false;
+        glViewport(0, 0, vw, vh);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glDisable(GL_CULL_FACE);
+
+        gl_use_prog(prog_post_);
+        gl_active_tex(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, post_color_tex_);
+        gl_uni_1i(u_post_tex_, 0);
+        gl_uni_2f(u_post_texel_, 1.0f / static_cast<float>(vw), 1.0f / static_cast<float>(vh));
+        gl_uni_1f(u_post_anom_, anomaly_level);
+        gl_uni_1f(u_post_prox_, zone_prox);
+        gl_uni_1f(u_post_time_, time_sec);
+        gl_uni_1f(u_post_dawn_, dawn_mix);
+
+        gl_bind_vao(post_vao_);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        gl_bind_vao(0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glEnable(GL_DEPTH_TEST);
     }
 
     void end_frame() noexcept override {
@@ -487,6 +582,8 @@ public:
         gl_uni_1f(u_scene_gloss_, u.glossiness);
         gl_uni_1f(u_scene_hl_, u.highlight_boost);
         gl_uni_1i(u_scene_dbg_, u.debug_view);
+        gl_uni_1f(u_scene_anom_, u.anomaly_level);
+        gl_uni_1f(u_scene_dawn_, u.dawn_mix);
 
         if (u.debug_view == 3) {
             glEnable(GL_POLYGON_OFFSET_FILL);
@@ -757,6 +854,8 @@ public:
         gl_uni_3f(u_tex3d_amb_, u.ambient_color.x, u.ambient_color.y, u.ambient_color.z);
         gl_uni_1f(u_tex3d_llvl_, u.light_level);
         gl_uni_1f(u_tex3d_hl_, u.highlight_boost);
+        gl_uni_1f(u_tex3d_anom_, u.anomaly_level);
+        gl_uni_1f(u_tex3d_time_, u.time_sec);
 
         if (tex.valid() && tex.id <= textures_.size()) {
             gl_active_tex(GL_TEXTURE0);
@@ -799,6 +898,8 @@ public:
         gl_uni_1f(u_im_night_, night_mix);
         gl_uni_1f(u_im_llvl_, u.light_level);
         gl_uni_1f(u_im_time_, u.time_sec);
+        gl_uni_1f(u_im_anom_, u.anomaly_level);
+        gl_uni_3f(u_im_cam_fwd_, u.cam_fwd.x, u.cam_fwd.y, u.cam_fwd.z);
 
         if (atlas_tex.valid() && atlas_tex.id <= textures_.size()) {
             gl_active_tex(GL_TEXTURE0);
@@ -989,6 +1090,17 @@ private:
     void gl_del_bufs(GLsizei n, const GLuint* b) noexcept { glDeleteBuffers(n, b); }
     void gl_enable_attr(GLuint i) noexcept { glEnableVertexAttribArray(i); }
     void gl_attr_ptr(GLuint i, GLint s, GLenum t, GLboolean n, GLsizei st, const void* p) noexcept { glVertexAttribPointer(i, s, t, n, st, p); }
+    bool has_fbo_support() const noexcept { return true; }
+    void gl_gen_fbos(GLsizei n, GLuint* f) noexcept { glGenFramebuffers(n, f); }
+    void gl_bind_fbo(GLenum t, GLuint f) noexcept { glBindFramebuffer(t, f); }
+    void gl_fbo_tex2d(GLenum t, GLenum a, GLenum tt, GLuint tex, GLint l) noexcept { glFramebufferTexture2D(t, a, tt, tex, l); }
+    void gl_gen_rbos(GLsizei n, GLuint* r) noexcept { glGenRenderbuffers(n, r); }
+    void gl_bind_rbo(GLenum t, GLuint r) noexcept { glBindRenderbuffer(t, r); }
+    void gl_rbo_storage(GLenum t, GLenum fmt, GLsizei w, GLsizei h) noexcept { glRenderbufferStorage(t, fmt, w, h); }
+    void gl_fbo_rbo(GLenum t, GLenum a, GLenum rt, GLuint r) noexcept { glFramebufferRenderbuffer(t, a, rt, r); }
+    GLenum gl_check_fbo(GLenum t) noexcept { return glCheckFramebufferStatus(t); }
+    void gl_del_fbos(GLsizei n, const GLuint* f) noexcept { glDeleteFramebuffers(n, f); }
+    void gl_del_rbos(GLsizei n, const GLuint* r) noexcept { glDeleteRenderbuffers(n, r); }
 #else
     gl_loader::Procs fn_{};
     GLuint gl_create_shader(GLenum t) noexcept { return fn_.CreateShader(t); }
@@ -1022,7 +1134,66 @@ private:
     void gl_del_bufs(GLsizei n, const GLuint* b) noexcept { fn_.DeleteBuffers(n, b); }
     void gl_enable_attr(GLuint i) noexcept { fn_.EnableVertexAttribArray(i); }
     void gl_attr_ptr(GLuint i, GLint s, GLenum t, GLboolean n, GLsizei st, const void* p) noexcept { fn_.VertexAttribPointer(i, s, t, n, st, p); }
+    bool has_fbo_support() const noexcept {
+        return fn_.GenFramebuffers && fn_.BindFramebuffer && fn_.FramebufferTexture2D &&
+               fn_.GenRenderbuffers && fn_.BindRenderbuffer && fn_.RenderbufferStorage &&
+               fn_.FramebufferRenderbuffer && fn_.CheckFramebufferStatus &&
+               fn_.DeleteFramebuffers && fn_.DeleteRenderbuffers;
+    }
+    void gl_gen_fbos(GLsizei n, GLuint* f) noexcept { fn_.GenFramebuffers(n, f); }
+    void gl_bind_fbo(GLenum t, GLuint f) noexcept { fn_.BindFramebuffer(t, f); }
+    void gl_fbo_tex2d(GLenum t, GLenum a, GLenum tt, GLuint tex, GLint l) noexcept { fn_.FramebufferTexture2D(t, a, tt, tex, l); }
+    void gl_gen_rbos(GLsizei n, GLuint* r) noexcept { fn_.GenRenderbuffers(n, r); }
+    void gl_bind_rbo(GLenum t, GLuint r) noexcept { fn_.BindRenderbuffer(t, r); }
+    void gl_rbo_storage(GLenum t, GLenum fmt, GLsizei w, GLsizei h) noexcept { fn_.RenderbufferStorage(t, fmt, w, h); }
+    void gl_fbo_rbo(GLenum t, GLenum a, GLenum rt, GLuint r) noexcept { fn_.FramebufferRenderbuffer(t, a, rt, r); }
+    GLenum gl_check_fbo(GLenum t) noexcept { return fn_.CheckFramebufferStatus(t); }
+    void gl_del_fbos(GLsizei n, const GLuint* f) noexcept { fn_.DeleteFramebuffers(n, f); }
+    void gl_del_rbos(GLsizei n, const GLuint* r) noexcept { fn_.DeleteRenderbuffers(n, r); }
 #endif
+
+    void destroy_post_fbo() noexcept {
+        if (post_fbo_ && has_fbo_support()) { gl_del_fbos(1, &post_fbo_); post_fbo_ = 0; }
+        if (post_depth_rbo_ && has_fbo_support()) { gl_del_rbos(1, &post_depth_rbo_); post_depth_rbo_ = 0; }
+        if (post_color_tex_) { glDeleteTextures(1, &post_color_tex_); post_color_tex_ = 0; }
+        post_w_ = 0;
+        post_h_ = 0;
+        post_fbo_active_ = false;
+    }
+
+    bool ensure_post_fbo(int w, int h) noexcept {
+        if (!has_fbo_support() || w <= 0 || h <= 0) return false;
+        if (post_fbo_ && post_w_ == w && post_h_ == h) return true;
+        destroy_post_fbo();
+        gl_gen_fbos(1, &post_fbo_);
+        gl_bind_fbo(GL_FRAMEBUFFER, post_fbo_);
+
+        glGenTextures(1, &post_color_tex_);
+        glBindTexture(GL_TEXTURE_2D, post_color_tex_);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        gl_fbo_tex2d(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, post_color_tex_, 0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+
+        gl_gen_rbos(1, &post_depth_rbo_);
+        gl_bind_rbo(GL_RENDERBUFFER, post_depth_rbo_);
+        gl_rbo_storage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
+        gl_fbo_rbo(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, post_depth_rbo_);
+        gl_bind_rbo(GL_RENDERBUFFER, 0);
+
+        const GLenum status = gl_check_fbo(GL_FRAMEBUFFER);
+        gl_bind_fbo(GL_FRAMEBUFFER, 0);
+        if (status != GL_FRAMEBUFFER_COMPLETE) {
+            destroy_post_fbo();
+            return false;
+        }
+        post_w_ = w;
+        post_h_ = h;
+        return true;
+    }
 
     bool initialized_{false};
     GLuint prog_scene_{0};
@@ -1035,13 +1206,22 @@ private:
     GLuint prog_wireframe_{0};
     GLuint prog_tex3d_{0};
     GLuint prog_interior_map_{0};
+    GLuint prog_post_{0};
     GLuint prog_hud_{0};
     GLuint prog_tex2d_{0};
     GLuint hud_vao_{0}, hud_vbo_{0};
     GLuint tex2d_vao_{0}, tex2d_vbo_{0};
+    GLuint post_vao_{0};
+    GLuint post_fbo_{0};
+    GLuint post_color_tex_{0};
+    GLuint post_depth_rbo_{0};
+    int post_w_{0};
+    int post_h_{0};
+    bool post_fbo_active_{false};
 
     GLint u_scene_vp_{-1}, u_scene_model_{-1}, u_scene_ldir_{-1}, u_scene_lcol_{-1};
     GLint u_scene_amb_{-1}, u_scene_emg_{-1}, u_scene_llvl_{-1}, u_scene_gloss_{-1}, u_scene_hl_{-1}, u_scene_dbg_{-1};
+    GLint u_scene_anom_{-1}, u_scene_dawn_{-1};
     GLint u_fluid_vp_{-1}, u_fluid_model_{-1}, u_fluid_cam_{-1}, u_fluid_ldir_{-1};
     GLint u_fluid_tint_{-1}, u_fluid_time_{-1}, u_fluid_llvl_{-1}, u_fluid_bt_{-1}, u_fluid_style_{-1};
     GLint u_part_vp_{-1}, u_part_model_{-1}, u_part_llvl_{-1};
@@ -1057,8 +1237,9 @@ private:
     GLint u_bout_vp_{-1}, u_bout_model_{-1}, u_bout_cam_{-1}, u_bout_time_{-1}, u_bout_llvl_{-1}, u_bout_hl_{-1};
     GLint u_bout_width_{-1}, u_bout_mask_fc_{-1};
     GLint u_wire_vp_{-1}, u_wire_model_{-1}, u_wire_time_{-1}, u_wire_anim_{-1}, u_wire_col_{-1};
-    GLint u_tex3d_vp_{-1}, u_tex3d_model_{-1}, u_tex3d_ldir_{-1}, u_tex3d_lcol_{-1}, u_tex3d_amb_{-1}, u_tex3d_llvl_{-1}, u_tex3d_hl_{-1}, u_tex3d_tex_{-1};
-    GLint u_im_vp_{-1}, u_im_model_{-1}, u_im_cam_{-1}, u_im_ldir_{-1}, u_im_lcol_{-1}, u_im_amb_{-1}, u_im_sky_{-1}, u_im_night_{-1}, u_im_llvl_{-1}, u_im_time_{-1}, u_im_atlas_{-1};
+    GLint u_tex3d_vp_{-1}, u_tex3d_model_{-1}, u_tex3d_ldir_{-1}, u_tex3d_lcol_{-1}, u_tex3d_amb_{-1}, u_tex3d_llvl_{-1}, u_tex3d_hl_{-1}, u_tex3d_tex_{-1}, u_tex3d_anom_{-1}, u_tex3d_time_{-1};
+    GLint u_im_vp_{-1}, u_im_model_{-1}, u_im_cam_{-1}, u_im_ldir_{-1}, u_im_lcol_{-1}, u_im_amb_{-1}, u_im_sky_{-1}, u_im_night_{-1}, u_im_llvl_{-1}, u_im_time_{-1}, u_im_atlas_{-1}, u_im_anom_{-1}, u_im_cam_fwd_{-1};
+    GLint u_post_tex_{-1}, u_post_texel_{-1}, u_post_anom_{-1}, u_post_prox_{-1}, u_post_time_{-1}, u_post_dawn_{-1};
     GLint u_hud_vp_{-1}, u_tex2d_vp_{-1}, u_tex2d_tex_{-1};
 
     std::vector<GpuMesh> meshes_;

@@ -89,6 +89,10 @@ struct SceneUniforms {
     float body_y_scale{1.0f};    // Canonical-to-rigged vertical height scale for NPR shader masks (1.0 at baseline)
     float spine_sway_x{1.0f};    // Lateral contrapposto spine sway multiplier (1.0 = classic, 0.0 = straight)
     float spine_sway_z{1.0f};    // Sagittal S-curve spine sway multiplier (1.0 = classic, 0.0 = straight)
+    float anomaly_level{0.0f};   // Progressive Urban Circuit anomaly escalation [0.0..1.0] (exact 0.0 on fresh start)
+    float anomaly_zone_prox{0.0f}; // Proximity to hidden Seven Deadly Sins clue site / Exit 8 mist [0..1]
+    float dawn_mix{0.0f};        // Golden sunrise blend during Dawn Ascension finale [0..1]
+    Vec3 cam_fwd{0.0f, 0.0f, -1.0f}; // Camera world forward vector for look-back window blackout anomaly
     CharacterShaderParams char_shader{};
 };
 
@@ -101,6 +105,15 @@ public:
 
     virtual void begin_frame(int viewport_w, int viewport_h, Vec4 clear_color) noexcept = 0;
     virtual void end_frame() noexcept = 0;
+
+    // Conditional Offscreen FBO Post-Processing (strictly bypassed when anomaly_level < 0.45!)
+    virtual bool begin_scene_post_target(int viewport_w, int viewport_h, Vec4 clear_color) noexcept {
+        begin_frame(viewport_w, viewport_h, clear_color);
+        return false;
+    }
+    virtual void present_scene_post_pass(
+        int /*viewport_w*/, int /*viewport_h*/,
+        float /*anomaly_level*/, float /*zone_prox*/, float /*time_sec*/, float /*dawn_mix*/) noexcept {}
 
     [[nodiscard]] virtual MeshHandle create_static_mesh(
         std::span<const Vertex3D> vertices, std::span<const uint32_t> indices) = 0;

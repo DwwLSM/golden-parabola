@@ -157,6 +157,16 @@ public:
         }
 
         // =====================================================================
+        // 0. Pure Dawn Ascension Finale Overlay (ZERO dB / Hold-It / Embarrassment HUD!)
+        // =====================================================================
+        if (sn.beat == GameBeat::DawnAscension) {
+            draw_dawn_ascension_panel(session, loc, ptr, w, h, act);
+            rhi.draw_hud_triangles(solid_verts_, vp_w, vp_h);
+            font_.flush(rhi, vp_w, vp_h);
+            return act;
+        }
+
+        // =====================================================================
         // 1. Top-Left & Top-Right In-Viewport HUD Pills (Windowed & Fullscreen)
         // =====================================================================
         const float pad = 18.0f;
@@ -297,6 +307,13 @@ public:
             dyn_banner = tbuf;
             banner_text = dyn_banner;
             banner_border = {1.0f, 0.26f, 0.22f, 1.0f};
+        } else if (sn.beat == GameBeat::Lobby && sn.succubus_reply_active) {
+            banner_text = loc.get("hud.succubus_reply_prompt");
+            banner_border = {0.92f, 0.28f, 0.56f, 1.0f};
+        } else if (sn.beat == GameBeat::Lobby && sn.in_vehicle && sn.car_radio_static &&
+                   sn.car_radio_key && sn.car_radio_key[0] != '\0') {
+            banner_text = loc.get(sn.car_radio_key);
+            banner_border = {0.48f, 0.62f, 0.98f, 0.94f};
         } else if (sn.beat == GameBeat::Lobby && sn.coser_reply_active &&
                    sn.coser_reply_slot >= 0 &&
                    sn.coser_reply_slot < static_cast<int8_t>(session.current_round().exterior_venue.coser_slot_count)) {
@@ -458,10 +475,21 @@ public:
                           {0.98f, 0.84f, 0.24f, 0.88f});
                 font_.draw_text_centered(w * 0.5f, h * 0.55f + 7.0f, 17.0f, hover_str, {0.98f, 0.92f, 0.64f, 1.0f});
             }
-            const std::string_view hint = loc.get("hud.lobby_controls");
+            const std::string_view hint = loc.get(sn.in_vehicle ? "hud.car_controls" : "hud.lobby_controls");
             const float hw = font_.measure_width(hint, 14.0f) + 28.0f;
             add_panel((w - hw) * 0.5f, h - 38.0f, hw, 26.0f, {0.05f, 0.08f, 0.07f, 0.72f}, {0.65f, 0.76f, 0.70f, 0.25f});
             font_.draw_text_centered(w * 0.5f, h - 33.0f, 14.0f, hint, {0.82f, 0.90f, 0.85f, 0.90f});
+
+            // Compact Arcade Race Car Speedometer Pill (bottom-right while driving!)
+            if (sn.in_vehicle && sn.car_present) {
+                char spd_buf[64];
+                const int kmh = static_cast<int>(std::round(std::fabs(sn.car_speed) * 3.6f));
+                std::snprintf(spd_buf, sizeof(spd_buf), "%d km/h%s", kmh, sn.car_drift_intensity > 0.25f ? " · DRIFT" : "");
+                const float sw = 186.0f;
+                const Vec4 bd = (sn.car_drift_intensity > 0.25f) ? Vec4{0.98f, 0.42f, 0.78f, 0.95f} : Vec4{0.34f, 0.90f, 0.98f, 0.92f};
+                add_panel(w - pad - sw, h - 86.0f, sw, 40.0f, {0.06f, 0.09f, 0.14f, 0.88f}, bd);
+                font_.draw_text_centered(w - pad - sw * 0.5f, h - 76.0f, 19.0f, spd_buf, bd);
+            }
 
             // Held Dry / Wet Tissue Visual Indicator Badge (bottom-right)
             if (sn.held_tissue != HeldTissueState::None) {
@@ -494,6 +522,8 @@ public:
             draw_cringe_panel(session, loc, ptr, w, h, act);
         } else if (sn.beat == GameBeat::WeddingEnding) {
             draw_wedding_panel(session, loc, ptr, w, h, act);
+        } else if (sn.beat == GameBeat::DawnAscension) {
+            draw_dawn_ascension_panel(session, loc, ptr, w, h, act);
         } else if (sn.beat == GameBeat::PianoRhythm) {
             draw_piano_rhythm_panel(session, loc, ptr, w, h, act);
         } else if (sn.beat == GameBeat::PausedMenu || sn.beat == GameBeat::PausedPointerLost) {
@@ -580,6 +610,19 @@ public:
                 return std::string(loc.get(sn.bunny_girl_drink_claimed ? "hover.bunny_uncle_chat" : "hover.bunny_uncle_drink"));
             }
             return std::string(loc.get(sn.bunny_girl_drink_claimed ? "hover.bunny_chat" : "hover.bunny_drink"));
+        }
+        if (sn.hovered_target == LobbyTarget::RaceCar) {
+            return std::string(loc.get("hover.urban.race_car"));
+        }
+        if (sn.hovered_target == LobbyTarget::CornerRestroom) {
+            return std::string(loc.get("hover.urban.corner_restroom"));
+        }
+        if (sn.hovered_target == LobbyTarget::SuccubusGuide) {
+            return std::string(loc.get("hover.urban.succubus"));
+        }
+        if (sn.hovered_target == LobbyTarget::UrbanClue && sn.hovered_urban_clue >= 0 &&
+            sn.hovered_urban_clue < static_cast<int8_t>(kUrbanClueCount)) {
+            return std::string(loc.get(kUrbanClues[static_cast<std::size_t>(sn.hovered_urban_clue)].hover_key));
         }
         if (sn.hovered_target == LobbyTarget::ComicConCoser && sn.hovered_coser_slot >= 0 &&
             sn.hovered_coser_slot < static_cast<int8_t>(session.current_round().exterior_venue.coser_slot_count)) {
@@ -923,45 +966,93 @@ private:
         add_panel(px, py, pw, ph, {0.06f, 0.10f, 0.08f, 0.95f}, {0.34f, 0.92f, 0.56f, 0.85f});
         font_.draw_text(px + 22.0f, py + 16.0f, 22.0f, loc.get("hud.board_codex"), {0.42f, 0.96f, 0.62f, 1.0f});
 
+        // 2-Tab Codex Switcher: Restroom Anomalies (15) | Urban Anomalies (7 Seven Deadly Sins)
+        if (draw_button(px + pw - 436.0f, py + 12.0f, 204.0f, 32.0f, loc.get("board.tab_restroom"), ptr, board_tab_ == 0)) {
+            board_tab_ = 0;
+        }
+        if (draw_button(px + pw - 224.0f, py + 12.0f, 204.0f, 32.0f, loc.get("board.tab_urban"), ptr, board_tab_ == 1)) {
+            board_tab_ = 1;
+        }
+
         // Summary Stats Row
         const auto& sv = session.save_data();
-        char sbuf[256];
-        std::snprintf(sbuf, sizeof(sbuf), "%.*s: %lld   |   %.*s: %lld   |   %.*s: %u   |   %.*s: %u   |   %.*s: %d",
-                      static_cast<int>(loc.get("board.best_desktop").size()), loc.get("board.best_desktop").data(), static_cast<long long>(sv.best_score_desktop),
-                      static_cast<int>(loc.get("board.best_touch").size()), loc.get("board.best_touch").data(), static_cast<long long>(sv.best_score_touch),
-                      static_cast<int>(loc.get("board.rounds").size()), loc.get("board.rounds").data(), sv.total_rounds_completed,
-                      static_cast<int>(loc.get("board.streak").size()), loc.get("board.streak").data(), sv.best_streak,
-                      static_cast<int>(loc.get("hud.coins").size()), loc.get("hud.coins").data(), sv.dignity_coins);
+        const auto& sn = session.snapshot();
+        char sbuf[320];
+        if (board_tab_ == 1) {
+            std::snprintf(sbuf, sizeof(sbuf), "%.*s: %u/7   |   %.*s: %d%%   |   %.*s",
+                          static_cast<int>(loc.get("board.urban_clues_lbl").size()), loc.get("board.urban_clues_lbl").data(),
+                          static_cast<unsigned>(sn.urban_clues_found_count),
+                          static_cast<int>(loc.get("board.anomaly_level_lbl").size()), loc.get("board.anomaly_level_lbl").data(),
+                          static_cast<int>(std::round(sn.anomaly_level * 100.0f)),
+                          static_cast<int>(loc.get(sn.exit8_unlocked ? "board.exit8_open" : "board.exit8_sealed").size()),
+                          loc.get(sn.exit8_unlocked ? "board.exit8_open" : "board.exit8_sealed").data());
+        } else {
+            std::snprintf(sbuf, sizeof(sbuf), "%.*s: %lld   |   %.*s: %lld   |   %.*s: %u   |   %.*s: %u   |   %.*s: %d",
+                          static_cast<int>(loc.get("board.best_desktop").size()), loc.get("board.best_desktop").data(), static_cast<long long>(sv.best_score_desktop),
+                          static_cast<int>(loc.get("board.best_touch").size()), loc.get("board.best_touch").data(), static_cast<long long>(sv.best_score_touch),
+                          static_cast<int>(loc.get("board.rounds").size()), loc.get("board.rounds").data(), sv.total_rounds_completed,
+                          static_cast<int>(loc.get("board.streak").size()), loc.get("board.streak").data(), sv.best_streak,
+                          static_cast<int>(loc.get("hud.coins").size()), loc.get("hud.coins").data(), sv.dignity_coins);
+        }
         font_.draw_text(px + 22.0f, py + 52.0f, 15.0f, sbuf, {0.88f, 0.95f, 0.90f, 1.0f});
 
-        // 15-Anomaly Codex Grid (3 columns x 5 rows)
         const float gx = px + 20.0f;
         const float gy = py + 84.0f;
-        const float cw = (pw - 56.0f) / 3.0f;
-        const float ch = (ph - 154.0f) / 5.0f;
-
-        const auto& anomalies = session.config().anomalies;
-        for (std::size_t i = 0; i < anomalies.size() && i < 15u; ++i) {
-            const auto& a = anomalies[i];
-            bool found = false;
-            for (const auto& fid : sv.discovered_anomaly_ids) {
-                if (fid == a.id) { found = true; break; }
+        if (board_tab_ == 1) {
+            // 7 Hidden Urban Circuit Seven Deadly Sins Clue Cards (2 columns x 4 rows)
+            const float cw = (pw - 48.0f) / 2.0f;
+            const float ch = (ph - 154.0f) / 4.0f;
+            const int64_t envy_target = std::max(sv.best_score_desktop, sv.best_score_touch) + 1;
+            for (std::size_t i = 0; i < kUrbanClueCount; ++i) {
+                const auto& c = kUrbanClues[i];
+                const bool found = sv.has_urban_clue(c.id);
+                const float cx = gx + static_cast<float>(i % 2u) * (cw + 8.0f);
+                const float cy = gy + static_cast<float>(i / 2u) * (ch + 6.0f);
+                add_panel(cx, cy, cw, ch - 4.0f,
+                          found ? Vec4{0.12f, 0.10f, 0.20f, 0.95f} : Vec4{0.07f, 0.08f, 0.11f, 0.86f},
+                          found ? Vec4{0.92f, 0.34f, 0.68f, 0.82f} : Vec4{0.40f, 0.44f, 0.56f, 0.34f}, 1.0f);
+                if (found) {
+                    font_.draw_text(cx + 10.0f, cy + 7.0f, 15.0f, loc.get(c.title_key), {1.0f, 0.82f, 0.38f, 1.0f});
+                    std::string desc(loc.get(c.desc_key));
+                    if (c.sin == UrbanSinKind::Envy) {
+                        char ebuf[160];
+                        std::snprintf(ebuf, sizeof(ebuf), "%s (#1: %lld)", desc.c_str(), static_cast<long long>(envy_target));
+                        desc = ebuf;
+                    }
+                    font_.draw_text_wrapped(cx + 10.0f, cy + 28.0f, cw - 20.0f, 12.5f, desc, {0.86f, 0.90f, 0.98f, 0.94f}, false);
+                } else {
+                    font_.draw_text(cx + 10.0f, cy + 8.0f, 15.0f, loc.get("board.urban_locked_name"), {0.58f, 0.60f, 0.72f, 0.92f});
+                    font_.draw_text_wrapped(cx + 10.0f, cy + 29.0f, cw - 20.0f, 12.0f, loc.get("board.urban_locked_desc"), {0.50f, 0.54f, 0.64f, 0.82f}, false);
+                }
             }
-            const float cx = gx + static_cast<float>(i % 3u) * (cw + 8.0f);
-            const float cy = gy + static_cast<float>(i / 3u) * (ch + 6.0f);
-            add_panel(cx, cy, cw, ch - 4.0f,
-                      found ? Vec4{0.10f, 0.17f, 0.13f, 0.94f} : Vec4{0.07f, 0.09f, 0.08f, 0.85f},
-                      found ? Vec4{0.94f, 0.80f, 0.24f, 0.65f} : Vec4{0.42f, 0.48f, 0.45f, 0.30f}, 1.0f);
+        } else {
+            // 15-Anomaly Codex Grid (3 columns x 5 rows)
+            const float cw = (pw - 56.0f) / 3.0f;
+            const float ch = (ph - 154.0f) / 5.0f;
 
-            if (found) {
-                char nbuf[128];
-                const std::string_view an = loc.get(a.name_key);
-                std::snprintf(nbuf, sizeof(nbuf), "%.*s (%.2fx)", static_cast<int>(an.size()), an.data(), a.score_multiplier);
-                font_.draw_text(cx + 8.0f, cy + 6.0f, 14.5f, nbuf, {0.98f, 0.86f, 0.32f, 1.0f});
-                font_.draw_text_wrapped(cx + 8.0f, cy + 26.0f, cw - 16.0f, 12.5f, loc.get(a.desc_key), {0.82f, 0.90f, 0.85f, 0.92f}, false);
-            } else {
-                font_.draw_text(cx + 8.0f, cy + 8.0f, 14.5f, loc.get("board.locked_name"), {0.54f, 0.60f, 0.57f, 0.90f});
-                font_.draw_text_wrapped(cx + 8.0f, cy + 28.0f, cw - 16.0f, 12.0f, loc.get("board.locked_desc"), {0.48f, 0.54f, 0.51f, 0.80f}, false);
+            const auto& anomalies = session.config().anomalies;
+            for (std::size_t i = 0; i < anomalies.size() && i < 15u; ++i) {
+                const auto& a = anomalies[i];
+                bool found = false;
+                for (const auto& fid : sv.discovered_anomaly_ids) {
+                    if (fid == a.id) { found = true; break; }
+                }
+                const float cx = gx + static_cast<float>(i % 3u) * (cw + 8.0f);
+                const float cy = gy + static_cast<float>(i / 3u) * (ch + 6.0f);
+                add_panel(cx, cy, cw, ch - 4.0f,
+                          found ? Vec4{0.10f, 0.17f, 0.13f, 0.94f} : Vec4{0.07f, 0.09f, 0.08f, 0.85f},
+                          found ? Vec4{0.94f, 0.80f, 0.24f, 0.65f} : Vec4{0.42f, 0.48f, 0.45f, 0.30f}, 1.0f);
+
+                if (found) {
+                    char nbuf[128];
+                    const std::string_view an = loc.get(a.name_key);
+                    std::snprintf(nbuf, sizeof(nbuf), "%.*s (%.2fx)", static_cast<int>(an.size()), an.data(), a.score_multiplier);
+                    font_.draw_text(cx + 8.0f, cy + 6.0f, 14.5f, nbuf, {0.98f, 0.86f, 0.32f, 1.0f});
+                    font_.draw_text_wrapped(cx + 8.0f, cy + 26.0f, cw - 16.0f, 12.5f, loc.get(a.desc_key), {0.82f, 0.90f, 0.85f, 0.92f}, false);
+                } else {
+                    font_.draw_text(cx + 8.0f, cy + 8.0f, 14.5f, loc.get("board.locked_name"), {0.54f, 0.60f, 0.57f, 0.90f});
+                    font_.draw_text_wrapped(cx + 8.0f, cy + 28.0f, cw - 16.0f, 12.0f, loc.get("board.locked_desc"), {0.48f, 0.54f, 0.51f, 0.80f}, false);
+                }
             }
         }
 
@@ -1084,6 +1175,29 @@ private:
 
         if (draw_button(px + pw * 0.5f - 165.0f, py + ph - 54.0f, 330.0f, 40.0f, loc.get("wedding.next_round"), ptr, true)) {
             act.next_round_clicked = true;
+        }
+    }
+
+    void draw_dawn_ascension_panel(const GameSession& session, const LocalizationCatalog& loc,
+                                   const UiPointerState& ptr, float w, float h, DesktopUiActions& act) {
+        const auto& sn = session.snapshot();
+        const float pw = clamp_val(w * 0.64f, 520.0f, 720.0f);
+        const float ph = 152.0f;
+        const float px = (w - pw) * 0.5f;
+        const float py = h - ph - 22.0f;
+        add_panel(px, py, pw, ph, {0.10f, 0.08f, 0.09f, 0.86f}, {1.00f, 0.84f, 0.36f, 0.94f});
+        font_.draw_text_centered(w * 0.5f, py + 14.0f, 19.0f, loc.get("dawn.title"), {1.00f, 0.88f, 0.42f, 1.0f});
+        const char* cap_key = sn.dawn_epilogue_ready
+            ? "dawn.epilogue_caption"
+            : (sn.dawn_parabola_active ? "dawn.parabola_caption"
+                                       : (sn.dawn_farewell_line == 0u ? "banter.dawn.farewell.0" : "banter.dawn.farewell.1"));
+        font_.draw_text_centered(w * 0.5f, py + 50.0f, 16.0f, loc.get(cap_key), {0.99f, 0.95f, 0.88f, 1.0f});
+        if (sn.dawn_epilogue_ready) {
+            if (draw_button(px + pw * 0.5f - 170.0f, py + ph - 52.0f, 340.0f, 38.0f, loc.get("dawn.return_btn"), ptr, true)) {
+                act.next_round_clicked = true;
+            }
+        } else if (!sn.dawn_parabola_active) {
+            font_.draw_text_centered(w * 0.5f, py + ph - 42.0f, 15.5f, loc.get("dawn.launch_hint"), {1.00f, 0.86f, 0.34f, 1.0f});
         }
     }
 
@@ -1224,6 +1338,7 @@ private:
     uint32_t last_combo_seq_{0};
     std::array<Popup, 6> popups_{};
     std::size_t popup_cursor_{0};
+    int board_tab_{0};
 };
 
 } // namespace gp::app

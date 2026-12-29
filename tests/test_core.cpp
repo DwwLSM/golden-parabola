@@ -5655,6 +5655,81 @@ TEST_CASE("Phase 3: Urban Circuit 5th Venue, Sports Coupe Physics, 9-Topology Mo
     }
 }
 
+TEST_CASE("Phase 4: Progressive anomaly_level (0->1), 7 Seven Deadly Sins Clues, Save Persistence & Dawn Exit 8 Ascension") {
+    const auto cfg_res = gp::load_game_config_from_dir(GP_ASSETS_DIR);
+    REQUIRE(cfg_res.has_value());
+    const gp::GameConfig& cfg = cfg_res.value();
+
+    // 1. Fresh save has EXACT anomaly_level == 0.0f (zero uncanny filters on fresh start!)
+    gp::SaveData fresh{};
+    CHECK(gp::compute_natural_anomaly_level(fresh) == doctest::Approx(0.0f));
+    CHECK(gp::anomaly_stage_from_level(0.0f) == 0);
+
+    // 2. Discover all 7 Seven Deadly Sins clues, verify smooth escalation, Succubus cameo & Save JSON round-trip!
+    gp::PortalStubAdService ads(cfg.ads, false);
+    gp::GameSession sess;
+    sess.init(cfg, fresh, &ads);
+    sess.select_theme("urban_circuit_v1");
+    REQUIRE(sess.snapshot().anomaly_level == doctest::Approx(0.0f));
+    REQUIRE(!sess.snapshot().succubus_present);
+    REQUIRE(!sess.snapshot().exit8_unlocked);
+
+    float prev_anom = 0.0f;
+    for (uint8_t i = 0; i < gp::kUrbanClueCount; ++i) {
+        CHECK(sess.discover_urban_clue_by_index(i));
+        // Duplicate discovery returns false and does not double-count
+        CHECK(!sess.discover_urban_clue_by_index(i));
+        const float cur_anom = sess.snapshot().anomaly_level;
+        CHECK(cur_anom > prev_anom);
+        prev_anom = cur_anom;
+        if (i == 3u) {
+            // 4 clues (~0.46) crosses Stage 2 -> Lilith Succubus guide spawns!
+            CHECK(sess.snapshot().succubus_present);
+            CHECK(sess.interact_succubus_guide());
+            CHECK(sess.snapshot().succubus_reply_active);
+            CHECK(sess.reply_to_succubus_guide());
+            CHECK(!sess.snapshot().succubus_reply_active);
+        }
+    }
+    CHECK(sess.snapshot().urban_clues_found_count == 7u);
+    CHECK(sess.snapshot().exit8_unlocked);
+    CHECK(sess.snapshot().anomaly_stage == 3);
+
+    // SaveData JSON round-trip preserves discovered_urban_clue_ids & dawn_ascension_completed cleanly
+    const std::string saved_json = gp::serialize_save_json(sess.save_data());
+    const auto reloaded = gp::deserialize_save_json(saved_json);
+    REQUIRE(reloaded.has_value());
+    CHECK(reloaded.value().discovered_urban_clue_ids.size() == 7u);
+    CHECK(reloaded.value().has_urban_clue("sin_gluttony"));
+    CHECK(reloaded.value().has_urban_clue("sin_lust"));
+
+    // 3. Exit 8 Dawn Ascension flow -> launch luminous golden parabola -> epilogue & achievement!
+    sess.trigger_dawn_ascension();
+    REQUIRE(sess.snapshot().beat == gp::GameBeat::DawnAscension);
+    CHECK(sess.snapshot().dawn_mix == doctest::Approx(1.0f));
+    CHECK(!sess.snapshot().dawn_parabola_active);
+
+    gp::SemanticInputFrame idle{};
+    for (int i = 0; i < 40; ++i) (void)sess.update(1.0f / 60.0f, idle);
+
+    gp::SemanticInputFrame launch{};
+    launch.pulse_pressed = true;
+    (void)sess.update(1.0f / 60.0f, launch);
+    CHECK(sess.snapshot().dawn_parabola_active);
+
+    for (int i = 0; i < 320; ++i) (void)sess.update(1.0f / 60.0f, idle);
+    CHECK(sess.snapshot().dawn_parabola_progress >= 0.99f);
+    CHECK(sess.snapshot().dawn_epilogue_ready);
+    CHECK(sess.save_data().dawn_ascension_completed);
+
+    // Debug anomaly override works cleanly and resets when passed -1.0f
+    sess.set_debug_anomaly_level(0.72f);
+    CHECK(sess.snapshot().anomaly_level == doctest::Approx(0.72f));
+    sess.set_debug_anomaly_level(-1.0f);
+    CHECK(sess.snapshot().anomaly_level > 0.75f);
+}
+
+
 
 
 

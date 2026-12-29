@@ -1372,10 +1372,25 @@ void render_scene(AppState& app, int w, int h, float dt) {
     }
 
     const auto& fp = rnd.floor_plan;
-    const gp::Vec4 bg_col = sn.sound_light_dark
+    gp::Vec4 bg_col = sn.sound_light_dark
         ? gp::Vec4{0.03f, 0.05f, 0.04f, 1.0f}
         : gp::Vec4{theme.bg_clear_rgb, 1.0f};
-    app.rhi.begin_frame(w, h, bg_col);
+    if (rnd.exterior_venue.kind == gp::ExteriorVenueKind::UrbanCircuit && !sn.sound_light_dark) {
+        const float an_t = gp::clamp_val((sn.anomaly_level - 0.35f) / 0.55f, 0.0f, 1.0f);
+        bg_col = {
+            gp::lerp_f(0.52f, 0.12f, an_t),
+            gp::lerp_f(0.72f, 0.14f, an_t),
+            gp::lerp_f(0.92f, 0.28f, an_t),
+            1.0f
+        };
+    }
+    // Conditional Stage 2+ Offscreen FBO Post-Pass: ZERO cost when anomaly_level < 0.45!
+    const bool use_post_fbo = (sn.anomaly_level >= 0.45f && sn.dawn_mix < 0.05f);
+    if (use_post_fbo) {
+        (void)app.rhi.begin_scene_post_target(w, h, bg_col);
+    } else {
+        app.rhi.begin_frame(w, h, bg_col);
+    }
 
     // Compute target First-Person Camera + Smooth Diegetic Station Easing + FOV Kick + Trembling Shiver + Final Drop Jolt
     const bool trembling_shiver =
@@ -1495,6 +1510,10 @@ void render_scene(AppState& app, int w, int h, float dt) {
     u.emergency_green = theme.exit_emergency_rgb;
     u.light_level = sn.light_level;
     u.time_sec = app.time_sec;
+    u.anomaly_level = sn.anomaly_level;
+    u.anomaly_zone_prox = sn.anomaly_zone_prox;
+    u.dawn_mix = sn.dawn_mix;
+    u.cam_fwd = cam_fwd;
     const bool wet_floor = gp::has_anomaly(sn.active_anomalies, gp::AnomalyBit::WetFreshTiles) || sn.auntie_active;
     u.glossiness = wet_floor ? 0.92f : 0.22f;
     u.highlight_boost = 0.0f;
@@ -1545,10 +1564,25 @@ void render_scene(AppState& app, int w, int h, float dt) {
             u.light_level = 1.0f;
             u.glossiness = 0.28f;
         } else if (ev.kind == gp::ExteriorVenueKind::UrbanCircuit) {
-            // NTE-inspired crisp late-afternoon modern city daylight (shifts seamlessly in Phase 4 when anomaly rises!)
+            // NTE-inspired crisp late-afternoon modern city daylight -> cool eerie cyan-violet dusk at Stage 2+!
+            const float an_t = gp::clamp_val((sn.anomaly_level - 0.35f) / 0.55f, 0.0f, 1.0f);
+            app.mega_sky_color = {
+                gp::lerp_f(0.52f, 0.14f, an_t),
+                gp::lerp_f(0.72f, 0.18f, an_t),
+                gp::lerp_f(0.92f, 0.36f, an_t)
+            };
+            app.mega_skyline_night_mix = gp::lerp_f(0.28f, 0.84f, an_t);
             u.light_dir = fp.door_pose.dir_to_world(gp::normalize_safe({0.42f, 0.76f, -0.48f}, {0.0f, 1.0f, 0.0f}));
-            u.ambient_color = {0.44f, 0.48f, 0.56f};
-            u.light_color = {0.98f, 0.96f, 0.92f};
+            u.ambient_color = {
+                gp::lerp_f(0.44f, 0.26f, an_t),
+                gp::lerp_f(0.48f, 0.30f, an_t),
+                gp::lerp_f(0.56f, 0.52f, an_t)
+            };
+            u.light_color = {
+                gp::lerp_f(0.98f, 0.78f, an_t),
+                gp::lerp_f(0.96f, 0.84f, an_t),
+                gp::lerp_f(0.92f, 1.00f, an_t)
+            };
             u.light_level = 1.0f;
             u.glossiness = 0.26f;
         } else {
@@ -2540,6 +2574,11 @@ void render_scene(AppState& app, int w, int h, float dt) {
         app.rhi.draw_particle_mesh(app.mesh_particles, u);
     }
 
+    // Resolve Stage 2+ conditional FBO post-processing pass strictly BEFORE 2D HUD & UI typography!
+    if (use_post_fbo) {
+        app.rhi.present_scene_post_pass(w, h, sn.anomaly_level, sn.anomaly_zone_prox, app.time_sec, sn.dawn_mix);
+    }
+
     // 6. Minimalist 2D Geometric HUD (DPI-scaled Reticle, dB Arc, Gauges, Golden Flash, 9:16 Safe-Frame)
     app.hud.build_and_draw(
         app.rhi, sn, w, h, app.portrait_preview, app.time_sec, app.perfect_flash,
@@ -3072,6 +3111,48 @@ EMSCRIPTEN_KEEPALIVE int gp_web_reply_coser() {
     return g_app->session.reply_to_comic_con_coser() ? 1 : 0;
 }
 
+EMSCRIPTEN_KEEPALIVE int gp_web_toggle_vehicle() {
+    if (!g_app) return 0;
+    g_app->audio.resume_from_user_gesture();
+    return g_app->session.toggle_vehicle() ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE int gp_web_reset_vehicle() {
+    if (!g_app) return 0;
+    return g_app->session.reset_vehicle_upright() ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_set_anomaly_level(float lvl) {
+    if (!g_app) return;
+    g_app->session.set_debug_anomaly_level(lvl);
+}
+
+EMSCRIPTEN_KEEPALIVE int gp_web_discover_urban_clue(int idx) {
+    if (!g_app || idx < 0 || idx >= static_cast<int>(gp::kUrbanClueCount)) return 0;
+    g_app->audio.resume_from_user_gesture();
+    const bool ok = g_app->session.discover_urban_clue_by_index(static_cast<uint8_t>(idx));
+    gp::app::save_progress_platform(g_app->session.save_data());
+    return ok ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE void gp_web_trigger_dawn_ascension() {
+    if (!g_app) return;
+    g_app->audio.resume_from_user_gesture();
+    g_app->session.trigger_dawn_ascension();
+}
+
+EMSCRIPTEN_KEEPALIVE int gp_web_talk_succubus() {
+    if (!g_app) return 0;
+    g_app->audio.resume_from_user_gesture();
+    return g_app->session.interact_succubus_guide() ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE int gp_web_reply_succubus() {
+    if (!g_app) return 0;
+    g_app->audio.resume_from_user_gesture();
+    return g_app->session.reply_to_succubus_guide() ? 1 : 0;
+}
+
 EMSCRIPTEN_KEEPALIVE void gp_web_force_bunny_variant(int variant, int ear_pose) {
     gp_web_force_bunny_config(variant, ear_pose, 0);
 }
@@ -3309,6 +3390,26 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         });
     }
 
+    nlohmann::json urban_clues_arr = nlohmann::json::array();
+    const int64_t envy_target = std::max(sv.best_score_desktop, sv.best_score_touch) + 1;
+    for (std::size_t ci = 0; ci < gp::kUrbanClueCount; ++ci) {
+        const auto& c = gp::kUrbanClues[ci];
+        const bool found = sv.has_urban_clue(c.id);
+        std::string cdesc = found ? std::string(loc.get(c.desc_key)) : std::string(loc.get("board.urban_locked_desc"));
+        if (found && c.sin == gp::UrbanSinKind::Envy) {
+            cdesc += " (#1: " + std::to_string(envy_target) + ")";
+        }
+        urban_clues_arr.push_back({
+            {"index", ci},
+            {"id", c.id},
+            {"discovered", found},
+            {"title", found ? std::string(loc.get(c.title_key)) : std::string(loc.get("board.urban_locked_name"))},
+            {"desc", cdesc}
+        });
+    }
+    const std::string car_radio_text = (sn.car_radio_key && sn.car_radio_key[0] != '\0')
+        ? std::string(loc.get(sn.car_radio_key)) : "";
+
     const auto& p_imp = g_app->session.fluid().primary_chain().impact;
     const int hit_zone_i = p_imp.hit ? static_cast<int>(p_imp.zone) : 0;
     const bool auth_locked = is_pointer_locked_authoritative(*g_app);
@@ -3494,7 +3595,25 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"hud_bar_top_css", gp::app::HudRenderer::compute_web_bar_top_css(g_app->hud_top_inset_css)},
         {"pickups", pickups_arr},
         {"drinks", drinks_arr},
-        {"anomalies", anom_arr}
+        {"anomalies", anom_arr},
+        {"in_vehicle", sn.in_vehicle},
+        {"car_present", sn.car_present},
+        {"car_speed_kmh", static_cast<int>(std::round(std::fabs(sn.car_speed) * 3.6f))},
+        {"car_drift", sn.car_drift_intensity},
+        {"car_radio_static", sn.car_radio_static},
+        {"car_radio_text", car_radio_text},
+        {"anomaly_level", sn.anomaly_level},
+        {"anomaly_stage", sn.anomaly_stage},
+        {"urban_clues_found", sn.urban_clues_found_count},
+        {"exit8_unlocked", sn.exit8_unlocked},
+        {"succubus_present", sn.succubus_present},
+        {"succubus_reply", sn.succubus_reply_active},
+        {"dawn_mix", sn.dawn_mix},
+        {"dawn_parabola_active", sn.dawn_parabola_active},
+        {"dawn_parabola_progress", sn.dawn_parabola_progress},
+        {"dawn_epilogue_ready", sn.dawn_epilogue_ready},
+        {"dawn_farewell_line", sn.dawn_farewell_line},
+        {"urban_clues", urban_clues_arr}
     };
     g_app->cached_hud_json = j.dump();
     return g_app->cached_hud_json.c_str();

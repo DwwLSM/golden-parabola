@@ -503,12 +503,16 @@
     </div>
   </div>
 
-  <!-- Hygiene Board & 15-Anomaly Codex Modal (beat === 2) -->
+  <!-- Hygiene Board & 15-Anomaly + 7 Urban Anomaly Codex Modal (beat === 2) -->
   <div id="modal-board" class="modal">
     <div class="card-box wide">
       <h3>
-        <span id="board-heading">卫生评比表 & 15 项异常图鉴（憋意已暂停）</span>
-        <button id="btn-daily-launch" class="btn btn-gold" onclick="startDailyToilet()">每日一厕 / Daily Toilet</button>
+        <span id="board-heading">卫生评比表 & 异常图鉴（憋意已暂停）</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button id="btn-tab-restroom" class="btn active" onclick="setCodexTab(0)">男厕异常 15</button>
+          <button id="btn-tab-urban" class="btn" onclick="setCodexTab(1)">都市异闻 7</button>
+          <button id="btn-daily-launch" class="btn btn-gold" onclick="startDailyToilet()">每日一厕 / Daily Toilet</button>
+        </div>
       </h3>
       <div id="board-stats" class="stats-bar"></div>
       <div id="codex-grid" class="codex-grid"></div>
@@ -576,6 +580,20 @@
       <p id="wedding-caption" style="font-size:15px;line-height:1.55;color:#fff4f8;margin:0 0 12px 0;font-weight:600;"></p>
       <button id="btn-wedding-next" class="btn btn-gold" onclick="nextRound()">抛捧花并进入下一轮</button>
     </div>
+  </div>
+
+  <!-- Dawn Exit 8 Ascension Bottom Plaque (beat === 16 — zero dB/embarrassment bars, serene sunrise!) -->
+  <div id="modal-dawn" class="modal" style="background:transparent;backdrop-filter:none;align-items:flex-end;padding-bottom:22px;pointer-events:none;">
+    <div class="card-box" style="text-align:center;max-width:660px;pointer-events:auto;border-color:#ffd766;background:rgba(22,18,24,0.84);">
+      <h3 id="dawn-title" style="color:#ffd86b;justify-content:center;font-size:17px;margin-bottom:8px;">8 号出口 · 真正的黄金抛物线</h3>
+      <p id="dawn-caption" style="font-size:15px;line-height:1.55;color:#fff6e6;margin:0 0 12px 0;font-weight:600;"></p>
+      <button id="btn-dawn-next" class="btn btn-gold" style="display:none;" onclick="nextRound()">迎着朝阳回到城市</button>
+    </div>
+  </div>
+
+  <!-- Compact Urban Circuit Vehicle HUD Pill (shown only while driving!) -->
+  <div id="hud-vehicle-bar" style="display:none;position:fixed;right:18px;bottom:76px;z-index:26;padding:8px 14px;border-radius:10px;background:rgba(12,18,28,0.88);border:1.5px solid #52e5f5;color:#e8f8ff;font-size:14px;font-weight:700;backdrop-filter:blur(6px);pointer-events:none;">
+    <span id="veh-speed">0 km/h</span> · <span id="veh-hints" style="font-weight:500;color:#b8d4e6;">WASD 驾驶 · Shift 漂移 · R 复位 · F/E 下车</span>
   </div>
 
   <script>
@@ -824,7 +842,16 @@
     }
     window.__gpOnEngineReady = markEngineReady;
 
-    const MODAL_OR_PAUSE_BEATS = new Set([1, 2, 3, 10, 11, 12, 13, 14, 15]);
+    const MODAL_OR_PAUSE_BEATS = new Set([1, 2, 3, 10, 11, 12, 13, 14, 15, 16]);
+    let codexTab = 0;
+    function setCodexTab(t) {
+      codexTab = (t === 1) ? 1 : 0;
+      lastCodexSignature = '';
+      const b0 = document.getElementById('btn-tab-restroom');
+      const b1 = document.getElementById('btn-tab-urban');
+      if (b0) b0.classList.toggle('active', codexTab === 0);
+      if (b1) b1.classList.toggle('active', codexTab === 1);
+    }
 
     function releaseBrowserPointerLockIfNeeded() {
       if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
@@ -1166,6 +1193,39 @@
     }
 
     function syncBoardCodex(data, s) {
+      const isEn = (data.locale === 'en-US');
+      const isTw = (data.locale === 'zh-TW');
+      const b0 = document.getElementById('btn-tab-restroom');
+      const b1 = document.getElementById('btn-tab-urban');
+      if (b0) b0.textContent = isEn ? `Restroom (${data.codex_count}/15)` : (isTw ? `男廁異常 (${data.codex_count}/15)` : `男厕异常 (${data.codex_count}/15)`);
+      if (b1) b1.textContent = isEn ? `Urban Anomalies (${data.urban_clues_found || 0}/7)` : (isTw ? `都市異聞 (${data.urban_clues_found || 0}/7)` : `都市异闻 (${data.urban_clues_found || 0}/7)`);
+
+      if (codexTab === 1) {
+        const anomPct = Math.round((data.anomaly_level || 0) * 100);
+        const exitTxt = data.exit8_unlocked
+          ? (isEn ? 'Exit 8: UNLOCKED' : (isTw ? '8 號出口：已解封' : '8 号出口：已解封'))
+          : (isEn ? 'Exit 8: Sealed' : (isTw ? '8 號出口：迷霧封鎖' : '8 号出口：迷雾封锁'));
+        document.getElementById('board-stats').innerHTML =
+          `<span>${isEn ? 'Urban Clues' : (isTw ? '都市線索' : '都市线索')}: <b>${data.urban_clues_found || 0}/7</b></span>` +
+          `<span>${isEn ? 'Anomaly Level' : (isTw ? '異變濃度' : '异变浓度')}: <b>${anomPct}%</b></span>` +
+          `<span style="color:${data.exit8_unlocked ? 'var(--gold)' : '#9cb0c8'};"><b>${exitTxt}</b></span>`;
+
+        const clues = Array.isArray(data.urban_clues) ? data.urban_clues : [];
+        const sig = `U|${data.locale}|${data.urban_clues_found || 0}|${clues.map(c => c.discovered ? '1' : '0').join('')}`;
+        if (sig === lastCodexSignature) return;
+        lastCodexSignature = sig;
+        const grid = document.getElementById('codex-grid');
+        grid.innerHTML = '';
+        clues.forEach(c => {
+          const div = document.createElement('div');
+          div.className = 'codex-card ' + (c.discovered ? 'found' : 'locked');
+          div.style.borderColor = c.discovered ? 'rgba(235, 92, 178, 0.72)' : '';
+          div.innerHTML = `<div style="font-weight:700;color:${c.discovered ? '#ff9de0' : '#8fa0b2'};">${c.title}</div><div style="color:#d2daf0;margin-top:3px;">${c.desc}</div>`;
+          grid.appendChild(div);
+        });
+        return;
+      }
+
       document.getElementById('board-stats').innerHTML =
         `<span>${s.coins}: <b>${data.dignity_coins}</b></span>` +
         `<span>${s.bestD}: <b>${data.best_desktop}</b></span>` +
@@ -1174,7 +1234,7 @@
         `<span>${s.streak}: <b>${data.best_streak}</b></span>` +
         `<span>${s.codex}: <b>${data.codex_count}/15</b></span>`;
 
-      const sig = `${data.locale}|${data.codex_count}|${data.anomalies.map(a => a.discovered ? '1' : '0').join('')}`;
+      const sig = `R|${data.locale}|${data.codex_count}|${data.anomalies.map(a => a.discovered ? '1' : '0').join('')}`;
       if (sig === lastCodexSignature) return;
       lastCodexSignature = sig;
 
@@ -1371,6 +1431,13 @@
             msg = data.locale === 'en-US' ? `LEGS SHAKING! ${ts}s LEFT — GET TO A URINAL!`
                 : (data.locale === 'zh-TW' ? `腿開始發抖了！還能硬撐 ${ts} 秒，快衝小便池！` : `腿开始发抖了！还能硬撑 ${ts} 秒，快冲小便池！`);
           }
+          else if (data.beat === 0 && data.succubus_reply) {
+            msg = data.locale === 'en-US' ? '[Space] "See you at Exit 8!"'
+                : (data.locale === 'zh-TW' ? '[Space] 「8 號出口見！」' : '[Space] “8 号出口见！”');
+          }
+          else if (data.beat === 0 && data.in_vehicle && data.car_radio_static && data.car_radio_text) {
+            msg = data.car_radio_text;
+          }
           else if (data.beat === 0 && data.coser_reply && data.coser_reply_prompt) {
             msg = data.coser_reply_prompt;
           }
@@ -1552,6 +1619,56 @@
             weddingModal.style.display = 'flex';
           } else {
             weddingModal.style.display = 'none';
+          }
+
+          // Compact Urban Circuit Vehicle HUD Pill
+          const vehBar = document.getElementById('hud-vehicle-bar');
+          if (vehBar) {
+            if (doorOpen && data.beat === 0 && data.in_vehicle) {
+              vehBar.style.display = 'block';
+              const isEnV = (data.locale === 'en-US');
+              const isTwV = (data.locale === 'zh-TW');
+              document.getElementById('veh-speed').textContent =
+                `${data.car_speed_kmh || 0} km/h` + ((data.car_drift || 0) > 0.25 ? ' · DRIFT' : '');
+              document.getElementById('veh-hints').textContent = isEnV
+                ? 'WASD Drive · Shift Drift · R Reset · F/E Exit'
+                : (isTwV ? 'WASD 駕駛 · Shift 漂移 · R 復位 · F/E 下車' : 'WASD 驾驶 · Shift 漂移 · R 复位 · F/E 下车');
+            } else {
+              vehBar.style.display = 'none';
+            }
+          }
+
+          // Dawn Exit 8 Ascension Finale Plaque (beat === 16) — cleanly hides dB / top HUD for sunrise serenity!
+          const dawnModal = document.getElementById('modal-dawn');
+          if (data.beat === 16) {
+            document.getElementById('hud-top').style.display = 'none';
+            const isEnD = (data.locale === 'en-US');
+            const isTwD = (data.locale === 'zh-TW');
+            document.getElementById('dawn-title').textContent = isEnD
+              ? 'EXIT 8 · THE TRUE GOLDEN PARABOLA'
+              : (isTwD ? '8 號出口 · 真正的黃金拋物線' : '8 号出口 · 真正的黄金抛物线');
+            let dcap = '';
+            if (data.dawn_epilogue_ready) {
+              dcap = isEnD ? 'No pressure, no dB meter, no hurry — just golden sunrise over the sea.'
+                   : (isTwD ? '沒有分貝計，沒有催促——只有拂曉海風與金色的弧光。' : '没有分贝计，没有催促——只有拂晓海风与金色的弧光。');
+            } else if (data.dawn_parabola_active) {
+              dcap = isEnD ? 'A luminous golden arc rises across the sunrise horizon...'
+                   : (isTwD ? '一道熠熠生輝的金色弧線，迎著朝陽劃過海平面……' : '一道熠熠生辉的金色弧线，迎着朝阳划过海平面……');
+            } else {
+              dcap = isEnD ? 'Lilith: "You found all seven truths. Press [Space] or Click to cast your final Golden Parabola into the dawn."'
+                   : (isTwD ? '莉莉絲：「七道都市異聞都已被你看穿。按 [Space] 或點擊，朝著日出劃出真正的黃金拋物線吧。」'
+                            : '莉莉丝：“七道都市异闻都已被你看穿。按 [Space] 或点击，朝着日出划出真正的黄金抛物线吧。”');
+            }
+            document.getElementById('dawn-caption').textContent = dcap;
+            const dBtn = document.getElementById('btn-dawn-next');
+            if (dBtn) {
+              dBtn.style.display = data.dawn_epilogue_ready ? 'inline-block' : 'none';
+              dBtn.textContent = isEnD ? 'Return to the City' : (isTwD ? '迎著朝陽回到城市' : '迎着朝阳回到城市');
+            }
+            if (dawnModal) dawnModal.style.display = 'flex';
+          } else {
+            if (doorOpen) document.getElementById('hud-top').style.display = 'flex';
+            if (dawnModal) dawnModal.style.display = 'none';
           }
 
           // 4-Lane (D F J K) Restroom Piano Rhythm Modal (beat === 15)

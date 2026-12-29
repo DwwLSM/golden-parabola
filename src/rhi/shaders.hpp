@@ -65,6 +65,8 @@ uniform float uLightLevel;
 uniform float uGlossiness;
 uniform float uHighlightBoost;
 uniform int uDebugView;
+uniform float uAnomalyLevel;
+uniform float uDawnMix;
 
 out vec4 FragColor;
 
@@ -106,6 +108,28 @@ void main() {
     vec3 lit = vColor.rgb * grout * (uAmbientColor * 0.84 + uLightColor * (cel * 0.78)) + vec3(spec);
     vec3 dark_tint = vColor.rgb * (uEmergencyGreen * 0.26 + vec3(0.04, 0.06, 0.05));
     vec3 final_rgb = mix(dark_tint, lit, clamp(uLightLevel, 0.0, 1.0));
+
+    // Stage 2+ Progressive 3D-to-2D Semi-Uncanny Escalation (ZERO effect when uAnomalyLevel < 0.01!)
+    if (uAnomalyLevel >= 0.40 && uDawnMix < 0.05) {
+        float npr_t = smoothstep(0.42, 0.78, uAnomalyLevel);
+        // Flatten into crisp 2-band graphic-novel cel + cool cyan-violet shadows!
+        float cel2 = smoothstep(0.32, 0.38, ndl);
+        vec3 shadow_col = vColor.rgb * vec3(0.42, 0.54, 0.82) * 0.68;
+        vec3 light_col2 = vColor.rgb * (uLightColor * 0.92 + vec3(0.08, 0.12, 0.18));
+        vec3 npr_rgb = mix(shadow_col, light_col2, cel2) * grout + vec3(spec * 0.35);
+        // Screen-space architectural ink contour via fwidth(N) & depth discontinuity
+        float n_edge = length(fwidth(N));
+        float p_edge = length(fwidth(vWorldPos));
+        float ink = clamp(smoothstep(0.24, 0.62, n_edge) * 0.72 + smoothstep(0.45, 1.25, p_edge) * 0.35, 0.0, 0.82);
+        npr_rgb = mix(npr_rgb, vec3(0.08, 0.07, 0.17), ink * npr_t);
+        final_rgb = mix(final_rgb, npr_rgb, npr_t * 0.88);
+    }
+
+    // Golden-hour Dawn Ascension warm radiance (clean & serene)
+    if (uDawnMix > 0.01) {
+        float warm_rim = pow(1.0 - max(dot(N, vec3(0.0, 0.0, 1.0)), 0.0), 2.0);
+        final_rgb = mix(final_rgb, final_rgb * vec3(1.12, 0.97, 0.82) + vec3(0.24, 0.14, 0.05) * warm_rim, uDawnMix * 0.55);
+    }
 
     // Diegetic raycast hover warm-gold highlight
     final_rgb += vec3(0.98, 0.84, 0.26) * (uHighlightBoost * 0.28);
@@ -1076,11 +1100,26 @@ uniform vec3 uLightColor;
 uniform vec3 uAmbientColor;
 uniform float uLightLevel;
 uniform float uHighlightBoost;
+uniform float uAnomalyLevel;
+uniform float uTime;
 
 out vec4 FragColor;
 
 void main() {
-    vec4 texel = texture(uTex, vUv);
+    vec2 suv = vUv;
+    float out_alpha_mul = vColor.a;
+    // Stage 1+ Neon Sign Micro-Flicker: flagged urban signs (alpha ~ 0.96, vUv.y >= 0.5)
+    // briefly flash (~0.10s every ~4.6s) to the uncanny bottom half of the signage atlas!
+    if (uAnomalyLevel >= 0.22 && vColor.a > 0.92 && vColor.a < 0.985 && suv.y >= 0.5) {
+        out_alpha_mul = 1.0;
+        float phase = fract(uTime * (0.21 + 0.14 * uAnomalyLevel) + dot(floor(vWorldPos.xz * 0.2), vec2(0.37, 0.71)));
+        float burst_win = mix(0.025, 0.085, clamp((uAnomalyLevel - 0.22) / 0.70, 0.0, 1.0));
+        if (phase < burst_win) {
+            suv.y -= 0.5;
+            suv.x = clamp(suv.x + 0.012 * sin(uTime * 110.0 + suv.y * 42.0), 0.002, 0.998);
+        }
+    }
+    vec4 texel = texture(uTex, suv);
     if (texel.a < 0.02) discard;
     vec3 N = normalize(vNormal);
     vec3 L = normalize(uLightDir);
@@ -1089,7 +1128,7 @@ void main() {
     vec3 rgb = texel.rgb * vColor.rgb * (uAmbientColor * 0.76 + uLightColor * (cel * 0.72));
     rgb *= clamp(uLightLevel, 0.25, 1.0);
     rgb += vec3(0.98, 0.84, 0.26) * (uHighlightBoost * 0.22);
-    FragColor = vec4(rgb, texel.a * vColor.a);
+    FragColor = vec4(rgb, texel.a * out_alpha_mul);
 }
 )GLSL";
 
@@ -1139,6 +1178,8 @@ uniform vec3 uSkyColor;
 uniform float uNightMix;
 uniform float uLightLevel;
 uniform float uTime;
+uniform float uAnomalyLevel;
+uniform vec3 uCamFwd;
 
 out vec4 FragColor;
 
@@ -1146,6 +1187,35 @@ float im_hash(vec2 p) {
     p = fract(p * vec2(127.1, 311.7));
     p += dot(p, p + 34.23);
     return fract(p.x * p.y);
+}
+
+// Procedural glowing red "04:44" 7-segment digital clock for Stage 1+ Interior Mapping anomaly windows!
+float im_seg_box(vec2 p, vec2 c, vec2 h) {
+    vec2 d = abs(p - c) - h;
+    return step(max(d.x, d.y), 0.0);
+}
+float im_digit4(vec2 p) {
+    return clamp(
+        im_seg_box(p, vec2(-0.32,  0.34), vec2(0.10, 0.36)) +
+        im_seg_box(p, vec2( 0.00,  0.00), vec2(0.36, 0.10)) +
+        im_seg_box(p, vec2( 0.32,  0.00), vec2(0.10, 0.70)), 0.0, 1.0);
+}
+float im_digit0(vec2 p) {
+    return clamp(
+        im_seg_box(p, vec2(-0.32,  0.00), vec2(0.10, 0.70)) +
+        im_seg_box(p, vec2( 0.32,  0.00), vec2(0.10, 0.70)) +
+        im_seg_box(p, vec2( 0.00,  0.60), vec2(0.36, 0.10)) +
+        im_seg_box(p, vec2( 0.00, -0.60), vec2(0.36, 0.10)), 0.0, 1.0);
+}
+float im_clock_0444(vec2 uv) {
+    vec2 q = (uv - vec2(0.5, 0.54)) * vec2(4.2, 5.2);
+    float d0 = im_digit0(q - vec2(-1.45, 0.0));
+    float d1 = im_digit4(q - vec2(-0.55, 0.0));
+    float col = im_seg_box(q, vec2(0.0, 0.22), vec2(0.09, 0.09)) +
+                im_seg_box(q, vec2(0.0,-0.22), vec2(0.09, 0.09));
+    float d2 = im_digit4(q - vec2( 0.55, 0.0));
+    float d3 = im_digit4(q - vec2( 1.45, 0.0));
+    return clamp(d0 + d1 + col + d2 + d3, 0.0, 1.0);
 }
 
 void main() {
@@ -1189,8 +1259,25 @@ void main() {
     float h1 = im_hash(wseed);
     float h2 = im_hash(wseed + vec2(19.3, 41.9));
     float h3 = im_hash(wseed + vec2(73.1, 11.7));
+    float h_anom = im_hash(wseed + vec2(211.7, 97.1));
+
+    // Stage 1+ Subtle Interior Mapping Anomaly Window Selector (~1.5%..3.2% when uAnomalyLevel > 0.20)
+    int win_anom = 0;
+    if (uAnomalyLevel > 0.20) {
+        float prob = mix(0.015, 0.042, clamp((uAnomalyLevel - 0.20) / 0.75, 0.0, 1.0));
+        if (h_anom < prob) {
+            float sub = fract(h_anom * 97.3);
+            if (sub < 0.30)      win_anom = 1; // Upside-down room (ceiling light on floor!)
+            else if (sub < 0.60) win_anom = 2; // Frozen glowing crimson "04:44" clock
+            else if (sub < 0.85) win_anom = 3; // Motionless tall dark silhouette staring out
+            else                 win_anom = 4; // Look-back blackout corridor wave
+        }
+    }
 
     vec2 pane_uv = vec2((cell_uv.x - 0.075) / 0.850, (cell_uv.y - 0.145) / 0.780);
+    if (win_anom == 1) {
+        pane_uv.y = 1.0 - pane_uv.y; // Invert room vertically!
+    }
 
     // Ray-Box Interior Mapping: intersect view ray against unit room box [-1,1] x [-1,1] x [0, depth]
     float depth = mix(0.95, 1.55, h2);
@@ -1247,6 +1334,25 @@ void main() {
     float lit_gain = mix(mix(0.42, 0.18, uNightMix), mix(1.06, 1.24, uNightMix), is_lit) * pulse;
     vec3 interior_lit = room_rgb * light_tint * lit_gain;
 
+    // Apply Stage 1+ Interior Mapping Anomaly overlays cleanly inside the glass pane
+    if (win_anom == 2) {
+        // Darkened room with unmistakable glowing crimson "04:44" clock!
+        float clk = im_clock_0444(pane_uv);
+        interior_lit = mix(interior_lit * 0.24, vec3(1.18, 0.14, 0.22), clk);
+    } else if (win_anom == 3) {
+        // Motionless dark humanoid silhouette standing directly behind the lit glass
+        float head = 1.0 - smoothstep(0.09, 0.11, length((pane_uv - vec2(0.50, 0.66)) * vec2(1.0, 1.2)));
+        float torso = step(abs(pane_uv.x - 0.50), 0.16) * step(pane_uv.y, 0.56) * step(0.04, pane_uv.y);
+        float sil = clamp(max(head, torso), 0.0, 1.0);
+        interior_lit = mix(max(interior_lit, vec3(0.68, 0.76, 0.88)), vec3(0.04, 0.03, 0.07), sil);
+    } else if (win_anom == 4) {
+        // Look-back blackout wave: snaps abruptly dark depending on camera viewing azimuth!
+        float look_dot = dot(normalize(uCamFwd.xz + vec2(1e-4)), normalize(N.xz + vec2(1e-4)));
+        if (look_dot < -0.15) {
+            interior_lit *= 0.06;
+        }
+    }
+
     // Procedural Venetian blinds pulled down randomly at the top of ~40% of windows (distance-filtered: zero shimmer!)
     float blind_cov = (h2 > 0.58) ? mix(0.14, 0.42, fract(h2 * 7.31)) : 0.0;
     if (pane_uv.y > 1.0 - blind_cov) {
@@ -1270,7 +1376,86 @@ void main() {
                    + uLightColor * glass_spec;
 
     vec3 final_rgb = mix(glass_rgb, uSkyColor * 0.95, aerial);
+    if (uAnomalyLevel >= 0.45) {
+        // Stage 2+ 3D-to-2D cool cyan-violet architectural shift on skyline
+        float st = smoothstep(0.45, 0.85, uAnomalyLevel);
+        final_rgb = mix(final_rgb, final_rgb * vec3(0.84, 0.90, 1.14) + vec3(0.02, 0.04, 0.09), st * 0.62);
+    }
     FragColor = vec4(final_rgb * clamp(uLightLevel, 0.25, 1.0), 1.0);
+}
+)GLSL";
+
+// -----------------------------------------------------------------------------
+// 4f. Conditional Stage 2+ Uncanny 3D-to-2D Post-Processing Shader
+//     - Bypassed completely (fbo = 0, zero GPU cost) when anomaly_level < 0.45!
+//     - Fullscreen triangle via gl_VertexID (GLSL 330 Core & 300 ES standard!)
+//     - Sobel ink edges + radial RGB chromatic aberration + comic halftone vignette
+// -----------------------------------------------------------------------------
+inline constexpr const char* kPostVertBody = R"GLSL(
+out vec2 vUv;
+
+void main() {
+    vec2 pos = vec2(
+        (gl_VertexID == 1) ? 3.0 : -1.0,
+        (gl_VertexID == 2) ? 3.0 : -1.0
+    );
+    vUv = pos * 0.5 + 0.5;
+    gl_Position = vec4(pos, 0.0, 1.0);
+}
+)GLSL";
+
+inline constexpr const char* kPostFragBody = R"GLSL(
+in vec2 vUv;
+
+uniform sampler2D uSceneTex;
+uniform vec2 uTexelSize;
+uniform float uAnomalyLevel;
+uniform float uZoneProx;
+uniform float uTime;
+uniform float uDawnMix;
+
+out vec4 FragColor;
+
+float post_luma(vec3 c) {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+}
+
+void main() {
+    float eff = clamp(smoothstep(0.42, 0.88, uAnomalyLevel) + uZoneProx * 0.32, 0.0, 1.0) * (1.0 - clamp(uDawnMix, 0.0, 1.0));
+    vec2 from_c = vUv - vec2(0.5);
+    float rad = length(from_c);
+
+    // 1. Subtle radial RGB chromatic aberration (1.4..3.2 px near screen corners)
+    vec2 ca_off = from_c * uTexelSize * (eff * (4.5 + 2.5 * uZoneProx));
+    float r_ch = texture(uSceneTex, clamp(vUv + ca_off, vec2(0.001), vec2(0.999))).r;
+    float g_ch = texture(uSceneTex, vUv).g;
+    float b_ch = texture(uSceneTex, clamp(vUv - ca_off, vec2(0.001), vec2(0.999))).b;
+    vec3 col = vec3(r_ch, g_ch, b_ch);
+
+    // 2. Crisp 3x3 Sobel luminance ink edges (2D graphic-novel / uncanny comic linework!)
+    vec2 tx = uTexelSize * 1.15;
+    float tl = post_luma(texture(uSceneTex, vUv + vec2(-tx.x,  tx.y)).rgb);
+    float tc = post_luma(texture(uSceneTex, vUv + vec2( 0.0,   tx.y)).rgb);
+    float tr = post_luma(texture(uSceneTex, vUv + vec2( tx.x,  tx.y)).rgb);
+    float ml = post_luma(texture(uSceneTex, vUv + vec2(-tx.x,  0.0 )).rgb);
+    float mr = post_luma(texture(uSceneTex, vUv + vec2( tx.x,  0.0 )).rgb);
+    float bl = post_luma(texture(uSceneTex, vUv + vec2(-tx.x, -tx.y)).rgb);
+    float bc = post_luma(texture(uSceneTex, vUv + vec2( 0.0,  -tx.y)).rgb);
+    float br = post_luma(texture(uSceneTex, vUv + vec2( tx.x, -tx.y)).rgb);
+    float gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
+    float gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
+    float edge = smoothstep(0.18, 0.44, sqrt(gx * gx + gy * gy));
+    col = mix(col, vec3(0.09, 0.07, 0.20), edge * eff * 0.52);
+
+    // 3. Comic halftone vignette + subtle dreamlike cyan-violet periphery tint
+    vec2 dot_uv = fract(gl_FragCoord.xy * 0.18) - vec2(0.5);
+    float dot_mask = 1.0 - smoothstep(0.24, 0.36, length(dot_uv));
+    float vig = smoothstep(0.38, 0.84, rad);
+    col = mix(col, col * vec3(0.74, 0.78, 0.96) - vec3(0.06, 0.05, 0.10) * dot_mask, vig * eff * 0.48);
+
+    // Subtle heartbeat pulse near peak anomaly
+    float pulse = 0.015 * sin(uTime * 3.2) * eff * vig;
+    FragColor = vec4(clamp(col + vec3(pulse * 0.4, pulse * 0.5, pulse), 0.0, 1.0), 1.0);
 }
 )GLSL";
 

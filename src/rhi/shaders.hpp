@@ -1444,8 +1444,8 @@ void main() {
     float br = post_luma(texture(uSceneTex, vUv + vec2( tx.x, -tx.y)).rgb);
     float gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
     float gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
-    float edge = smoothstep(0.18, 0.44, sqrt(gx * gx + gy * gy));
-    col = mix(col, vec3(0.09, 0.07, 0.20), edge * eff * 0.52);
+    float edge = smoothstep(0.28, 0.56, sqrt(gx * gx + gy * gy));
+    col = mix(col, vec3(0.09, 0.07, 0.20), edge * eff * 0.46);
 
     // 3. Comic halftone vignette + subtle dreamlike cyan-violet periphery tint
     vec2 dot_uv = fract(gl_FragCoord.xy * 0.18) - vec2(0.5);

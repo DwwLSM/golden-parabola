@@ -587,6 +587,7 @@
     <div class="card-box" style="text-align:center;max-width:660px;pointer-events:auto;border-color:#ffd766;background:rgba(22,18,24,0.84);">
       <h3 id="dawn-title" style="color:#ffd86b;justify-content:center;font-size:17px;margin-bottom:8px;">8 号出口 · 真正的黄金抛物线</h3>
       <p id="dawn-caption" style="font-size:15px;line-height:1.55;color:#fff6e6;margin:0 0 12px 0;font-weight:600;"></p>
+      <button id="btn-dawn-launch" class="btn btn-gold" style="display:none;" onclick="gpCall('gp_web_trigger_interact')">划出黄金抛物线 / Cast Golden Parabola</button>
       <button id="btn-dawn-next" class="btn btn-gold" style="display:none;" onclick="nextRound()">迎着朝阳回到城市</button>
     </div>
   </div>
@@ -1660,6 +1661,11 @@
                             : '莉莉丝：“七道都市异闻都已被你看穿。按 [Space] 或点击，朝着日出划出真正的黄金抛物线吧。”');
             }
             document.getElementById('dawn-caption').textContent = dcap;
+            const dLaunch = document.getElementById('btn-dawn-launch');
+            if (dLaunch) {
+              dLaunch.style.display = (!data.dawn_parabola_active && !data.dawn_epilogue_ready) ? 'inline-block' : 'none';
+              dLaunch.textContent = isEnD ? 'Cast Golden Parabola [Space]' : (isTwD ? '劃出黃金拋物線 [Space]' : '划出黄金抛物线 [Space]');
+            }
             const dBtn = document.getElementById('btn-dawn-next');
             if (dBtn) {
               dBtn.style.display = data.dawn_epilogue_ready ? 'inline-block' : 'none';

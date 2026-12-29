@@ -4431,7 +4431,7 @@ private:
         }
 
         if (!snap_.dawn_parabola_active) {
-            if ((pulse || primary_click || interact) && snap_.dawn_elapsed_sec >= 0.45f) {
+            if ((pulse || primary_click || interact) && snap_.dawn_elapsed_sec >= 0.15f) {
                 snap_.dawn_parabola_active = true;
                 snap_.dawn_parabola_progress = 0.0f;
                 cues.ascension_chime = true;

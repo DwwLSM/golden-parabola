@@ -1734,9 +1734,9 @@ try {
   await waitFrames(page, 5);
   await moveMega3D(-1.2, 0.0, 9.4, 0.48, 0.06, '46_urban_circuit_uncanny_city.png');
 
-  // Hidden Seven Deadly Sins Clue Vignette (Gluttony alley vending spill) + Lilith Succubus Cameo!
-  await moveMega3D(0.4, 0.0, 34.8, -1.55, -0.10, '47_urban_circuit_clue_vignette.png');
-  await moveMega3D(0.0, 4.40, 12.2, 0.0, -0.04, '48_urban_circuit_succubus_cameo.png');
+  // Hidden Seven Deadly Sins Clue Vignette (Gluttony alley vending spill facing -X) + Lilith Succubus Cameo on Overpass!
+  await moveMega3D(0.8, 0.0, 34.8, Math.PI * 0.5, -0.14, '47_urban_circuit_clue_vignette.png');
+  await moveMega3D(-3.6, 4.40, 15.5, -Math.PI * 0.5, -0.04, '48_urban_circuit_succubus_cameo.png');
 
   // Discover all 7 Seven Deadly Sins clues & verify Codex "Urban Anomalies" tab!
   for (let ci = 0; ci < 7; ++ci) {
@@ -1761,10 +1761,9 @@ try {
 
   // Group 4: Dawn Exit 8 Ascension Finale (golden coastal overpass + Lilith farewell + luminous golden parabola!)
   await page.evaluate(() => window.Module._gp_web_trigger_dawn_ascension());
-  await page.waitForTimeout(550);
-  await page.keyboard.press('Space');
-  await page.waitForTimeout(950);
-  await waitFrames(page, 4);
+  await waitFrames(page, 8);
+  await page.evaluate(() => window.Module._gp_web_trigger_interact());
+  await waitFrames(page, 14);
   const dawnHud = await page.evaluate(() => ({
     beat: window.__gpLastHud?.beat,
     dawnMix: window.__gpLastHud?.dawn_mix,

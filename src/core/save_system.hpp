@@ -68,6 +68,9 @@ struct SaveData {
     std::vector<std::string> unlocked_skin_ids{"skin_amber_gold", "skin_clear_water"};
     std::vector<std::string> discovered_anomaly_ids;
     std::vector<std::string> unlocked_achievement_ids;
+    std::vector<std::string> discovered_urban_clue_ids;
+    uint32_t urban_sin_actions{0};
+    bool dawn_ascension_completed{false};
     SaveSettings settings{};
     GhostMark last_wipeout_ghost{};
 
@@ -81,6 +84,11 @@ struct SaveData {
     bool unlock_drink(std::string_view id) { return add_unique(unlocked_drink_ids, id); }
     bool discover_anomaly(std::string_view id) { return add_unique(discovered_anomaly_ids, id); }
     bool unlock_achievement(std::string_view id) { return add_unique(unlocked_achievement_ids, id); }
+    bool discover_urban_clue(std::string_view id) { return add_unique(discovered_urban_clue_ids, id); }
+
+    [[nodiscard]] bool has_urban_clue(std::string_view id) const noexcept {
+        return std::find(discovered_urban_clue_ids.begin(), discovered_urban_clue_ids.end(), id) != discovered_urban_clue_ids.end();
+    }
 
     [[nodiscard]] bool has_drink(std::string_view id) const noexcept {
         return std::find(unlocked_drink_ids.begin(), unlocked_drink_ids.end(), id) != unlocked_drink_ids.end();
@@ -99,6 +107,9 @@ struct SaveData {
     j["unlocked_skin_ids"] = s.unlocked_skin_ids;
     j["discovered_anomaly_ids"] = s.discovered_anomaly_ids;
     j["unlocked_achievement_ids"] = s.unlocked_achievement_ids;
+    j["discovered_urban_clue_ids"] = s.discovered_urban_clue_ids;
+    j["urban_sin_actions"] = s.urban_sin_actions;
+    j["dawn_ascension_completed"] = s.dawn_ascension_completed;
 
     j["settings"] = {
         {"locale", s.settings.locale},
@@ -174,6 +185,11 @@ inline void migrate_save_json(nlohmann::json& j) {
     read_str_vec("unlocked_skin_ids", out.unlocked_skin_ids);
     read_str_vec("discovered_anomaly_ids", out.discovered_anomaly_ids);
     read_str_vec("unlocked_achievement_ids", out.unlocked_achievement_ids);
+    read_str_vec("discovered_urban_clue_ids", out.discovered_urban_clue_ids);
+    if (j.contains("urban_sin_actions") && j["urban_sin_actions"].is_number_unsigned())
+        out.urban_sin_actions = j["urban_sin_actions"].get<uint32_t>();
+    if (j.contains("dawn_ascension_completed") && j["dawn_ascension_completed"].is_boolean())
+        out.dawn_ascension_completed = j["dawn_ascension_completed"].get<bool>();
 
     if (j.contains("settings") && j["settings"].is_object()) {
         const auto& st = j["settings"];

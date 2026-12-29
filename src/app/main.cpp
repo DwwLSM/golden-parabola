@@ -26,6 +26,7 @@
 #include "app/platform_bridge.hpp"
 #include "app/school_graphics.hpp"
 #include "app/ui_overlay.hpp"
+#include "app/urban_circuit/urban_circuit_builder.hpp"
 #include "audio/audio_engine.hpp"
 #include "core/config_loader.hpp"
 #include "core/game_session.hpp"
@@ -119,6 +120,22 @@ struct AppState {
     gp::ExteriorEdition cached_mega_edition{gp::ExteriorEdition::Classic};
     uint64_t cached_mega_seed{0ULL};
     gp::SchoolTimeMood cached_mega_school_mood{gp::SchoolTimeMood::SunlitAfternoon};
+    // 5th Venue "Urban Circuit" + Sleek Arcade Race Car + Dawn Coastal Overpass + Lilith Succubus
+    std::array<gp::rhi::MeshHandle, kMaxMegaChunks> mesh_urban_chunks{};
+    std::array<gp::app::mega_venues::Aabb3, kMaxMegaChunks> urban_chunk_aabbs{};
+    std::array<float, kMaxMegaChunks> urban_chunk_gloss{};
+    std::array<gp::app::mega_venues::MegaChunkPass, kMaxMegaChunks> urban_chunk_pass{};
+    std::size_t urban_chunk_count{0};
+    gp::rhi::TextureHandle tex_urban_signage_atlas{};
+    gp::rhi::MeshHandle mesh_car_chassis{};
+    gp::rhi::MeshHandle mesh_car_headlights{};
+    gp::rhi::MeshHandle mesh_car_brakelights{};
+    gp::rhi::MeshHandle mesh_car_wheel{};
+    gp::rhi::MeshHandle mesh_dawn_overpass{};
+    gp::rhi::MeshHandle mesh_succubus_guide{};
+    bool urban_built{false};
+    uint64_t cached_urban_seed{0ULL};
+    uint32_t last_drift_emit_seq{0u};
     gp::rhi::MeshHandle mesh_school_panels{};
     gp::rhi::MeshHandle mesh_school_glass{};
     gp::rhi::MeshHandle mesh_school_fan{};
@@ -488,6 +505,65 @@ void ensure_mega_venue_assets(AppState& app, const gp::ExteriorVenueSpec& ev) {
     app.cached_mega_school_mood = ev.school_mood;
 }
 
+void ensure_succubus_guide_assets(AppState& app) {
+    if (!app.tex_succubus_face.valid()) {
+        const auto sf_img = gp::app::bunny_head::generate_anime_face_texture(gp::app::succubus::face_recipe());
+        app.tex_succubus_face = app.rhi.create_texture_rgba8(sf_img.width, sf_img.height, sf_img.pixels.data(), true);
+    }
+    if (!app.mesh_succubus_guide.valid()) {
+        if (const auto* spec = gp::app::CharacterRegistry::find("succubus_anomaly")) {
+            gp::app::CharacterBuildContext ctx{};
+            const auto md = gp::app::CharacterRegistry::build_mesh(*spec, ctx);
+            if (!md.indices.empty()) {
+                app.mesh_succubus_guide = app.rhi.create_static_mesh(md.vertices, md.indices);
+            }
+        }
+    }
+    if (!app.mesh_dawn_overpass.valid()) {
+        const auto dm = gp::app::urban_circuit::build_dawn_overpass_mesh();
+        app.mesh_dawn_overpass = app.rhi.create_static_mesh(dm.vertices, dm.indices);
+    }
+}
+
+void ensure_urban_circuit_assets(AppState& app, const gp::ExteriorVenueSpec& ev, uint64_t seed) {
+    ensure_succubus_guide_assets(app);
+    if (!app.tex_interior_map_atlas.valid()) {
+        const auto im = gp::app::mega_venues::generate_interior_mapping_atlas();
+        app.tex_interior_map_atlas = app.rhi.create_texture_rgba8(im.width, im.height, im.pixels.data(), true);
+    }
+    if (!app.tex_urban_signage_atlas.valid()) {
+        const auto st = gp::app::urban_circuit::generate_urban_signage_atlas();
+        app.tex_urban_signage_atlas = app.rhi.create_texture_rgba8(st.width, st.height, st.pixels.data(), true);
+    }
+    if (!app.mesh_car_chassis.valid()) {
+        const auto car = gp::app::urban_circuit::build_arcade_race_car_meshes();
+        app.mesh_car_chassis     = app.rhi.create_static_mesh(car.chassis_body.vertices, car.chassis_body.indices);
+        app.mesh_car_headlights  = app.rhi.create_static_mesh(car.headlights.vertices, car.headlights.indices);
+        app.mesh_car_brakelights = app.rhi.create_static_mesh(car.brake_lights.vertices, car.brake_lights.indices);
+        app.mesh_car_wheel       = app.rhi.create_static_mesh(car.wheel.vertices, car.wheel.indices);
+    }
+    if (app.urban_built && app.cached_urban_seed == seed) return;
+
+    const auto bundle = gp::app::urban_circuit::build_urban_circuit_bundle(ev, seed);
+    app.mega_sky_color = bundle.sky_color;
+    app.mega_skyline_night_mix = bundle.skyline_night_mix;
+    app.urban_chunk_count = std::min(bundle.chunks.size(), AppState::kMaxMegaChunks);
+    for (std::size_t ci = 0; ci < app.urban_chunk_count; ++ci) {
+        const auto& ch = bundle.chunks[ci];
+        app.urban_chunk_aabbs[ci] = ch.local_aabb;
+        app.urban_chunk_gloss[ci] = ch.glossiness;
+        app.urban_chunk_pass[ci] = ch.pass;
+        if (ch.mesh.indices.empty()) continue;
+        if (app.mesh_urban_chunks[ci].valid()) {
+            app.rhi.replace_static_mesh(app.mesh_urban_chunks[ci], ch.mesh.vertices, ch.mesh.indices);
+        } else {
+            app.mesh_urban_chunks[ci] = app.rhi.create_static_mesh(ch.mesh.vertices, ch.mesh.indices);
+        }
+    }
+    app.urban_built = true;
+    app.cached_urban_seed = seed;
+}
+
 void apply_active_theme(AppState& app) {
     const auto& theme = app.session.current_theme();
     const auto& rnd = app.session.current_round();
@@ -547,6 +623,8 @@ void apply_active_theme(AppState& app) {
             replace(app.mesh_exterior_venue, gp::app::build_exterior_venue_mesh(rnd.exterior_venue));
             if (ev_cur.kind == gp::ExteriorVenueKind::ComicCon) {
                 ensure_comic_con_assets(app);
+            } else if (ev_cur.kind == gp::ExteriorVenueKind::UrbanCircuit) {
+                ensure_urban_circuit_assets(app, ev_cur, rnd.seed);
             } else if (ev_cur.kind == gp::ExteriorVenueKind::School90s) {
                 replace(app.mesh_school_glass, gp::app::build_school_glass_mesh(ev_cur.school_mood));
                 const auto atlas = gp::app::school_gfx::generate_school_atlas(
@@ -686,8 +764,14 @@ void poll_events(AppState& app) {
                     if (cur_beat != gp::GameBeat::Aiming) {
                         app.frame_input.interact_pressed = true;
                     }
+                } else if (sc == SDL_SCANCODE_F) {
+                    if (cur_beat == gp::GameBeat::Lobby) {
+                        app.frame_input.vehicle_toggle_pressed = true;
+                    }
                 } else if (sc == SDL_SCANCODE_R) {
-                    if (cur_beat == gp::GameBeat::Lobby || cur_beat == gp::GameBeat::Approach) {
+                    if (cur_beat == gp::GameBeat::Lobby && app.session.snapshot().in_vehicle) {
+                        app.frame_input.vehicle_reset_pressed = true;
+                    } else if (cur_beat == gp::GameBeat::Lobby || cur_beat == gp::GameBeat::Approach) {
                         app.frame_input.rush_pressed = true;
                     }
                 } else if (sc == SDL_SCANCODE_M) {
@@ -1199,6 +1283,94 @@ void render_scene(AppState& app, int w, int h, float dt) {
         return;
     }
 
+    // Special Scene Branch: Exit 8 Dawn Ascension Finale ("The True Golden Parabola")!
+    if (sn.beat == gp::GameBeat::DawnAscension) {
+        ensure_succubus_guide_assets(app);
+        // Warm golden-rose sunrise coastal sky — zero uncanny distortion, pure luminous serenity!
+        app.rhi.begin_frame(w, h, {0.98f, 0.72f, 0.44f, 1.0f});
+
+        const float cp = std::cos(sn.player_pitch);
+        const gp::Vec3 dawn_eye{0.0f, 1.62f, -0.45f};
+        const gp::Vec3 dawn_fwd{std::sin(sn.player_yaw) * cp, std::sin(sn.player_pitch), -std::cos(sn.player_yaw) * cp};
+        const gp::Vec3 dawn_look = dawn_eye + dawn_fwd;
+        const gp::Vec3 d_right = gp::normalize_safe(gp::cross(dawn_fwd, {0.0f, 1.0f, 0.0f}), {1.0f, 0.0f, 0.0f});
+        const gp::Vec3 d_up    = gp::normalize_safe(gp::cross(d_right, dawn_fwd), {0.0f, 1.0f, 0.0f});
+
+        const float aspect = static_cast<float>(w) / static_cast<float>(h > 0 ? h : 1);
+        const gp::Mat4 proj = gp::Mat4::perspective(62.0f * gp::kDegToRad, aspect, 0.05f, 320.0f);
+        const gp::Mat4 view = gp::Mat4::look_at(dawn_eye, dawn_look, {0.0f, 1.0f, 0.0f});
+
+        gp::rhi::SceneUniforms u{};
+        u.view_proj = proj * view;
+        u.model = gp::Mat4::identity();
+        u.cam_pos = dawn_eye;
+        u.light_dir = gp::normalize_safe({0.12f, 0.36f, -0.92f}, {0.0f, 1.0f, -1.0f});
+        u.light_color = {1.00f, 0.90f, 0.70f};
+        u.ambient_color = {0.56f, 0.44f, 0.38f};
+        u.emergency_green = {1.00f, 0.84f, 0.34f};
+        u.light_level = 1.0f;
+        u.time_sec = app.time_sec;
+        u.glossiness = 0.28f;
+        u.highlight_boost = 0.0f;
+
+        if (app.mesh_dawn_overpass.valid()) {
+            app.rhi.draw_scene_mesh(app.mesh_dawn_overpass, u);
+        }
+
+        // Lilith standing peacefully beside the coastal guardrail bidding farewell in the sunrise glow
+        if (app.mesh_succubus_guide.valid()) {
+            const float gentle_sway = 0.025f * std::sin(app.time_sec * 1.4f);
+            u.model = gp::Mat4::translate(sn.succubus_pos) * gp::Mat4::rotate_y(sn.succubus_yaw + gentle_sway);
+            u.glossiness = 0.52f;
+            app.rhi.draw_bunny_mesh(app.mesh_succubus_guide, app.tex_succubus_face, app.tex_bunny_face_sdf, u, true);
+        }
+
+        // Luminous unhurried Golden Parabola arcing majestically over the coastal guardrail into the sunrise sea!
+        if (sn.dawn_parabola_active) {
+            gp::StreamChain dawn_chain{};
+            const float prog = gp::clamp_val(sn.dawn_parabola_progress, 0.05f, 1.0f);
+            constexpr uint32_t kN = 48u;
+            dawn_chain.active_count = kN;
+            for (uint32_t i = 0; i < kN; ++i) {
+                const float t = (static_cast<float>(i) / static_cast<float>(kN - 1u)) * prog;
+                const float z = -0.70f - t * 14.5f;
+                const float y = 1.04f + 2.45f * t - 4.40f * t * t;
+                const float x = 0.14f * std::sin(t * 2.4f + app.time_sec * 1.6f);
+                dawn_chain.nodes[i].pos = {x, y, z};
+                dawn_chain.nodes[i].vel = {0.0f, 2.45f - 8.80f * t, -14.5f};
+                dawn_chain.nodes[i].age = t * 1.2f;
+                dawn_chain.nodes[i].radius = 0.026f + 0.018f * std::sin(t * gp::kPi);
+            }
+            const gp::Vec4 gold_tint{1.00f, 0.88f, 0.34f, 0.96f};
+            app.ribbon_primary.build(dawn_chain, {1.0f, 1.0f, 1.0f, 1.0f}, app.time_sec, 1.0f);
+            app.rhi.update_dynamic_mesh(app.mesh_stream_primary, app.ribbon_primary.vertices(), app.ribbon_primary.indices());
+            u.model = gp::Mat4::identity();
+            app.rhi.draw_fluid_mesh(app.mesh_stream_primary, u, gold_tint, false, 0.95f);
+
+            app.particle_emit_accum += dt;
+            if (app.particle_emit_accum >= 0.05f) {
+                app.particle_emit_accum = 0.0f;
+                const auto& tip = dawn_chain.nodes[kN - 1u].pos;
+                app.particles.emit_impact(tip, {0.0f, 1.0f, 0.0f}, gp::HitZone::BonusRing, gold_tint);
+            }
+        }
+        app.particles.update_and_build(dt, d_right, d_up, dawn_fwd);
+        if (!app.particles.indices().empty()) {
+            app.rhi.update_dynamic_mesh(app.mesh_particles, app.particles.vertices(), app.particles.indices());
+            u.model = gp::Mat4::identity();
+            app.rhi.draw_particle_mesh(app.mesh_particles, u);
+        }
+
+#if !defined(__EMSCRIPTEN__)
+        const auto ui_actions = app.desktop_ui.render(
+            app.rhi, app.session, app.loc, app.ui_ptr, w, h, app.fullscreen, app.time_sec);
+        process_desktop_ui_actions(app, ui_actions);
+#endif
+        app.rhi.end_frame();
+        SDL_GL_SwapWindow(app.window);
+        return;
+    }
+
     const auto& fp = rnd.floor_plan;
     const gp::Vec4 bg_col = sn.sound_light_dark
         ? gp::Vec4{0.03f, 0.05f, 0.04f, 1.0f}
@@ -1261,6 +1433,14 @@ void render_scene(AppState& app, int w, int h, float dt) {
         target_eye  = fp.door_pose.to_world({0.0f, 1.68f, -3.15f});
         target_look = fp.door_pose.to_world({0.0f, 1.18f,  0.00f});
         target_fov = 64.0f;
+    } else if (sn.beat == gp::GameBeat::Lobby && sn.in_vehicle && sn.car_present) {
+        // Crisp 3rd-Person Spring Chase Camera trailing behind the sleek Anime Sports Coupe!
+        const gp::Vec3 cfwd{std::sin(sn.car_world_yaw), 0.0f, std::cos(sn.car_world_yaw)};
+        const float spd_t = gp::clamp_val(std::fabs(sn.car_speed) / 27.5f, 0.0f, 1.0f);
+        target_eye = sn.car_world_pos - cfwd * (5.6f + spd_t * 1.1f) +
+                     gp::Vec3{shake_x * 1.8f, 2.35f + shake_y * 1.5f, 0.0f};
+        target_look = sn.car_world_pos + cfwd * 4.2f + gp::Vec3{0.0f, 0.95f, 0.0f};
+        target_fov = 66.0f + spd_t * 12.5f;
     } else {
         const float cp = std::cos(sn.player_pitch);
         target_look = target_eye + gp::Vec3{
@@ -1276,7 +1456,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
     }
     const bool direct_cam =
         (sn.beat == gp::GameBeat::Aiming || sn.beat == gp::GameBeat::FinalDrop ||
-         (sn.beat == gp::GameBeat::Lobby && app.station_return_timer <= 0.0f));
+         (sn.beat == gp::GameBeat::Lobby && !sn.in_vehicle && app.station_return_timer <= 0.0f));
     if (!app.cam_initialized || direct_cam) {
         // Zero-lag 1:1 direct camera orientation during Aiming, FinalDrop, and free-look Lobby roaming;
         // preserve smooth FOV transitions (Bullet Time / Rush) and station-only easing!
@@ -1364,6 +1544,13 @@ void render_scene(AppState& app, int w, int h, float dt) {
             u.light_color = {0.98f, 0.99f, 1.00f};
             u.light_level = 1.0f;
             u.glossiness = 0.28f;
+        } else if (ev.kind == gp::ExteriorVenueKind::UrbanCircuit) {
+            // NTE-inspired crisp late-afternoon modern city daylight (shifts seamlessly in Phase 4 when anomaly rises!)
+            u.light_dir = fp.door_pose.dir_to_world(gp::normalize_safe({0.42f, 0.76f, -0.48f}, {0.0f, 1.0f, 0.0f}));
+            u.ambient_color = {0.44f, 0.48f, 0.56f};
+            u.light_color = {0.98f, 0.96f, 0.92f};
+            u.light_level = 1.0f;
+            u.glossiness = 0.26f;
         } else {
             if (ev.is_mega_edition() && ev.mega_accent_palette == 0u) {
                 // Twilight Blue-Hour Skyscraper Mood
@@ -1476,6 +1663,83 @@ void render_scene(AppState& app, int w, int h, float dt) {
             u.spine_sway_z = 1.0f;
             u.model = door_frame_mat;
             u.highlight_boost = 0.0f;
+        } else if (ev.kind == gp::ExteriorVenueKind::UrbanCircuit) {
+            ensure_urban_circuit_assets(app, ev, rnd.seed);
+            const auto frustum = gp::app::mega_venues::Frustum6::extract(u.view_proj);
+            // 1. Opaque roads, street props & 7 Seven Deadly Sins clue vignettes
+            for (std::size_t ci = 0; ci < app.urban_chunk_count; ++ci) {
+                if (app.urban_chunk_pass[ci] != gp::app::mega_venues::MegaChunkPass::OpaqueScene) continue;
+                if (!app.mesh_urban_chunks[ci].valid()) continue;
+                const auto wb = app.urban_chunk_aabbs[ci].transformed(fp.door_pose);
+                if (!frustum.intersects_aabb(wb, 3.0f)) continue;
+                u.glossiness = app.urban_chunk_gloss[ci];
+                app.rhi.draw_scene_mesh(app.mesh_urban_chunks[ci], u);
+            }
+            // 2. Interior Mapping Skyscraper Skyline (4 inner blocks + 16 outer towers!)
+            for (std::size_t ci = 0; ci < app.urban_chunk_count; ++ci) {
+                if (app.urban_chunk_pass[ci] != gp::app::mega_venues::MegaChunkPass::InteriorMappingSkyline) continue;
+                if (!app.mesh_urban_chunks[ci].valid() || !app.tex_interior_map_atlas.valid()) continue;
+                app.rhi.draw_interior_mapping_mesh(
+                    app.mesh_urban_chunks[ci], app.tex_interior_map_atlas, u,
+                    app.mega_sky_color, app.mega_skyline_night_mix);
+            }
+            // 3. Textured Urban Neon Storefront & Highway Signage (supports Phase 4 micro-flicker!)
+            for (std::size_t ci = 0; ci < app.urban_chunk_count; ++ci) {
+                if (app.urban_chunk_pass[ci] != gp::app::mega_venues::MegaChunkPass::TexturedSignage) continue;
+                if (!app.mesh_urban_chunks[ci].valid() || !app.tex_urban_signage_atlas.valid()) continue;
+                u.glossiness = 0.12f;
+                app.rhi.draw_textured_3d_mesh(app.mesh_urban_chunks[ci], app.tex_urban_signage_atlas, u);
+            }
+            // 4. Drivable Sleek Anime Sports Coupe (chassis w/ spring roll & pitch + 4 steering/spinning 5-spoke wheels!)
+            if (sn.car_present && app.mesh_car_chassis.valid()) {
+                const bool chov = (!sn.in_vehicle && sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::RaceCar);
+                const gp::Mat4 car_base = gp::Mat4::translate(sn.car_world_pos) * gp::Mat4::rotate_y(sn.car_world_yaw);
+                const gp::Mat4 body_m = car_base * gp::Mat4::rotate_x(sn.car_body_pitch) * gp::Mat4::rotate_z(sn.car_body_roll);
+                u.model = body_m;
+                u.glossiness = 0.86f;
+                u.highlight_boost = chov ? (pulse_hl * 0.55f) : 0.0f;
+                app.rhi.draw_scene_mesh(app.mesh_car_chassis, u);
+                u.highlight_boost = sn.car_headlights ? 0.95f : 0.0f;
+                app.rhi.draw_scene_mesh(app.mesh_car_headlights, u);
+                u.highlight_boost = sn.car_braking ? 1.45f : 0.35f;
+                app.rhi.draw_scene_mesh(app.mesh_car_brakelights, u);
+                u.highlight_boost = 0.0f;
+                u.glossiness = 0.45f;
+                // 4 animated wheels (front wheels turn with steer_angle; all 4 spin with wheel_spin!)
+                struct WOff { float x, z; bool front; };
+                const WOff woffs[4] = {
+                    {-0.90f,  1.34f, true}, { 0.90f,  1.34f, true},
+                    {-0.90f, -1.32f, false},{ 0.90f, -1.32f, false}
+                };
+                for (const auto& wo : woffs) {
+                    const float sy_w = wo.front ? sn.car_steer_angle : 0.0f;
+                    u.model = car_base * gp::Mat4::translate({wo.x, 0.34f, wo.z}) *
+                              gp::Mat4::rotate_y(sy_w) * gp::Mat4::rotate_x(sn.car_wheel_spin);
+                    app.rhi.draw_scene_mesh(app.mesh_car_wheel, u);
+                }
+                // Tire drift smoke particles when handbrake powersliding!
+                if (sn.car_drift_emit_seq != app.last_drift_emit_seq) {
+                    app.last_drift_emit_seq = sn.car_drift_emit_seq;
+                    const gp::Vec3 cfwd{std::sin(sn.car_world_yaw), 0.0f, std::cos(sn.car_world_yaw)};
+                    const gp::Vec3 crgt{-std::cos(sn.car_world_yaw), 0.0f, std::sin(sn.car_world_yaw)};
+                    const gp::Vec4 smoke_c{0.88f, 0.90f, 0.95f, 0.78f};
+                    app.particles.emit_impact(sn.car_world_pos - cfwd * 1.45f - crgt * 0.85f + gp::Vec3{0.0f, 0.14f, 0.0f},
+                                              {0.0f, 1.0f, 0.0f}, gp::HitZone::SilentSide, smoke_c);
+                    app.particles.emit_impact(sn.car_world_pos - cfwd * 1.45f + crgt * 0.85f + gp::Vec3{0.0f, 0.14f, 0.0f},
+                                              {0.0f, 1.0f, 0.0f}, gp::HitZone::SilentSide, smoke_c);
+                }
+            }
+            // 5. Stage 2+ Lilith (Succubus Urban Anomaly) Sightline Cameo!
+            if (sn.succubus_present && app.mesh_succubus_guide.valid()) {
+                const bool shov = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::SuccubusGuide);
+                const float sway = sn.succubus_talking ? 0.0f : (0.025f * std::sin(app.time_sec * 1.7f));
+                u.model = gp::Mat4::translate(sn.succubus_pos) * gp::Mat4::rotate_y(sn.succubus_yaw + sway);
+                u.glossiness = 0.56f;
+                u.highlight_boost = shov ? (pulse_hl * 0.55f) : 0.0f;
+                app.rhi.draw_bunny_mesh(app.mesh_succubus_guide, app.tex_succubus_face, app.tex_bunny_face_sdf, u, true);
+                u.highlight_boost = 0.0f;
+            }
+            u.model = door_frame_mat;
         } else {
             app.rhi.draw_scene_mesh(app.mesh_exterior_venue, u);
         }
@@ -1610,6 +1874,15 @@ void render_scene(AppState& app, int w, int h, float dt) {
                 u.glossiness = 0.88f;
                 u.highlight_boost = 0.0f;
                 app.rhi.draw_scene_mesh(app.mesh_comic_con_chunks[kTransIdx], u, true);
+            }
+        } else if (ev.kind == gp::ExteriorVenueKind::UrbanCircuit) {
+            u.model = door_frame_mat;
+            u.glossiness = 0.72f;
+            u.highlight_boost = 0.0f;
+            for (std::size_t ci = 0; ci < app.urban_chunk_count; ++ci) {
+                if (app.urban_chunk_pass[ci] != gp::app::mega_venues::MegaChunkPass::TranslucentScene) continue;
+                if (!app.mesh_urban_chunks[ci].valid()) continue;
+                app.rhi.draw_scene_mesh(app.mesh_urban_chunks[ci], u, true);
             }
         }
 

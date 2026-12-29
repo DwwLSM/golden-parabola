@@ -79,7 +79,11 @@ enum class OneShotKind : uint8_t {
     PickupExtension,
     BunnyGirlChime,
     HandDryerBlast,
-    LockerCreak
+    LockerCreak,
+    CarDoorThud,
+    CarSpeedBump,
+    ClueDiscover,
+    AscensionChime
 };
 
 class ProceduralAudioEngine {
@@ -155,6 +159,11 @@ public:
             else if (snap.lobby_door_open) club_bass = 0.34f;
         }
         nightclub_bass_.store(club_bass, std::memory_order_relaxed);
+        car_active_.store((snap.in_vehicle && snap.car_present) ? 1u : 0u, std::memory_order_relaxed);
+        car_rpm_.store(clamp_val(snap.car_rpm_norm, 0.0f, 1.0f), std::memory_order_relaxed);
+        car_drift_.store(clamp_val(snap.car_drift_intensity, 0.0f, 1.0f), std::memory_order_relaxed);
+        car_radio_static_.store(snap.car_radio_static ? 1u : 0u, std::memory_order_relaxed);
+        dawn_mode_.store((snap.beat == GameBeat::DawnAscension || snap.dawn_mix > 0.5f) ? 1u : 0u, std::memory_order_relaxed);
 
         if (cues.cough_triggered)          trigger(OneShotKind::Cough);
         if (cues.sneeze_telegraph_started) trigger(OneShotKind::SneezeTelegraph);
@@ -192,6 +201,10 @@ public:
         if (cues.bunny_girl_chime)         trigger(OneShotKind::BunnyGirlChime);
         if (cues.hand_dryer_blast)         trigger(OneShotKind::HandDryerBlast);
         if (cues.locker_creak)             trigger(OneShotKind::LockerCreak);
+        if (cues.car_door_thud)            trigger(OneShotKind::CarDoorThud);
+        if (cues.car_speed_bump)           trigger(OneShotKind::CarSpeedBump);
+        if (cues.clue_discovered)          trigger(OneShotKind::ClueDiscover);
+        if (cues.ascension_chime)          trigger(OneShotKind::AscensionChime);
         if (cues.piano_note_midi >= static_cast<uint8_t>(kPianoMidiMin) &&
             cues.piano_note_midi <= static_cast<uint8_t>(kPianoMidiMax)) {
             trigger_piano_note(cues.piano_note_midi, cues.piano_note_velocity > 0u ? cues.piano_note_velocity : 110u);
@@ -261,6 +274,11 @@ private:
         const uint32_t speaker_trk = speaker_track_.load(std::memory_order_relaxed) % 3u;
         const float rev_scale = room_reverb_scale_.load(std::memory_order_relaxed);
         const float club_bass_t = nightclub_bass_.load(std::memory_order_relaxed);
+        const bool car_on = (car_active_.load(std::memory_order_relaxed) != 0u);
+        const float car_rpm = car_rpm_.load(std::memory_order_relaxed);
+        const float car_drift = car_drift_.load(std::memory_order_relaxed);
+        const bool radio_static_on = (car_radio_static_.load(std::memory_order_relaxed) != 0u);
+        const bool dawn_on = (dawn_mode_.load(std::memory_order_relaxed) != 0u);
 
         if (wed_mode != prev_wedding_music_) {
             prev_wedding_music_ = wed_mode;
@@ -321,6 +339,10 @@ private:
                     case OneShotKind::BunnyGirlChime:  v.duration = 0.36f; break;
                     case OneShotKind::HandDryerBlast:  v.duration = 0.95f; break;
                     case OneShotKind::LockerCreak:     v.duration = 0.28f; break;
+                    case OneShotKind::CarDoorThud:     v.duration = 0.22f; break;
+                    case OneShotKind::CarSpeedBump:    v.duration = 0.26f; break;
+                    case OneShotKind::ClueDiscover:    v.duration = 0.72f; break;
+                    case OneShotKind::AscensionChime:  v.duration = 1.40f; break;
                     default:                           v.duration = 0.24f; break;
                 }
             }
@@ -339,9 +361,27 @@ private:
             s_splash_ += (splash_t - s_splash_) * 0.004f;
             s_mask_ += (mask_t - s_mask_) * 0.003f;
 
-            // 1. BGM Bus: Wedding Chapel Pipe Organ (Mendelssohn Wedding March / 50% Chopin Funeral March) OR Restroom Muzak
+            // 1. BGM Bus: Dawn Coastal Sunrise OR Wedding Organ OR PA Speaker OR Institutional Muzak
             float bus_bgm = 0.0f;
-            if (wed_mode != WeddingMusicState::Off) {
+            if (dawn_on) {
+                // Peaceful Exit 8 Dawn Ascension: warm coastal ocean surf + gentle sunrise major-7th piano arpeggio!
+                lp_ocean_ += (n - lp_ocean_) * 0.018f;
+                const float swell = 0.45f + 0.55f * std::sin(bgm_time_ * 0.42f);
+                const float ocean = lp_ocean_ * swell * 0.22f;
+                static constexpr float kDawnArp[8] = {
+                    261.63f, 329.63f, 392.00f, 493.88f, 523.25f, 493.88f, 392.00f, 329.63f
+                };
+                const float step_pos = bgm_time_ * 1.45f;
+                const std::size_t idx = static_cast<std::size_t>(step_pos) & 7u;
+                const float frac = step_pos - std::floor(step_pos);
+                const float p_env = (frac < 0.03f ? (frac / 0.03f) : 1.0f) * std::exp(-frac * 2.6f);
+                const float fp = kDawnArp[idx];
+                const float piano = (std::sin(bgm_time_ * fp * kTwoPi) * 0.65f +
+                                     std::sin(bgm_time_ * fp * 2.0f * kTwoPi) * 0.22f) * p_env * 0.14f;
+                const float pad = (std::sin(bgm_time_ * 130.81f * kTwoPi) * 0.055f +
+                                   std::sin(bgm_time_ * 196.00f * kTwoPi) * 0.040f);
+                bus_bgm = (ocean + piano + pad) * std::fmax(0.45f, v_bgm);
+            } else if (wed_mode != WeddingMusicState::Off) {
                 wedding_music_time_ += inv_sr;
                 if (wed_mode == WeddingMusicState::WeddingMarch) {
                     // Cheerful Mendelssohn-style Wedding March (triplets + bright celebratory pipe organ!)
@@ -655,6 +695,36 @@ private:
                         sample = (clank + creak) * env;
                         break;
                     }
+                    case OneShotKind::CarDoorThud: {
+                        // Solid sports-coupe door latch thump!
+                        const float f = 118.0f * std::exp(-v.time * 16.0f) + 38.0f;
+                        sample = (std::sin(v.time * f * kTwoPi) * 0.42f + n * (v.time < 0.025f ? 0.24f : 0.02f)) * env * env;
+                        break;
+                    }
+                    case OneShotKind::CarSpeedBump: {
+                        // Dual-axle suspension thump-thump!
+                        const float t2 = (v.time > 0.085f) ? (v.time - 0.085f) : v.time;
+                        const float thump = std::sin(t2 * 92.0f * kTwoPi) * std::exp(-t2 * 22.0f) * 0.42f;
+                        sample = thump * env;
+                        break;
+                    }
+                    case OneShotKind::ClueDiscover: {
+                        // Eerie-crystalline 3-note Urban Anomaly chime (D5 -> A5 -> C#6)
+                        const float f = (v.time < 0.18f) ? 587.33f : ((v.time < 0.38f) ? 880.00f : 1108.73f);
+                        sample = (std::sin(v.time * f * kTwoPi) * 0.24f + std::sin(v.time * f * 2.0f * kTwoPi) * 0.10f) * env;
+                        break;
+                    }
+                    case OneShotKind::AscensionChime: {
+                        // Luminous warm sunrise C-major-9 harmonic swell!
+                        const float attack = (v.time < 0.12f) ? (v.time / 0.12f) : 1.0f;
+                        const float chord =
+                            std::sin(v.time * 523.25f * kTwoPi) * 0.36f +
+                            std::sin(v.time * 659.25f * kTwoPi) * 0.28f +
+                            std::sin(v.time * 783.99f * kTwoPi) * 0.22f +
+                            std::sin(v.time * 1174.66f * kTwoPi) * 0.16f;
+                        sample = chord * attack * env * 0.30f;
+                        break;
+                    }
                     default:
                         sample = std::sin(v.time * 520.0f * kTwoPi) * env * 0.18f;
                         break;
@@ -688,6 +758,28 @@ private:
             }
             bus_piano *= std::fmax(0.55f, v_sfx);
 
+            // 5b. Sports Coupe Engine, Tire Drift Screech & Stage 1+ Radio Static Bus
+            float bus_car = 0.0f;
+            if (car_on) {
+                const float eng_f = 58.0f + car_rpm * 195.0f;
+                car_phase_ += eng_f * inv_sr * kTwoPi;
+                if (car_phase_ > kTwoPi * 1024.0f) car_phase_ -= kTwoPi * 1024.0f;
+                const float eng =
+                    std::sin(car_phase_) * 0.45f +
+                    std::sin(car_phase_ * 2.0f) * 0.32f +
+                    std::sin(car_phase_ * 3.0f) * 0.16f +
+                    std::sin(car_phase_ * 0.5f) * 0.20f;
+                bus_car += eng * (0.075f + 0.095f * car_rpm) * v_sfx;
+                if (car_drift > 0.08f) {
+                    const float screech = (std::sin(bgm_time_ * (980.0f + 180.0f * car_drift) * kTwoPi) * 0.45f +
+                                           hp_hiss * 0.55f) * car_drift * 0.18f * v_sfx;
+                    bus_car += screech;
+                }
+                if (radio_static_on) {
+                    bus_car += hp_hiss * 0.12f * v_sfx;
+                }
+            }
+
             // Tiled-restroom stereo delay tap scaled by FloorPlanSpec reverb_scale (boomy NarrowCorridor vs airy OpenScenic!)
             const float wet_in = bus_piano + bus_fluid * 0.20f * rev_scale + (speaker_on ? bus_bgm * 0.35f : 0.0f);
             const float tap_l = reverb_buf_[(reverb_cursor_ + kReverbBufSize - 1960u) & (kReverbBufSize - 1u)];
@@ -698,7 +790,7 @@ private:
             reverb_cursor_ = (reverb_cursor_ + 1u) & (kReverbBufSize - 1u);
 
             // Simple tiled-room stereo mix + soft limiter
-            const float mono_env = bus_bgm + bus_mask + bus_ui + bus_piano;
+            const float mono_env = bus_bgm + bus_mask + bus_ui + bus_piano + bus_car;
             const float l = std::tanh((mono_env + tap_l * wet_out + bus_fluid * pan_l * 1.4f) * master);
             const float r = std::tanh((mono_env + tap_r * wet_out + bus_fluid * pan_r * 1.4f) * master);
             out[i * 2 + 0] = l;
@@ -727,6 +819,11 @@ private:
     std::atomic<uint32_t> speaker_track_{0};
     std::atomic<float> room_reverb_scale_{1.0f};
     std::atomic<float> nightclub_bass_{0.0f};
+    std::atomic<uint32_t> car_active_{0};
+    std::atomic<float> car_rpm_{0.0f};
+    std::atomic<float> car_drift_{0.0f};
+    std::atomic<uint32_t> car_radio_static_{0};
+    std::atomic<uint32_t> dawn_mode_{0};
 
     std::atomic<uint32_t> trigger_cursor_{0};
     std::array<std::atomic<uint32_t>, kMaxVoices> pending_triggers_{};
@@ -749,6 +846,8 @@ private:
     float lp_hiss_{0.0f};
     float lp_splash_{0.0f};
     float lp_mask_{0.0f};
+    float lp_ocean_{0.0f};
+    float car_phase_{0.0f};
 };
 
 } // namespace gp::audio

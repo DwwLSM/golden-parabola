@@ -175,11 +175,18 @@ inline T read_or(const nlohmann::json& j, const char* key, T def) {
             ThemeEnvironmentWeights{0.36f, 0.38f, 0.18f, 0.08f, 0.70f, 0.16f, 0.14f, 0.09f, 0.24f, 0.10f, 0.14f, 0.58f, 0.56f, 0.06f, 0.22f, 0.78f}
         },
         RestroomTheme{
-            "cyber_nightclub_v1", "theme.cyber_nightclub_v1.name", 0.18f,
+            "cyber_nightclub_v1", "theme.cyber_nightclub_v1.name", 0.15f,
             {0.24f, 0.27f, 0.44f}, {0.18f, 0.36f, 0.46f}, {0.15f, 0.17f, 0.26f},
             {0.86f, 0.92f, 0.99f}, {0.64f, 0.78f, 0.94f}, {0.64f, 0.90f, 1.0f},
             {0.28f, 0.15f, 0.38f}, {0.06f, 0.05f, 0.11f}, {0.98f, 0.22f, 0.72f}, {1.0f, 0.86f, 0.18f},
             ThemeEnvironmentWeights{0.40f, 0.05f, 0.15f, 0.40f, 0.74f, 0.13f, 0.13f, 0.06f, 0.18f, 0.08f, 0.08f, 0.10f, 0.24f, 0.56f, 0.42f, 0.26f}
+        },
+        RestroomTheme{
+            "urban_circuit_v1", "theme.urban_circuit_v1.name", 0.22f,
+            {0.78f, 0.82f, 0.86f}, {0.62f, 0.72f, 0.80f}, {0.42f, 0.45f, 0.49f},
+            {0.95f, 0.96f, 0.98f}, {0.72f, 0.78f, 0.86f}, {0.96f, 0.94f, 0.98f},
+            {0.26f, 0.28f, 0.34f}, {0.14f, 0.17f, 0.24f}, {0.14f, 0.94f, 0.58f}, {1.0f, 0.80f, 0.16f},
+            ThemeEnvironmentWeights{0.50f, 0.08f, 0.16f, 0.26f, 0.72f, 0.14f, 0.14f, 0.06f, 0.16f, 0.10f, 0.08f, 0.18f, 0.32f, 0.28f, 0.42f, 0.28f}
         }
     };
     cfg.props = {

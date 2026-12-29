@@ -337,6 +337,8 @@ struct SemanticInputFrame {
     bool pulse_pressed{false};      // Space / Gamepad A / Touch tap: cough light, final drop, QTE, rush, push door
     bool secondary_pressed{false};  // RMB / Pull door / Alt interact
     bool interact_pressed{false};   // E key: interact with fixture OR open PianoRhythm on piano
+    bool vehicle_toggle_pressed{false}; // F key (or mobile Enter/Exit Car button)
+    bool vehicle_reset_pressed{false};  // R key: unstuck/upright car on nearest avenue centerline
     bool primary_click_pressed{false}; // LMB in Lobby: strikes individual piano key directly OR interacts with station
     bool rush_pressed{false};       // Rush sprint to selected urinal
     bool pause_pressed{false};      // Esc / Pause button

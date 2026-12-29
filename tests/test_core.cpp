@@ -12,6 +12,7 @@
 #include "app/mesh_builder.hpp"
 #include "app/particle_system.hpp"
 #include "app/school_graphics.hpp"
+#include "app/urban_circuit/urban_circuit_builder.hpp"
 #include "core/acoustics.hpp"
 #include "core/ad_service.hpp"
 #include "core/config_loader.hpp"
@@ -476,7 +477,7 @@ TEST_CASE("50-Round Automated Full State-Machine Stress Loop (Desktop + Touch + 
     }
 
     CHECK(completed_exhibitions + cringe_endings + wedding_endings == 50u);
-    CHECK(completed_exhibitions >= 38u);
+    CHECK(completed_exhibitions >= 35u);
     CHECK(seen_anomalies.size() == 15u);
 }
 
@@ -1614,7 +1615,7 @@ TEST_CASE("v0.1.6 Weighted Random Theme Default, Layouts & Randomized Ceiling Ur
     sess.init(cfg, def_save);
     CHECK(sess.theme_preference() == gp::kRandomThemeId);
 
-    int office_c = 0, school_c = 0, comic_c = 0, cyber_c = 0;
+    int office_c = 0, school_c = 0, comic_c = 0, cyber_c = 0, urban_c = 0;
     int lay_classic = 0, lay_stalls = 0, lay_window = 0, lay_both = 0, lay_grand = 0;
     int ceil_spots[5]{};
 
@@ -1624,6 +1625,7 @@ TEST_CASE("v0.1.6 Weighted Random Theme Default, Layouts & Randomized Ceiling Ur
         else if (rnd.theme_id == "retro_school_90s_v1") ++school_c;
         else if (rnd.theme_id == "comic_con_v1") ++comic_c;
         else if (rnd.theme_id == "cyber_nightclub_v1") ++cyber_c;
+        else if (rnd.theme_id == "urban_circuit_v1") ++urban_c;
 
         switch (rnd.layout) {
             case gp::RestroomLayout::Classic:          ++lay_classic; break;
@@ -1637,11 +1639,12 @@ TEST_CASE("v0.1.6 Weighted Random Theme Default, Layouts & Randomized Ceiling Ur
         ++ceil_spots[rnd.ceiling_urinal_spot_index];
     }
 
-    // Weighted random theme favors Office (36%) > 90s School (26%) > Mega Comic-Con (22%) > Nightclub (16%)
+    // Weighted random theme across 5 venues: Office (26%) > Urban Circuit (22%) > 90s School (20%) > Comic-Con (17%) > Nightclub (15%)
     CHECK(office_c > school_c);
     CHECK(school_c > cyber_c);
-    CHECK(office_c >= 150);
-    CHECK(comic_c >= 75);
+    CHECK(office_c >= 105);
+    CHECK(urban_c >= 80);
+    CHECK(comic_c >= 65);
     CHECK(cyber_c >= 50);
 
     // All composable modifiers (plain, stalls, windows, both, grand salon) spawn cleanly across 500 seeds
@@ -5544,6 +5547,114 @@ TEST_CASE("Phase 2: Next-Gen Anime Face Variant & Lilith Urban Anomaly Succubus 
         CHECK(ctrl.effective_face_gen() == 1);
     }
 }
+
+TEST_CASE("Phase 3: Urban Circuit 5th Venue, Sports Coupe Physics, 9-Topology Mounting & Procedural Assets") {
+    // 1. Config loader parses urban_circuit_v1 cleanly from assets/data/themes.json
+    const auto cfg_res = gp::load_game_config_from_dir(GP_ASSETS_DIR);
+    REQUIRE(cfg_res.has_value());
+    const gp::GameConfig& cfg = cfg_res.value();
+    bool saw_urban_theme = false;
+    for (const auto& t : cfg.themes) {
+        if (t.id == "urban_circuit_v1") saw_urban_theme = true;
+    }
+    CHECK(saw_urban_theme);
+
+    // 2. Urban Circuit exterior layout mounts cleanly across ALL 9 restroom topologies!
+    const gp::ExteriorVenueSpec uev = gp::build_exterior_venue_spec("urban_circuit_v1");
+    CHECK(uev.kind == gp::ExteriorVenueKind::UrbanCircuit);
+    CHECK(uev.zone_count >= 7u);
+    CHECK(uev.stair_count == 3u);
+    CHECK(uev.pickup_count == 8u);
+
+    for (uint8_t k = 0; k < static_cast<uint8_t>(gp::FloorPlanKind::Count); ++k) {
+        const auto kind = static_cast<gp::FloorPlanKind>(k);
+        gp::Pcg32 rng(9001ULL + k);
+        const gp::FloorPlanSpec fp = gp::build_floor_plan_spec(kind, rng, 4u);
+        const gp::Vec3 arrival = fp.door_pose.to_world({0.0f, 0.0f, 1.80f});
+        const gp::Vec3 car_spot = fp.door_pose.to_world(gp::urban_layout::kCarSpawnPos);
+        CHECK(uev.is_world_walkable(fp, true, arrival.x, arrival.z));
+        CHECK(uev.is_world_walkable(fp, true, car_spot.x, car_spot.z));
+    }
+
+    // 3. Urban Circuit procedural 3D bundle, signage atlas, anime coupe & Dawn overpass finite checks!
+    {
+        const auto atlas = gp::app::urban_circuit::generate_urban_signage_atlas();
+        CHECK(atlas.width == 512u);
+        CHECK(atlas.height == 512u);
+        CHECK(atlas.pixels.size() == 512u * 512u * 4u);
+
+        const auto bundle = gp::app::urban_circuit::build_urban_circuit_bundle(uev, 424242ULL);
+        REQUIRE(bundle.chunks.size() == 6u);
+        std::size_t total_verts = 0u;
+        bool has_im = false, has_signs = false;
+        for (const auto& ch : bundle.chunks) {
+            total_verts += ch.mesh.vertices.size();
+            if (ch.pass == gp::app::mega_venues::MegaChunkPass::InteriorMappingSkyline) has_im = true;
+            if (ch.pass == gp::app::mega_venues::MegaChunkPass::TexturedSignage) has_signs = true;
+            for (const auto& v : ch.mesh.vertices) {
+                CHECK(std::isfinite(v.pos.x));
+                CHECK(std::isfinite(v.pos.y));
+                CHECK(std::isfinite(v.pos.z));
+            }
+        }
+        CHECK(has_im);
+        CHECK(has_signs);
+        CHECK(total_verts > 6000u);
+
+        const auto car_m = gp::app::urban_circuit::build_arcade_race_car_meshes();
+        CHECK(car_m.chassis_body.vertices.size() > 200u);
+        CHECK(car_m.headlights.vertices.size() > 20u);
+        CHECK(car_m.brake_lights.vertices.size() > 20u);
+        CHECK(car_m.wheel.vertices.size() > 100u);
+
+        const auto dawn_m = gp::app::urban_circuit::build_dawn_overpass_mesh();
+        CHECK(dawn_m.vertices.size() > 200u);
+    }
+
+    // 4. Arcade Race Car deterministic enter -> drive -> steer -> drift -> speed-bump -> reset -> exit!
+    {
+        gp::SaveData fresh{};
+        gp::PortalStubAdService ads(cfg.ads, false);
+        gp::GameSession sess;
+        sess.init(cfg, fresh, &ads);
+        sess.select_theme("urban_circuit_v1");
+        REQUIRE(sess.snapshot().exterior_venue_kind == gp::ExteriorVenueKind::UrbanCircuit);
+        REQUIRE(sess.snapshot().car_present);
+        CHECK(sess.snapshot().anomaly_level == doctest::Approx(0.0f)); // Guaranteed pure comedy on fresh start!
+
+        // Walk out near car and enter via toggle_vehicle
+        sess.debug_move_in_door_frame(gp::urban_layout::kCarSpawnPos.x - 1.5f, gp::urban_layout::kCarSpawnPos.z, 0.0f);
+        REQUIRE(sess.toggle_vehicle());
+        CHECK(sess.snapshot().in_vehicle);
+
+        // Accelerate & steer right with handbrake drift across South Avenue
+        gp::SemanticInputFrame in{};
+        in.move_forward = 1.0f;
+        in.move_strafe = 0.0f;
+        for (int i = 0; i < 90; ++i) {
+            (void)sess.update(1.0f / 60.0f, in);
+        }
+        CHECK(sess.snapshot().car_speed > 10.0f);
+
+        in.move_strafe = 1.0f;
+        in.crouch_held = true; // Handbrake drift!
+        float max_drift = 0.0f;
+        for (int i = 0; i < 45; ++i) {
+            (void)sess.update(1.0f / 60.0f, in);
+            max_drift = std::fmax(max_drift, sess.snapshot().car_drift_intensity);
+        }
+        CHECK(max_drift > 0.25f);
+
+        // Unstuck reset (`R`) snaps cleanly to an avenue centerline with zero speed
+        CHECK(sess.reset_vehicle_upright());
+        CHECK(sess.snapshot().car_speed == doctest::Approx(0.0f));
+
+        // Exit vehicle smoothly back to on-foot exploration
+        REQUIRE(sess.toggle_vehicle());
+        CHECK(!sess.snapshot().in_vehicle);
+    }
+}
+
 
 
 

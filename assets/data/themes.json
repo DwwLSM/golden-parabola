@@ -4,7 +4,7 @@
     {
       "id": "institutional_office_v1",
       "name_key": "theme.institutional_office_v1.name",
-      "random_weight": 0.36,
+      "random_weight": 0.26,
       "tile_primary_rgb": [0.76, 0.84, 0.78],
       "tile_secondary_rgb": [0.68, 0.77, 0.71],
       "floor_tile_rgb": [0.58, 0.62, 0.60],
@@ -43,7 +43,7 @@
     {
       "id": "retro_school_90s_v1",
       "name_key": "theme.retro_school_90s_v1.name",
-      "random_weight": 0.26,
+      "random_weight": 0.20,
       "tile_primary_rgb": [0.91, 0.84, 0.64],
       "tile_secondary_rgb": [0.64, 0.77, 0.66],
       "floor_tile_rgb": [0.66, 0.58, 0.48],
@@ -82,7 +82,7 @@
     {
       "id": "cyber_nightclub_v1",
       "name_key": "theme.cyber_nightclub_v1.name",
-      "random_weight": 0.16,
+      "random_weight": 0.15,
       "tile_primary_rgb": [0.24, 0.27, 0.44],
       "tile_secondary_rgb": [0.18, 0.36, 0.46],
       "floor_tile_rgb": [0.15, 0.17, 0.26],
@@ -121,7 +121,7 @@
     {
       "id": "comic_con_v1",
       "name_key": "theme.comic_con_v1.name",
-      "random_weight": 0.22,
+      "random_weight": 0.17,
       "tile_primary_rgb": [0.88, 0.91, 0.96],
       "tile_secondary_rgb": [0.34, 0.58, 0.84],
       "floor_tile_rgb": [0.56, 0.60, 0.67],
@@ -155,6 +155,45 @@
         "ice_cubes": 0.28,
         "urinal_cake": 0.46,
         "floor_tissues": 0.42
+      }
+    },
+    {
+      "id": "urban_circuit_v1",
+      "name_key": "theme.urban_circuit_v1.name",
+      "random_weight": 0.22,
+      "tile_primary_rgb": [0.80, 0.86, 0.90],
+      "tile_secondary_rgb": [0.24, 0.48, 0.62],
+      "floor_tile_rgb": [0.42, 0.46, 0.52],
+      "porcelain_rgb": [0.96, 0.98, 1.00],
+      "pipe_chrome_rgb": [0.76, 0.84, 0.90],
+      "fluorescent_light_rgb": [0.96, 0.98, 1.00],
+      "ambient_rgb": [0.30, 0.35, 0.42],
+      "bg_clear_rgb": [0.46, 0.68, 0.88],
+      "exit_emergency_rgb": [0.16, 0.96, 0.62],
+      "caution_sign_rgb": [1.00, 0.78, 0.16],
+      "urinal_style_weights": {
+        "standard_porcelain": 0.50,
+        "vintage_trough": 0.04,
+        "tall_or_low_mount": 0.14,
+        "stainless_steel": 0.32
+      },
+      "porcelain_size_weights": {
+        "classic": 0.72,
+        "compact": 0.14,
+        "oversized": 0.14
+      },
+      "condition_weights": {
+        "out_of_order_prob": 0.06,
+        "clogged_prob": 0.16,
+        "open_door_prob": 0.07,
+        "mopping_auntie_prob": 0.10
+      },
+      "prop_weights": {
+        "ballpoint_pen": 0.14,
+        "urinal_sticker": 0.38,
+        "ice_cubes": 0.26,
+        "urinal_cake": 0.48,
+        "floor_tissues": 0.28
       }
     }
   ]

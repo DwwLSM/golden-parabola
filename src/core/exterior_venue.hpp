@@ -43,7 +43,8 @@ enum class ExteriorVenueKind : uint8_t {
     Office = 0,
     School90s,
     Nightclub,
-    ComicCon
+    ComicCon,
+    UrbanCircuit
 };
 
 enum class ExteriorEdition : uint8_t {
@@ -62,7 +63,8 @@ enum class ExteriorEdition : uint8_t {
 }
 
 [[nodiscard]] constexpr const char* exterior_edition_loc_key(ExteriorVenueKind k, ExteriorEdition e) noexcept {
-    if (k == ExteriorVenueKind::ComicCon) return "venue.comic_con.mega";
+    if (k == ExteriorVenueKind::ComicCon)     return "venue.comic_con.mega";
+    if (k == ExteriorVenueKind::UrbanCircuit) return "venue.urban_circuit.name";
     if (k == ExteriorVenueKind::School90s) {
         if (e == ExteriorEdition::MegaA) return "venue.school.mega_a";
         if (e == ExteriorEdition::MegaB) return "venue.school.mega_b";
@@ -359,11 +361,12 @@ enum class BunnyEarPose : uint8_t {
 
 [[nodiscard]] constexpr const char* exterior_venue_id(ExteriorVenueKind k) noexcept {
     switch (k) {
-        case ExteriorVenueKind::School90s: return "school_90s";
-        case ExteriorVenueKind::Nightclub: return "nightclub";
-        case ExteriorVenueKind::ComicCon:  return "comic_con";
+        case ExteriorVenueKind::School90s:    return "school_90s";
+        case ExteriorVenueKind::Nightclub:    return "nightclub";
+        case ExteriorVenueKind::ComicCon:     return "comic_con";
+        case ExteriorVenueKind::UrbanCircuit: return "urban_circuit";
         case ExteriorVenueKind::Office:
-        default:                           return "office";
+        default:                              return "office";
     }
 }
 
@@ -371,6 +374,7 @@ enum class BunnyEarPose : uint8_t {
     if (theme_id == "retro_school_90s_v1") return ExteriorVenueKind::School90s;
     if (theme_id == "cyber_nightclub_v1")  return ExteriorVenueKind::Nightclub;
     if (theme_id == "comic_con_v1")        return ExteriorVenueKind::ComicCon;
+    if (theme_id == "urban_circuit_v1")    return ExteriorVenueKind::UrbanCircuit;
     return ExteriorVenueKind::Office;
 }
 
@@ -579,7 +583,9 @@ struct ExteriorVenueSpec {
     std::array<SchoolLockerSpec, kSchoolLockerCount> school_lockers{};
 
     [[nodiscard]] bool is_mega_edition() const noexcept {
-        return kind != ExteriorVenueKind::ComicCon && edition != ExteriorEdition::Classic;
+        return kind != ExteriorVenueKind::ComicCon &&
+               kind != ExteriorVenueKind::UrbanCircuit &&
+               edition != ExteriorEdition::Classic;
     }
 
     void add_zone(float min_x, float max_x, float min_z, float max_z,
@@ -891,10 +897,14 @@ namespace gp {
 {
     ExteriorVenueSpec v{};
     v.kind = exterior_venue_for_theme(theme_id);
-    v.edition = (v.kind == ExteriorVenueKind::ComicCon) ? ExteriorEdition::Classic : edition;
+    v.edition = (v.kind == ExteriorVenueKind::ComicCon || v.kind == ExteriorVenueKind::UrbanCircuit)
+        ? ExteriorEdition::Classic
+        : edition;
     v.mega_seed = mega_seed;
 
-    if (v.kind != ExteriorVenueKind::ComicCon && edition != ExteriorEdition::Classic) {
+    if (v.kind != ExteriorVenueKind::ComicCon &&
+        v.kind != ExteriorVenueKind::UrbanCircuit &&
+        edition != ExteriorEdition::Classic) {
         if (v.kind == ExteriorVenueKind::School90s) {
             detail_mega_layout::populate_mega_school_layout(v, edition, mega_seed);
         } else if (v.kind == ExteriorVenueKind::Nightclub) {
@@ -1683,6 +1693,191 @@ namespace gp {
                 p.primary_color = {0.22f, 0.94f, 0.72f, 1.0f};
                 p.accent_color  = {0.96f, 0.99f, 0.99f, 1.0f};
                 p.relief_drop = 0.26f;
+                v.add_pickup(p);
+            }
+            break;
+        }
+
+        case ExteriorVenueKind::UrbanCircuit: {
+            // =================================================================
+            // 5th VENUE: "URBAN CIRCUIT" (NTE / 异环-Inspired 120m x 116m Open City)
+            //   - Restroom Entry Plaza:       x in [-14, 14], z in [0.06, 9.60]
+            //   - Outer 4-Avenue Loop + Sidewalks:
+            //       South Ave: x in [-51, 51], z in [7.2, 24.4]
+            //       North Ave: x in [-51, 51], z in [76.6, 94.0]
+            //       West Blvd: x in [-51, -29.8], z in [7.2, 94.0]
+            //       East Blvd: x in [29.8, 51], z in [7.2, 94.0]
+            //   - Central Pedestrian Alleys (Cross cutting through inner block):
+            //       N-S Alley: x in [-5.8, 5.8], z in [23.0, 78.0]
+            //       E-W Alley: x in [-31.0, 31.0], z in [45.2, 55.8]
+            //   - Pedestrian Overpass over South Ave (y = 4.40m) + twin stairs
+            //   - Exit 8 Elevated Overpass Ramp: x in [-7.5, 7.5], z in [92.5, 114.0]
+            // =================================================================
+            v.ceiling_y = 48.0f; // Open sky!
+            v.add_zone(-14.0f,  14.0f,   0.06f,   9.80f, 0.0f, 48.0f); // Restroom Entry Plaza
+            v.add_zone(-51.0f,  51.0f,   7.20f,  24.40f, 0.0f, 48.0f); // South Avenue + Sidewalks
+            v.add_zone(-51.0f,  51.0f,  76.60f,  94.00f, 0.0f, 48.0f); // North Crosstown + Sidewalks
+            v.add_zone(-51.0f, -29.80f,  7.20f,  94.00f, 0.0f, 48.0f); // West Promenade + Sidewalks
+            v.add_zone( 29.80f, 51.0f,   7.20f,  94.00f, 0.0f, 48.0f); // East Boulevard + Sidewalks
+            v.add_zone( -5.80f,  5.80f, 23.00f,  78.00f, 0.0f, 48.0f); // Central N-S Pedestrian Alley
+            v.add_zone(-31.00f, 31.00f, 45.20f,  55.80f, 0.0f, 48.0f); // Central E-W Pedestrian Alley
+            v.add_zone(-15.60f, 15.60f, 13.70f,  17.30f, 4.40f, 48.0f); // South Ave Pedestrian Overpass Deck
+
+            // Connecting portals (zero wall-margin snags!)
+            v.add_portal(-12.0f, 12.0f,  6.5f, 10.5f, 0.0f, 48.0f);
+            v.add_portal( -5.4f,  5.4f, 22.0f, 25.5f, 0.0f, 48.0f);
+            v.add_portal( -5.4f,  5.4f, 75.5f, 79.0f, 0.0f, 48.0f);
+            v.add_portal(-32.0f,-28.5f, 45.8f, 55.2f, 0.0f, 48.0f);
+            v.add_portal( 28.5f, 32.0f, 45.8f, 55.2f, 0.0f, 48.0f);
+            v.add_portal( -6.8f,  6.8f, 91.5f, 94.6f, 0.0f, 48.0f);
+
+            // Walkable Stair Ramps: Pedestrian Overpass (West & East flights) + Exit 8 Overpass Ramp!
+            v.add_stair(-22.2f, -15.2f, 14.1f, 16.9f, 0.0f, 4.40f, false); // West Overpass Stair (up toward +X)
+            v.add_stair( 15.2f,  22.2f, 14.1f, 16.9f, 4.40f, 0.0f, false); // East Overpass Stair (down toward +X)
+            v.add_stair( -7.2f,   7.2f, 92.5f, 114.0f, 0.0f, 4.20f, true); // Exit 8 Elevated Overpass Ramp!
+
+            // Street-level landmark & density obstacles (doorway |x|<=2.4, z in [0.06, 9.0] strictly clear!)
+            v.add_obstacle(-50.8f, -47.4f, 31.5f, 42.5f, 4.4f); // 24H Convenience Store Building Shell
+            v.add_obstacle(-50.8f, -47.4f, 55.0f, 65.5f, 4.2f); // Neon Late-Night Ramen Shop
+            v.add_obstacle( 47.4f,  50.8f, 59.0f, 71.5f, 4.4f); // Retro Arcade Exterior Cabinet Bank
+            v.add_obstacle( 47.4f,  50.8f, 21.0f, 27.0f, 3.2f); // Bus Stop Shelter (East Ave)
+            v.add_obstacle( 25.2f,  29.5f, 71.8f, 75.8f, 3.2f); // Corner Pit-Stop Restroom Kiosk!
+            v.add_obstacle( 16.0f,  19.6f, 49.0f, 52.0f, 1.8f); // Greed Clue Fenced Coin Pit
+            v.add_obstacle(-19.4f, -16.4f, 49.4f, 51.6f, 2.4f); // Pride Clue Gilded Mirror Stall
+            v.add_obstacle( -5.2f,  -2.2f, 33.4f, 36.2f, 1.6f); // Gluttony Spilled Soda Can & Vending Pile
+
+            // Parked Static Street Cars (curbside visual storytelling — avenues stay wide & drivable!)
+            v.add_obstacle(-34.0f, -29.6f,  8.0f, 10.1f, 1.5f);
+            v.add_obstacle( 26.0f,  30.4f,  8.0f, 10.1f, 1.5f);
+            v.add_obstacle(-28.0f, -23.6f, 90.2f, 92.3f, 1.5f);
+            v.add_obstacle( 22.0f,  26.4f, 90.2f, 92.3f, 1.5f);
+            v.add_obstacle(-47.2f, -45.1f, 25.5f, 29.9f, 1.5f);
+            v.add_obstacle( 45.1f,  47.2f, 38.0f, 42.4f, 1.5f);
+
+            // Architectural wall boxes for crisp raycast occlusion & surface tissue sticking
+            v.add_wall_box({-14.0f, 0.0f, 0.04f}, { -0.55f, 4.0f, 0.08f});
+            v.add_wall_box({  0.55f, 0.0f, 0.04f}, { 14.0f, 4.0f, 0.08f});
+            v.add_wall_box({-29.8f, 0.0f, 24.4f}, { -5.8f, 24.0f, 45.2f}); // SW Inner Skyscraper Block
+            v.add_wall_box({  5.8f, 0.0f, 24.4f}, { 29.8f, 24.0f, 45.2f}); // SE Inner Skyscraper Block
+            v.add_wall_box({-29.8f, 0.0f, 55.8f}, { -5.8f, 24.0f, 76.6f}); // NW Inner Skyscraper Block
+            v.add_wall_box({  5.8f, 0.0f, 55.8f}, { 25.2f, 24.0f, 76.6f}); // NE Inner Skyscraper Block
+
+            // 8 Urban Circuit Wild Drinks & Hold-It Extension Pickups
+            {
+                ExteriorPickupSpec p{};
+                p.id = "urban_konbini_coffee";
+                p.name_key = "pickup.urban_konbini_coffee.name";
+                p.banter_key = "banter.pickup.urban_konbini_coffee";
+                p.category = ExteriorPickupCategory::WildDrink;
+                p.mesh_kind = ExteriorPickupMeshKind::CoffeeCup;
+                p.local_pos = {-46.80f, 0.96f, 36.80f}; // 24H Convenience Store window counter
+                p.primary_color = {0.26f, 0.16f, 0.10f, 1.0f};
+                p.accent_color  = {0.24f, 0.88f, 0.62f, 1.0f};
+                p.add_duration_scale = 0.36f;
+                p.add_score_mult = 0.34f;
+                p.hold_it_bump = 0.13f;
+                v.add_pickup(p);
+            }
+            {
+                ExteriorPickupSpec p{};
+                p.id = "urban_ramen_broth";
+                p.name_key = "pickup.urban_ramen_broth.name";
+                p.banter_key = "banter.pickup.urban_ramen_broth";
+                p.category = ExteriorPickupCategory::WildDrink;
+                p.mesh_kind = ExteriorPickupMeshKind::Thermos;
+                p.local_pos = {-46.80f, 0.96f, 60.20f}; // Neon Ramen Shop counter
+                p.primary_color = {0.92f, 0.44f, 0.14f, 1.0f};
+                p.accent_color  = {0.98f, 0.90f, 0.42f, 1.0f};
+                p.add_duration_scale = 0.52f;
+                p.add_score_mult = 0.28f;
+                p.hold_it_bump = 0.16f;
+                p.has_tint_override = true;
+                p.stream_tint = {0.98f, 0.68f, 0.20f, 0.95f};
+                v.add_pickup(p);
+            }
+            {
+                ExteriorPickupSpec p{};
+                p.id = "urban_arcade_energy";
+                p.name_key = "pickup.urban_arcade_energy.name";
+                p.banter_key = "banter.pickup.urban_arcade_energy";
+                p.category = ExteriorPickupCategory::WildDrink;
+                p.mesh_kind = ExteriorPickupMeshKind::SodaCan;
+                p.local_pos = {46.60f, 0.96f, 63.00f}; // Retro Arcade storefront
+                p.primary_color = {0.16f, 0.92f, 0.98f, 1.0f};
+                p.accent_color  = {0.98f, 0.22f, 0.72f, 1.0f};
+                p.add_duration_scale = 0.32f;
+                p.add_score_mult = 0.38f;
+                p.rhythm_combo_mult = 1.40f;
+                p.hold_it_bump = 0.11f;
+                p.has_tint_override = true;
+                p.stream_tint = {0.30f, 0.94f, 1.00f, 0.94f};
+                v.add_pickup(p);
+            }
+            {
+                ExteriorPickupSpec p{};
+                p.id = "urban_vending_spark";
+                p.name_key = "pickup.urban_vending_spark.name";
+                p.banter_key = "banter.pickup.urban_vending_spark";
+                p.category = ExteriorPickupCategory::WildDrink;
+                p.mesh_kind = ExteriorPickupMeshKind::GlassBottle;
+                p.local_pos = {-10.80f, 0.92f, 4.80f}; // Entry Plaza street vending
+                p.primary_color = {0.98f, 0.80f, 0.18f, 1.0f};
+                p.accent_color  = {0.98f, 0.98f, 0.96f, 1.0f};
+                p.add_duration_scale = 0.40f;
+                p.add_score_mult = 0.22f;
+                p.hold_it_bump = 0.12f;
+                v.add_pickup(p);
+            }
+            {
+                ExteriorPickupSpec p{};
+                p.id = "ext_urban_ice_towel";
+                p.name_key = "pickup.ext_urban_ice_towel.name";
+                p.banter_key = "banter.pickup.ext_urban_ice_towel";
+                p.category = ExteriorPickupCategory::HoldItRelief;
+                p.mesh_kind = ExteriorPickupMeshKind::IcePack;
+                p.local_pos = {-46.80f, 0.96f, 34.40f}; // 24H Convenience Store cooler
+                p.primary_color = {0.34f, 0.86f, 1.00f, 1.0f};
+                p.accent_color  = {0.96f, 0.99f, 1.00f, 1.0f};
+                p.relief_drop = 0.28f;
+                v.add_pickup(p);
+            }
+            {
+                ExteriorPickupSpec p{};
+                p.id = "ext_urban_bus_timetable";
+                p.name_key = "pickup.ext_urban_bus_timetable.name";
+                p.banter_key = "banter.pickup.ext_urban_bus_timetable";
+                p.category = ExteriorPickupCategory::HoldItPause;
+                p.mesh_kind = ExteriorPickupMeshKind::PaperBook;
+                p.local_pos = {46.60f, 0.95f, 24.00f}; // Bus Stop bench
+                p.primary_color = {0.98f, 0.78f, 0.18f, 1.0f};
+                p.accent_color  = {0.16f, 0.20f, 0.28f, 1.0f};
+                p.pause_seconds = 7.0f;
+                v.add_pickup(p);
+            }
+            {
+                ExteriorPickupSpec p{};
+                p.id = "ext_urban_mint_drops";
+                p.name_key = "pickup.ext_urban_mint_drops.name";
+                p.banter_key = "banter.pickup.ext_urban_mint_drops";
+                p.category = ExteriorPickupCategory::HoldItRelief;
+                p.mesh_kind = ExteriorPickupMeshKind::MintTin;
+                p.local_pos = {0.00f, 4.42f, 14.30f}; // Pedestrian Overpass bench
+                p.primary_color = {0.22f, 0.94f, 0.74f, 1.0f};
+                p.accent_color  = {0.98f, 0.99f, 1.00f, 1.0f};
+                p.relief_drop = 0.25f;
+                v.add_pickup(p);
+            }
+            {
+                ExteriorPickupSpec p{};
+                p.id = "ext_urban_seatbelt";
+                p.name_key = "pickup.ext_urban_seatbelt.name";
+                p.banter_key = "banter.pickup.ext_urban_seatbelt";
+                p.category = ExteriorPickupCategory::HoldItEndurance;
+                p.mesh_kind = ExteriorPickupMeshKind::BeltRoll;
+                p.local_pos = {10.40f, 0.88f, 4.80f}; // Entry Plaza curb kiosk
+                p.primary_color = {0.22f, 0.24f, 0.30f, 1.0f};
+                p.accent_color  = {0.98f, 0.30f, 0.24f, 1.0f};
+                p.rate_multiplier = 0.65f;
                 v.add_pickup(p);
             }
             break;

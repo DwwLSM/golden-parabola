@@ -92,7 +92,7 @@
 
 ---
 
-### Phase 3 — 5th Venue "Urban Circuit" Outdoor City & Drivable Arcade Race Car `[IN PROGRESS]`
+### Phase 3 — 5th Venue "Urban Circuit" Outdoor City & Drivable Arcade Race Car `[DONE]`
 
 **Files**: `assets/data/themes.json`, `src/core/config_loader.hpp`, `src/core/exterior_venue.hpp`, `src/core/urban_circuit.hpp` *(NEW)*, `src/core/input_semantics.hpp`, `src/core/game_session.hpp`, `src/app/urban_circuit/urban_circuit_builder.hpp` *(NEW)*, `src/app/urban_circuit/urban_circuit_builder.cpp` *(NEW)*, `src/audio/audio_engine.hpp`, `src/app/main.cpp`, `CMakeLists.txt`
 
@@ -126,7 +126,7 @@
 
 ---
 
-### Phase 4 — Progressive 3D-to-2D Uncanny Escalation (`anomaly_level`), 7 Hidden Clues, Codex Tab & Dawn Exit 8 Ascension `[PENDING]`
+### Phase 4 — Progressive 3D-to-2D Uncanny Escalation (`anomaly_level`), 7 Hidden Clues, Codex Tab & Dawn Exit 8 Ascension `[IN PROGRESS]`
 
 **Files**: `src/core/save_system.hpp`, `src/core/urban_circuit.hpp`, `src/core/game_session.hpp`, `src/rhi/rhi.hpp`, `src/rhi/rhi_gl.hpp`, `src/rhi/shaders.hpp`, `src/app/urban_circuit/urban_circuit_builder.cpp`, `src/app/ui_overlay.hpp`, `src/audio/audio_engine.hpp`, `src/app/main.cpp`, `web/index.html`
 

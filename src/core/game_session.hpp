@@ -40,6 +40,7 @@
 #include "run_generator.hpp"
 #include "save_system.hpp"
 #include "style_meter.hpp"
+#include "urban_circuit.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -64,7 +65,8 @@ enum class GameBeat : uint8_t {
     PausedPointerLost,  // Auto-pause on Esc / Pointer Lock loss during Aiming
     PausedMenu,         // Cohesive Esc pause menu (Lobby or Aiming)
     WeddingEnding,      // Secret "Restroom Romance" hand-holding exit & chapel ending
-    PianoRhythm         // 4-lane (D F J K) restroom piano rhythm mini-game
+    PianoRhythm,        // 4-lane (D F J K) restroom piano rhythm mini-game
+    DawnAscension       // Exit 8 True Golden Parabola sunrise coastal overpass finale
 };
 
 enum class LobbyTarget : uint8_t {
@@ -86,7 +88,11 @@ enum class LobbyTarget : uint8_t {
     SchoolNpc,
     HandDryer,
     SchoolLocker,
-    ComicConCoser
+    ComicConCoser,
+    RaceCar,
+    CornerRestroom,
+    UrbanClue,
+    SuccubusGuide
 };
 
 enum class CringeEndingType : uint8_t {
@@ -147,6 +153,10 @@ struct AudioCueEvents {
     bool bunny_girl_chime{false};
     bool hand_dryer_blast{false};
     bool locker_creak{false};
+    bool car_door_thud{false};
+    bool car_speed_bump{false};
+    bool clue_discovered{false};
+    bool ascension_chime{false};
 };
 
 struct SessionSnapshot {
@@ -377,6 +387,44 @@ struct SessionSnapshot {
     bool coser_reply_active{false};
     float coser_reply_timer{0.0f};
     int8_t coser_reply_slot{-1};
+
+    // Urban Circuit Drivable Arcade Race Car, Progressive Anomaly (0->1), 7 Clues, Succubus & Dawn Ascension
+    bool in_vehicle{false};
+    bool car_present{false};
+    Vec3 car_world_pos{};
+    float car_world_yaw{0.0f};
+    float car_speed{0.0f};
+    float car_steer_angle{0.0f};
+    float car_wheel_spin{0.0f};
+    float car_body_roll{0.0f};
+    float car_body_pitch{0.0f};
+    float car_drift_intensity{0.0f};
+    float car_rpm_norm{0.0f};
+    bool car_braking{false};
+    bool car_headlights{true};
+    bool car_radio_static{false};
+    const char* car_radio_key{""};
+    uint32_t car_drift_emit_seq{0};
+
+    float anomaly_level{0.0f};       // [0.0..1.0] (exact 0.0 on fresh start!)
+    float anomaly_zone_prox{0.0f};   // [0.0..1.0] proximity to clue site / Exit 8 mist
+    int anomaly_stage{0};            // 0=Normal, 1=Subtle, 2=3D->2D Uncanny, 3=Peak/Exit 8
+    uint8_t urban_clues_found_count{0};
+    bool exit8_unlocked{false};
+    int8_t hovered_urban_clue{-1};   // 0..6 when aiming at a Seven Deadly Sins clue vignette
+    bool succubus_present{false};
+    Vec3 succubus_pos{};
+    float succubus_yaw{0.0f};
+    bool succubus_talking{false};
+    bool succubus_reply_active{false};
+    float succubus_reply_timer{0.0f};
+
+    float dawn_mix{0.0f};            // [0..1] 1.0 during GameBeat::DawnAscension
+    float dawn_elapsed_sec{0.0f};
+    bool dawn_parabola_active{false};
+    float dawn_parabola_progress{0.0f};
+    bool dawn_epilogue_ready{false};
+    uint8_t dawn_farewell_line{0};
 
     // v0.1.12 Lobby / Exterior Hold-Shift Crouch State
     bool player_crouching{false};
@@ -1037,6 +1085,173 @@ public:
         snap_.player_outside_restroom = (lz > 0.06f);
         update_lobby_raycast();
     }
+
+    // =========================================================================
+    // Urban Circuit Drivable Arcade Race Car, 7 Clues, Succubus & Dawn Ascension
+    // =========================================================================
+    bool toggle_vehicle(AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby || !car_.present) return false;
+        const auto& fp = round_.floor_plan;
+        if (snap_.in_vehicle) {
+            snap_.in_vehicle = false;
+            car_.speed *= 0.25f;
+            car_.lateral_vel = 0.0f;
+            car_.drift_intensity = 0.0f;
+            snap_.car_radio_static = false;
+            snap_.car_radio_key = "";
+            const Vec3 exit_local = car_.driver_door_local_pos();
+            snap_.player_floor_y = exit_local.y;
+            snap_.player_pos = fp.door_pose.to_world({exit_local.x, exit_local.y + snap_.player_eye_height, exit_local.z});
+            snap_.player_outside_restroom = true;
+            sync_vehicle_snapshot();
+            if (out_cues) out_cues->car_door_thud = true;
+            else pending_car_door_cue_ = true;
+            return true;
+        }
+        // Check proximity to race car in door_pose local coordinates (generous 6.0m reach)
+        const Vec3 pl = fp.door_pose.to_local(snap_.player_pos);
+        const float dist_xz = std::hypot(pl.x - car_.local_pos.x, pl.z - car_.local_pos.z);
+        if (dist_xz > 6.5f && snap_.hovered_target != LobbyTarget::RaceCar) return false;
+        snap_.in_vehicle = true;
+        snap_.lobby_door_open = true;
+        snap_.player_outside_restroom = true;
+        sync_vehicle_snapshot();
+        if (out_cues) out_cues->car_door_thud = true;
+        else pending_car_door_cue_ = true;
+        emit_banter("banter.urban.car_enter", true);
+        return true;
+    }
+
+    bool reset_vehicle_upright() noexcept {
+        if (!car_.present) return false;
+        car_.reset_upright();
+        sync_vehicle_snapshot();
+        emit_banter("banter.urban.car_reset", true);
+        return true;
+    }
+
+    bool interact_corner_restroom(AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby || snap_.exterior_venue_kind != ExteriorVenueKind::UrbanCircuit) return false;
+        const auto& fp = round_.floor_plan;
+        if (snap_.in_vehicle) {
+            snap_.in_vehicle = false;
+            car_.speed = 0.0f;
+            car_.lateral_vel = 0.0f;
+            car_.drift_intensity = 0.0f;
+            sync_vehicle_snapshot();
+        }
+        snap_.player_floor_y = 0.0f;
+        snap_.player_floor_level = 1;
+        snap_.player_pos = {fp.spawn_pos.x, snap_.player_eye_height, fp.spawn_pos.z};
+        snap_.player_yaw = fp.spawn_yaw;
+        snap_.player_pitch = 0.0f;
+        snap_.player_outside_restroom = false;
+        if (out_cues) out_cues->door_clean_open = true;
+        else pending_door_toggle_cue_ = true;
+        emit_banter("banter.urban.corner_restroom", true);
+        return true;
+    }
+
+    bool discover_urban_clue_by_index(uint8_t idx, AudioCueEvents* out_cues = nullptr) {
+        if (idx >= kUrbanClueCount) return false;
+        const auto& clue = kUrbanClues[idx];
+        const bool newly_found = save_.discover_urban_clue(clue.id);
+        if (newly_found) {
+            score_float_ += 300.0;
+            snap_.score = static_cast<int64_t>(score_float_);
+            save_.dignity_coins += 15;
+            if (out_cues) out_cues->clue_discovered = true;
+            else pending_clue_cue_ = true;
+        } else {
+            if (out_cues) out_cues->qte_success = true;
+        }
+        refresh_anomaly_state();
+        emit_banter(clue.discover_banter_key, true);
+        return newly_found;
+    }
+
+    bool interact_succubus_guide(AudioCueEvents* out_cues = nullptr) {
+        if (snap_.beat != GameBeat::Lobby || !snap_.succubus_present) return false;
+        succubus_talking_timer_ = 6.5f;
+        snap_.succubus_talking = true;
+        const Vec3 to_p = snap_.player_pos - snap_.succubus_pos;
+        if (length_sq({to_p.x, 0.0f, to_p.z}) > 1e-4f) {
+            snap_.succubus_yaw = std::atan2(to_p.x, to_p.z);
+        }
+        const char* line_key = "banter.succubus.tease.0";
+        if (snap_.exit8_unlocked) {
+            line_key = "banter.succubus.exit8_ready";
+        } else {
+            // Hint playfully toward the first undiscovered Seven Deadly Sins clue!
+            static constexpr const char* kHintKeys[kUrbanClueCount] = {
+                "banter.succubus.hint.gluttony",
+                "banter.succubus.hint.greed",
+                "banter.succubus.hint.pride",
+                "banter.succubus.hint.wrath",
+                "banter.succubus.hint.sloth",
+                "banter.succubus.hint.envy",
+                "banter.succubus.hint.lust"
+            };
+            bool found_hint = false;
+            for (std::size_t i = 0; i < kUrbanClueCount; ++i) {
+                if (!save_.has_urban_clue(kUrbanClues[i].id)) {
+                    line_key = kHintKeys[i];
+                    found_hint = true;
+                    break;
+                }
+            }
+            if (!found_hint) line_key = "banter.succubus.tease.1";
+        }
+        emit_banter(line_key, true);
+        snap_.succubus_reply_active = true;
+        snap_.succubus_reply_timer = 5.5f;
+        if (out_cues) out_cues->bunny_girl_chime = true;
+        else pending_bunny_chime_cue_ = true;
+        return true;
+    }
+
+    bool reply_to_succubus_guide(AudioCueEvents* out_cues = nullptr) {
+        if (!snap_.succubus_reply_active || !snap_.succubus_present) return false;
+        snap_.succubus_reply_active = false;
+        snap_.succubus_reply_timer = 0.0f;
+        snap_.embarrassment = std::fmax(0.0f, snap_.embarrassment - 15.0f);
+        emit_banter("banter.succubus.reply.0", true);
+        if (out_cues) out_cues->bunny_girl_chime = true;
+        else pending_bunny_chime_cue_ = true;
+        return true;
+    }
+
+    void set_debug_anomaly_level(float lvl) noexcept {
+        debug_anomaly_override_ = (lvl < 0.0f) ? -1.0f : clamp_val(lvl, 0.0f, 1.0f);
+        refresh_anomaly_state();
+    }
+
+    void trigger_dawn_ascension(AudioCueEvents* out_cues = nullptr) noexcept {
+        snap_.in_vehicle = false;
+        car_.speed = 0.0f;
+        car_.lateral_vel = 0.0f;
+        car_.drift_intensity = 0.0f;
+        snap_.beat = GameBeat::DawnAscension;
+        snap_.dawn_mix = 1.0f;
+        snap_.dawn_elapsed_sec = 0.0f;
+        snap_.dawn_parabola_active = false;
+        snap_.dawn_parabola_progress = 0.0f;
+        snap_.dawn_epilogue_ready = false;
+        snap_.dawn_farewell_line = 0u;
+        snap_.embarrassment = 0.0f;
+        snap_.hold_it_tension = 0.0f;
+        snap_.player_pos = {0.0f, 1.62f, 0.0f};
+        snap_.player_yaw = 0.0f;
+        snap_.player_pitch = 0.06f;
+        snap_.succubus_present = true;
+        snap_.succubus_pos = {1.55f, 0.0f, -1.85f};
+        snap_.succubus_yaw = -0.58f;
+        if (out_cues) out_cues->ascension_chime = true;
+        else pending_ascension_cue_ = true;
+        emit_banter("banter.dawn.farewell.0", true);
+    }
+
+    [[nodiscard]] const ArcadeRaceCar& race_car() const noexcept { return car_; }
 
     void set_forced_venue_edition(int ed) noexcept {
         forced_venue_edition_ = (ed >= -1 && ed <= 2) ? ed : -1;
@@ -1762,6 +1977,18 @@ private:
             cues.locker_creak = true;
             pending_locker_creak_cue_ = false;
         }
+        if (pending_car_door_cue_) {
+            cues.car_door_thud = true;
+            pending_car_door_cue_ = false;
+        }
+        if (pending_clue_cue_) {
+            cues.clue_discovered = true;
+            pending_clue_cue_ = false;
+        }
+        if (pending_ascension_cue_) {
+            cues.ascension_chime = true;
+            pending_ascension_cue_ = false;
+        }
 
         switch (snap_.beat) {
             case GameBeat::Lobby:
@@ -1822,6 +2049,9 @@ private:
                 break;
             case GameBeat::WeddingEnding:
                 step_wedding_ending(dt, pulse, cues);
+                break;
+            case GameBeat::DawnAscension:
+                step_dawn_ascension(dt, in, pulse, primary_click, interact, first_substep, cues);
                 break;
             case GameBeat::PausedPointerLost:
             case GameBeat::PausedMenu:
@@ -2309,6 +2539,65 @@ private:
             }
         }
 
+        // 11. Urban Circuit: Drivable Race Car, Corner Pit-Stop Restroom, 7 Seven Deadly Sins Clues & Succubus Guide!
+        int8_t best_urban_clue = -1;
+        if (snap_.exterior_venue_kind == ExteriorVenueKind::UrbanCircuit) {
+            if (car_.present && !snap_.in_vehicle) {
+                const Vec3 cw = snap_.car_world_pos;
+                float ct = 0.0f;
+                if (ray_hits_aabb(snap_.player_pos, dir,
+                                  {cw.x - 2.35f, cw.y, cw.z - 2.35f},
+                                  {cw.x + 2.35f, cw.y + 1.55f, cw.z + 2.35f}, ct) &&
+                    ct < best_t && ct <= 6.2f) {
+                    best_t = ct;
+                    best = LobbyTarget::RaceCar;
+                    best_urinal = -1; best_stall = -1; best_piano_key = -1;
+                    best_pickup = -1; best_school_npc = -1; best_locker = -1; best_coser = -1;
+                }
+            }
+            {
+                const Vec3 cr = fp.door_pose.to_world(urban_layout::kCornerRestroomPos);
+                float rt = 0.0f;
+                if (ray_hits_aabb(snap_.player_pos, dir,
+                                  {cr.x - 2.35f, 0.0f, cr.z - 2.35f},
+                                  {cr.x + 2.35f, 3.30f, cr.z + 2.35f}, rt) &&
+                    rt < best_t && rt <= 5.5f) {
+                    best_t = rt;
+                    best = LobbyTarget::CornerRestroom;
+                    best_urinal = -1; best_stall = -1; best_piano_key = -1;
+                    best_pickup = -1; best_school_npc = -1; best_locker = -1; best_coser = -1;
+                }
+            }
+            for (uint8_t ci = 0; ci < kUrbanClueCount; ++ci) {
+                const Vec3 cw = fp.door_pose.to_world(kUrbanClues[ci].local_pos);
+                float ct = 0.0f;
+                if (ray_hits_aabb(snap_.player_pos, dir,
+                                  {cw.x - 1.45f, std::fmax(0.0f, cw.y - 1.10f), cw.z - 1.45f},
+                                  {cw.x + 1.45f, cw.y + 1.55f, cw.z + 1.45f}, ct) &&
+                    ct < best_t && ct <= kUrbanClues[ci].inspect_radius + 1.2f) {
+                    best_t = ct;
+                    best = LobbyTarget::UrbanClue;
+                    best_urinal = -1; best_stall = -1; best_piano_key = -1;
+                    best_pickup = -1; best_school_npc = -1; best_locker = -1; best_coser = -1;
+                    best_urban_clue = static_cast<int8_t>(ci);
+                }
+            }
+            if (snap_.succubus_present) {
+                const Vec3 sp = snap_.succubus_pos;
+                float st = 0.0f;
+                if (ray_hits_aabb(snap_.player_pos, dir,
+                                  {sp.x - 0.44f, sp.y, sp.z - 0.44f},
+                                  {sp.x + 0.44f, sp.y + 1.95f, sp.z + 0.44f}, st) &&
+                    st < best_t && st <= 5.5f) {
+                    best_t = st;
+                    best = LobbyTarget::SuccubusGuide;
+                    best_urinal = -1; best_stall = -1; best_piano_key = -1;
+                    best_pickup = -1; best_school_npc = -1; best_locker = -1; best_coser = -1;
+                    best_urban_clue = -1;
+                }
+            }
+        }
+
         snap_.hovered_target = best;
         snap_.hovered_urinal_index = best_urinal;
         snap_.hovered_stall_index = best_stall;
@@ -2317,6 +2606,7 @@ private:
         snap_.hovered_school_npc = best_school_npc;
         snap_.hovered_school_locker = best_locker;
         snap_.hovered_coser_slot = best_coser;
+        snap_.hovered_urban_clue = best_urban_clue;
     }
 
     void advance_hold_it_tension(float dt, float rate, AudioCueEvents& cues) noexcept {
@@ -2516,12 +2806,102 @@ private:
             if (emit_banter("banter.open_door.1", false)) open_door_banter_done_ = true;
         }
         // 3-Stage Hold-It Progression (stops once player has finished urinating in post_aim_phase!)
-        // In the massive 84m x 82m Comic-Con exhibition hall, slow tension pace while exploring outside so players
-        // can genuinely tour booths, chat with cosers & scavenge drinks before dashing back to the restroom!
+        // In massive exterior worlds (Comic-Con / Urban Circuit), slow tension pace while exploring outside so players
+        // can genuinely tour booths, drive the circuit, hunt clues & scavenge drinks before dashing back!
         if (!snap_.post_aim_phase) {
-            const float expo_pace = (snap_.exterior_venue_kind == ExteriorVenueKind::ComicCon &&
-                                     snap_.player_outside_restroom) ? 0.42f : 1.0f;
+            const float expo_pace = ((snap_.exterior_venue_kind == ExteriorVenueKind::ComicCon ||
+                                      snap_.exterior_venue_kind == ExteriorVenueKind::UrbanCircuit) &&
+                                     snap_.player_outside_restroom) ? 0.38f : 1.0f;
             advance_hold_it_tension(dt, 0.036f * expo_pace, cues);
+        }
+
+        // Update Succubus urban guide reply/facing timers & anomaly proximity
+        if (snap_.succubus_present) {
+            if (snap_.succubus_reply_active) {
+                snap_.succubus_reply_timer = std::fmax(0.0f, snap_.succubus_reply_timer - dt);
+                if (snap_.succubus_reply_timer <= 0.0f) snap_.succubus_reply_active = false;
+            }
+            if (succubus_talking_timer_ > 0.0f) {
+                succubus_talking_timer_ = std::fmax(0.0f, succubus_talking_timer_ - dt);
+                snap_.succubus_talking = (succubus_talking_timer_ > 0.0f);
+                const Vec3 to_p = snap_.player_pos - snap_.succubus_pos;
+                if (length_sq({to_p.x, 0.0f, to_p.z}) > 1e-4f) {
+                    snap_.succubus_yaw = std::atan2(to_p.x, to_p.z);
+                }
+            } else {
+                snap_.succubus_talking = false;
+            }
+        }
+
+        // Vehicle Enter/Exit (`F` key) & Unstuck Reset (`R` key) in Urban Circuit
+        if (first_substep && in.vehicle_toggle_pressed && car_.present) {
+            (void)toggle_vehicle(&cues);
+            return;
+        }
+        if (first_substep && in.vehicle_reset_pressed && snap_.in_vehicle) {
+            (void)reset_vehicle_upright();
+        }
+
+        // Active Driving Mode inside Urban Circuit Arcade Race Car!
+        if (snap_.in_vehicle && car_.present) {
+            if (interact) {
+                (void)toggle_vehicle(&cues);
+                return;
+            }
+            VehicleStepEvents vev{};
+            car_.step(dt, in.move_forward, in.move_strafe, in.crouch_held, snap_.exit8_unlocked, vev);
+            sync_vehicle_snapshot();
+
+            const auto& fp_v = round_.floor_plan;
+            snap_.player_floor_y = car_.local_pos.y;
+            snap_.player_pos = fp_v.door_pose.to_world({car_.local_pos.x, car_.local_pos.y + 1.26f, car_.local_pos.z});
+            snap_.player_yaw = -fp_v.door_pose.yaw + kPi - car_.yaw;
+            snap_.player_pitch = -0.06f;
+            snap_.player_outside_restroom = true;
+            snap_.hovered_target = LobbyTarget::None;
+
+            if (vev.camera_shake > 0.0f) {
+                snap_.screen_shake = std::fmax(snap_.screen_shake, vev.camera_shake);
+            }
+            if (vev.hit_speed_bump) {
+                cues.car_speed_bump = true;
+            }
+            if (vev.emit_drift_particles) {
+                ++snap_.car_drift_emit_seq;
+            }
+            if (vev.bladder_pressure_bump > 0.0f && !snap_.post_aim_phase &&
+                snap_.hold_it_stage == HoldItStage::Climbing) {
+                snap_.hold_it_tension = clamp_val(snap_.hold_it_tension + vev.bladder_pressure_bump, 0.0f, 0.99f);
+            }
+            if (vev.hit_exit8_barrier) {
+                cues.door_jammed = true;
+                emit_banter("banter.urban.exit8_locked", true);
+            }
+            if (vev.entered_exit8_ascension) {
+                trigger_dawn_ascension(&cues);
+                return;
+            }
+
+            // Stage 1+ subtle car radio static & uncanny snippets while cruising
+            if (snap_.anomaly_level >= 0.25f) {
+                radio_timer_ += dt;
+                const float cycle = std::fmod(radio_timer_, 14.0f);
+                if (cycle > 10.5f && cycle < 13.6f) {
+                    static constexpr const char* kRadioKeys[4] = {
+                        "urban.radio.0", "urban.radio.1", "urban.radio.2", "urban.radio.3"
+                    };
+                    snap_.car_radio_static = true;
+                    snap_.car_radio_key = kRadioKeys[static_cast<std::size_t>(radio_timer_ / 14.0f) & 3u];
+                } else {
+                    snap_.car_radio_static = false;
+                    snap_.car_radio_key = "";
+                }
+            } else {
+                snap_.car_radio_static = false;
+                snap_.car_radio_key = "";
+            }
+            snap_.anomaly_zone_prox = compute_anomaly_zone_proximity(car_.local_pos, snap_.anomaly_level);
+            return;
         }
 
         // Apply per-frame relative mouse/touch look delta exactly once per rendered frame
@@ -2578,6 +2958,7 @@ private:
         const auto& fp = round_.floor_plan;
         const float crouch_t = clamp_val((kStandEyeY - snap_.player_eye_height) / (kStandEyeY - kCrouchEyeY), 0.0f, 1.0f);
         const bool in_mega_hall = ((snap_.exterior_venue_kind == ExteriorVenueKind::ComicCon ||
+                                    snap_.exterior_venue_kind == ExteriorVenueKind::UrbanCircuit ||
                                     snap_.exterior_edition != ExteriorEdition::Classic) &&
                                    snap_.player_outside_restroom);
         const float walk_speed = in_mega_hall ? lerp_f(5.4f, 2.20f, crouch_t) : lerp_f(2.6f, 1.50f, crouch_t);
@@ -2617,10 +2998,32 @@ private:
             return;
         }
 
+        // Urban Circuit on-foot Exit 8 ramp check & live anomaly zone proximity
+        if (snap_.exterior_venue_kind == ExteriorVenueKind::UrbanCircuit) {
+            snap_.anomaly_zone_prox = compute_anomaly_zone_proximity(door_local, snap_.anomaly_level);
+            if (door_local.z >= urban_layout::kExit8TriggerZ && std::fabs(door_local.x) <= 7.5f) {
+                if (snap_.exit8_unlocked) {
+                    trigger_dawn_ascension(&cues);
+                    return;
+                } else {
+                    const Vec3 back_w = fp.door_pose.to_world({door_local.x, snap_.player_pos.y, urban_layout::kExit8TriggerZ - 1.0f});
+                    snap_.player_pos.x = back_w.x;
+                    snap_.player_pos.z = back_w.z;
+                    emit_banter("banter.urban.exit8_locked", false);
+                }
+            }
+        } else {
+            snap_.anomaly_zone_prox = 0.0f;
+        }
+
         // Update contextual diegetic raycast hover target
         update_lobby_raycast();
 
-        // Quick [Space] replies to Comic-Con Cosers, Cleaning Auntie, Nightclub Bunny Girl, OR School NPCs!
+        // Quick [Space] replies to Succubus, Comic-Con Cosers, Cleaning Auntie, Nightclub Bunny Girl, OR School NPCs!
+        if (pulse && snap_.succubus_reply_active) {
+            (void)reply_to_succubus_guide(&cues);
+            return;
+        }
         if (pulse && snap_.coser_reply_active) {
             (void)reply_to_comic_con_coser(&cues);
             return;
@@ -2687,7 +3090,23 @@ private:
         // Contextual [E / Click] interact with hovered diegetic station OR stick held Dry/Wet tissue onto any surface!
         if (interact || primary_click) {
             if (snap_.held_tissue != HeldTissueState::None) {
-                if (snap_.hovered_target == LobbyTarget::ComicConCoser && snap_.hovered_coser_slot >= 0) {
+                if (snap_.hovered_target == LobbyTarget::RaceCar) {
+                (void)toggle_vehicle(&cues);
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::CornerRestroom) {
+                (void)interact_corner_restroom(&cues);
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::UrbanClue && snap_.hovered_urban_clue >= 0) {
+                (void)discover_urban_clue_by_index(static_cast<uint8_t>(snap_.hovered_urban_clue), &cues);
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::SuccubusGuide) {
+                (void)interact_succubus_guide(&cues);
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::ComicConCoser && snap_.hovered_coser_slot >= 0) {
                     (void)interact_comic_con_coser(static_cast<uint8_t>(snap_.hovered_coser_slot), &cues);
                     return;
                 }
@@ -2725,6 +3144,22 @@ private:
                 }
             }
 
+            if (snap_.hovered_target == LobbyTarget::RaceCar) {
+                (void)toggle_vehicle(&cues);
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::CornerRestroom) {
+                (void)interact_corner_restroom(&cues);
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::UrbanClue && snap_.hovered_urban_clue >= 0) {
+                (void)discover_urban_clue_by_index(static_cast<uint8_t>(snap_.hovered_urban_clue), &cues);
+                return;
+            }
+            if (snap_.hovered_target == LobbyTarget::SuccubusGuide) {
+                (void)interact_succubus_guide(&cues);
+                return;
+            }
             if (snap_.hovered_target == LobbyTarget::ComicConCoser && snap_.hovered_coser_slot >= 0) {
                 (void)interact_comic_con_coser(static_cast<uint8_t>(snap_.hovered_coser_slot), &cues);
                 return;
@@ -3973,6 +4408,97 @@ private:
         return true;
     }
 
+    void step_dawn_ascension(float dt, const SemanticInputFrame& in, bool pulse, bool primary_click,
+                             bool interact, bool first_substep, AudioCueEvents& cues) {
+        snap_.dawn_mix = 1.0f;
+        snap_.dawn_elapsed_sec += dt;
+        snap_.anomaly_zone_prox = 0.0f;
+        snap_.car_radio_static = false;
+
+        // Gentle free-look over the golden sunrise ocean (no panic, no tremor, no hold-it!)
+        if (first_substep) {
+            const float look_sens = (in.mode == InputMode::Desktop)
+                ? clamp_val(save_.settings.mouse_sensitivity, 0.25f, 2.50f)
+                : 1.0f;
+            snap_.player_yaw = clamp_val(snap_.player_yaw + in.look_delta_x * 0.0020f * look_sens, -1.05f, 1.05f);
+            snap_.player_pitch = clamp_val(snap_.player_pitch + in.look_delta_y * 0.0020f * look_sens, -0.45f, 0.55f);
+        }
+
+        // Warm peaceful farewell monologue progression from Lilith
+        if (snap_.dawn_farewell_line == 0u && snap_.dawn_elapsed_sec >= 3.2f) {
+            snap_.dawn_farewell_line = 1u;
+            emit_banter("banter.dawn.farewell.1", true);
+        }
+
+        if (!snap_.dawn_parabola_active) {
+            if ((pulse || primary_click || interact) && snap_.dawn_elapsed_sec >= 0.45f) {
+                snap_.dawn_parabola_active = true;
+                snap_.dawn_parabola_progress = 0.0f;
+                cues.ascension_chime = true;
+                emit_banter("banter.dawn.parabola_launch", true);
+            }
+        } else {
+            snap_.dawn_parabola_progress = clamp_val(snap_.dawn_parabola_progress + dt * 0.22f, 0.0f, 1.0f);
+            if (snap_.dawn_parabola_progress >= 0.85f && !snap_.dawn_epilogue_ready) {
+                snap_.dawn_epilogue_ready = true;
+                save_.dawn_ascension_completed = true;
+                save_.unlock_achievement("exit8_dawn_ascension");
+                save_.dignity_coins += 100;
+                emit_banter("banter.dawn.epilogue", true);
+            }
+            if (snap_.dawn_epilogue_ready && (pulse || interact) && snap_.dawn_parabola_progress >= 0.99f) {
+                snap_.dawn_mix = 0.0f;
+                advance_to_next_round();
+            }
+        }
+    }
+
+    void sync_vehicle_snapshot() noexcept {
+        const auto& fp = round_.floor_plan;
+        snap_.car_present = car_.present;
+        if (car_.present) {
+            snap_.car_world_pos = fp.door_pose.to_world(car_.local_pos);
+            snap_.car_world_yaw = fp.door_pose.yaw + car_.yaw;
+            snap_.car_speed = car_.speed;
+            snap_.car_steer_angle = car_.steer_angle;
+            snap_.car_wheel_spin = car_.wheel_spin;
+            snap_.car_body_roll = car_.body_roll;
+            snap_.car_body_pitch = car_.body_pitch;
+            snap_.car_drift_intensity = car_.drift_intensity;
+            snap_.car_rpm_norm = car_.rpm_norm;
+            snap_.car_braking = car_.braking;
+            snap_.car_headlights = car_.headlights_on;
+        } else {
+            snap_.car_speed = 0.0f;
+            snap_.car_drift_intensity = 0.0f;
+            snap_.car_rpm_norm = 0.0f;
+            snap_.car_braking = false;
+        }
+    }
+
+    void refresh_anomaly_state() noexcept {
+        const float nat = compute_natural_anomaly_level(save_);
+        snap_.anomaly_level = (debug_anomaly_override_ >= 0.0f) ? debug_anomaly_override_ : nat;
+        snap_.anomaly_stage = anomaly_stage_from_level(snap_.anomaly_level);
+        snap_.urban_clues_found_count = static_cast<uint8_t>(std::min<std::size_t>(save_.discovered_urban_clue_ids.size(), kUrbanClueCount));
+        snap_.exit8_unlocked = (snap_.urban_clues_found_count >= kUrbanClueCount);
+        if (snap_.beat != GameBeat::DawnAscension) {
+            snap_.dawn_mix = 0.0f;
+            if (snap_.exterior_venue_kind == ExteriorVenueKind::UrbanCircuit && snap_.anomaly_level >= 0.45f) {
+                const auto& fp = round_.floor_plan;
+                const std::size_t spot_idx = snap_.exit8_unlocked
+                    ? 2u
+                    : static_cast<std::size_t>(round_.round_index % urban_layout::kSuccubusSpots.size());
+                const auto& spot = urban_layout::kSuccubusSpots[spot_idx];
+                snap_.succubus_present = true;
+                snap_.succubus_pos = fp.door_pose.to_world(spot.local_pos);
+                snap_.succubus_yaw = fp.door_pose.yaw + spot.yaw;
+            } else {
+                snap_.succubus_present = false;
+            }
+        }
+    }
+
     void sync_exterior_venue_snapshot() noexcept {
         const auto& fp = round_.floor_plan;
         const auto& ev = round_.exterior_venue;
@@ -4064,6 +4590,24 @@ private:
             snap_.coser_talking[ci] = false;
             snap_.coser_drink_claimed[ci] = false;
         }
+
+        // Sync Urban Circuit Drivable Arcade Race Car, Anomaly Progression & Succubus Guide
+        snap_.in_vehicle = false;
+        snap_.car_radio_static = false;
+        snap_.car_radio_key = "";
+        snap_.hovered_urban_clue = -1;
+        snap_.succubus_talking = false;
+        snap_.succubus_reply_active = false;
+        snap_.succubus_reply_timer = 0.0f;
+        succubus_talking_timer_ = 0.0f;
+        radio_timer_ = 0.0f;
+        if (ev.kind == ExteriorVenueKind::UrbanCircuit) {
+            car_.reset_to_spawn();
+        } else {
+            car_.present = false;
+        }
+        sync_vehicle_snapshot();
+        refresh_anomaly_state();
     }
 
     void apply_wild_drink_effects(
@@ -4221,6 +4765,13 @@ private:
     bool pending_bunny_chime_cue_{false};
     bool pending_hand_dryer_cue_{false};
     bool pending_locker_creak_cue_{false};
+    bool pending_car_door_cue_{false};
+    bool pending_clue_cue_{false};
+    bool pending_ascension_cue_{false};
+    ArcadeRaceCar car_{};
+    float debug_anomaly_override_{-1.0f};
+    float succubus_talking_timer_{0.0f};
+    float radio_timer_{0.0f};
     bool school_npc_replied_this_round_{false};
     bool school_pa_banter_done_{false};
     std::array<float, ExteriorVenueSpec::kMaxCoserSlots> coser_talking_timer_{};

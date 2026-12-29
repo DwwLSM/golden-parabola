@@ -78,6 +78,7 @@ if(GP_BUILD_TESTS AND NOT EMSCRIPTEN)
         src/app/mega_venues/mega_school.cpp
         src/app/mega_venues/mega_nightclub.cpp
         src/app/mega_venues/mega_office.cpp
+        src/app/urban_circuit/urban_circuit_builder.cpp
     )
     target_link_libraries(gp_tests PRIVATE gp_core gp_doctest gp_stb)
     target_compile_definitions(gp_tests PRIVATE
@@ -105,6 +106,7 @@ if(GP_BUILD_APP)
         src/app/mega_venues/mega_school.cpp
         src/app/mega_venues/mega_nightclub.cpp
         src/app/mega_venues/mega_office.cpp
+        src/app/urban_circuit/urban_circuit_builder.cpp
     )
     target_link_libraries(golden_parabola PRIVATE
         gp_core

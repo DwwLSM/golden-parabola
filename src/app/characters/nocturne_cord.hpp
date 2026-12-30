@@ -440,93 +440,25 @@ inline void append_minimal_base_coverage(
     append_minimal_matte_shell(m, base_ref, compressed_ref, 0.72f, 0.90f, 0.0046f, 0.0028f, shorts_sdf);
 }
 
-// Populate exact 3D cord polylines & curved bandeau/shorts rims into OverlapColliders so
-// skin compression derives 1:1 from actual rendered geometry (zero off-cord drift!).
-inline void populate_vespera_body_colliders(
-    skin_comp::OverlapColliders& col,
-    const bunny_sdf::CharacterGeomParams& gp,
-    const NocturneCordCustomParams& cp,
-    const BandeauCurveParams& bcp,
-    const ShortsCurveParams& scp)
+[[nodiscard]] inline Vec3 sample_torso_pt_and_normal(
+    float theta, float y, float offset, const bunny_sdf::CharacterGeomParams& gp,
+    Vec3& out_normal) noexcept
 {
-    const float ct = clamp_val(cp.cord_thickness, 0.40f, 2.60f);
-    const float r_main = 0.0042f * ct;
-    const float r_sub  = 0.0034f * ct;
-
-    auto add_torso_ring_col = [&](std::string_view key, float y_ring, float cord_r, int segs = 36) {
-        std::vector<Vec3> pts;
-        pts.reserve(static_cast<std::size_t>(segs + 1));
-        for (int s = 0; s <= segs; ++s) {
-            const float th = -kPi + kTwoPi * (static_cast<float>(s) / static_cast<float>(segs));
-            pts.push_back(sample_torso_pt(th, y_ring, cord_r * 0.50f, gp));
-        }
-        col.add_cord(key, std::move(pts), cord_r, false);
-    };
-    auto add_torso_curve_col = [&](std::string_view key, float th0, float y0, float th1, float y1,
-                                   float cord_r, int segs = 18) {
-        std::vector<Vec3> pts;
-        pts.reserve(static_cast<std::size_t>(segs + 1));
-        for (int s = 0; s <= segs; ++s) {
-            const float t = static_cast<float>(s) / static_cast<float>(segs);
-            pts.push_back(sample_torso_pt(lerp_f(th0, th1, t), lerp_f(y0, y1, t), cord_r * 0.50f, gp));
-        }
-        col.add_cord(key, std::move(pts), cord_r, false);
-    };
-
-    // Exact curved sweetheart bandeau & inguinal shorts rims
-    col.add_rim("bandeau_top",    &BandeauCurveParams::eval_top_cb, &bcp);
-    col.add_rim("bandeau_bot",    &BandeauCurveParams::eval_bot_cb, &bcp);
-    col.add_rim("shorts_leg_rim", &ShortsCurveParams::eval_bot_cb,  &scp);
-
-    // 1. Neck Choker Cord
-    add_torso_ring_col("neck_cord", 1.386f, r_main * 0.96f, 28);
-
-    // 2. Upper-Chest Crossing Cords (exact rendered rays only — zero phantom plane across bare back!)
-    add_torso_curve_col("upper_chest_cord", 0.0f, 1.376f, 0.0f, 1.296f, r_sub, 8);
-    for (float sgn : {-1.0f, 1.0f}) {
-        add_torso_curve_col("upper_chest_cord", 0.0f, 1.288f, sgn * 1.15f, 1.288f + 0.055f * 1.15f, r_sub, 16);
-        add_torso_curve_col("upper_chest_cord", 0.0f, 1.288f, sgn * 1.45f, 1.288f - 0.055f * 1.45f, r_sub, 18);
-        add_torso_curve_col("upper_chest_cord", sgn * 1.45f, 1.288f - 0.055f * 1.45f, sgn * kPi, 1.215f, r_sub, 16);
-    }
-
-    // 3. Ribcage Diamond Crossing Cords
-    for (float sgn : {-1.0f, 1.0f}) {
-        add_torso_curve_col("rib_harness_cord", 0.0f, 1.110f, sgn * 1.55f, 1.110f + 0.068f * 1.55f, r_sub, 16);
-        add_torso_curve_col("rib_harness_cord", 0.0f, 1.110f, sgn * 1.50f, 1.110f - 0.068f * 1.50f, r_sub, 16);
-        add_torso_curve_col("rib_harness_cord", sgn * 1.55f, 1.110f + 0.068f * 1.55f, sgn * kPi, 1.110f, r_sub, 16);
-        add_torso_curve_col("rib_harness_cord", sgn * 1.50f, 1.110f - 0.068f * 1.50f, sgn * kPi, 1.110f, r_sub, 16);
-    }
-
-    // 4. Waist Cinch Cord & Hip Strap Cord
-    add_torso_ring_col("waist_cord", 1.008f, r_main * 1.05f, 36);
-    add_torso_ring_col("hip_cord",   0.888f, r_main * 1.02f, 36);
-
-    // 5. Twin Thigh Garter Cords (exact bisected leg spline rings — zero bare-thigh indentation!)
-    static constexpr float kThighYs[2] = {0.655f, 0.585f};
-    for (int side = 0; side < 2; ++side) {
-        const bool is_right = (side == 1);
-        for (int ri = 0; ri < 2; ++ri) {
-            const float ty = kThighYs[ri];
-            const float t_leg = find_leg_t_for_y(is_right, ty, gp);
-            Vec3 lc{}; float lrx = 0.06f, lrz = 0.06f;
-            bunny_sdf::sample_leg_spline(is_right, t_leg, lc, lrx, lrz, gp);
-            std::vector<Vec3> rpts;
-            rpts.reserve(25u);
-            for (int s = 0; s <= 24; ++s) {
-                const float ang = kTwoPi * (static_cast<float>(s) / 24.0f);
-                rpts.push_back({lc.x + std::cos(ang) * (lrx + r_main * 0.50f), ty,
-                                lc.z + std::sin(ang) * (lrz + r_main * 0.50f)});
-            }
-            col.add_cord("thigh_garter_cords", std::move(rpts), r_main * 1.04f, false);
-        }
-    }
+    const float sx = bunny_sdf::spine_x_for(y, gp);
+    const float sz = bunny_sdf::spine_z_for(y, gp);
+    const float st = std::sin(theta), ct = std::cos(theta);
+    const float r0 = std::fmax(0.012f, sample_torso_r(theta, y, gp));
+    const Vec3 p_surf{sx + st * r0, y, sz + ct * r0};
+    out_normal = normalize_safe(bunny_sdf::evaluate_torso_shell_grad(p_surf, gp), {st, 0.0f, ct});
+    return p_surf + out_normal * offset;
 }
 
-// =============================================================================
-// 2. Signature Matte-Black Crossing Cord Harness + Crisp Gold/Silver O-Rings
-//    (Every cord queries its active SkinCompressionPass groove depth so it
-//     nests cleanly inside the carved groove as strength scales 0 -> 2.5x!)
-// =============================================================================
+[[nodiscard]] inline float cord_surface_offset(float cord_r, float groove_d) noexcept {
+    // When cinched (groove_d > 0), cord tube's inner wall sits at exact -groove_d inside uncompressed
+    // skin so overlap = r_skin - r_cloth_inner == groove_d 1:1 with the rendered cord mesh!
+    return (groove_d > 1e-6f) ? (cord_r - groove_d) : (cord_r * 0.90f);
+}
+
 struct CordGrooveDepths {
     float neck{0.0f};
     float upper_chest{0.0f};
@@ -537,6 +469,107 @@ struct CordGrooveDepths {
     float arm{0.0f};
 };
 
+// Populate exact 3D cord polylines (with true cinched centerlines & outward normals!) & curved
+// bandeau/shorts rims into OverlapColliders so skin compression derives 1:1 from actual rendered geometry!
+inline void populate_vespera_body_colliders(
+    skin_comp::OverlapColliders& col,
+    const bunny_sdf::CharacterGeomParams& gp,
+    const NocturneCordCustomParams& cp,
+    const BandeauCurveParams& bcp,
+    const ShortsCurveParams& scp,
+    const CordGrooveDepths& gd)
+{
+    const float ct = clamp_val(cp.cord_thickness, 0.40f, 2.60f);
+    const float r_main = 0.0042f * ct;
+    const float r_sub  = 0.0034f * ct;
+
+    auto add_torso_ring_col = [&](std::string_view key, float y_ring, float groove_d, float cord_r, int segs = 36) {
+        std::vector<Vec3> pts, nrms;
+        pts.reserve(static_cast<std::size_t>(segs + 1));
+        nrms.reserve(static_cast<std::size_t>(segs + 1));
+        const float off = cord_surface_offset(cord_r, groove_d);
+        for (int s = 0; s <= segs; ++s) {
+            const float th = -kPi + kTwoPi * (static_cast<float>(s) / static_cast<float>(segs));
+            Vec3 n{};
+            pts.push_back(sample_torso_pt_and_normal(th, y_ring, off, gp, n));
+            nrms.push_back(n);
+        }
+        col.add_cord(key, std::move(pts), cord_r, false, std::move(nrms));
+    };
+    auto add_torso_curve_col = [&](std::string_view key, float th0, float y0, float th1, float y1,
+                                   float groove_d, float cord_r, int segs = 18) {
+        std::vector<Vec3> pts, nrms;
+        pts.reserve(static_cast<std::size_t>(segs + 1));
+        nrms.reserve(static_cast<std::size_t>(segs + 1));
+        const float off = cord_surface_offset(cord_r, groove_d);
+        for (int s = 0; s <= segs; ++s) {
+            const float t = static_cast<float>(s) / static_cast<float>(segs);
+            Vec3 n{};
+            pts.push_back(sample_torso_pt_and_normal(lerp_f(th0, th1, t), lerp_f(y0, y1, t), off, gp, n));
+            nrms.push_back(n);
+        }
+        col.add_cord(key, std::move(pts), cord_r, false, std::move(nrms));
+    };
+
+    // Exact curved sweetheart bandeau & inguinal shorts rims
+    col.add_rim("bandeau_top",    &BandeauCurveParams::eval_top_cb, &bcp);
+    col.add_rim("bandeau_bot",    &BandeauCurveParams::eval_bot_cb, &bcp);
+    col.add_rim("shorts_leg_rim", &ShortsCurveParams::eval_bot_cb,  &scp);
+
+    // 1. Neck Choker Cord
+    add_torso_ring_col("neck_cord", 1.386f, gd.neck, r_main * 0.96f, 28);
+
+    // 2. Upper-Chest Crossing Cords (exact rendered rays + exact groove depths!)
+    add_torso_curve_col("upper_chest_cord", 0.0f, 1.376f, 0.0f, 1.296f, gd.upper_chest * 0.35f, r_sub, 8);
+    for (float sgn : {-1.0f, 1.0f}) {
+        add_torso_curve_col("upper_chest_cord", 0.0f, 1.288f, sgn * 1.15f, 1.288f + 0.055f * 1.15f, gd.upper_chest, r_sub, 16);
+        add_torso_curve_col("upper_chest_cord", 0.0f, 1.288f, sgn * 1.45f, 1.288f - 0.055f * 1.45f, gd.upper_chest, r_sub, 18);
+        add_torso_curve_col("upper_chest_cord", sgn * 1.45f, 1.288f - 0.055f * 1.45f, sgn * kPi, 1.215f, gd.upper_chest * 0.75f, r_sub, 16);
+    }
+
+    // 3. Ribcage Diamond Crossing Cords
+    for (float sgn : {-1.0f, 1.0f}) {
+        add_torso_curve_col("rib_harness_cord", 0.0f, 1.110f, sgn * 1.55f, 1.110f + 0.068f * 1.55f, gd.rib, r_sub, 16);
+        add_torso_curve_col("rib_harness_cord", 0.0f, 1.110f, sgn * 1.50f, 1.110f - 0.068f * 1.50f, gd.rib, r_sub, 16);
+        add_torso_curve_col("rib_harness_cord", sgn * 1.55f, 1.110f + 0.068f * 1.55f, sgn * kPi, 1.110f, gd.rib, r_sub, 16);
+        add_torso_curve_col("rib_harness_cord", sgn * 1.50f, 1.110f - 0.068f * 1.50f, sgn * kPi, 1.110f, gd.rib, r_sub, 16);
+    }
+
+    // 4. Waist Cinch Cord & Hip Strap Cord
+    add_torso_ring_col("waist_cord", 1.008f, gd.waist, r_main * 1.05f, 36);
+    add_torso_ring_col("hip_cord",   0.888f, gd.hip,   r_main * 1.02f, 36);
+
+    // 5. Twin Thigh Garter Cords (exact bisected leg spline rings + outward normals!)
+    static constexpr float kThighYs[2] = {0.655f, 0.585f};
+    const float thigh_r = r_main * 1.04f;
+    const float thigh_off = cord_surface_offset(thigh_r, gd.thigh);
+    for (int side = 0; side < 2; ++side) {
+        const bool is_right = (side == 1);
+        for (int ri = 0; ri < 2; ++ri) {
+            const float ty = kThighYs[ri];
+            const float t_leg = find_leg_t_for_y(is_right, ty, gp);
+            Vec3 lc{}; float lrx = 0.06f, lrz = 0.06f;
+            bunny_sdf::sample_leg_spline(is_right, t_leg, lc, lrx, lrz, gp);
+            std::vector<Vec3> rpts, rnrms;
+            rpts.reserve(25u);
+            rnrms.reserve(25u);
+            for (int s = 0; s <= 24; ++s) {
+                const float ang = kTwoPi * (static_cast<float>(s) / 24.0f);
+                const float ca = std::cos(ang), sa = std::sin(ang);
+                const Vec3 nrm = normalize_safe({ca / std::fmax(lrx, 0.01f), 0.0f, sa / std::fmax(lrz, 0.01f)}, {ca, 0.0f, sa});
+                rpts.push_back({lc.x + ca * lrx + nrm.x * thigh_off, ty,
+                                lc.z + sa * lrz + nrm.z * thigh_off});
+                rnrms.push_back(nrm);
+            }
+            col.add_cord("thigh_garter_cords", std::move(rpts), thigh_r, false, std::move(rnrms));
+        }
+    }
+}
+
+// =============================================================================
+// 2. Signature Matte-Black Crossing Cord Harness + Crisp Gold/Silver O-Rings
+//    (Every cord renders at the EXACT same 3D centerline as its overlap collider!)
+// =============================================================================
 inline void append_black_cord_harness_and_hardware(
     MeshData& m, const bunny_sdf::CharacterGeomParams& gp,
     const NocturneCordCustomParams& cp, const CordGrooveDepths& gd)
@@ -549,10 +582,11 @@ inline void append_black_cord_harness_and_hardware(
     auto emit_torso_ring = [&](float y_ring, float groove_d, float cord_r, int segs = 44) {
         std::vector<Vec3> pts;
         pts.reserve(static_cast<std::size_t>(segs + 1));
-        const float off = cord_r * 0.72f - groove_d * 0.48f;
+        const float off = cord_surface_offset(cord_r, groove_d);
         for (int s = 0; s <= segs; ++s) {
             const float th = -kPi + kTwoPi * (static_cast<float>(s) / static_cast<float>(segs));
-            pts.push_back(sample_torso_pt(th, y_ring, off, gp));
+            Vec3 n{};
+            pts.push_back(sample_torso_pt_and_normal(th, y_ring, off, gp, n));
         }
         append_tube(m, pts, std::vector<float>(pts.size(), cord_r), 8, kCordBlack, kCordBlack, uv_cord, false, false);
     };
@@ -561,12 +595,13 @@ inline void append_black_cord_harness_and_hardware(
                                 float groove_d, float cord_r, int segs = 22) {
         std::vector<Vec3> pts;
         pts.reserve(static_cast<std::size_t>(segs + 1));
-        const float off = cord_r * 0.74f - groove_d * 0.42f;
+        const float off = cord_surface_offset(cord_r, groove_d);
         for (int s = 0; s <= segs; ++s) {
             const float t = static_cast<float>(s) / static_cast<float>(segs);
             const float th = lerp_f(th0, th1, t);
             const float y  = lerp_f(y0,  y1,  t);
-            pts.push_back(sample_torso_pt(th, y, off, gp));
+            Vec3 n{};
+            pts.push_back(sample_torso_pt_and_normal(th, y, off, gp, n));
         }
         append_tube(m, pts, std::vector<float>(pts.size(), cord_r), 7, kCordBlack, kCordBlack, uv_cord);
     };
@@ -662,7 +697,8 @@ inline void append_black_cord_harness_and_hardware(
     for (int side = 0; side < 2; ++side) {
         const bool is_right = (side == 1);
         const float sgn = is_right ? 1.0f : -1.0f;
-        const float off_leg = r_main * 0.74f - gd.thigh * 0.42f;
+        const float thigh_r = r_main * 1.04f;
+        const float off_leg = cord_surface_offset(thigh_r, gd.thigh);
 
         Vec3 ring_outer_pts[2]{};
         for (int ri = 0; ri < 2; ++ri) {
@@ -676,10 +712,12 @@ inline void append_black_cord_harness_and_hardware(
             rpts.reserve(static_cast<std::size_t>(kLSegs + 1));
             for (int s = 0; s <= kLSegs; ++s) {
                 const float ang = kTwoPi * (static_cast<float>(s) / static_cast<float>(kLSegs));
-                rpts.push_back({lc.x + std::cos(ang) * (lrx + off_leg), ty,
-                                lc.z + std::sin(ang) * (lrz + off_leg)});
+                const float ca = std::cos(ang), sa = std::sin(ang);
+                const Vec3 nrm = normalize_safe({ca / std::fmax(lrx, 0.01f), 0.0f, sa / std::fmax(lrz, 0.01f)}, {ca, 0.0f, sa});
+                rpts.push_back({lc.x + ca * lrx + nrm.x * off_leg, ty,
+                                lc.z + sa * lrz + nrm.z * off_leg});
             }
-            append_tube(m, rpts, std::vector<float>(rpts.size(), r_main * 1.04f), 8,
+            append_tube(m, rpts, std::vector<float>(rpts.size(), thigh_r), 8,
                         kCordBlack, kCordBlack, uv_cord, false, false);
 
             // Outer-thigh gold O-ring bridging the garter strap
@@ -839,8 +877,10 @@ inline void append_bare_arms_and_wrapped_cords(
         }
     }
 
-    // Build exact 3D arm wrap ring colliders so `arm_cords` compression derives 1:1 from rendered arm cords!
+    // Build exact 3D arm wrap ring colliders (same cinched centerline + outward normals!) so `arm_cords`
+    // compression derives 1:1 from the rendered arm cords!
     const std::size_t arm_skin_end = m.vertices.size();
+    const float cord_off = cord_surface_offset(r_cord, arm_groove_d);
     if (!bands.empty() && comp_params.enabled) {
         skin_comp::OverlapColliders arm_col{};
         for (int side = 0; side < 2; ++side) {
@@ -852,14 +892,16 @@ inline void append_bare_arms_and_wrapped_cords(
                     const float d = std::fabs(ac.centers[r].y - ay);
                     if (d < best_d) { best_d = d; best_r = r; }
                 }
-                std::vector<Vec3> rpts;
+                std::vector<Vec3> rpts, rnrms;
                 rpts.reserve(19u);
+                rnrms.reserve(19u);
                 for (int s = 0; s <= 18; ++s) {
                     const float ang = kTwoPi * (static_cast<float>(s) / 18.0f);
-                    rpts.push_back(ac.centers[best_r] +
-                        (ac.fu[best_r] * std::cos(ang) + ac.fv[best_r] * std::sin(ang)) * (ac.rads[best_r] + r_cord * 0.45f));
+                    const Vec3 nrm = normalize_safe(ac.fu[best_r] * std::cos(ang) + ac.fv[best_r] * std::sin(ang), ac.fu[best_r]);
+                    rpts.push_back(ac.centers[best_r] + nrm * (ac.rads[best_r] + cord_off));
+                    rnrms.push_back(nrm);
                 }
-                arm_col.add_cord("arm_cords", std::move(rpts), r_cord, true);
+                arm_col.add_cord("arm_cords", std::move(rpts), r_cord, true, std::move(rnrms));
             }
         }
         (void)skin_comp::apply_skin_compression_to_range(
@@ -870,7 +912,6 @@ inline void append_bare_arms_and_wrapped_cords(
     // Now wrap matte-black cords + crisp gold O-rings/clasps right into the arm grooves + hands!
     for (int side = 0; side < 2; ++side) {
         const auto& ac = caches[side];
-        const float cord_off = r_cord * 0.56f - arm_groove_d * 0.72f;
 
         auto sample_arm_at_y = [&](float target_y, Vec3& out_c, float& out_r, Vec3& out_u, Vec3& out_v) {
             int best_r = 0;
@@ -1330,10 +1371,20 @@ inline void append_head_horns_and_hair(
         if (v.uv.x > 0.5f && v.uv.x <= 1.5f) v.color = kMoonSkin;
     }
 
+    // Query live groove depths FIRST so 3D cord overlap colliders & rendered cords share 1:1 centerlines!
+    CordGrooveDepths gd{};
+    gd.neck        = ctx.compression.query_band_groove_depth(dyn_bands, "neck_cord");
+    gd.upper_chest = ctx.compression.query_band_groove_depth(dyn_bands, "upper_chest_cord");
+    gd.rib         = ctx.compression.query_band_groove_depth(dyn_bands, "rib_harness_cord");
+    gd.waist       = ctx.compression.query_band_groove_depth(dyn_bands, "waist_cord");
+    gd.hip         = ctx.compression.query_band_groove_depth(dyn_bands, "hip_cord");
+    gd.thigh       = ctx.compression.query_band_groove_depth(dyn_bands, "thigh_garter_cords");
+    gd.arm         = ctx.compression.query_band_groove_depth(dyn_bands, "arm_cords");
+
     // 1b. Overlap-Driven SkinCompressionPass using EXACT 3D cord polylines & curved bandeau/shorts SDF rims!
     if (!dyn_bands.empty() && ctx.compression.enabled) {
         skin_comp::OverlapColliders body_colliders{};
-        populate_vespera_body_colliders(body_colliders, gp, cp, bcp, scp);
+        populate_vespera_body_colliders(body_colliders, gp, cp, bcp, scp, gd);
         (void)skin_comp::apply_skin_compression_to_range(
             m, 0u, body_skin_end, dyn_bands, ctx.compression, gp,
             bunny_sdf::BunnyOutfitCut::StraightDrop, &body_colliders);
@@ -1381,16 +1432,6 @@ inline void append_head_horns_and_hair(
             v.uv = {1.0f, 0.95f};
         }
     }
-
-    // Query live groove depths so every black cord seats snugly inside its compressed groove!
-    CordGrooveDepths gd{};
-    gd.neck        = ctx.compression.query_band_groove_depth(dyn_bands, "neck_cord");
-    gd.upper_chest = ctx.compression.query_band_groove_depth(dyn_bands, "upper_chest_cord");
-    gd.rib         = ctx.compression.query_band_groove_depth(dyn_bands, "rib_harness_cord");
-    gd.waist       = ctx.compression.query_band_groove_depth(dyn_bands, "waist_cord");
-    gd.hip         = ctx.compression.query_band_groove_depth(dyn_bands, "hip_cord");
-    gd.thigh       = ctx.compression.query_band_groove_depth(dyn_bands, "thigh_garter_cords");
-    gd.arm         = ctx.compression.query_band_groove_depth(dyn_bands, "arm_cords");
 
     // 2. Minimal Matte-Black Base Coverage, Crossing Cord Harness + Gold/Silver Hardware, Wings & Tail
     append_minimal_base_coverage(m, base_body, compressed_body, gp, bcp, scp);

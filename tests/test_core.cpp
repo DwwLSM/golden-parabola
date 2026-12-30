@@ -4447,43 +4447,83 @@ TEST_CASE("Character Registry, Shared-Base SDF Mesh Invariants, Pose Rig & Studi
 TEST_CASE("Overlap-Driven Skin Compression: tightness, overlap==0, SquishSide, 3D Cords, Bandeau & Tube-Top Sync") {
     using namespace gp::app;
 
-    // 1. Explicit cloth-vs-flesh overlap & one-sided SquishSide math contracts
+    // 1. Explicit cloth-vs-flesh overlap, floating-cord 0-overlap, opposite-side rejection,
+    //    continuous binormal sign, smooth non-stacking crossing grooves & one-sided SquishSide contracts
     {
         CHECK(skin_comp::compute_cloth_flesh_overlap(0.100f, 0.105f) == 0.0f);
         CHECK(skin_comp::compute_cloth_flesh_overlap(0.100f, 0.100f) == 0.0f);
         CHECK(skin_comp::compute_cloth_flesh_overlap(0.100f, 0.096f) == doctest::Approx(0.004f));
 
-        // Zero max_overlap_m (tightness <= 0) -> strictly 0 displacement & 0 AO everywhere
+        // Actual cloth inner wall outside or flush with skin (r_cloth_inner >= r_skin) -> strictly 0 disp & 0 AO!
         float d = 1.0f, ao = 1.0f;
-        skin_comp::detail::eval_overlap_squish(0.004f, 0.10f, 0.010f, 0.024f, 0.0f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::Both);
+        skin_comp::detail::eval_overlap_squish(0.004f, 0.100f, 0.100f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::Both);
+        CHECK(d == 0.0f);
+        CHECK(ao == 0.0f);
+        skin_comp::detail::eval_overlap_squish(0.000f, 0.100f, 0.108f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::Both);
         CHECK(d == 0.0f);
         CHECK(ao == 0.0f);
 
         // AboveOnly: covered side (s <= 0) strictly 0; rim (0<s<w) inward; above (w<s<w+sp) outward; far 0
         for (float s : {-0.030f, -0.008f, -0.001f, 0.0f}) {
-            skin_comp::detail::eval_overlap_squish(s, 0.10f, 0.010f, 0.024f, 0.0045f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
+            skin_comp::detail::eval_overlap_squish(s, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
             CHECK(d == 0.0f);
             CHECK(ao == 0.0f);
         }
-        skin_comp::detail::eval_overlap_squish(0.004f, 0.10f, 0.010f, 0.024f, 0.0045f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
+        skin_comp::detail::eval_overlap_squish(0.004f, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
         CHECK(d < -0.002f);
         CHECK(ao > 0.4f);
-        skin_comp::detail::eval_overlap_squish(0.019f, 0.10f, 0.010f, 0.024f, 0.0045f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
+        skin_comp::detail::eval_overlap_squish(0.019f, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
         CHECK(d > 0.0006f);
-        skin_comp::detail::eval_overlap_squish(0.060f, 0.10f, 0.010f, 0.024f, 0.0045f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
+        skin_comp::detail::eval_overlap_squish(0.060f, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
         CHECK(d == 0.0f);
         CHECK(ao == 0.0f);
 
         // BelowOnly: exact mirror — covered side (s >= 0) strictly 0; below rim inward & bulge outward
         for (float s : {0.0f, 0.001f, 0.008f, 0.030f}) {
-            skin_comp::detail::eval_overlap_squish(s, 0.10f, 0.010f, 0.024f, 0.0045f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::BelowOnly);
+            skin_comp::detail::eval_overlap_squish(s, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::BelowOnly);
             CHECK(d == 0.0f);
             CHECK(ao == 0.0f);
         }
-        skin_comp::detail::eval_overlap_squish(-0.004f, 0.10f, 0.010f, 0.024f, 0.0045f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::BelowOnly);
+        skin_comp::detail::eval_overlap_squish(-0.004f, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::BelowOnly);
         CHECK(d < -0.002f);
-        skin_comp::detail::eval_overlap_squish(-0.019f, 0.10f, 0.010f, 0.024f, 0.0045f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::BelowOnly);
+        skin_comp::detail::eval_overlap_squish(-0.019f, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::BelowOnly);
         CHECK(d > 0.0006f);
+
+        // 3D Cord Geometric Overlap & Opposite-Side Rejection:
+        //   (a) Floating cord (12 mm outside skin, radius 4 mm -> inner wall +8 mm outside) => 0 overlap!
+        //   (b) Opposite-side cord on back (-Z) never grabs front vertex (+Z) even within tight radius!
+        //   (c) Cinched same-side cord (center at 0 mm, radius 4 mm -> inner wall -4 mm) => real 4 mm overlap!
+        skin_comp::OverlapColliders col_test{};
+        col_test.add_cord("float_cord", {{-0.05f, 1.00f, 0.112f}, {0.05f, 1.00f, 0.112f}}, 0.004f, false,
+                          {{0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}});
+        col_test.add_cord("back_cord",  {{-0.05f, 1.00f, 0.094f}, {0.05f, 1.00f, 0.094f}}, 0.004f, false,
+                          {{0.0f, 0.0f, -1.0f}, {0.0f, 0.0f, -1.0f}});
+        col_test.add_cord("diag_cord",  {{-0.04f, 0.96f, 0.100f}, {0.04f, 1.04f, 0.100f}}, 0.004f, false,
+                          {{0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}});
+
+        gp::rhi::Vertex3D v_front{{0.0f, 1.00f, 0.100f}, {0.0f, 0.0f, 1.0f}, {1,1,1,1}, {1.0f, 0.0f}};
+        float cs = 0.0f, cw = 0.0f, cr_in = 0.0f;
+        CHECK(!skin_comp::detail::eval_closest_cord_surface_offset(
+            v_front, {0.0f, 0.0f, 1.0f}, {0.0f, 1.00f, 0.0f}, 0.100f, false, "float_cord", col_test, 0.009f, 0.020f, cs, cw, cr_in));
+        CHECK(!skin_comp::detail::eval_closest_cord_surface_offset(
+            v_front, {0.0f, 0.0f, 1.0f}, {0.0f, 1.00f, 0.0f}, 0.100f, false, "back_cord",  col_test, 0.009f, 0.020f, cs, cw, cr_in));
+
+        // Continuous binormal projection along diagonal cord: points on same side of diagonal share sign even across y == q.y!
+        gp::rhi::Vertex3D v_side_a{{-0.012f, 1.002f, 0.100f}, {0.0f, 0.0f, 1.0f}, {1,1,1,1}, {1.0f, 0.0f}};
+        gp::rhi::Vertex3D v_side_b{{-0.006f, 1.008f, 0.100f}, {0.0f, 0.0f, 1.0f}, {1,1,1,1}, {1.0f, 0.0f}};
+        float sa = 0.0f, sb = 0.0f, ra = 0.0f, rb = 0.0f;
+        REQUIRE(skin_comp::detail::eval_closest_cord_surface_offset(
+            v_side_a, {0.0f, 0.0f, 1.0f}, {0.0f, 1.002f, 0.0f}, 0.100f, false, "diag_cord", col_test, 0.009f, 0.020f, sa, cw, ra));
+        REQUIRE(skin_comp::detail::eval_closest_cord_surface_offset(
+            v_side_b, {0.0f, 0.0f, 1.0f}, {0.0f, 1.008f, 0.0f}, 0.100f, false, "diag_cord", col_test, 0.009f, 0.020f, sb, cw, rb));
+        CHECK((sa * sb) > 0.0f);
+        CHECK(skin_comp::compute_cloth_flesh_overlap(0.100f, ra) == doctest::Approx(0.004f).epsilon(0.02f));
+
+        // Smooth non-stacking groove combination: two overlapping 4.5 mm grooves blend smoothly (~4.95 mm), NEVER 9.0 mm!
+        const float comb = skin_comp::detail::smooth_max_nonneg(0.0045f, 0.0045f, 0.0018f);
+        CHECK(comb > 0.0045f);
+        CHECK(comb < 0.0055f);
+        CHECK(skin_comp::detail::smooth_max_nonneg(0.0045f, 0.0f, 0.0018f) == 0.0045f);
     }
 
     // Shared canonical base SDFs for fast character compression checks
@@ -4699,16 +4739,17 @@ TEST_CASE("Overlap-Driven Skin Compression: tightness, overlap==0, SquishSide, 3
         CHECK(scp.y_bot_at(0.75f) >= y_diag);
         CHECK(scp.y_bot_at(0.75f) < scp.y_top_at(0.75f) - 0.015f);
 
-        // SDF contour direction check: inward inguinal crease, subtle lateral hip-dip, outward anterior upper-quad
+        // SDF contour direction & readable amplitude check at 1.0x:
+        //   inguinal crease (~5.6 mm), lateral hip-dip (~3.6 mm), anterior upper-quad (~4.8 mm)
         const float sx_d = bunny_sdf::spine_x_for(y_diag, g1);
         const float sz_d = bunny_sdf::spine_z_for(y_diag, g1);
         const gp::Vec3 p_ing{sx_d + std::sin(0.75f) * 0.11f, y_diag, sz_d + std::cos(0.75f) * 0.11f};
         const gp::Vec3 p_dip{bunny_sdf::spine_x_for(0.870f, g1) + 0.15f, 0.870f, bunny_sdf::spine_z_for(0.870f, g1)};
         const gp::Vec3 p_quad{sx_d + std::sin(0.65f) * 0.10f, y_diag - 0.045f, sz_d + std::cos(0.65f) * 0.10f};
         const gp::Vec3 p_chest{0.0f, 1.22f, 0.12f}; // Outside hip-thigh band -> bit-exact unchanged!
-        CHECK(bunny_sdf::evaluate_torso_shell_sdf(p_ing,  g1) > bunny_sdf::evaluate_torso_shell_sdf(p_ing,  g0) + 0.0010f);
-        CHECK(bunny_sdf::evaluate_torso_shell_sdf(p_dip,  g1) > bunny_sdf::evaluate_torso_shell_sdf(p_dip,  g0) + 0.0008f);
-        CHECK(bunny_sdf::evaluate_torso_shell_sdf(p_quad, g1) < bunny_sdf::evaluate_torso_shell_sdf(p_quad, g0) - 0.0008f);
+        CHECK(bunny_sdf::evaluate_torso_shell_sdf(p_ing,  g1) > bunny_sdf::evaluate_torso_shell_sdf(p_ing,  g0) + 0.0040f);
+        CHECK(bunny_sdf::evaluate_torso_shell_sdf(p_dip,  g1) > bunny_sdf::evaluate_torso_shell_sdf(p_dip,  g0) + 0.0025f);
+        CHECK(bunny_sdf::evaluate_torso_shell_sdf(p_quad, g1) < bunny_sdf::evaluate_torso_shell_sdf(p_quad, g0) - 0.0030f);
         CHECK(bunny_sdf::evaluate_torso_shell_sdf(p_chest, g1) == bunny_sdf::evaluate_torso_shell_sdf(p_chest, g0));
 
         // Extreme hip_crease_depth = 2.5 bakes finite non-NaN mesh with unit normals

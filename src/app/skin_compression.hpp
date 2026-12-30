@@ -192,7 +192,9 @@ struct SkinCompressionParams {
 struct CordPolyline {
     std::string_view band_key;
     std::vector<Vec3> pts;
+    std::vector<Vec3> normals;         // Optional per-point outward surface normals (same size as pts)
     float radius{0.004f};
+    float binormal_sign{1.0f};         // Consistent per-cord binormal orientation (+Y for horizontal rings)
     bool is_arm{false};
     Vec3 bb_min{ 1e9f,  1e9f,  1e9f};
     Vec3 bb_max{-1e9f, -1e9f, -1e9f};
@@ -203,13 +205,15 @@ struct RimCurveOverride {
     std::string_view band_key;
     float (*eval_rim_y)(float theta, const void* user) noexcept {nullptr};
     const void* user{nullptr};
+    float inner_clearance_m{0.0f};     // Resting radial inner clearance (>= 0; loose garments have > 0)
 };
 
 struct OverlapColliders {
     std::vector<CordPolyline> cords;
     std::vector<RimCurveOverride> rims;
 
-    void add_cord(std::string_view band_key, std::vector<Vec3> pts, float radius, bool is_arm = false) {
+    void add_cord(std::string_view band_key, std::vector<Vec3> pts, float radius,
+                  bool is_arm = false, std::vector<Vec3> normals = {}) {
         if (pts.size() < 2u) return;
         CordPolyline c{};
         c.band_key = band_key;
@@ -224,12 +228,34 @@ struct OverlapColliders {
             c.bb_max.z = std::fmax(c.bb_max.z, p.z);
         }
         c.pts = std::move(pts);
+        if (normals.size() == c.pts.size()) {
+            c.normals = std::move(normals);
+        }
+        // Fix a single continuous binormal orientation for the entire polyline so diagonal/vertical
+        // cords never flip sign mid-curve, and horizontal rings always orient +binormal toward +Y.
+        float bin_y_sum = 0.0f;
+        const bool has_n = (c.normals.size() == c.pts.size());
+        const Vec3 mid_c = (c.bb_min + c.bb_max) * 0.5f;
+        for (std::size_t i = 0; i + 1u < c.pts.size(); ++i) {
+            const Vec3 seg = normalize_safe(c.pts[i + 1u] - c.pts[i], {1.0f, 0.0f, 0.0f});
+            Vec3 n_est{};
+            if (has_n) {
+                n_est = normalize_safe(c.normals[i] + c.normals[i + 1u], {0.0f, 0.0f, 1.0f});
+            } else {
+                const Vec3 pm = (c.pts[i] + c.pts[i + 1u]) * 0.5f;
+                n_est = normalize_safe({pm.x - mid_c.x, 0.0f, pm.z - mid_c.z}, {0.0f, 0.0f, 1.0f});
+            }
+            const Vec3 t_s = normalize_safe(seg - n_est * dot(seg, n_est), seg);
+            bin_y_sum += cross(n_est, t_s).y;
+        }
+        c.binormal_sign = (bin_y_sum < -1e-4f) ? -1.0f : 1.0f;
         cords.push_back(std::move(c));
     }
 
-    void add_rim(std::string_view band_key, float (*fn)(float, const void*) noexcept, const void* user) {
+    void add_rim(std::string_view band_key, float (*fn)(float, const void*) noexcept,
+                 const void* user, float inner_clearance_m = 0.0f) {
         if (!fn) return;
-        rims.push_back({band_key, fn, user});
+        rims.push_back({band_key, fn, user, std::fmax(0.0f, inner_clearance_m)});
     }
 
     [[nodiscard]] bool has_cords_for(std::string_view band_key) const noexcept {
@@ -269,20 +295,44 @@ namespace detail {
     return a + ab * t;
 }
 
-// Overlap-driven C1 volume-preserving squish profile:
-//   - Computes explicit `overlap = max(0, r_skin - r_cloth_inner)` inside the contact rim.
-//   - When `max_overlap_m <= 0` or outside the contact/bulge envelope: strictly `0.0f` disp & `0.0f` AO.
+// C1 smooth-max for non-negative depths/bulges (exact when either operand is 0;
+// blends crossing cords smoothly instead of stacking 2x/3x negative grooves!).
+[[nodiscard]] inline float smooth_max_nonneg(float a, float b, float k) noexcept {
+    if (a <= 0.0f) return b;
+    if (b <= 0.0f) return a;
+    const float h = clamp_val(0.5f + 0.5f * (b - a) / std::fmax(k, 1e-5f), 0.0f, 1.0f);
+    return lerp_f(a, b, h) + k * h * (1.0f - h);
+}
+
+// Smooth C1 soft-knee saturation for displacement caps (identity below knee; never flat-tops harshly!)
+[[nodiscard]] inline float soft_cap_positive(float x, float knee, float cap) noexcept {
+    if (x <= knee) return x;
+    const float span = std::fmax(cap - knee, 1e-5f);
+    const float t = (x - knee) / span;
+    return knee + span * (t / (1.0f + t));
+}
+
+// Genuine cloth-vs-flesh overlap squish profile:
+//   - `r_skin`        : local radial distance of the uncompressed skin surface (m).
+//   - `r_cloth_inner` : ACTUAL inner surface radial distance of the cord tube or garment shell (m),
+//                       sampled directly from real 3D cord inner-wall geometry or garment shell
+//                       inner offset minus tightness. NEVER synthesized from r_skin inside here!
+//   - Computes real `overlap = compute_cloth_flesh_overlap(r_skin, r_cloth_inner)`.
+//   - When the actual inner surface sits outside or flush with skin (`overlap <= 0`):
+//     strictly `0.0f` displacement and `0.0f` AO!
 //   - `SquishSide::AboveOnly`: strictly 0 on covered side (`s <= 0`); inward overlap pinch at `0 < s < w`,
 //     plush outward bulge strictly above (`w <= s < w + sp`).
 //   - `SquishSide::BelowOnly`: exact mirror on `-s` (strictly 0 on covered side `s >= 0`).
 //   - `SquishSide::Both`: symmetric inward overlap groove (`|s| <= w`) + outward bulges on both sides.
 inline void eval_overlap_squish(
-    float s, float r_skin, float half_w, float bulge_span,
-    float max_overlap_m, float bulge_above, float bulge_below,
+    float s, float r_skin, float r_cloth_inner,
+    float half_w, float bulge_span,
+    float bulge_above, float bulge_below,
     float& out_disp, float& out_groove_ao,
     SquishSide side = SquishSide::Both) noexcept
 {
-    if (max_overlap_m <= 1e-6f) {
+    const float overlap = compute_cloth_flesh_overlap(r_skin, r_cloth_inner);
+    if (overlap <= 1e-6f) {
         out_disp = 0.0f;
         out_groove_ao = 0.0f;
         return;
@@ -303,17 +353,15 @@ inline void eval_overlap_squish(
             const float u_g = std::pow(u, 0.72f);
             const float sw = std::sin(u_g * kPi);
             const float g = sw * sw;
-            const float r_cloth_inner = r_skin - max_overlap_m * g;
-            const float overlap = compute_cloth_flesh_overlap(r_skin, r_cloth_inner);
-            out_disp = -overlap;
-            out_groove_ao = (overlap > 1e-6f) ? g : 0.0f;
+            out_disp = -overlap * g;
+            out_groove_ao = g;
             return;
         }
         const float u = (t_s - w) / sp;
         const float bulge_ratio = (side == SquishSide::AboveOnly) ? bulge_above : bulge_below;
         const float u_skew = std::pow(u, 0.78f);
         const float s_wave = std::sin(u_skew * kPi);
-        out_disp = max_overlap_m * bulge_ratio * (s_wave * s_wave);
+        out_disp = overlap * bulge_ratio * (s_wave * s_wave);
         out_groove_ao = 0.22f * std::pow(1.0f - clamp_val(u / 0.28f, 0.0f, 1.0f), 2.0f);
         return;
     }
@@ -329,14 +377,10 @@ inline void eval_overlap_squish(
         const float u = abs_s / w;
         const float c = std::cos(u * (0.5f * kPi));
         const float groove_shape = (w > 0.025f) ? std::pow(c, 1.15f) : (c * c);
-        const float r_cloth_inner = r_skin - max_overlap_m * groove_shape;
-        const float overlap = compute_cloth_flesh_overlap(r_skin, r_cloth_inner);
-        out_disp = -overlap;
-        out_groove_ao = (overlap > 1e-6f)
-            ? ((w > 0.025f)
-                ? clamp_val(0.55f * groove_shape + 0.45f * std::exp(-std::pow((u - 0.82f) / 0.22f, 2.0f)), 0.0f, 1.0f)
-                : groove_shape)
-            : 0.0f;
+        out_disp = -overlap * groove_shape;
+        out_groove_ao = (w > 0.025f)
+            ? clamp_val(0.55f * groove_shape + 0.45f * std::exp(-std::pow((u - 0.82f) / 0.22f, 2.0f)), 0.0f, 1.0f)
+            : groove_shape;
         return;
     }
 
@@ -344,7 +388,7 @@ inline void eval_overlap_squish(
     const float bulge_ratio = (s >= 0.0f) ? bulge_above : bulge_below;
     const float u_skew = std::pow(u, 0.78f);
     const float s_wave = std::sin(u_skew * kPi);
-    out_disp = max_overlap_m * bulge_ratio * (s_wave * s_wave);
+    out_disp = overlap * bulge_ratio * (s_wave * s_wave);
     out_groove_ao = 0.22f * std::pow(1.0f - clamp_val(u / 0.28f, 0.0f, 1.0f), 2.0f);
 }
 
@@ -355,7 +399,7 @@ inline void eval_squish_profile(
     float& out_disp, float& out_groove_ao,
     SquishSide side = SquishSide::Both) noexcept
 {
-    eval_overlap_squish(s, 0.10f, half_w, bulge_span, depth, bulge_above, bulge_below, out_disp, out_groove_ao, side);
+    eval_overlap_squish(s, 0.10f, 0.10f - depth, half_w, bulge_span, bulge_above, bulge_below, out_disp, out_groove_ao, side);
 }
 
 [[nodiscard]] inline float eval_angular_weight(
@@ -404,51 +448,100 @@ struct BodyPartBounds {
     return (v.uv.y >= 0.50f) && (v.pos.y >= bounds.arm_socket_y_min);
 }
 
-// Evaluate closest tangential surface distance from skin vertex `v` to all 3D cord polylines
-// registered for `band_key`. Returns `true` ONLY when the vertex lies inside the cord's
-// true 3D overlap + bulge footprint (strictly skipping distant bare skin!).
+// Evaluate closest tangential surface distance and REAL 3D inner-wall radius from skin vertex `v`
+// to all 3D cord polylines registered for `band_key`:
+//   - Tight normal contact envelope (`c.radius + 0.010f`) + strict opposite-side hemisphere rejection
+//     so back/front/opposite-limb cords NEVER grab unrelated skin vertices.
+//   - Measures true 3D inner-wall radial position `r_cloth_inner = r_skin + (dot(q - v, n_mid) - c.radius)`
+//     (curvature-compensated via midpoint normal `n_mid = normalize(n_out + n_q)`). Floating cords
+//     whose inner wall clears skin (`h_inner >= 0`) produce strictly `overlap == 0` and are skipped.
+//   - Uses continuous signed projection along the surface binormal (`dot(v_tan, binormal)`) instead of
+//     discontinuous `v.pos.y >= q.y` flips.
 [[nodiscard]] inline bool eval_closest_cord_surface_offset(
     const rhi::Vertex3D& v,
     Vec3 n_out,
+    Vec3 body_axis_pt,
+    float r_skin,
     bool is_arm_vert,
     std::string_view band_key,
     const OverlapColliders& colliders,
     float half_w,
     float bulge_span,
     float& out_s,
-    float& out_eff_half_w) noexcept
+    float& out_eff_half_w,
+    float& out_r_cloth_inner) noexcept
 {
     float best_d_tan = 1e9f;
     float best_s = 0.0f;
     float best_w = half_w;
+    float best_r_inner = r_skin + 1.0f;
     bool hit = false;
 
     const float max_reach = half_w + bulge_span;
     for (const auto& c : colliders.cords) {
         if (c.band_key != band_key || c.is_arm != is_arm_vert) continue;
         const float eff_w = std::fmax(half_w, c.radius * 1.10f);
-        const float pad = std::fmax(max_reach, eff_w + bulge_span) + c.radius + 0.025f;
+        const float n_limit = c.radius + 0.010f;
+        const float tan_limit = eff_w + bulge_span;
+        const float pad = std::fmax(max_reach, tan_limit) + n_limit + 0.005f;
         if (v.pos.x < c.bb_min.x - pad || v.pos.x > c.bb_max.x + pad ||
             v.pos.y < c.bb_min.y - pad || v.pos.y > c.bb_max.y + pad ||
             v.pos.z < c.bb_min.z - pad || v.pos.z > c.bb_max.z + pad) {
             continue;
         }
-        const float n_limit = c.radius + 0.032f;
-        const float tan_limit = eff_w + bulge_span;
+        const bool has_n = (c.normals.size() == c.pts.size());
+        const float reach2 = (tan_limit + n_limit) * (tan_limit + n_limit);
         for (std::size_t i = 0; i + 1u < c.pts.size(); ++i) {
-            const Vec3 q = closest_point_on_segment(v.pos, c.pts[i], c.pts[i + 1u]);
+            const Vec3& a = c.pts[i];
+            const Vec3& b = c.pts[i + 1u];
+            const Vec3 ab = b - a;
+            const float ab_len2 = length_sq(ab);
+            const float seg_t = (ab_len2 > 1e-12f) ? clamp_val(dot(v.pos - a, ab) / ab_len2, 0.0f, 1.0f) : 0.0f;
+            const Vec3 q = a + ab * seg_t;
+
             const Vec3 delta = v.pos - q;
             const float d2 = length_sq(delta);
-            if (d2 > (tan_limit + n_limit) * (tan_limit + n_limit)) continue;
-            const float d_n = dot(delta, n_out);
-            if (std::fabs(d_n) > n_limit) continue;
-            const Vec3 v_tan = delta - n_out * d_n;
+            if (d2 > reach2) continue;
+
+            // Opposite-side rejection: skip cords on the opposite side of the body/limb!
+            Vec3 n_q = n_out;
+            if (has_n) {
+                n_q = normalize_safe(lerp_v3(c.normals[i], c.normals[i + 1u], seg_t), n_out);
+                if (dot(n_out, n_q) < 0.25f) continue;
+            } else if (!is_arm_vert) {
+                const Vec3 q_rad{q.x - body_axis_pt.x, 0.0f, q.z - body_axis_pt.z};
+                if (length_sq(q_rad) > 1e-6f && dot(normalize_safe(q_rad, n_out), n_out) < 0.20f) continue;
+            }
+
+            const Vec3 n_mid = has_n ? normalize_safe(n_out + n_q, n_out) : n_out;
+            // Signed height of cord centerline above skin along curvature-compensated midpoint normal:
+            const float h_center = dot(q - v.pos, n_mid);
+            if (std::fabs(h_center) > n_limit) continue;
+
+            // Opposite-side direction safeguard when cord lies behind skin tangent plane with zero normal match
+            if (!has_n && d2 > 1e-8f) {
+                const Vec3 delta_dir = (q - v.pos) * (1.0f / std::sqrt(d2));
+                if (h_center < -(c.radius + 0.008f) && dot(delta_dir, n_out) < -0.55f) continue;
+            }
+
+            // Genuine 3D cord tube inner wall relative to skin (`h_inner < 0` => penetrates flesh):
+            const float h_inner = h_center - c.radius;
+            if (h_inner >= -1e-6f) continue;
+
+            const Vec3 v_tan = delta - n_mid * dot(delta, n_mid);
             const float d_tan = length(v_tan);
             if (d_tan >= tan_limit) continue;
+
             if (d_tan < best_d_tan) {
                 best_d_tan = d_tan;
-                best_s = (v.pos.y >= q.y) ? d_tan : -d_tan;
+                // Continuous signed projection along surface binormal (zero Y-axis discontinuity!)
+                const Vec3 seg_dir = normalize_safe(ab, {1.0f, 0.0f, 0.0f});
+                const Vec3 t_surf  = normalize_safe(seg_dir - n_mid * dot(seg_dir, n_mid), seg_dir);
+                const Vec3 binormal = normalize_safe(cross(n_mid, t_surf), {0.0f, 1.0f, 0.0f}) * c.binormal_sign;
+                const float s_bin = dot(v_tan, binormal);
+                best_s = (std::fabs(s_bin) > 1e-6f) ? std::copysign(d_tan, s_bin) : d_tan;
                 best_w = eff_w;
+                best_r_inner = r_skin + h_inner;
                 hit = true;
             }
         }
@@ -456,6 +549,7 @@ struct BodyPartBounds {
     if (!hit) return false;
     out_s = best_s;
     out_eff_half_w = best_w;
+    out_r_cloth_inner = best_r_inner;
     return true;
 }
 
@@ -522,9 +616,11 @@ inline CompressionStats apply_skin_compression_to_range(
         const bool is_arm_vert = detail::is_semantic_arm_skin(v, bounds);
         const float theta_torso = std::atan2(lx, lz + 1e-6f);
         const Vec3 n_out = normalize_safe(v.normal, {lx, 0.0f, lz});
+        const Vec3 body_axis_pt{sx, y, sz};
         const float r_skin_torso = std::sqrt(lx * lx + lz * lz);
 
-        float net_disp = 0.0f;
+        float in_depth = 0.0f;   // Smooth-max combined inward groove depth (>= 0)
+        float out_bulge = 0.0f;  // Smooth-max combined outward plush bulge (>= 0)
         float max_ao = 0.0f;
 
         for (std::size_t bi = 0; bi < bands.size(); ++bi) {
@@ -536,12 +632,13 @@ inline CompressionStats apply_skin_compression_to_range(
             float ang_w = 1.0f;
             float eff_half_w = rb.half_band_w;
             float r_skin = is_arm_vert ? 0.030f : std::fmax(0.025f, r_skin_torso);
+            float r_cloth_inner = r_skin + 1.0f; // Default: clears skin (overlap == 0)
 
             if (has_cords[bi] && colliders) {
-                // True 3D cord polyline overlap: strictly zero outside the rendered cord footprint!
+                // True 3D cord polyline inner-wall overlap: strictly zero outside the rendered cord!
                 if (!detail::eval_closest_cord_surface_offset(
-                        v, n_out, is_arm_vert, b.key, *colliders,
-                        rb.half_band_w, rb.bulge_span, s, eff_half_w)) {
+                        v, n_out, body_axis_pt, r_skin, is_arm_vert, b.key, *colliders,
+                        rb.half_band_w, rb.bulge_span, s, eff_half_w, r_cloth_inner)) {
                     continue;
                 }
             } else if (b.region == BandRegion::BothArmsY || b.region == BandRegion::BothArmsDualY) {
@@ -553,6 +650,7 @@ inline CompressionStats apply_skin_compression_to_range(
                 } else {
                     s = y - b.center_y;
                 }
+                r_cloth_inner = r_skin - rb.max_overlap_m;
             } else {
                 if (is_arm_vert) continue;
 
@@ -562,6 +660,7 @@ inline CompressionStats apply_skin_compression_to_range(
                     const float y_rim = rim_ovs[bi]->eval_rim_y(theta_torso, rim_ovs[bi]->user);
                     s = y - y_rim;
                     ang_w = detail::eval_angular_weight(theta_torso, b);
+                    r_cloth_inner = r_skin + rim_ovs[bi]->inner_clearance_m - rb.max_overlap_m;
                 } else if (b.region == BandRegion::BothLegsY || b.region == BandRegion::BothLegsDualY) {
                     if (y > bounds.leg_y_max || y < bounds.leg_y_min) continue;
                     const bool is_right = (lx >= 0.0f);
@@ -583,10 +682,12 @@ inline CompressionStats apply_skin_compression_to_range(
                                                         (v.pos.z - lc.z) + 1e-6f);
                         ang_w = detail::eval_angular_weight(th_leg, b);
                     }
+                    r_cloth_inner = r_skin - rb.max_overlap_m;
                 } else if (b.region == BandRegion::TorsoY) {
                     if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
                     s = y - b.center_y;
                     ang_w = detail::eval_angular_weight(theta_torso, b);
+                    r_cloth_inner = r_skin - rb.max_overlap_m;
                 } else if (b.region == BandRegion::TorsoXCross) {
                     if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
                     const float slope = (b.center_y_right > 1e-4f) ? b.center_y_right : 0.065f;
@@ -597,16 +698,19 @@ inline CompressionStats apply_skin_compression_to_range(
                     const float sb = y - y_b;
                     s = ((std::fabs(sa) <= std::fabs(sb)) ? sa : sb) * 0.86f;
                     ang_w = detail::eval_angular_weight(theta_torso, b);
+                    r_cloth_inner = r_skin - rb.max_overlap_m;
                 } else if (b.region == BandRegion::BodysuitTopCut) {
                     if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
                     const float y_cut = bunny_sdf::eval_bodysuit_y_top(theta_torso, bunny_cut);
                     s = y - y_cut;
                     ang_w = detail::eval_angular_weight(theta_torso, b);
+                    r_cloth_inner = r_skin - rb.max_overlap_m;
                 } else if (b.region == BandRegion::BodysuitLegCut) {
                     if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
                     const float y_cut = bunny_sdf::eval_bodysuit_y_bot(theta_torso);
                     s = y - y_cut;
                     ang_w = detail::eval_angular_weight(theta_torso, b);
+                    r_cloth_inner = r_skin - rb.max_overlap_m;
                 }
             }
 
@@ -614,18 +718,33 @@ inline CompressionStats apply_skin_compression_to_range(
 
             float d_band = 0.0f, ao_band = 0.0f;
             detail::eval_overlap_squish(
-                s, r_skin, eff_half_w, rb.bulge_span,
-                rb.max_overlap_m, b.bulge_above, b.bulge_below,
+                s, r_skin, r_cloth_inner, eff_half_w, rb.bulge_span,
+                b.bulge_above, b.bulge_below,
                 d_band, ao_band, rb.side);
 
-            net_disp += d_band * ang_w;
+            const float d_w = d_band * ang_w;
+            if (d_w < 0.0f) {
+                // Smooth-max inward grooves instead of linear stacking (prevents double-ditching at cord crossings!)
+                in_depth = detail::smooth_max_nonneg(in_depth, -d_w, 0.0018f);
+            } else if (d_w > 0.0f) {
+                // Smooth-max outward bulges so shared strips swell naturally without exploding!
+                out_bulge = detail::smooth_max_nonneg(out_bulge, d_w, 0.0014f);
+            }
             max_ao = std::fmax(max_ao, ao_band * b.ao_strength * ang_w * clamp_val(rb.eff_tightness, 0.0f, 1.85f));
         }
 
+        // Tight cord grooves smoothly suppress competing bulges from adjacent bands at intersections
+        const float groove_suppress = 1.0f - bunny_sdf::smoothstep_f(0.0f, 0.0025f, in_depth);
+        float net_disp = out_bulge * groove_suppress - in_depth;
+
         if (std::fabs(net_disp) <= 1e-6f && max_ao <= 1e-5f) continue;
 
-        // Hard radial safety clamp so skin can NEVER invert or self-intersect even at 2.5x * 2.5x!
-        net_disp = clamp_val(net_disp, -0.014f, 0.010f);
+        // C1 soft-knee saturation into hard safety bounds (-0.014 m, +0.010 m): zero harsh flat-topping!
+        if (net_disp < 0.0f) {
+            net_disp = -detail::soft_cap_positive(-net_disp, 0.0105f, 0.0140f);
+        } else {
+            net_disp =  detail::soft_cap_positive( net_disp, 0.0072f, 0.0100f);
+        }
 
         // Displace cleanly along true local surface normal so bust, glute, hip-crease, and
         // shoulder slopes deform naturally instead of flattening vertical normal components!

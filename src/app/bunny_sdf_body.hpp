@@ -732,24 +732,26 @@ inline void sample_leg_spline(
         const float abs_th = std::fabs(theta);
         const float y_ing = eval_inguinal_crease_y(theta, gp);
 
-        // (a) Gentle diagonal inguinal crease (~2.4 mm soft inward transition from front-outer ASIS toward groin)
+        // (a) Readable diagonal inguinal crease (~5.6 mm soft inward transition from front-outer ASIS toward groin)
         const float ing_dy = p.y - y_ing;
-        const float ing_y_env = std::exp(-(ing_dy * ing_dy) / (2.0f * 0.015f * 0.015f));
+        const float ing_y_env = std::exp(-(ing_dy * ing_dy) / (2.0f * 0.018f * 0.018f));
         const float ing_ang = smoothstep_f(0.06f, 0.28f, abs_th) * (1.0f - smoothstep_f(1.25f, 1.62f, abs_th));
         const float ing_front = smoothstep_f(-0.015f, 0.025f, lz);
-        d += (0.0024f * crease_k) * ing_y_env * ing_ang * ing_front;
+        d += (0.0056f * crease_k) * ing_y_env * ing_ang * ing_front;
 
-        // (b) Very subtle lateral hip-dip (~1.6 mm soft inward transition between iliac crest & upper outer thigh)
+        // (b) Subtle lateral hip-dip (~3.6 mm soft inward transition between iliac crest & upper outer thigh)
         const float dip_dy = (p.y - 0.870f) / 0.032f;
         const float dip_th = (abs_th - 1.52f) / 0.34f;
-        d += (0.0016f * crease_k) * std::exp(-0.5f * dip_dy * dip_dy) * std::exp(-0.5f * dip_th * dip_th);
+        d += (0.0036f * crease_k) * std::exp(-0.5f * dip_dy * dip_dy) * std::exp(-0.5f * dip_th * dip_th);
 
-        // (c) Soft convex anterior upper-quadriceps fullness (~2.2 mm outward swell directly beneath inguinal crease)
-        const float quad_dy = (p.y - (y_ing - 0.045f)) / 0.038f;
-        const float quad_y_env = std::exp(-0.5f * quad_dy * quad_dy) * smoothstep_f(0.65f, 0.70f, p.y);
+        // (c) Convex anterior upper-quadriceps fullness (~4.8 mm outward swell strictly beneath inguinal crease)
+        const float quad_dy = (p.y - (y_ing - 0.045f)) / 0.032f;
+        const float quad_y_env = std::exp(-0.5f * quad_dy * quad_dy)
+                               * smoothstep_f(0.65f, 0.70f, p.y)
+                               * smoothstep_f(y_ing - 0.004f, y_ing - 0.030f, p.y);
         const float quad_ang = smoothstep_f(0.16f, 0.42f, abs_th) * (1.0f - smoothstep_f(1.05f, 1.48f, abs_th));
         const float quad_front = smoothstep_f(0.005f, 0.045f, lz);
-        d -= (0.0022f * crease_k) * quad_y_env * quad_ang * quad_front;
+        d -= (0.0048f * crease_k) * quad_y_env * quad_ang * quad_front;
     }
 
     return d;

@@ -294,7 +294,7 @@ inline constexpr std::array<skin_comp::CompressionBandDef, 5> kSuccubusCompressi
      1.046f, -1.0f,  0.013f, 0.024f, 0.0035f, 0.38f, 0.38f, 0.085f, 1.95f, 1.25f,     true,  true,  1.0f, skin_comp::SquishSide::Both},
 }};
 
-inline constexpr std::array<skin_comp::CompressionBandDef, 9> kNocturneCordCompressionBands = {{
+inline constexpr std::array<skin_comp::CompressionBandDef, 10> kNocturneCordCompressionBands = {{
     {"neck_cord",          "Neck Choker Cord",        skin_comp::BandRegion::TorsoY,
      1.386f, -1.0f,  0.009f,  0.020f, 0.0036f, 0.38f, 0.38f, 0.110f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
     {"upper_chest_cord",   "Upper Chest Harness Cord", skin_comp::BandRegion::TorsoXCross,
@@ -309,6 +309,8 @@ inline constexpr std::array<skin_comp::CompressionBandDef, 9> kNocturneCordCompr
      1.008f, -1.0f,  0.010f,  0.024f, 0.0054f, 0.48f, 0.46f, 0.125f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
     {"hip_cord",           "Hip Strap Cord",          skin_comp::BandRegion::TorsoY,
      0.888f, -1.0f,  0.010f,  0.022f, 0.0052f, 0.46f, 0.44f, 0.120f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
+    {"shorts_leg_rim",     "Shorts Inguinal Leg Rim", skin_comp::BandRegion::TorsoY,
+     0.800f, -1.0f,  0.007f,  0.015f, 0.0022f, 0.25f, 0.38f, 0.070f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::BelowOnly},
     {"thigh_garter_cords", "Thigh Garter Cords",      skin_comp::BandRegion::BothLegsDualY,
      0.655f,  0.585f, 0.0075f, 0.016f, 0.0052f, 0.46f, 0.42f, 0.125f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
     {"arm_cords",          "Arm Wrap Cords",          skin_comp::BandRegion::BothArmsDualY,

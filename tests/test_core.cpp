@@ -4545,7 +4545,10 @@ TEST_CASE("Overlap-Driven Skin Compression: tightness, overlap==0, SquishSide, 3
                 if (std::fabs(v0.pos.y - 0.655f) < 0.012f || std::fabs(v0.pos.y - 0.585f) < 0.012f) {
                     max_cord_disp = std::fmax(max_cord_disp, d1);
                 }
-                if ((v0.pos.y > 0.22f && v0.pos.y < 0.52f) || (v0.pos.y > 0.71f && v0.pos.y < 0.78f)) {
+                const float th_v = std::atan2(v0.pos.x, v0.pos.z + 1e-6f);
+                const float y_short_cut = nocturne_cord::detail::ShortsCurveParams{&zero_sway_geom}.y_bot_at(th_v);
+                if ((v0.pos.y > 0.22f && v0.pos.y < 0.52f) ||
+                    (v0.pos.y > 0.71f && v0.pos.y < y_short_cut - 0.032f)) {
                     max_bare_leg_pos = std::fmax(max_bare_leg_pos, d1);
                     max_bare_leg_col = std::fmax(max_bare_leg_col, dc);
                 }
@@ -4565,12 +4568,13 @@ TEST_CASE("Overlap-Driven Skin Compression: tightness, overlap==0, SquishSide, 3
             {"bandeau_top_y", 1.265f},
             {"bandeau_bot_y", 1.125f},
         }};
-        const std::array<skin_comp::CompressionBandOverride, 9> only_bandeau = {{
+        const std::array<skin_comp::CompressionBandOverride, 10> only_bandeau = {{
             {"neck_cord", false, 0.0f}, {"upper_chest_cord", false, 0.0f},
             {"bandeau_top", true, 1.5f, skin_comp::SquishSide::AboveOnly, true},
             {"bandeau_bot", true, 1.5f, skin_comp::SquishSide::BelowOnly, true},
             {"rib_harness_cord", false, 0.0f}, {"waist_cord", false, 0.0f},
-            {"hip_cord", false, 0.0f}, {"thigh_garter_cords", false, 0.0f}, {"arm_cords", false, 0.0f},
+            {"hip_cord", false, 0.0f}, {"shorts_leg_rim", false, 0.0f},
+            {"thigh_garter_cords", false, 0.0f}, {"arm_cords", false, 0.0f},
         }};
         const MeshData mv_b_off = build_v(false, 1.0f, {}, shifted_b);
         const MeshData mv_b_on  = build_v(true,  1.0f, only_bandeau, shifted_b);
@@ -4672,5 +4676,56 @@ TEST_CASE("Overlap-Driven Skin Compression: tightness, overlap==0, SquishSide, 3
             b_delta = std::fmax(b_delta, gp::length(bm_def.vertices[i].pos - bm_off.vertices[i].pos));
         }
         CHECK(b_delta == 0.0f);
+    }
+
+    // 5. Anatomical Hip-Thigh Contour (`hip_crease_depth`), Shared Inguinal Curve & Semantic Compression Bounds
+    {
+        bunny_sdf::CharacterGeomParams g0 = std_geom;
+        g0.body.hip_crease_depth = 0.0f;
+        bunny_sdf::CharacterGeomParams g1 = std_geom;
+        g1.body.hip_crease_depth = 1.0f;
+        bunny_sdf::CharacterGeomParams g25 = std_geom;
+        g25.body.hip_crease_depth = 2.5f;
+
+        // Shared inguinal crease rises diagonally from front groin (theta=0) toward outer ASIS (|theta|~1.35)
+        const float y_groin = bunny_sdf::eval_inguinal_crease_y(0.0f, g1);
+        const float y_diag  = bunny_sdf::eval_inguinal_crease_y(0.75f, g1);
+        const float y_asis  = bunny_sdf::eval_inguinal_crease_y(1.35f, g1);
+        CHECK(y_groin < y_diag);
+        CHECK(y_diag  < y_asis);
+
+        // Vespera's high-cut shorts leg-cut stays cleanly nested inside the shared inguinal crease
+        const nocturne_cord::detail::ShortsCurveParams scp{&g1};
+        CHECK(scp.y_bot_at(0.75f) >= y_diag);
+        CHECK(scp.y_bot_at(0.75f) < scp.y_top_at(0.75f) - 0.015f);
+
+        // SDF contour direction check: inward inguinal crease, subtle lateral hip-dip, outward anterior upper-quad
+        const float sx_d = bunny_sdf::spine_x_for(y_diag, g1);
+        const float sz_d = bunny_sdf::spine_z_for(y_diag, g1);
+        const gp::Vec3 p_ing{sx_d + std::sin(0.75f) * 0.11f, y_diag, sz_d + std::cos(0.75f) * 0.11f};
+        const gp::Vec3 p_dip{bunny_sdf::spine_x_for(0.870f, g1) + 0.15f, 0.870f, bunny_sdf::spine_z_for(0.870f, g1)};
+        const gp::Vec3 p_quad{sx_d + std::sin(0.65f) * 0.10f, y_diag - 0.045f, sz_d + std::cos(0.65f) * 0.10f};
+        const gp::Vec3 p_chest{0.0f, 1.22f, 0.12f}; // Outside hip-thigh band -> bit-exact unchanged!
+        CHECK(bunny_sdf::evaluate_torso_shell_sdf(p_ing,  g1) > bunny_sdf::evaluate_torso_shell_sdf(p_ing,  g0) + 0.0010f);
+        CHECK(bunny_sdf::evaluate_torso_shell_sdf(p_dip,  g1) > bunny_sdf::evaluate_torso_shell_sdf(p_dip,  g0) + 0.0008f);
+        CHECK(bunny_sdf::evaluate_torso_shell_sdf(p_quad, g1) < bunny_sdf::evaluate_torso_shell_sdf(p_quad, g0) - 0.0008f);
+        CHECK(bunny_sdf::evaluate_torso_shell_sdf(p_chest, g1) == bunny_sdf::evaluate_torso_shell_sdf(p_chest, g0));
+
+        // Extreme hip_crease_depth = 2.5 bakes finite non-NaN mesh with unit normals
+        const MeshData ext_base = bunny_sdf::bake_body_surface_nets(nullptr, g25);
+        REQUIRE(ext_base.vertices.size() > 4500u);
+        for (const auto& v : ext_base.vertices) {
+            CHECK(std::isfinite(v.pos.x));
+            CHECK(std::isfinite(v.pos.y));
+            CHECK(std::isfinite(v.pos.z));
+            CHECK(gp::length(v.normal) == doctest::Approx(1.0f).epsilon(0.03f));
+        }
+
+        // Semantic arm classification (no world-Y magic guesses!)
+        const auto bounds = skin_comp::detail::BodyPartBounds::from(g1);
+        gp::rhi::Vertex3D v_arm{{0.18f, 0.72f, 0.02f}, {1.0f, 0.0f, 0.0f}, {1,1,1,1}, {1.0f, 1.0f}};
+        gp::rhi::Vertex3D v_leg{{0.08f, 0.65f, 0.02f}, {1.0f, 0.0f, 0.0f}, {1,1,1,1}, {1.0f, 0.95f}};
+        CHECK(skin_comp::detail::is_semantic_arm_skin(v_arm, bounds));
+        CHECK(!skin_comp::detail::is_semantic_arm_skin(v_leg, bounds));
     }
 }

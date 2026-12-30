@@ -625,13 +625,14 @@
       calf_length_scale: 1.00,
       spine_sway_x: 1.00,
       spine_sway_z: 1.00,
+      hip_crease_depth: 1.00,
     };
 
     const BODY_PROP_KEYS = [
       'height_scale', 'head_scale', 'neck_length_scale', 'neck_y_offset',
       'shoulder_width_scale', 'torso_length_scale', 'waist_width_scale', 'hip_width_scale',
       'upper_arm_length_scale', 'lower_arm_length_scale', 'hand_scale', 'finger_length_scale',
-      'thigh_length_scale', 'calf_length_scale', 'spine_sway_x', 'spine_sway_z',
+      'thigh_length_scale', 'calf_length_scale', 'spine_sway_x', 'spine_sway_z', 'hip_crease_depth',
     ];
 
     const POSE_DEFAULTS = {
@@ -776,6 +777,7 @@
           { key: 'torso_length_scale', domain: 'geom', min: 0.45, max: 2.40, step: 0.02, dec: 2, unit: 'x' },
           { key: 'waist_width_scale', domain: 'geom', min: 0.40, max: 2.50, step: 0.02, dec: 2, unit: 'x' },
           { key: 'hip_width_scale', domain: 'geom', min: 0.40, max: 2.50, step: 0.02, dec: 2, unit: 'x' },
+          { key: 'hip_crease_depth', domain: 'geom', min: 0.00, max: 2.50, step: 0.05, dec: 2, unit: 'x' },
         ],
       },
       {

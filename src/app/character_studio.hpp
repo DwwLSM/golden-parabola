@@ -271,6 +271,7 @@ inline void apply_geom_params_json(bunny_sdf::CharacterGeomParams& gp, std::stri
         rf("calf_length_scale",      gp.body.calf_length_scale,      0.40f,  2.50f);
         rf("spine_sway_x",           gp.body.spine_sway_x,          -2.50f,  3.50f);
         rf("spine_sway_z",           gp.body.spine_sway_z,          -2.50f,  3.50f);
+        rf("hip_crease_depth",       gp.body.hip_crease_depth,       0.00f,  2.50f);
     };
     read_body(j);
     if (auto it = j.find("body"); it != j.end() && it->is_object()) {
@@ -861,7 +862,8 @@ public:
                 {"thigh_length_scale", g.body.thigh_length_scale},
                 {"calf_length_scale", g.body.calf_length_scale},
                 {"spine_sway_x", g.body.spine_sway_x},
-                {"spine_sway_z", g.body.spine_sway_z}
+                {"spine_sway_z", g.body.spine_sway_z},
+                {"hip_crease_depth", g.body.hip_crease_depth}
             }},
             {"pose_preset", pose_preset_id_},
             {"pose_idle_anim", pose_idle_anim_},

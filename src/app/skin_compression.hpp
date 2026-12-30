@@ -372,6 +372,38 @@ inline void eval_squish_profile(
         dist);
 }
 
+// Semantic body-part vertical bounds derived directly from canonical `CharacterGeomParams`
+// (replaces hardcoded world-Y guesses like `0.86f` / `0.08f` / `0.175f`!).
+struct BodyPartBounds {
+    float leg_y_min{0.08f};
+    float leg_y_max{0.84f};
+    float torso_y_min{0.68f};
+    float torso_y_max{1.46f};
+    float arm_socket_y_min{0.86f};
+
+    [[nodiscard]] static BodyPartBounds from(const bunny_sdf::CharacterGeomParams& gp) noexcept {
+        const auto& lk = bunny_sdf::leg_spline_keys(false);
+        const auto& rk = bunny_sdf::leg_spline_keys(true);
+        BodyPartBounds b{};
+        b.leg_y_min = std::fmin(lk.back().c.y, rk.back().c.y) - 0.005f;
+        b.leg_y_max = std::fmax(lk.front().c.y, rk.front().c.y) + 0.025f;
+        b.torso_y_min = b.leg_y_max - 0.210f;
+        b.torso_y_max = bunny_sdf::BodyRigFrame::kY0NeckTop + 0.015f;
+        b.arm_socket_y_min = b.leg_y_max;
+        (void)gp;
+        return b;
+    }
+};
+
+// Semantic arm-skin classifier using explicit vertex UV tags (uv.y == 1.0f on parametric/dedicated
+// arms, uv.y in [0.50, 0.92] on SDF deltoid/upper-arm sockets; torso/legs use uv.y < 0.48f or 0.95f).
+[[nodiscard]] inline bool is_semantic_arm_skin(
+    const rhi::Vertex3D& v, const BodyPartBounds& bounds) noexcept
+{
+    if (v.uv.y >= 0.985f) return true;
+    return (v.uv.y >= 0.50f) && (v.pos.y >= bounds.arm_socket_y_min);
+}
+
 // Evaluate closest tangential surface distance from skin vertex `v` to all 3D cord polylines
 // registered for `band_key`. Returns `true` ONLY when the vertex lies inside the cord's
 // true 3D overlap + bulge footprint (strictly skipping distant bare skin!).
@@ -474,6 +506,8 @@ inline CompressionStats apply_skin_compression_to_range(
 
     const std::size_t range_len = v_end - v_start;
     std::vector<float> vert_disp_mag(range_len, 0.0f);
+    const detail::BodyPartBounds bounds = detail::BodyPartBounds::from(gp);
+    const float leg_span_y = std::fmax(bounds.leg_y_max - bounds.leg_y_min, 0.10f);
 
     for (std::size_t vi = v_start; vi < v_end; ++vi) {
         auto& v = m.vertices[vi];
@@ -485,7 +519,7 @@ inline CompressionStats apply_skin_compression_to_range(
         const float sz = bunny_sdf::spine_z_for(y, gp);
         const float lx = v.pos.x - sx;
         const float lz = v.pos.z - sz;
-        const bool is_arm_vert = (v.uv.y >= 0.48f) && (y >= 0.86f || std::fabs(lx) > 0.175f);
+        const bool is_arm_vert = detail::is_semantic_arm_skin(v, bounds);
         const float theta_torso = std::atan2(lx, lz + 1e-6f);
         const Vec3 n_out = normalize_safe(v.normal, {lx, 0.0f, lz});
         const float r_skin_torso = std::sqrt(lx * lx + lz * lz);
@@ -523,13 +557,13 @@ inline CompressionStats apply_skin_compression_to_range(
                 if (is_arm_vert) continue;
 
                 if (rim_ovs[bi] && rim_ovs[bi]->eval_rim_y) {
-                    // Exact curved garment SDF boundary (e.g., sweetheart bandeau, sculpted neckline!)
-                    if (y < 0.65f || y > 1.46f) continue;
+                    // Exact curved garment SDF boundary (e.g., sweetheart bandeau, inguinal shorts cut!)
+                    if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
                     const float y_rim = rim_ovs[bi]->eval_rim_y(theta_torso, rim_ovs[bi]->user);
                     s = y - y_rim;
                     ang_w = detail::eval_angular_weight(theta_torso, b);
                 } else if (b.region == BandRegion::BothLegsY || b.region == BandRegion::BothLegsDualY) {
-                    if (y > 0.86f || y < 0.08f) continue;
+                    if (y > bounds.leg_y_max || y < bounds.leg_y_min) continue;
                     const bool is_right = (lx >= 0.0f);
                     if (b.region == BandRegion::BothLegsDualY && b.center_y_right >= 0.0f) {
                         const float s1 = y - b.center_y;
@@ -539,7 +573,7 @@ inline CompressionStats apply_skin_compression_to_range(
                         const float cy = (is_right && b.center_y_right >= 0.0f) ? b.center_y_right : b.center_y;
                         s = y - cy;
                     }
-                    const float t_est = clamp_val((0.83f - y) / 0.74f, 0.0f, 1.0f);
+                    const float t_est = clamp_val((bounds.leg_y_max - y) / leg_span_y, 0.0f, 1.0f);
                     Vec3 lc{}; float lrx = 0.05f, lrz = 0.05f;
                     bunny_sdf::sample_leg_spline(is_right, t_est, lc, lrx, lrz, gp);
                     r_skin = std::fmax(0.025f, std::sqrt((v.pos.x - lc.x) * (v.pos.x - lc.x) +
@@ -550,11 +584,11 @@ inline CompressionStats apply_skin_compression_to_range(
                         ang_w = detail::eval_angular_weight(th_leg, b);
                     }
                 } else if (b.region == BandRegion::TorsoY) {
-                    if (y < 0.72f || y > 1.46f) continue;
+                    if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
                     s = y - b.center_y;
                     ang_w = detail::eval_angular_weight(theta_torso, b);
                 } else if (b.region == BandRegion::TorsoXCross) {
-                    if (y < 0.76f || y > 1.42f) continue;
+                    if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
                     const float slope = (b.center_y_right > 1e-4f) ? b.center_y_right : 0.065f;
                     const float d_th = std::fabs(theta_torso) - std::fabs(b.theta_center);
                     const float y_a = b.center_y + slope * d_th;
@@ -564,12 +598,12 @@ inline CompressionStats apply_skin_compression_to_range(
                     s = ((std::fabs(sa) <= std::fabs(sb)) ? sa : sb) * 0.86f;
                     ang_w = detail::eval_angular_weight(theta_torso, b);
                 } else if (b.region == BandRegion::BodysuitTopCut) {
-                    if (y < 0.85f || y > 1.40f) continue;
+                    if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
                     const float y_cut = bunny_sdf::eval_bodysuit_y_top(theta_torso, bunny_cut);
                     s = y - y_cut;
                     ang_w = detail::eval_angular_weight(theta_torso, b);
                 } else if (b.region == BandRegion::BodysuitLegCut) {
-                    if (y < 0.65f || y > 1.05f) continue;
+                    if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
                     const float y_cut = bunny_sdf::eval_bodysuit_y_bot(theta_torso);
                     s = y - y_cut;
                     ang_w = detail::eval_angular_weight(theta_torso, b);
@@ -593,8 +627,9 @@ inline CompressionStats apply_skin_compression_to_range(
         // Hard radial safety clamp so skin can NEVER invert or self-intersect even at 2.5x * 2.5x!
         net_disp = clamp_val(net_disp, -0.014f, 0.010f);
 
-        Vec3 radial_dir = is_arm_vert ? n_out : normalize_safe({n_out.x, n_out.y * 0.25f, n_out.z}, n_out);
-        v.pos = v.pos + radial_dir * net_disp;
+        // Displace cleanly along true local surface normal so bust, glute, hip-crease, and
+        // shoulder slopes deform naturally instead of flattening vertical normal components!
+        v.pos = v.pos + n_out * net_disp;
 
         if (max_ao > 1e-4f) {
             const float ao = clamp_val(max_ao, 0.0f, 0.24f);

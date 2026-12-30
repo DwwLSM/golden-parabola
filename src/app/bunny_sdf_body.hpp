@@ -94,6 +94,7 @@ struct BodyProportionParams {
     float calf_length_scale{1.0f};       // Ankle-to-knee vertical length multiplier
     float spine_sway_x{1.0f};            // Lateral contrapposto spine sway multiplier (1.0=classic, 0.0=straight)
     float spine_sway_z{1.0f};            // Sagittal S-curve spine sway multiplier (1.0=classic, 0.0=straight)
+    float hip_crease_depth{1.0f};        // Anatomical hip-to-thigh inguinal crease / hip-dip / quad contour [0.0..2.5]
 
     [[nodiscard]] bool operator==(const BodyProportionParams&) const noexcept = default;
     [[nodiscard]] bool is_default() const noexcept { return *this == BodyProportionParams{}; }
@@ -690,7 +691,23 @@ inline void sample_leg_spline(
     return std::fmin(dl, dr);
 }
 
-// Torso + Bust + Glutes + Upper-Thigh SDF WITHOUT arms (used to project the physical bodysuit shell cleanly!)
+// Shared Anatomical Inguinal Crease Curve (Single Source of Truth for SDF Contour & Garment Leg-Cuts!)
+//   theta = atan2(lx, lz) in [-pi, pi]: 0 = front groin (+Z), pi/2 = outer hip/ASIS, pi = center rear (-Z)
+//   Slopes diagonally from front-outer ASIS (~0.876 m) down-inward into the front groin fold (~0.746 m)
+//   and wraps gracefully around the outer hip into the rear glute fold (~0.760 m).
+[[nodiscard]] inline float eval_inguinal_crease_y(
+    float theta, const CharacterGeomParams& /*gp*/ = {}) noexcept
+{
+    const float u = clamp_val(std::fabs(theta) / kPi, 0.0f, 1.0f);
+    const float ft = clamp_val(u / 0.44f, 0.0f, 1.0f);
+    const float y_front = 0.746f + 0.130f * std::pow(ft, 1.25f);
+    const float rt = clamp_val((1.0f - u) / 0.56f, 0.0f, 1.0f);
+    const float y_back = 0.760f + 0.116f * std::pow(rt, 0.82f);
+    const float front_w = smoothstep_f(0.50f, 0.40f, u);
+    return lerp_f(y_back, y_front, front_w);
+}
+
+// Torso + Bust + Glutes + Upper-Thigh SDF WITHOUT arms (used to project physical garment shells cleanly!)
 [[nodiscard]] inline float evaluate_torso_shell_sdf(Vec3 p, const CharacterGeomParams& gp = {}) noexcept {
     float d = sd_torso_core(p, gp);
     d = smin_poly(d, sd_shoulders_trapezius(p, gp), 0.034f);
@@ -704,6 +721,37 @@ inline void sample_leg_spline(
     d = smin_poly(d, sd_teardrop_bust(p, gp),   k_bust_wall);
     d = smin_poly(d, sd_plush_glutes(p, gp),    0.034f);
     d = smin_poly(d, sd_upper_thigh_sockets(p, gp), 0.028f);
+
+    // Subtle anatomical hip-to-thigh contour (inguinal crease + lateral hip-dip + anterior upper-quad fullness)
+    // Strictly zero modification when hip_crease_depth <= 0 -> bit-exact pre-contour baseline!
+    const float crease_k = clamp_val(gp.body.hip_crease_depth, 0.0f, 2.5f);
+    if (crease_k > 1e-4f && p.y > 0.64f && p.y < 0.96f) {
+        const float sz_h = spine_z_for(p.y, gp);
+        const float lz = p.z - sz_h;
+        const float theta = std::atan2(lx, lz + 1e-6f);
+        const float abs_th = std::fabs(theta);
+        const float y_ing = eval_inguinal_crease_y(theta, gp);
+
+        // (a) Gentle diagonal inguinal crease (~2.4 mm soft inward transition from front-outer ASIS toward groin)
+        const float ing_dy = p.y - y_ing;
+        const float ing_y_env = std::exp(-(ing_dy * ing_dy) / (2.0f * 0.015f * 0.015f));
+        const float ing_ang = smoothstep_f(0.06f, 0.28f, abs_th) * (1.0f - smoothstep_f(1.25f, 1.62f, abs_th));
+        const float ing_front = smoothstep_f(-0.015f, 0.025f, lz);
+        d += (0.0024f * crease_k) * ing_y_env * ing_ang * ing_front;
+
+        // (b) Very subtle lateral hip-dip (~1.6 mm soft inward transition between iliac crest & upper outer thigh)
+        const float dip_dy = (p.y - 0.870f) / 0.032f;
+        const float dip_th = (abs_th - 1.52f) / 0.34f;
+        d += (0.0016f * crease_k) * std::exp(-0.5f * dip_dy * dip_dy) * std::exp(-0.5f * dip_th * dip_th);
+
+        // (c) Soft convex anterior upper-quadriceps fullness (~2.2 mm outward swell directly beneath inguinal crease)
+        const float quad_dy = (p.y - (y_ing - 0.045f)) / 0.038f;
+        const float quad_y_env = std::exp(-0.5f * quad_dy * quad_dy) * smoothstep_f(0.65f, 0.70f, p.y);
+        const float quad_ang = smoothstep_f(0.16f, 0.42f, abs_th) * (1.0f - smoothstep_f(1.05f, 1.48f, abs_th));
+        const float quad_front = smoothstep_f(0.005f, 0.045f, lz);
+        d -= (0.0022f * crease_k) * quad_y_env * quad_ang * quad_front;
+    }
+
     return d;
 }
 

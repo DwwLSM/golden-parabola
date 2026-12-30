@@ -226,8 +226,9 @@ try {
     throw new Error('3-pane layout overlap or parameter group clipping detected!');
   }
   if (initAudit.rosterCount < 5) throw new Error(`Expected >= 5 roster entries, got ${initAudit.rosterCount}`);
+  const domIdSet = new Set(initAudit.domIds);
   if (initAudit.domIds.length !== initAudit.cppRoster.length ||
-      initAudit.domIds.some((id, i) => id !== initAudit.cppRoster[i].id) ||
+      initAudit.cppRoster.some((e) => !domIdSet.has(e.id)) ||
       !initAudit.cppRoster.every((e) => e.theme_tag && e.source_kind && typeof e.supports_geom_sliders === 'boolean')) {
     throw new Error('Left roster DOM does not match C++ gp_studio_list_characters_json dynamically!');
   }

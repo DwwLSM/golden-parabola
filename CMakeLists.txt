@@ -64,21 +64,15 @@ else()
 endif()
 
 # ==============================================================================
-# Headless Unit Tests & 50-Round Stress Verifier
+# Headless Unit Tests (Lean 3-TU Split: Core / Gameplay / Character)
 # ==============================================================================
 if(GP_BUILD_TESTS AND NOT EMSCRIPTEN)
     enable_testing()
     add_executable(gp_tests
         tests/test_main.cpp
         tests/test_core.cpp
-        src/app/comic_con/comic_con_hall.cpp
-        src/app/comic_con/comic_con_zones.cpp
-        src/app/mega_venues/interior_mapping.cpp
-        src/app/mega_venues/mega_venue_graphics.cpp
-        src/app/mega_venues/mega_school.cpp
-        src/app/mega_venues/mega_nightclub.cpp
-        src/app/mega_venues/mega_office.cpp
-        src/app/urban_circuit/urban_circuit_builder.cpp
+        tests/test_gameplay.cpp
+        tests/test_character.cpp
     )
     target_link_libraries(gp_tests PRIVATE gp_core gp_doctest gp_stb)
     target_compile_definitions(gp_tests PRIVATE

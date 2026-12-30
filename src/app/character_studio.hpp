@@ -897,6 +897,8 @@ public:
     [[nodiscard]] const bunny_sdf::CharacterGeomParams& geom_params() const noexcept { return geom_; }
     [[nodiscard]] const CharacterPoseParams& pose_params() const noexcept { return pose_; }
     [[nodiscard]] const MeshData& posed_mesh() const noexcept { return posed_mesh_; }
+    [[nodiscard]] const MeshData& cached_base_body() const noexcept { return cached_base_body_; }
+    [[nodiscard]] const bunny_sdf::CharacterGeomParams& active_geom() const noexcept { return geom_; }
     [[nodiscard]] const StudioShaderControlState& shader_ctrl() const noexcept { return shader_ctrl_; }
     [[nodiscard]] const StudioCharacterEntry& active_entry() const noexcept { return *active_entry_; }
     [[nodiscard]] uint32_t vertex_count() const noexcept { return vertex_count_; }

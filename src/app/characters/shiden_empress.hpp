@@ -1403,13 +1403,23 @@ inline void append_sheer_yoke_and_violet_halo(
             m, 0u, body_skin_end, ctx.compression_bands, ctx.compression, gp);
     }
 
-    // Grounding Contact AO right under mandarin collar & scalloped kimono neckline
-    skin_comp::apply_garment_contact_ao(
-        m, 0u, body_skin_end,
-        [&](Vec3 p) noexcept -> float {
-            return std::fmin(std::fabs(p.y - 1.368f), std::fabs(p.y - 1.240f));
-        },
-        0.015f, 0.11f, false);
+    // Grounding Contact AO right under active collar/obi rims (strictly zero when tightness <= 0 or disabled!)
+    if (!ctx.compression_bands.empty() && ctx.compression.enabled) {
+        skin_comp::ResolvedBandParams rb_col{}, rb_obi{};
+        const bool on_col = ctx.compression.find_resolved_band(ctx.compression_bands, "collar_rim", rb_col);
+        const bool on_obi = ctx.compression.find_resolved_band(ctx.compression_bands, "obi_waist_rim", rb_obi);
+        if (on_col || on_obi) {
+            skin_comp::apply_garment_contact_ao(
+                m, 0u, body_skin_end,
+                [&](Vec3 p) noexcept -> float {
+                    float d = 1e6f;
+                    if (on_col) d = std::fmin(d, std::fabs(p.y - 1.388f));
+                    if (on_obi) d = std::fmin(d, std::fabs(p.y - 0.990f));
+                    return d;
+                },
+                0.015f, 0.11f, false);
+        }
+    }
 
     // Disable legacy bunny fishnets (Shiden wears sculpted CHANNEL S dark-violet sheer stockings!)
     for (std::size_t i = 0; i < body_skin_end; ++i) {

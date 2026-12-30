@@ -300,7 +300,7 @@
     }
     .comp-side-btn:disabled { opacity: 0.42; cursor: not-allowed; }
     .comp-subgrid {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+      display: flex; flex-direction: column; gap: 4px;
     }
     .comp-subctrl {
       display: flex; flex-direction: column; gap: 2px;
@@ -310,7 +310,7 @@
       font-size: 10px; color: var(--text-dim); font-family: var(--mono);
     }
     .comp-subhead input.param-val-input {
-      width: 46px; font-size: 10px; padding: 1px 4px;
+      width: 58px; font-size: 10px; padding: 1px 4px;
     }
     .pose-subhead {
       font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
@@ -956,9 +956,8 @@
         const c = state.compression.bands[key];
         if (!d || !c) return false;
         return (Boolean(c.enabled) !== Boolean(d.enabled))
-          || (Math.abs(Number(c.strength) - Number(d.strength)) > 1e-4)
+          || (Math.abs(Number(c.tightness) - Number(d.tightness)) > 1e-4)
           || (String(c.side || 'both') !== String(d.side || 'both'))
-          || (Math.abs(Number(c.half_band_w_scale ?? 1.0) - Number(d.half_band_w_scale ?? 1.0)) > 1e-4)
           || (Math.abs(Number(c.bulge_span_scale ?? 1.0) - Number(d.bulge_span_scale ?? 1.0)) > 1e-4);
       }
       const cur = state[domain][key];
@@ -1136,8 +1135,8 @@
               const d = state.compressionDefaults.bands[def.key];
               const c = state.compression.bands[def.key];
               const sideLabel = (s) => (s === 'above' ? '↑' : (s === 'below' ? '↓' : '↕'));
-              const dTxt = `${d.enabled ? 'ON' : 'OFF'} ${Number(d.strength).toFixed(2)}x ${sideLabel(d.side)} W${Number(d.half_band_w_scale).toFixed(2)} R${Number(d.bulge_span_scale).toFixed(2)}`;
-              const cTxt = `${c.enabled ? 'ON' : 'OFF'} ${Number(c.strength).toFixed(2)}x ${sideLabel(c.side)} W${Number(c.half_band_w_scale).toFixed(2)} R${Number(c.bulge_span_scale).toFixed(2)}`;
+              const dTxt = `${d.enabled ? 'ON' : 'OFF'} T${Number(d.tightness).toFixed(2)} ${sideLabel(d.side)} R${Number(d.bulge_span_scale).toFixed(2)}`;
+              const cTxt = `${c.enabled ? 'ON' : 'OFF'} T${Number(c.tightness).toFixed(2)} ${sideLabel(c.side)} R${Number(c.bulge_span_scale).toFixed(2)}`;
               bRef.diffBtn.innerHTML =
                 `<span>${dTxt}</span><span class="diff-arrow">&rarr;</span><span class="diff-cur">${cTxt}</span><span class="diff-reset">&#8634;</span>`;
               bRef.diffBtn.title = `Click to reset ${def.key} to default`;
@@ -1208,8 +1207,8 @@
         if (bRef && bVal) {
           const dis = !state.compression.enabled || !bVal.enabled;
           bRef.checkbox.checked = Boolean(bVal.enabled);
-          bRef.slider.value = String(bVal.strength);
-          bRef.num.value = Number(bVal.strength).toFixed(2);
+          bRef.slider.value = String(bVal.tightness);
+          bRef.num.value = Number(bVal.tightness).toFixed(2);
           bRef.slider.disabled = dis;
           bRef.num.disabled = dis;
           if (bRef.sideBtns) {
@@ -1217,12 +1216,6 @@
               btn.classList.toggle('active', btn.dataset.compSide === String(bVal.side || 'both'));
               btn.disabled = dis;
             }
-          }
-          if (bRef.wSlider && bRef.wNum) {
-            bRef.wSlider.value = String(bVal.half_band_w_scale);
-            bRef.wNum.value = Number(bVal.half_band_w_scale).toFixed(2);
-            bRef.wSlider.disabled = dis;
-            bRef.wNum.disabled = dis;
           }
           if (bRef.spSlider && bRef.spNum) {
             bRef.spSlider.value = String(bVal.bulge_span_scale);
@@ -1329,7 +1322,23 @@
       clearTimeout(compDebounceTimer);
       compDebounceTimer = null;
       if (!state.ready || !window.Module || !window.Module._gp_studio_set_compression_params) return;
-      window.Module.ccall('gp_studio_set_compression_params', null, ['string'], [JSON.stringify(state.compression)]);
+      const wireBands = {};
+      for (const [k, bv] of Object.entries(state.compression.bands || {})) {
+        const ti = Number(bv.tightness ?? 1.0);
+        wireBands[k] = {
+          enabled: Boolean(bv.enabled),
+          tightness: ti,
+          strength: ti,
+          side: String(bv.side || 'both'),
+          bulge_span_scale: Number(bv.bulge_span_scale ?? 1.0),
+        };
+      }
+      const wirePayload = {
+        enabled: Boolean(state.compression.enabled),
+        global_strength: Number(state.compression.global_strength),
+        bands: wireBands,
+      };
+      window.Module.ccall('gp_studio_set_compression_params', null, ['string'], [JSON.stringify(wirePayload)]);
       refreshStats();
     }
 
@@ -1360,19 +1369,19 @@
 
       for (const def of arr) {
         const defSide = String(def.default_side || 'both');
+        const defTight = Number(def.default_tightness ?? def.default_strength ?? 1.0);
         state.compressionDefaults.bands[def.key] = {
           enabled: Boolean(def.default_enabled),
-          strength: Number(def.default_strength ?? 1.0),
+          tightness: defTight,
           side: defSide,
-          half_band_w_scale: 1.0,
           bulge_span_scale: 1.0,
         };
         const curBand = (currentValues && currentValues.bands && currentValues.bands[def.key]) || null;
+        const curTight = curBand ? Number(curBand.tightness ?? curBand.strength ?? defTight) : defTight;
         state.compression.bands[def.key] = {
           enabled: curBand ? Boolean(curBand.enabled) : Boolean(def.default_enabled),
-          strength: curBand ? Number(curBand.strength) : Number(def.default_strength ?? 1.0),
+          tightness: curTight,
           side: (curBand && typeof curBand.side === 'string') ? curBand.side : defSide,
-          half_band_w_scale: (curBand && typeof curBand.half_band_w_scale === 'number') ? Number(curBand.half_band_w_scale) : 1.0,
           bulge_span_scale: (curBand && typeof curBand.bulge_span_scale === 'number') ? Number(curBand.bulge_span_scale) : 1.0,
         };
       }
@@ -1500,26 +1509,37 @@
         num.className = 'param-val-input';
         num.id = `num-comp-band-${def.key}`;
         num.min = '0.00'; num.max = '2.50'; num.step = '0.05';
-        num.value = Number(bVal.strength).toFixed(2);
+        num.title = 'tightness (0.00 = loose/off)';
+        num.value = Number(bVal.tightness).toFixed(2);
 
         const diffBtn = document.createElement('button');
         diffBtn.type = 'button';
         diffBtn.className = 'param-diff-btn';
         diffBtn.addEventListener('click', () => resetSingleParam('compression', def.key));
 
+        const tightRow = document.createElement('div');
+        tightRow.className = 'comp-subctrl';
+        const tightHead = document.createElement('div');
+        tightHead.className = 'comp-subhead';
+        const tightLbl = document.createElement('span');
+        tightLbl.textContent = 'Tightness';
+        tightLbl.title = `tightness (0.0 = loose/off; baseline ${Number(def.depth_mm || 4).toFixed(1)} mm overlap)`;
+        tightHead.appendChild(tightLbl);
+        tightHead.appendChild(num);
+
         const slider = document.createElement('input');
         slider.type = 'range';
         slider.className = 'param-slider';
         slider.id = `slider-comp-band-${def.key}`;
         slider.min = '0.00'; slider.max = '2.50'; slider.step = '0.05';
-        slider.value = String(bVal.strength);
+        slider.value = String(bVal.tightness);
         slider.style.accentColor = '#ff88b2';
 
         const applyBand = (raw, imm) => {
           let v = Number(raw);
           if (!Number.isFinite(v)) return;
           v = Math.max(0.0, Math.min(2.5, v));
-          state.compression.bands[def.key].strength = v;
+          state.compression.bands[def.key].tightness = v;
           slider.value = String(v);
           num.value = v.toFixed(2);
           updateModifiedBadges();
@@ -1532,10 +1552,11 @@
         num.addEventListener('change', () => applyBand(num.value, true));
 
         head.appendChild(lbl);
-        head.appendChild(num);
         box.appendChild(head);
         box.appendChild(diffBtn);
-        box.appendChild(slider);
+        tightRow.appendChild(tightHead);
+        tightRow.appendChild(slider);
+        box.appendChild(tightRow);
 
         // Direction selector: Both / Above Only ↑ / Below Only ↓
         const sideRow = document.createElement('div');
@@ -1563,7 +1584,7 @@
         }
         box.appendChild(sideRow);
 
-        // Groove Width (`half_band_w_scale` [0.25..3.00]) + Bulge Spread Range (`bulge_span_scale` [0.25..3.50])
+        // Bulge Spread Range (`bulge_span_scale` [0.25..3.50])
         const subGrid = document.createElement('div');
         subGrid.className = 'comp-subgrid';
 
@@ -1574,7 +1595,7 @@
           sh.className = 'comp-subhead';
           const sLbl = document.createElement('span');
           sLbl.textContent = labelTxt;
-          sLbl.title = `${field} (base ${Number(baseMm || 10).toFixed(1)} mm)`;
+          sLbl.title = `${field} (base ${Number(baseMm || 20).toFixed(1)} mm)`;
           const sNum = document.createElement('input');
           sNum.type = 'number';
           sNum.className = 'param-val-input';
@@ -1611,14 +1632,13 @@
           return { slider: sSlider, num: sNum };
         };
 
-        const wCtrl = makeSubRange('half_band_w_scale', 'Width (x)', 'width', 0.25, 3.00, def.half_band_w_mm);
-        const spCtrl = makeSubRange('bulge_span_scale', 'Range (x)', 'span', 0.25, 3.50, def.bulge_span_mm);
+        const spCtrl = makeSubRange('bulge_span_scale', 'Bulge Range (x)', 'span', 0.25, 3.50, def.bulge_span_mm);
         box.appendChild(subGrid);
 
         body.appendChild(box);
         compressionControlRefs.set(def.key, {
           box, checkbox: cb, slider, num, diffBtn, def,
-          sideBtns, wSlider: wCtrl.slider, wNum: wCtrl.num, spSlider: spCtrl.slider, spNum: spCtrl.num,
+          sideBtns, spSlider: spCtrl.slider, spNum: spCtrl.num,
         });
       }
 
@@ -2271,7 +2291,7 @@
         for (const def of state.compressionSchema) {
           const b = state.compression.bands[def.key];
           if (b) {
-            lines.push(`    {"${def.key}", ${b.enabled ? 'true' : 'false'}, ${formatFloatCpp(b.strength, 2)}, gp::app::skin_comp::${cppSideEnum(b.side)}, true, ${formatFloatCpp(b.half_band_w_scale, 2)}, ${formatFloatCpp(b.bulge_span_scale, 2)}},`);
+            lines.push(`    {"${def.key}", ${b.enabled ? 'true' : 'false'}, ${formatFloatCpp(b.tightness, 2)}, gp::app::skin_comp::${cppSideEnum(b.side)}, true, 1.00f, ${formatFloatCpp(b.bulge_span_scale, 2)}},`);
           }
         }
         lines.push('}};');
@@ -2360,9 +2380,9 @@
             const b = obj.compression.bands[def.key];
             if (b && typeof b === 'object') {
               if (typeof b.enabled === 'boolean') state.compression.bands[def.key].enabled = b.enabled;
-              if (typeof b.strength === 'number') state.compression.bands[def.key].strength = Number(b.strength);
+              const rawT = (typeof b.tightness === 'number') ? b.tightness : ((typeof b.strength === 'number') ? b.strength : null);
+              if (rawT !== null) state.compression.bands[def.key].tightness = Math.max(0.0, Math.min(2.5, Number(rawT)));
               if (typeof b.side === 'string') state.compression.bands[def.key].side = b.side;
-              if (typeof b.half_band_w_scale === 'number') state.compression.bands[def.key].half_band_w_scale = Math.max(0.25, Math.min(3.0, Number(b.half_band_w_scale)));
               if (typeof b.bulge_span_scale === 'number') state.compression.bands[def.key].bulge_span_scale = Math.max(0.25, Math.min(3.5, Number(b.bulge_span_scale)));
             }
           }
@@ -2825,9 +2845,9 @@
             for (const [k, bv] of Object.entries(partial.bands)) {
               if (k in state.compression.bands && bv && typeof bv === 'object') {
                 if (typeof bv.enabled === 'boolean') state.compression.bands[k].enabled = bv.enabled;
-                if (typeof bv.strength === 'number') state.compression.bands[k].strength = Math.max(0, Math.min(2.5, Number(bv.strength)));
+                const rawT = (typeof bv.tightness === 'number') ? bv.tightness : ((typeof bv.strength === 'number') ? bv.strength : null);
+                if (rawT !== null) state.compression.bands[k].tightness = Math.max(0, Math.min(2.5, Number(rawT)));
                 if (typeof bv.side === 'string') state.compression.bands[k].side = bv.side;
-                if (typeof bv.half_band_w_scale === 'number') state.compression.bands[k].half_band_w_scale = Math.max(0.25, Math.min(3.0, Number(bv.half_band_w_scale)));
                 if (typeof bv.bulge_span_scale === 'number') state.compression.bands[k].bulge_span_scale = Math.max(0.25, Math.min(3.5, Number(bv.bulge_span_scale)));
               }
             }

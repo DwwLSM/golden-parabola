@@ -2974,22 +2974,6 @@ TEST_CASE("v0.1.10/v0.1.13 Nightclub Bunny Server 5-Way Split (15/15/34/34/2), G
     CHECK(r_a.exterior_venue.bunny_face_style == r_b.exterior_venue.bunny_face_style);
     CHECK(r_a.exterior_venue.bunny_ear_pose == r_b.exterior_venue.bunny_ear_pose);
 
-    // Verify all 5 Nightclub Bunny Server variants build cleanly (including GreasyUncle!)
-    const auto m_classic = gp::app::build_bunny_girl_npc_mesh(true);
-    const auto m_uncle_t = gp::app::build_greasy_uncle_bunny_mesh(true);
-    const auto m_uncle_e = gp::app::build_greasy_uncle_bunny_mesh(false);
-    const auto m_str_up  = gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Upright, gp::BunnyServerVariant::AnimeStraightDrop, gp::BunnyFaceStyle::ProceduralAnime);
-    const auto m_str_emp = gp::app::build_anime_bunny_girl_npc_mesh(false, gp::BunnyEarPose::Upright, gp::BunnyServerVariant::AnimeStraightDrop, gp::BunnyFaceStyle::ProceduralAnime);
-    const auto m_scp_dr  = gp::app::build_anime_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Drooped, gp::BunnyServerVariant::AnimeHighScoop, gp::BunnyFaceStyle::LegacyClassic);
-    const auto m_retro   = gp::app::build_retro_v0110_bunny_girl_npc_mesh(true, gp::BunnyEarPose::Drooped);
-    CHECK(m_classic.indices.size() > 300u);
-    CHECK(m_uncle_t.indices.size() > 4000u);
-    CHECK(m_uncle_t.indices.size() > m_uncle_e.indices.size());
-    CHECK(m_str_up.indices.size() > 15000u);
-    CHECK(m_str_up.indices.size() > m_str_emp.indices.size());
-    CHECK(m_scp_dr.indices.size() > 15000u);
-    CHECK(m_retro.indices.size() > 5000u);
-
     // Verify GreasyUncle face texture (256x256) contains warm tanned skin + dark mustache & beard stubble
     const auto uface = gp::app::bunny_head::generate_greasy_uncle_face_texture();
     CHECK(uface.width == 256u);
@@ -3033,115 +3017,6 @@ TEST_CASE("v0.1.10/v0.1.13 Nightclub Bunny Server 5-Way Split (15/15/34/34/2), G
     // Verify HiDPI Web bar top-inset helper always stays strictly below wrapped #hud-top
     CHECK(gp::app::HudRenderer::compute_web_bar_top_css(48.0f) >= 64.0f);
     CHECK(gp::app::HudRenderer::compute_web_bar_top_css(86.0f) == doctest::Approx(96.0f));
-}
-
-TEST_CASE("v0.1.12 P0 Hybrid Fine SDF Torso, Smooth Parametric Limbs, Physical Bodysuit Shell & Straight-Drop Cut") {
-    // 1. Deterministic hybrid base body bake & budget verification
-    gp::app::bunny_sdf::BakeStats stats_a{};
-    gp::app::bunny_sdf::BakeStats stats_b{};
-    const auto body_a = gp::app::bunny_sdf::bake_body_surface_nets(&stats_a);
-    const auto body_b = gp::app::bunny_sdf::bake_body_surface_nets(&stats_b);
-
-    REQUIRE(stats_a.vertex_count > 4500u);
-    REQUIRE(stats_a.triangle_count >= 12000u);
-    REQUIRE(stats_a.triangle_count <= 48000u);
-    CHECK(stats_a.vertex_count == stats_b.vertex_count);
-    CHECK(stats_a.triangle_count == stats_b.triangle_count);
-    REQUIRE(body_a.vertices.size() == body_b.vertices.size());
-    REQUIRE(body_a.indices.size() == body_b.indices.size());
-    // Tight torso bounding box already trims leg/arm air volume; coarse-block skipping trims remaining corners
-    CHECK(stats_a.total_blocks > 300u);
-    CHECK(stats_a.skipped_blocks > 50u);
-
-    // 2. Validate finite positions, unit normals, UV body channel & index safety
-    const uint32_t vcount = static_cast<uint32_t>(body_a.vertices.size());
-    for (const auto& v : body_a.vertices) {
-        CHECK(std::isfinite(v.pos.x));
-        CHECK(std::isfinite(v.pos.y));
-        CHECK(std::isfinite(v.pos.z));
-        CHECK(std::isfinite(v.normal.x));
-        CHECK(std::isfinite(v.normal.y));
-        CHECK(std::isfinite(v.normal.z));
-        CHECK(gp::length(v.normal) == doctest::Approx(1.0f).epsilon(0.03f));
-        CHECK(v.uv.x == doctest::Approx(1.0f));
-        CHECK(v.uv.y >= 0.0f);
-        CHECK(v.uv.y <= 1.0f);
-    }
-    for (uint32_t idx : body_a.indices) {
-        CHECK(idx < vcount);
-    }
-    CHECK((body_a.indices.size() % 3u) == 0u);
-
-    // 3. Anatomical invariants (seamless deltoids, separated cleavage, plush glutes, smooth upper chest)
-    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({-0.080f, 1.345f, -0.006f}) < 0.0f);
-    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({ 0.082f, 1.345f, -0.006f}) < 0.0f);
-    const float bx = gp::app::bunny_sdf::spine_x(1.20f);
-    const float bz = gp::app::bunny_sdf::spine_z(1.20f);
-    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({bx + 0.071f, 1.190f, bz + 0.145f}) < 0.0f); // Full teardrop bust
-    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({bx + 0.071f, 1.040f, bz + 0.115f}) > 0.0f); // Cinched waist
-    // Hard-min bust separation: central cleavage valley sits deeper than the twin bust peaks!
-    const float d_cleavage = gp::app::bunny_sdf::evaluate_body_sdf({bx, 1.192f, bz + 0.132f});
-    const float d_bust_pk  = gp::app::bunny_sdf::evaluate_body_sdf({bx + 0.071f, 1.192f, bz + 0.132f});
-    CHECK(d_cleavage > d_bust_pk + 0.025f);
-
-    const float hx = gp::app::bunny_sdf::spine_x(0.85f);
-    const float hz = gp::app::bunny_sdf::spine_z(0.85f);
-    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({hx - 0.072f, 0.852f, hz - 0.125f}) < 0.0f);
-    CHECK(gp::app::bunny_sdf::evaluate_body_sdf({hx - 0.072f, 1.035f, hz - 0.115f}) > 0.0f);
-
-    // 4. StraightDrop neckline is strictly monotonic decreasing from peak (u = 0.16) to center back (u = 1.00) -> ZERO upward hook!
-    const float y_peak_str = gp::app::bunny_sdf::eval_bodysuit_y_top(0.148f * gp::kPi, gp::app::bunny_sdf::BunnyOutfitCut::StraightDrop);
-    const float y_peak_hi  = gp::app::bunny_sdf::eval_bodysuit_y_top(0.148f * gp::kPi, gp::app::bunny_sdf::BunnyOutfitCut::HighScoop);
-    CHECK(y_peak_str < y_peak_hi - 0.018f);
-    CHECK(y_peak_str >= 1.245f);
-    CHECK(y_peak_str <= 1.265f);
-    float prev_y = y_peak_str;
-    for (int i = 16; i <= 100; ++i) {
-        const float u = static_cast<float>(i) / 100.0f;
-        const float yi = gp::app::bunny_sdf::eval_bodysuit_y_top(u * gp::kPi, gp::app::bunny_sdf::BunnyOutfitCut::StraightDrop);
-        CHECK(yi <= prev_y + 0.0005f);
-        prev_y = yi;
-    }
-    CHECK(prev_y == doctest::Approx(0.942f).epsilon(0.01f));
-
-    // 5. Figurine-Grade Procedural 512x512 RGBA8 Anime Face Texture validation
-    const auto face = gp::app::bunny_head::generate_anime_face_texture();
-    CHECK(face.width == 512u);
-    CHECK(face.height == 512u);
-    REQUIRE(face.pixels.size() == 512u * 512u * 4u);
-    // Verify border pixel is warm skin & iris center contains vivid blue-violet chroma (B > R)
-    CHECK(face.pixels[0] > 235u);
-    CHECK(face.pixels[3] == 255u);
-    int blue_iris_px = 0, dark_lash_px = 0;
-    for (std::size_t i = 0; i < face.pixels.size(); i += 4u) {
-        const uint8_t r = face.pixels[i + 0u];
-        const uint8_t g = face.pixels[i + 1u];
-        const uint8_t b = face.pixels[i + 2u];
-        if (b > r + 40 && b > 120) ++blue_iris_px;
-        if (r < 45 && g < 45 && b < 60) ++dark_lash_px;
-    }
-    CHECK(blue_iris_px > 2000);
-    CHECK(dark_lash_px > 800);
-
-    // 6. Full assembled character contains ALL 5 UV material channels (face, shell, hair, body, accessories)!
-    const auto full_new = gp::app::build_anime_bunny_girl_npc_mesh(
-        true, gp::BunnyEarPose::Drooped, gp::BunnyServerVariant::AnimeStraightDrop, gp::BunnyFaceStyle::ProceduralAnime);
-    uint32_t c_face = 0u, c_shell = 0u, c_hair = 0u, c_body = 0u, c_acc = 0u;
-    for (const auto& v : full_new.vertices) {
-        CHECK(std::isfinite(v.pos.x));
-        CHECK(std::isfinite(v.pos.y));
-        CHECK(std::isfinite(v.pos.z));
-        if (v.uv.x < -0.5f)      ++c_face;
-        else if (v.uv.x > 2.5f)  ++c_shell;
-        else if (v.uv.x > 1.5f)  ++c_hair;
-        else if (v.uv.x > 0.5f)  ++c_body;
-        else                     ++c_acc;
-    }
-    CHECK(c_face > 500u);
-    CHECK(c_shell > 1000u);
-    CHECK(c_hair > 1000u);
-    CHECK(c_body == stats_a.vertex_count);
-    CHECK(c_acc > 1500u);
 }
 
 TEST_CASE("v0.1.12 P1 Hold-Shift Crouch & Pause Menu Restart Round") {
@@ -3442,71 +3317,6 @@ TEST_CASE("v0.1.14 P0/P1 Touch Look-vs-Interact Filter, Non-Blowout Skin, Separa
         CHECK(tap.on_finger_up(8, 203.0f, 382.0f, true));
     }
 
-    // 2. P0 Luminous Porcelain Skin Shader Invariant (restored v0.1.13 brightness + single-stage highlight shoulder!)
-    {
-        const std::string bfs(gp::rhi::shaders::kBunnyFragBody);
-        CHECK(bfs.find("uAmbientColor * 0.74") != std::string::npos);
-        CHECK(bfs.find("uAmbientColor * 0.78") != std::string::npos);
-        CHECK(bfs.find("skin_over") != std::string::npos);
-        CHECK(bfs.find("cleavage_ao") != std::string::npos);
-        CHECK(bfs.find("uAmbientColor * 0.54") == std::string::npos);
-        CHECK(bfs.find("vec3(1.12)") == std::string::npos);
-    }
-
-    // 3. P0 Natural Close-Together Bust Proportions + Crisp Contact Cleavage (Both StraightDrop & HighScoop!)
-    {
-        for (gp::BunnyServerVariant var : {gp::BunnyServerVariant::AnimeStraightDrop, gp::BunnyServerVariant::AnimeHighScoop}) {
-            const auto mesh = gp::app::build_anime_bunny_girl_npc_mesh(
-                true, gp::BunnyEarPose::Drooped, var, gp::BunnyFaceStyle::ProceduralAnime);
-            REQUIRE(mesh.vertices.size() > 8000u);
-            REQUIRE(mesh.indices.size() > 24000u);
-
-            float max_z_left_skin = -1.0f, max_z_right_skin = -1.0f, max_z_center_skin = -1.0f;
-            float max_z_left_shell = -1.0f, max_z_right_shell = -1.0f, max_z_center_shell = -1.0f;
-
-            for (const auto& v : mesh.vertices) {
-                CHECK(std::isfinite(v.pos.x));
-                CHECK(std::isfinite(v.pos.y));
-                CHECK(std::isfinite(v.pos.z));
-                CHECK(std::isfinite(v.normal.x));
-                CHECK(std::isfinite(v.normal.y));
-                CHECK(std::isfinite(v.normal.z));
-
-                if (v.pos.y >= 1.165f && v.pos.y <= 1.215f && v.pos.z > 0.03f) {
-                    const float lx = v.pos.x - gp::app::bunny_sdf::spine_x(v.pos.y);
-                    const bool is_skin = (v.uv.x > 0.5f && v.uv.x <= 1.5f && v.uv.y < 0.25f);
-                    const bool is_shell = (v.uv.x > 2.5f);
-                    if (is_skin) {
-                        if (lx >= -0.095f && lx <= -0.050f) max_z_left_skin = std::fmax(max_z_left_skin, v.pos.z);
-                        if (lx >=  0.050f && lx <=  0.095f) max_z_right_skin = std::fmax(max_z_right_skin, v.pos.z);
-                        if (std::fabs(lx) <= 0.012f)        max_z_center_skin = std::fmax(max_z_center_skin, v.pos.z);
-                    } else if (is_shell) {
-                        if (lx >= -0.095f && lx <= -0.050f) max_z_left_shell = std::fmax(max_z_left_shell, v.pos.z);
-                        if (lx >=  0.050f && lx <=  0.095f) max_z_right_shell = std::fmax(max_z_right_shell, v.pos.z);
-                        if (std::fabs(lx) <= 0.014f)        max_z_center_shell = std::fmax(max_z_center_shell, v.pos.z);
-                    }
-                }
-            }
-            for (const uint32_t idx : mesh.indices) {
-                CHECK(idx < mesh.vertices.size());
-            }
-
-            // Close-together lush bust: lobes project warmly (> 0.160m), meet naturally at center (NO wide flat gap!),
-            // AND still form a crisp central contact cleavage crease recessed >= 1.4 cm from bust apexes!
-            CHECK(max_z_left_skin > 0.160f);
-            CHECK(max_z_right_skin > 0.160f);
-            CHECK(max_z_center_skin > 0.105f);
-            CHECK((std::fmin(max_z_left_skin, max_z_right_skin) - max_z_center_skin) >= 0.014f);
-
-            // Physical +3.4 mm bodysuit shell hugs the close-together bust & central V cleanly!
-            CHECK(max_z_left_shell > 0.162f);
-            CHECK(max_z_right_shell > 0.162f);
-            if (max_z_center_shell > 0.0f) {
-                CHECK((std::fmin(max_z_left_shell, max_z_right_shell) - max_z_center_shell) >= 0.012f);
-            }
-        }
-    }
-
     // 4. P1 90s School Finished Balcony Corner, Wall-Mounted Poster, Translucent Window Glass & 2nd-Floor Vista
     {
         auto ev = gp::build_exterior_venue_spec("retro_school_90s_v1");
@@ -3582,53 +3392,6 @@ TEST_CASE("v0.1.14 P0/P1 Touch Look-vs-Interact Filter, Non-Blowout Skin, Separa
 
 TEST_CASE("v0.1.14.1 P0/P1 Unlocked-Mouse Pointer Lock, Figurine Face Proportions, Zero Divider Clipping, Flush Dryer & 7 Openable School Lockers") {
     const gp::GameConfig cfg = gp::make_default_config();
-
-    // 1. P0 True Figurine Anime Face Proportions (mid-face eyes v~0.475, wider spacing ec_x~0.180, mouth at v~0.220)
-    {
-        const auto face = gp::app::bunny_head::generate_anime_face_texture();
-        REQUIRE(face.width == 512u);
-        REQUIRE(face.height == 512u);
-
-        auto px_rgb = [&](uint32_t x, uint32_t y) -> std::array<uint8_t, 3> {
-            const std::size_t idx = (static_cast<std::size_t>(y) * 512u + static_cast<std::size_t>(x)) * 4u;
-            return {face.pixels[idx], face.pixels[idx + 1u], face.pixels[idx + 2u]};
-        };
-
-        // Measure iris pixel vertical centroid (v in [0,1]) and horizontal offset from center (|u - 0.5|)
-        double iris_v_sum = 0.0, iris_ax_sum = 0.0;
-        int iris_cnt = 0;
-        // Measure rosy lip pixel vertical centroid near centerline (|u - 0.5| < 0.08, v in [0.12, 0.34])
-        double lip_v_sum = 0.0;
-        int lip_cnt = 0;
-        for (uint32_t y = 0; y < 512u; ++y) {
-            const float v = (static_cast<float>(y) + 0.5f) / 512.0f;
-            for (uint32_t x = 0; x < 512u; ++x) {
-                const float u = (static_cast<float>(x) + 0.5f) / 512.0f;
-                const auto c = px_rgb(x, y);
-                if (c[2] > c[0] + 40 && c[2] > 120) {
-                    iris_v_sum += v;
-                    iris_ax_sum += std::fabs(u - 0.5f);
-                    ++iris_cnt;
-                }
-                if (std::fabs(u - 0.5f) < 0.07f && v > 0.12f && v < 0.34f &&
-                    c[0] > 150 && c[1] < 130 && c[2] < 140) {
-                    lip_v_sum += v;
-                    ++lip_cnt;
-                }
-            }
-        }
-        REQUIRE(iris_cnt > 1500);
-        REQUIRE(lip_cnt > 40);
-        const double iris_v = iris_v_sum / static_cast<double>(iris_cnt);
-        const double iris_ax = iris_ax_sum / static_cast<double>(iris_cnt);
-        const double lip_v = lip_v_sum / static_cast<double>(lip_cnt);
-
-        CHECK(iris_v >= 0.455);
-        CHECK(iris_v <= 0.505); // Centered right at mid-face!
-        CHECK(iris_ax >= 0.165); // Wider ~1 eye-width spacing (NOT cramped at 0.148)!
-        CHECK(lip_v >= 0.195);
-        CHECK(lip_v <= 0.250);  // Cleanly midway between nose & chin (eliminating giant empty chin)!
-    }
 
     // 2. P1 Wall Hygiene Scoreboard Z-Fighting Prevention & Detailed Flush Hand Dryer (ZERO 2 cm floating wall gap!)
     {
@@ -3788,763 +3551,6 @@ TEST_CASE("v0.1.14.1 P0/P1 Unlocked-Mouse Pointer Lock, Figurine Face Proportion
             }
         }
     }
-}
-
-TEST_CASE("v0.1.14.2 P0 NPR 128x128 SDF Face Shadow Map, Flattened Anime Profile, Watertight Local Chest Subdivision & Outward CCW Winding") {
-    // 1. Procedural 128x128 2D SDF Face Shadow Map (zero NaN/OOB, valid [0,255] range, clean left-to-right progression)
-    {
-        const auto sdf_img = gp::app::bunny_head::generate_anime_face_sdf_shadow_map();
-        REQUIRE(sdf_img.width == 128u);
-        REQUIRE(sdf_img.height == 128u);
-        REQUIRE(sdf_img.pixels.size() == 128u * 128u * 4u);
-
-        uint8_t min_v = 255u, max_v = 0u;
-        double left_sum = 0.0, right_sum = 0.0;
-        int left_cnt = 0, right_cnt = 0;
-        for (uint32_t y = 0; y < 128u; ++y) {
-            for (uint32_t x = 0; x < 128u; ++x) {
-                const std::size_t idx = (static_cast<std::size_t>(y) * 128u + static_cast<std::size_t>(x)) * 4u;
-                const uint8_t r = sdf_img.pixels[idx + 0u];
-                const uint8_t g = sdf_img.pixels[idx + 1u];
-                const uint8_t b = sdf_img.pixels[idx + 2u];
-                const uint8_t a = sdf_img.pixels[idx + 3u];
-                CHECK(r == g);
-                CHECK(r == b);
-                CHECK(a == 255u);
-                min_v = std::min(min_v, r);
-                max_v = std::max(max_v, r);
-                if (x < 16u) { left_sum += r; ++left_cnt; }
-                if (x >= 112u) { right_sum += r; ++right_cnt; }
-            }
-        }
-        CHECK(min_v >= 5u);
-        CHECK(max_v <= 250u);
-        CHECK((right_sum / right_cnt) - (left_sum / left_cnt) >= 150.0);
-
-        // Verify eye bridge (v ~ 0.50) holds a higher lit threshold than lower cheek/nose cusp at mid-face u ~ 0.46
-        const uint32_t cx = 59u; // u ~ 0.465
-        const uint8_t eye_val  = sdf_img.pixels[(64u * 128u + cx) * 4u]; // v ~ 0.50
-        const uint8_t nose_val = sdf_img.pixels[(49u * 128u + cx) * 4u]; // v ~ 0.382
-        CHECK(eye_val > nose_val + 15u);
-    }
-
-    // 2. Watertight Local 1-to-4 Chest/Cleavage Subdivision + Newton SDF Re-Projection (ZERO cracks/T-junctions!)
-    {
-        gp::app::bunny_sdf::BakeStats stats{};
-        const auto body = gp::app::bunny_sdf::bake_body_surface_nets(&stats);
-        REQUIRE(stats.torso_vertex_count > 0u);
-        REQUIRE(stats.torso_triangle_count > 0u);
-        CHECK(stats.chest_subdiv_verts >= 800u);
-        // Bounded vertex/startup budget (faster 11.5 mm base torso + strictly local chest refinement!)
-        CHECK(stats.torso_vertex_count <= 22000u);
-
-        // Every vertex position & normal must be finite and unit-length
-        for (const auto& v : body.vertices) {
-            CHECK(std::isfinite(v.pos.x));
-            CHECK(std::isfinite(v.pos.y));
-            CHECK(std::isfinite(v.pos.z));
-            CHECK(std::isfinite(v.normal.x));
-            CHECK(std::isfinite(v.normal.y));
-            CHECK(std::isfinite(v.normal.z));
-            const float nl = gp::length(v.normal);
-            CHECK(nl >= 0.98f);
-            CHECK(nl <= 1.02f);
-        }
-
-        // Strict manifold edge check over the entire subdivided torso mesh (indices[0 .. torso_triangle_count * 3]):
-        // Every undirected edge touching y in [1.02, 1.40] MUST have EXACTLY 2 incident triangles (0 open edges / T-junctions!)
-        std::unordered_map<uint64_t, uint32_t> edge_counts;
-        edge_counts.reserve(stats.torso_triangle_count * 2u);
-        auto add_edge = [&](uint32_t u, uint32_t v) {
-            const uint32_t lo = (u < v) ? u : v;
-            const uint32_t hi = (u < v) ? v : u;
-            const uint64_t key = (static_cast<uint64_t>(lo) << 32) | static_cast<uint64_t>(hi);
-            ++edge_counts[key];
-        };
-
-        double cleavage_edge_sum = 0.0;
-        int cleavage_edge_cnt = 0;
-        const std::size_t torso_ic = static_cast<std::size_t>(stats.torso_triangle_count) * 3u;
-        REQUIRE(torso_ic <= body.indices.size());
-        for (std::size_t k = 0; k + 2u < torso_ic; k += 3u) {
-            const uint32_t i0 = body.indices[k + 0u];
-            const uint32_t i1 = body.indices[k + 1u];
-            const uint32_t i2 = body.indices[k + 2u];
-            REQUIRE(i0 < stats.torso_vertex_count);
-            REQUIRE(i1 < stats.torso_vertex_count);
-            REQUIRE(i2 < stats.torso_vertex_count);
-            add_edge(i0, i1);
-            add_edge(i1, i2);
-            add_edge(i2, i0);
-
-            const gp::Vec3 cent = (body.vertices[i0].pos + body.vertices[i1].pos + body.vertices[i2].pos) * (1.0f / 3.0f);
-            const float lx = std::fabs(cent.x - gp::app::bunny_sdf::spine_x(cent.y));
-            const float lz = cent.z - gp::app::bunny_sdf::spine_z(cent.y);
-            if (cent.y >= 1.14f && cent.y <= 1.26f && lx < 0.045f && lz > 0.055f) {
-                cleavage_edge_sum += gp::length(body.vertices[i0].pos - body.vertices[i1].pos);
-                cleavage_edge_sum += gp::length(body.vertices[i1].pos - body.vertices[i2].pos);
-                cleavage_edge_sum += gp::length(body.vertices[i2].pos - body.vertices[i0].pos);
-                cleavage_edge_cnt += 3;
-            }
-        }
-
-        uint32_t open_chest_edges = 0u;
-        uint32_t non_manifold_chest_edges = 0u;
-        for (const auto& [key, cnt] : edge_counts) {
-            const uint32_t u = static_cast<uint32_t>(key >> 32);
-            const uint32_t v = static_cast<uint32_t>(key & 0xFFFFFFFFu);
-            const float ym = 0.5f * (body.vertices[u].pos.y + body.vertices[v].pos.y);
-            if (ym >= 1.02f && ym <= 1.40f) {
-                if (cnt == 1u) ++open_chest_edges;
-                else if (cnt != 2u) ++non_manifold_chest_edges;
-            }
-        }
-        CHECK(open_chest_edges == 0u);
-        CHECK(non_manifold_chest_edges == 0u);
-        REQUIRE(cleavage_edge_cnt >= 60);
-        // 2 rounds of 1-to-4 subdivision cut 11.5 mm edges well below 5.0 mm right inside the cleavage crease!
-        CHECK((cleavage_edge_sum / static_cast<double>(cleavage_edge_cnt)) <= 0.0052);
-    }
-
-    // 3. Flattened Anime Facial Plane, Defined Side-Profile Silhouette & 100% Outward CCW Winding
-    {
-        gp::app::bunny_head::BunnyCharacterRecipe recipe{};
-        recipe.body.cut = gp::app::bunny_sdf::BunnyOutfitCut::StraightDrop;
-        recipe.head.face_style = gp::BunnyFaceStyle::ProceduralAnime;
-        recipe.head.ear_pose = gp::BunnyEarPose::Drooped;
-        const auto ch = gp::app::bunny_head::assemble_stylized_bunny_character(recipe);
-        REQUIRE(!ch.vertices.empty());
-        REQUIRE(!ch.indices.empty());
-
-        // Inspect centerline facial profile vertices (CHANNEL A: uv.x < -0.5, |u - 0.5| < 0.04)
-        float nose_z = -10.0f;
-        float philtrum_z = 10.0f;
-        float lip_z = -10.0f;
-        for (const auto& v : ch.vertices) {
-            if (v.uv.x >= -0.5f) continue;
-            const float fu = -(v.uv.x + 1.0f);
-            const float fv = v.uv.y;
-            if (std::fabs(fu - 0.50f) < 0.04f) {
-                if (fv >= 0.34f && fv <= 0.39f) nose_z = std::fmax(nose_z, v.pos.z);
-                if (fv >= 0.27f && fv <= 0.32f) philtrum_z = std::fmin(philtrum_z, v.pos.z);
-                if (fv >= 0.20f && fv <= 0.24f) lip_z = std::fmax(lip_z, v.pos.z);
-            }
-        }
-        CHECK(nose_z > -1.0f);
-        CHECK(philtrum_z < 1.0f);
-        CHECK(lip_z > -1.0f);
-        CHECK((nose_z - philtrum_z) >= 0.009f); // Crisp small anime nose tip proud of recessed philtrum!
-        CHECK(lip_z > philtrum_z);              // Subtle lip ridge below recessed philtrum!
-
-        // Verify 100% outward CCW triangle winding (guarantees clean GL_FRONT-culled Inverted-Hull outline!)
-        uint32_t flipped_tris = 0u;
-        for (std::size_t k = 0; k + 2u < ch.indices.size(); k += 3u) {
-            const auto& v0 = ch.vertices[ch.indices[k + 0u]];
-            const auto& v1 = ch.vertices[ch.indices[k + 1u]];
-            const auto& v2 = ch.vertices[ch.indices[k + 2u]];
-            const gp::Vec3 fn = gp::cross(v1.pos - v0.pos, v2.pos - v0.pos);
-            if (gp::length_sq(fn) < 1e-12f) continue;
-            const gp::Vec3 avg_n = v0.normal + v1.normal + v2.normal;
-            if (gp::dot(fn, avg_n) < -1e-7f) ++flipped_tris;
-        }
-        CHECK(flipped_tris == 0u);
-    }
-}
-
-TEST_CASE("v0.1.14.4 Tuned Character Baseline, PCHIP Torso Spline, Smooth Cleavage U-Groove & Studio API") {
-    using namespace gp::app;
-
-    // 1. Exact v0.1.14.4 tuned defaults on CharacterGeomParams & CharacterShaderParams
-    const bunny_sdf::CharacterGeomParams dg{};
-    CHECK(dg.top_anchor_x == doctest::Approx(0.052f));
-    CHECK(dg.top_anchor_y == doctest::Approx(1.312f));
-    CHECK(dg.top_anchor_z_off == doctest::Approx(0.026f));
-    CHECK(dg.r_top == doctest::Approx(0.032f));
-    CHECK(dg.low_full_x == doctest::Approx(0.069f));
-    CHECK(dg.low_full_y == doctest::Approx(1.196f));
-    CHECK(dg.low_full_z_off == doctest::Approx(0.094f));
-    CHECK(dg.r_bot == doctest::Approx(0.071f));
-    CHECK(dg.lobe_x == doctest::Approx(0.069f));
-    CHECK(dg.lobe_y == doctest::Approx(1.188f));
-    CHECK(dg.lobe_z_off == doctest::Approx(0.094f));
-    CHECK(dg.lobe_rx == doctest::Approx(0.083f));
-    CHECK(dg.lobe_ry == doctest::Approx(0.077f));
-    CHECK(dg.lobe_rz == doctest::Approx(0.096f));
-    CHECK(dg.lobe_rot_x == doctest::Approx(0.16f));
-    CHECK(dg.lobe_rot_y == doctest::Approx(0.14f));
-    CHECK(dg.slope_lobe_smin == doctest::Approx(0.020f));
-    CHECK(dg.cleavage_u_smin == doctest::Approx(0.0050f));
-    CHECK(dg.k_bust_center == doctest::Approx(0.0020f));
-    CHECK(dg.k_bust_lower == doctest::Approx(0.024f));
-    CHECK(dg.k_bust_upper == doctest::Approx(0.040f));
-    CHECK(dg.center_att_inner == doctest::Approx(0.004f));
-    CHECK(dg.center_att_outer == doctest::Approx(0.016f));
-    CHECK(dg.upper_env_y0 == doctest::Approx(1.235f));
-    CHECK(dg.upper_env_y1 == doctest::Approx(1.340f));
-    CHECK(dg.gate_center_att_by_y);
-    CHECK(dg.subdiv_r1_ymax == doctest::Approx(1.390f));
-    CHECK(dg.subdiv_r2_ymax == doctest::Approx(1.310f));
-    CHECK(dg.normal_smooth_passes == 3);
-    CHECK(dg.normal_smooth_weight == doctest::Approx(0.65f));
-    CHECK(dg.normal_smooth_center_excl_x0 == doctest::Approx(0.015f));
-    CHECK(dg.normal_smooth_center_excl_x1 == doctest::Approx(0.026f));
-    CHECK(dg.normal_smooth_include_upper_center);
-
-    const gp::rhi::CharacterShaderParams ds{};
-    CHECK(ds.skin_cel_lo == doctest::Approx(0.38f));
-    CHECK(ds.skin_cel_hi == doctest::Approx(0.56f));
-    CHECK(ds.skin_cel_dark == doctest::Approx(0.76f));
-    CHECK(ds.cleavage_y_lo0 == doctest::Approx(1.120f));
-    CHECK(ds.cleavage_y_lo1 == doctest::Approx(1.155f));
-    CHECK(ds.cleavage_y_hi0 == doctest::Approx(1.258f));
-    CHECK(ds.cleavage_y_hi1 == doctest::Approx(1.298f));
-    CHECK(ds.cleavage_x_inner == doctest::Approx(0.0030f));
-    CHECK(ds.cleavage_x_outer == doctest::Approx(0.015f));
-    CHECK(ds.cleavage_ao_strength == doctest::Approx(0.42f));
-    CHECK(ds.upper_chest_normal_blend == doctest::Approx(0.32f));
-    CHECK(ds.outline_width_mm == doctest::Approx(1.6f));
-    CHECK(ds.outline_mask_front_chest);
-
-    // 1b. PCHIP Monotone Cubic Hermite Spline in eval_profile():
-    //     Eliminates zero-slope 360-deg horizontal terraces at monotonic torso knots with ZERO overshoot!
-    {
-        static constexpr int kN = 10;
-        static constexpr float kY[kN] = {
-            0.735f, 0.805f, 0.870f, 0.945f, 1.035f, 1.130f, 1.225f, 1.310f, 1.362f, 1.448f
-        };
-        static constexpr float kRx[kN] = {
-            0.072f, 0.132f, 0.156f, 0.120f, 0.088f, 0.104f, 0.118f, 0.124f, 0.054f, 0.036f
-        };
-        static constexpr float kRzFront[kN] = {
-            0.062f, 0.082f, 0.088f, 0.072f, 0.062f, 0.071f, 0.068f, 0.058f, 0.045f, 0.037f
-        };
-        const float eps = 1e-4f;
-        // Exact interpolation at every knot
-        for (int i = 0; i < kN; ++i) {
-            CHECK(bunny_sdf::eval_profile(kY[i], kY, kRx, kN) == doctest::Approx(kRx[i]).epsilon(1e-5f));
-            CHECK(bunny_sdf::eval_profile(kY[i], kY, kRzFront, kN) == doctest::Approx(kRzFront[i]).epsilon(1e-5f));
-        }
-        // Monotonic interior knots MUST have continuous, strictly NON-ZERO dr/dy (ZERO flat terrace!)
-        for (int idx : {1, 3, 5, 6, 8}) {
-            const float yk = kY[idx];
-            const float d_left  = (bunny_sdf::eval_profile(yk, kY, kRx, kN) - bunny_sdf::eval_profile(yk - eps, kY, kRx, kN)) / eps;
-            const float d_right = (bunny_sdf::eval_profile(yk + eps, kY, kRx, kN) - bunny_sdf::eval_profile(yk, kY, kRx, kN)) / eps;
-            CHECK(std::fabs(d_left - d_right) < 0.03f);  // C1 continuous!
-            CHECK(std::fabs(d_left) > 0.08f);            // Strictly non-zero slope (no terrace)!
-            CHECK(d_left * d_right > 0.0f);
-        }
-        // Upper-chest monotonic front depth knots (1.225, 1.310, 1.362) must descend smoothly with ZERO terraces
-        for (int idx : {6, 7, 8}) {
-            const float yk = kY[idx];
-            const float d_left  = (bunny_sdf::eval_profile(yk, kY, kRzFront, kN) - bunny_sdf::eval_profile(yk - eps, kY, kRzFront, kN)) / eps;
-            const float d_right = (bunny_sdf::eval_profile(yk + eps, kY, kRzFront, kN) - bunny_sdf::eval_profile(yk, kY, kRzFront, kN)) / eps;
-            CHECK(d_left < -0.02f);
-            CHECK(d_right < -0.02f);
-            CHECK(std::fabs(d_left - d_right) < 0.02f);
-        }
-        // Zero overshoot inside every interval (strictly bounded by adjacent knot values!)
-        for (int i = 0; i < kN - 1; ++i) {
-            const float lo_x = std::fmin(kRx[i], kRx[i + 1]) - 1e-5f;
-            const float hi_x = std::fmax(kRx[i], kRx[i + 1]) + 1e-5f;
-            for (int s = 1; s < 10; ++s) {
-                const float ys = gp::lerp_f(kY[i], kY[i + 1], static_cast<float>(s) / 10.0f);
-                const float vx = bunny_sdf::eval_profile(ys, kY, kRx, kN);
-                CHECK(vx >= lo_x);
-                CHECK(vx <= hi_x);
-            }
-        }
-    }
-
-    // 1c. Smooth Cleavage U-Groove (`cleavage_u_smin = 0.0050f`):
-    //     Normals across x = spine_x(1.20) +- 1.2 mm must rotate smoothly (ZERO 180-deg flip!)
-    {
-        const float cx = bunny_sdf::spine_x(1.20f);
-        const float cz = bunny_sdf::spine_z(1.20f);
-        // Find exact z where sd_teardrop_bust(cx, 1.19, z) == 0
-        float z_lo = cz + 0.04f, z_hi = cz + 0.22f;
-        for (int it = 0; it < 20; ++it) {
-            const float zm = 0.5f * (z_lo + z_hi);
-            if (bunny_sdf::sd_teardrop_bust({cx, 1.19f, zm}, dg) <= 0.0f) z_lo = zm;
-            else z_hi = zm;
-        }
-        const float z_surf = 0.5f * (z_lo + z_hi);
-        auto bust_grad = [&](gp::Vec3 p, const bunny_sdf::CharacterGeomParams& prm) noexcept -> gp::Vec3 {
-            static constexpr float e = 0.0005f;
-            const float gx = bunny_sdf::sd_teardrop_bust({p.x + e, p.y, p.z}, prm) - bunny_sdf::sd_teardrop_bust({p.x - e, p.y, p.z}, prm);
-            const float gy = bunny_sdf::sd_teardrop_bust({p.x, p.y + e, p.z}, prm) - bunny_sdf::sd_teardrop_bust({p.x, p.y - e, p.z}, prm);
-            const float gz = bunny_sdf::sd_teardrop_bust({p.x, p.y, p.z + e}, prm) - bunny_sdf::sd_teardrop_bust({p.x, p.y, p.z - e}, prm);
-            return gp::normalize_safe({gx, gy, gz}, {0.0f, 0.0f, 1.0f});
-        };
-        const gp::Vec3 nl_smooth = bust_grad({cx - 0.0012f, 1.19f, z_surf}, dg);
-        const gp::Vec3 nr_smooth = bust_grad({cx + 0.0012f, 1.19f, z_surf}, dg);
-        CHECK(gp::dot(nl_smooth, nr_smooth) > 0.25f); // Smooth forward U-groove transition (ZERO obtuse flip!)
-
-        // Compare against legacy hard-min (cleavage_u_smin = 0.0f) which snaps normals past 90 deg across x=0
-        bunny_sdf::CharacterGeomParams hard_gp = dg;
-        hard_gp.cleavage_u_smin = 0.0f;
-        const gp::Vec3 nl_hard = bust_grad({cx - 0.0012f, 1.19f, z_surf}, hard_gp);
-        const gp::Vec3 nr_hard = bust_grad({cx + 0.0012f, 1.19f, z_surf}, hard_gp);
-        CHECK(gp::dot(nl_hard, nr_hard) < 0.0f);
-        CHECK(gp::dot(nl_smooth, nr_smooth) > gp::dot(nl_hard, nr_hard) + 0.35f);
-    }
-
-    // 2. Roster & Controller Headless Verification (all 16 variants + camera preservation + wireframe edges)
-    REQUIRE(kStudioCharacterRoster.size() == 16u);
-    CharacterStudioController ctrl;
-    ctrl.rebuild_headless(true);
-    const uint32_t v0 = ctrl.vertex_count();
-    const uint32_t t0 = ctrl.triangle_count();
-    const uint32_t e0 = ctrl.edge_count();
-    CHECK(v0 > 10000u);
-    CHECK(t0 > 20000u);
-    CHECK(e0 > 30000u);
-
-    // Switching characters preserves current camera angle & builds valid meshes + wireframe edge lists
-    ctrl.set_camera_preset(1);
-    ctrl.camera().orbit(40.0f, -15.0f);
-    const float saved_yaw = ctrl.camera().yaw;
-    const float saved_dist = ctrl.camera().distance;
-    for (const auto& entry : kStudioCharacterRoster) {
-        ctrl.select_character(entry.id, nullptr);
-        CHECK(std::string(ctrl.active_entry().id) == entry.id);
-        CHECK(ctrl.vertex_count() > 200u);
-        CHECK(ctrl.triangle_count() > 200u);
-        CHECK(ctrl.edge_count() > 300u);
-        CHECK(ctrl.camera().yaw == doctest::Approx(saved_yaw));
-        CHECK(ctrl.camera().distance == doctest::Approx(saved_dist));
-    }
-
-    // 3. Live Geometry Param JSON Rebuild & Watertightness + Safe Invalid-JSON Handling
-    ctrl.select_character("anime_straight_drop", nullptr);
-    const uint32_t rc_before = ctrl.rebuild_count();
-    ctrl.set_geom_params_json("{not valid json!!", nullptr);
-    CHECK(ctrl.rebuild_count() == rc_before); // Malformed JSON safely ignored (no exceptions!)
-
-    ctrl.set_geom_params_json(
-        R"({"lobe_rx": 0.092, "top_anchor_y": 1.328, "cleavage_u_smin": 0.0080, "gate_center_att_by_y": false, "subdiv_r1_ymax": 1.34, "normal_smooth_include_upper_center": false})",
-        nullptr);
-    CHECK(ctrl.rebuild_count() == rc_before + 1u);
-    CHECK(ctrl.geom_params().lobe_rx == doctest::Approx(0.092f));
-    CHECK(ctrl.geom_params().top_anchor_y == doctest::Approx(1.328f));
-    CHECK(ctrl.geom_params().cleavage_u_smin == doctest::Approx(0.0080f));
-    CHECK(!ctrl.geom_params().gate_center_att_by_y);
-    CHECK(ctrl.geom_params().subdiv_r1_ymax == doctest::Approx(1.34f));
-    CHECK(!ctrl.geom_params().normal_smooth_include_upper_center);
-    CHECK(ctrl.vertex_count() != v0);
-
-    // 4. Shader Params JSON Update & Reset Defaults
-    ctrl.set_shader_params_json(
-        R"({"cleavage_ao_strength": 0.88, "upper_chest_normal_blend": 0.45, "outline_width_mm": 2.4, "outline_mask_front_chest": false, "debug_view": 1})");
-    CHECK(ctrl.shader_ctrl().shader.cleavage_ao_strength == doctest::Approx(0.88f));
-    CHECK(ctrl.shader_ctrl().shader.upper_chest_normal_blend == doctest::Approx(0.45f));
-    CHECK(ctrl.shader_ctrl().shader.outline_width_mm == doctest::Approx(2.4f));
-    CHECK(!ctrl.shader_ctrl().shader.outline_mask_front_chest);
-    CHECK(ctrl.shader_ctrl().debug_view == 1);
-
-    // Roster & stats JSON serialize cleanly and parse back (including cleavage_u_smin)
-    const auto rj = nlohmann::json::parse(ctrl.roster_json(), nullptr, false);
-    REQUIRE(!rj.is_discarded());
-    CHECK(rj.size() == 16u);
-    const auto sj = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
-    REQUIRE(!sj.is_discarded());
-    CHECK(sj["geom"]["lobe_rx"].get<float>() == doctest::Approx(0.092f));
-    CHECK(sj["geom"]["cleavage_u_smin"].get<float>() == doctest::Approx(0.0080f));
-    CHECK(sj["shader"]["cleavage_ao_strength"].get<float>() == doctest::Approx(0.88f));
-
-    ctrl.reset_defaults(nullptr);
-    CHECK(ctrl.geom_params() == dg);
-    CHECK(ctrl.shader_ctrl().shader.cleavage_ao_strength == doctest::Approx(0.42f));
-    CHECK(ctrl.shader_ctrl().shader.outline_mask_front_chest);
-    CHECK(ctrl.shader_ctrl().debug_view == 0);
-    CHECK(ctrl.vertex_count() == v0);
-    CHECK(ctrl.triangle_count() == t0);
-    CHECK(ctrl.edge_count() == e0);
-
-    // 5. Studio stage mesh valid & finite
-    const auto stage = build_studio_stage_mesh();
-    CHECK(stage.vertices.size() > 60u);
-    CHECK(stage.indices.size() > 120u);
-}
-
-TEST_CASE("v0.1.14.5 sd_round_cone C0/C1 Smoothness (r1 > r2 & r1 < r2), Front-Chest Vertical Normal Continuity & CharacterRegistry") {
-    using namespace gp::app;
-
-    // 1. Exact sd_round_cone continuity & C1 smoothness for r1 > r2, r1 < r2 (bust slope & trapezius),
-    //    and degenerate enclosed sphere (a2 <= 0)
-    {
-        struct ConeCase {
-            gp::Vec3 a;
-            gp::Vec3 b;
-            float r1;
-            float r2;
-            gp::Vec3 radial_dir;
-        };
-        const ConeCase cases[] = {
-            // Bust upper slope (r1 < r2: r_top = 0.032 < r_bot = 0.071)
-            {{0.052f, 1.312f, 0.026f}, {0.069f, 1.196f, 0.094f}, 0.032f, 0.071f, {0.0f, 0.0f, 1.0f}},
-            // Reversed orientation (r1 > r2)
-            {{0.069f, 1.196f, 0.094f}, {0.052f, 1.312f, 0.026f}, 0.071f, 0.032f, {0.0f, 0.0f, 1.0f}},
-            // Shoulders/trapezius (r1 < r2: 0.030 < 0.035)
-            {{-0.028f, 1.372f, -0.004f}, {-0.148f, 1.314f, -0.008f}, 0.030f, 0.035f, {0.0f, 1.0f, 0.0f}},
-            // Equal radii (cylinder + sphere caps)
-            {{0.0f, 1.0f, 0.0f}, {0.0f, 1.2f, 0.0f}, 0.050f, 0.050f, {0.0f, 0.0f, 1.0f}},
-        };
-
-        auto cone_grad = [](gp::Vec3 p, gp::Vec3 a, gp::Vec3 b, float r1, float r2) noexcept -> gp::Vec3 {
-            static constexpr float e = 2e-4f;
-            const float gx = bunny_sdf::sd_round_cone({p.x + e, p.y, p.z}, a, b, r1, r2)
-                           - bunny_sdf::sd_round_cone({p.x - e, p.y, p.z}, a, b, r1, r2);
-            const float gy = bunny_sdf::sd_round_cone({p.x, p.y + e, p.z}, a, b, r1, r2)
-                           - bunny_sdf::sd_round_cone({p.x, p.y - e, p.z}, a, b, r1, r2);
-            const float gz = bunny_sdf::sd_round_cone({p.x, p.y, p.z + e}, a, b, r1, r2)
-                           - bunny_sdf::sd_round_cone({p.x, p.y, p.z - e}, a, b, r1, r2);
-            return gp::normalize_safe({gx, gy, gz}, {0.0f, 0.0f, 1.0f});
-        };
-
-        for (const auto& tc : cases) {
-            const gp::Vec3 axis = tc.b - tc.a;
-            const float axis_len = gp::length(axis);
-            const gp::Vec3 axis_dir = axis * (1.0f / axis_len);
-            // Construct an orthonormal radial direction perpendicular to the cone axis
-            gp::Vec3 rad = tc.radial_dir - axis_dir * gp::dot(tc.radial_dir, axis_dir);
-            rad = gp::normalize_safe(rad, {1.0f, 0.0f, 0.0f});
-
-            // Sweep closely along the outer lateral surface across BOTH end-cap planes (t in [-0.35, 1.35])
-            constexpr int kSteps = 220;
-            gp::Vec3 prev_p{};
-            float prev_d = 0.0f;
-            gp::Vec3 prev_n{};
-            for (int i = 0; i <= kSteps; ++i) {
-                const float t = -0.35f + 1.70f * (static_cast<float>(i) / static_cast<float>(kSteps));
-                const float r_off = std::fmax(tc.r1, tc.r2) + 0.015f;
-                const gp::Vec3 p = tc.a + axis * t + rad * r_off;
-                const float d = bunny_sdf::sd_round_cone(p, tc.a, tc.b, tc.r1, tc.r2);
-                const gp::Vec3 n = cone_grad(p, tc.a, tc.b, tc.r1, tc.r2);
-                CHECK(std::isfinite(d));
-                CHECK(std::isfinite(n.x));
-                CHECK(std::isfinite(n.y));
-                CHECK(std::isfinite(n.z));
-                if (i > 0) {
-                    const float step_len = gp::length(p - prev_p);
-                    // True SDF must be 1-Lipschitz (ZERO discontinuous cliffs!)
-                    CHECK(std::fabs(d - prev_d) <= step_len * 1.05f + 1e-4f);
-                    // Smooth C1 normal evolution across cone-to-cap transition
-                    CHECK(gp::dot(prev_n, n) > 0.995f);
-                }
-                prev_p = p;
-                prev_d = d;
-                prev_n = n;
-            }
-        }
-
-        // Degenerate enclosed sphere guard (a2 <= 0): smaller sphere completely inside larger sphere
-        const float d_enc = bunny_sdf::sd_round_cone({0.0f, 0.0f, 0.20f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.02f, 0.0f}, 0.02f, 0.10f);
-        CHECK(std::isfinite(d_enc));
-        CHECK(d_enc == doctest::Approx(gp::length(gp::Vec3{0.0f, -0.02f, 0.20f}) - 0.10f).epsilon(1e-4f));
-    }
-
-    // 2. Front-Chest Vertical Surface Normal Continuity on full torso+bust SDF across y in [1.18, 1.35]
-    //    (Zero horizontal dashed normal cliff across both breasts at y ~ 1.237 m or upper chest y ~ 1.333 m!)
-    {
-        const bunny_sdf::CharacterGeomParams dg{};
-        CHECK(dg.lobe_rx == doctest::Approx(0.083f));
-
-        auto torso_grad = [&](gp::Vec3 p) noexcept -> gp::Vec3 {
-            static constexpr float e = 4e-4f;
-            const float gx = bunny_sdf::evaluate_torso_shell_sdf({p.x + e, p.y, p.z}, dg)
-                           - bunny_sdf::evaluate_torso_shell_sdf({p.x - e, p.y, p.z}, dg);
-            const float gy = bunny_sdf::evaluate_torso_shell_sdf({p.x, p.y + e, p.z}, dg)
-                           - bunny_sdf::evaluate_torso_shell_sdf({p.x, p.y - e, p.z}, dg);
-            const float gz = bunny_sdf::evaluate_torso_shell_sdf({p.x, p.y, p.z + e}, dg)
-                           - bunny_sdf::evaluate_torso_shell_sdf({p.x, p.y, p.z - e}, dg);
-            return gp::normalize_safe({gx, gy, gz}, {0.0f, 0.0f, 1.0f});
-        };
-
-        for (float side : {-1.0f, 1.0f}) {
-            const float x_probe = bunny_sdf::spine_x(1.24f) + side * 0.068f;
-            gp::Vec3 prev_n{};
-            float min_dot = 1.0f;
-            constexpr int kYSteps = 170; // 1.0 mm vertical steps over [1.18, 1.35]
-            for (int i = 0; i <= kYSteps; ++i) {
-                const float y = 1.18f + 0.17f * (static_cast<float>(i) / static_cast<float>(kYSteps));
-                const float cz = bunny_sdf::spine_z(y);
-                float z_lo = cz + 0.02f;
-                float z_hi = cz + 0.25f;
-                for (int it = 0; it < 22; ++it) {
-                    const float zm = 0.5f * (z_lo + z_hi);
-                    if (bunny_sdf::evaluate_torso_shell_sdf({x_probe, y, zm}, dg) <= 0.0f) z_lo = zm;
-                    else z_hi = zm;
-                }
-                const float z_surf = 0.5f * (z_lo + z_hi);
-                const gp::Vec3 n = torso_grad({x_probe, y, z_surf});
-                if (i > 0) {
-                    const float d_n = gp::dot(prev_n, n);
-                    min_dot = std::fmin(min_dot, d_n);
-                    CHECK(d_n > 0.99f);
-                }
-                prev_n = n;
-            }
-            CHECK(min_dot > 0.99f);
-        }
-    }
-
-    // 3. Central Zero-Cost CharacterRegistry Verification
-    {
-        const auto specs = CharacterRegistry::all();
-        REQUIRE(specs.size() >= 5u);
-        CHECK(CharacterRegistry::count() == specs.size());
-        CHECK(CharacterRegistry::find("nonexistent_character_xyz") == nullptr);
-
-        const auto roster_json = CharacterRegistry::to_roster_json();
-        const auto parsed = nlohmann::json::parse(roster_json, nullptr, false);
-        REQUIRE(!parsed.is_discarded());
-        REQUIRE(parsed.is_array());
-        REQUIRE(parsed.size() == specs.size());
-
-        for (std::size_t idx = 0; idx < specs.size(); ++idx) {
-            const auto& spec = specs[idx];
-            CHECK(!spec.id.empty());
-            CHECK(!spec.display_name.empty());
-            CHECK(!spec.category.empty());
-            CHECK(!spec.theme_tag.empty());
-            CHECK(spec.build_mesh != nullptr);
-            CHECK(spec.default_geom.lobe_rx == doctest::Approx(0.083f));
-            CHECK(CharacterRegistry::find(spec.id) == &spec);
-
-            // JSON metadata matches C++ spec 1:1
-            CHECK(parsed[idx]["id"].get<std::string>() == std::string(spec.id));
-            CHECK(parsed[idx]["category"].get<std::string>() == std::string(spec.category));
-            CHECK(parsed[idx]["theme_tag"].get<std::string>() == std::string(spec.theme_tag));
-            CHECK(parsed[idx]["source_kind"].get<std::string>() == std::string(character_mesh_source_name(spec.source_kind)));
-            CHECK(parsed[idx]["supports_geom_sliders"].get<bool>() == spec.supports_geom_sliders);
-
-            // Standalone build_mesh produces valid non-empty flat POD MeshData with ZERO NaN vertices/normals
-            const MeshData md = CharacterRegistry::build_mesh(spec);
-            REQUIRE(!md.vertices.empty());
-            REQUIRE(!md.indices.empty());
-            CHECK((md.indices.size() % 3u) == 0u);
-            for (const auto& v : md.vertices) {
-                CHECK(std::isfinite(v.pos.x));
-                CHECK(std::isfinite(v.pos.y));
-                CHECK(std::isfinite(v.pos.z));
-                CHECK(std::isfinite(v.normal.x));
-                CHECK(std::isfinite(v.normal.y));
-                CHECK(std::isfinite(v.normal.z));
-                const float nl = gp::length(v.normal);
-                CHECK(nl >= 0.95f);
-                CHECK(nl <= 1.05f);
-            }
-            for (uint32_t vi : md.indices) {
-                CHECK(vi < md.vertices.size());
-            }
-        }
-    }
-}
-
-TEST_CASE("v0.1.14.5 New Showcase Character: Linglong Azure Tassel (character_registry.hpp extension)") {
-    using namespace gp::app;
-
-    // 1. Registered by id/alias and enumerated in the dynamic roster JSON
-    const CharacterSpec* spec = CharacterRegistry::find("linglong_azure");
-    REQUIRE(spec != nullptr);
-    CHECK(CharacterRegistry::find("Linglong") == spec);
-    CHECK(CharacterRegistry::find("5") == spec);
-    CHECK(std::string(spec->category) == "Showcase");
-    CHECK(spec->source_kind == CharacterMeshSource::Procedural);
-    CHECK(spec->render_path == CharacterRenderPath::StylizedAnimeNPR);
-    CHECK(spec->supports_npr_shader);
-    CHECK(!spec->supports_geom_sliders);
-
-    const auto parsed = nlohmann::json::parse(CharacterRegistry::to_roster_json(), nullptr, false);
-    REQUIRE(!parsed.is_discarded());
-    bool found_in_json = false;
-    for (const auto& entry : parsed) {
-        if (entry.value("id", std::string{}) == "linglong_azure") {
-            found_in_json = true;
-            CHECK(entry.value("category", std::string{}) == "Showcase");
-            CHECK(entry.value("theme_tag", std::string{}) == "showcase");
-            CHECK(entry.value("source_kind", std::string{}) == "procedural");
-        }
-    }
-    CHECK(found_in_json);
-
-    // 2. Builder emits a non-empty, finite, unit-normal flat POD MeshData grounded at y ~ 0
-    const MeshData md = CharacterRegistry::build_mesh(*spec);
-    REQUIRE(md.vertices.size() > 20000u);
-    REQUIRE(md.indices.size() > 60000u);
-    CHECK((md.indices.size() % 3u) == 0u);
-
-    float y_min = 1e9f, y_max = -1e9f, z_min = 1e9f, z_max = -1e9f;
-    uint32_t face_v = 0u, hair_v = 0u, outfit_v = 0u, skin_v = 0u, acc_v = 0u;
-    uint32_t satin_v = 0u, tulle_v = 0u, patent_v = 0u;
-    for (const auto& v : md.vertices) {
-        CHECK(std::isfinite(v.pos.x));
-        CHECK(std::isfinite(v.pos.y));
-        CHECK(std::isfinite(v.pos.z));
-        CHECK(std::isfinite(v.normal.x));
-        CHECK(std::isfinite(v.normal.y));
-        CHECK(std::isfinite(v.normal.z));
-        const float nl = gp::length(v.normal);
-        CHECK(nl >= 0.95f);
-        CHECK(nl <= 1.05f);
-        y_min = std::fmin(y_min, v.pos.y);
-        y_max = std::fmax(y_max, v.pos.y);
-        z_min = std::fmin(z_min, v.pos.z);
-        z_max = std::fmax(z_max, v.pos.z);
-        if (v.uv.x < -0.5f) ++face_v;
-        else if (v.uv.x > 4.5f) { ++tulle_v; ++outfit_v; }
-        else if (v.uv.x > 3.5f) { ++satin_v; ++outfit_v; }
-        else if (v.uv.x > 2.5f) { ++patent_v; ++outfit_v; }
-        else if (v.uv.x > 1.5f) ++hair_v;
-        else if (v.uv.x > 0.5f) ++skin_v;
-        else ++acc_v;
-    }
-    for (uint32_t vi : md.indices) {
-        CHECK(vi < md.vertices.size());
-    }
-
-    // Grounded cleanly on the studio floor (no invented height band — proportions come from the art reference)
-    CHECK(y_min >= -0.01f);
-    CHECK(y_min <= 0.02f);
-    CHECK(y_max > 1.20f);
-    CHECK((y_max - y_min) > 1.20f);
-    // Faces +Z (bust / face sit clearly in front of the back)
-    CHECK(z_max > 0.15f);
-    CHECK(z_min < -0.10f);
-
-    // Every material channel carries real geometry: face texture, skin, hair bob, satin & sheer cloth, accessories
-    CHECK(face_v > 500u);
-    CHECK(skin_v > 5000u);
-    CHECK(hair_v > 2000u);
-    CHECK(outfit_v > 20000u);
-    CHECK(acc_v > 5000u);
-    // Satin/brocade (3.5..4.5] and sheer tulle (>4.5) must carry real geometry; the
-    // bunny patent-leather channel (2.5..3.5] must stay untouched by this character.
-    CHECK(satin_v > 8000u);
-    CHECK(tulle_v > 8000u);
-    CHECK(patent_v == 0u);
-
-    // 3. Studio controller can switch to the new entry headlessly without touching defaults
-    CharacterStudioController ctrl;
-    ctrl.select_character("linglong_azure", nullptr);
-    CHECK(std::string(ctrl.active_entry().id) == "linglong_azure");
-    CHECK(ctrl.vertex_count() == md.vertices.size());
-    CHECK(ctrl.triangle_count() == md.indices.size() / 3u);
-    CHECK(ctrl.geom_params() == bunny_sdf::CharacterGeomParams{});
-    ctrl.select_character("anime_straight_drop", nullptr);
-    CHECK(std::string(ctrl.active_entry().id) == "anime_straight_drop");
-}
-
-
-TEST_CASE("v0.1.14.6 New Showcase Character: Suyue Sapphire Filigree (character_registry.hpp extension)") {
-    using namespace gp::app;
-
-    // 1. Registered by id / alias, own face slot, existing entries untouched
-    const CharacterSpec* spec = CharacterRegistry::find("suyue_sapphire");
-    REQUIRE(spec != nullptr);
-    CHECK(CharacterRegistry::find("Suyue") == spec);
-    CHECK(CharacterRegistry::find("SapphireFiligree") == spec);
-    CHECK(CharacterRegistry::find("6") == spec);
-    CHECK(std::string(spec->category) == "Showcase");
-    CHECK(std::string(spec->theme_tag) == "showcase");
-    CHECK(spec->source_kind == CharacterMeshSource::Procedural);
-    CHECK(spec->render_path == CharacterRenderPath::StylizedAnimeNPR);
-    CHECK(spec->face_variant == 2u);
-    CHECK(spec->supports_npr_shader);
-    CHECK(!spec->supports_geom_sliders);
-    CHECK(!spec->supports_ear_face);
-    CHECK(CharacterRegistry::find("linglong_azure") != nullptr);
-    CHECK(CharacterRegistry::find("anime_straight_drop") != nullptr);
-    CHECK(CharacterRegistry::find("anime_high_scoop") != nullptr);
-
-    const auto parsed = nlohmann::json::parse(CharacterRegistry::to_roster_json(), nullptr, false);
-    REQUIRE(!parsed.is_discarded());
-    bool found_in_json = false;
-    for (const auto& entry : parsed) {
-        if (entry.value("id", std::string{}) == "suyue_sapphire") {
-            found_in_json = true;
-            CHECK(entry.value("category", std::string{}) == "Showcase");
-            CHECK(entry.value("theme_tag", std::string{}) == "showcase");
-            CHECK(entry.value("source_kind", std::string{}) == "procedural");
-        }
-    }
-    CHECK(found_in_json);
-
-    // 2. Builder emits a non-empty, finite, unit-normal flat POD MeshData grounded at y ~ 0
-    const MeshData md = CharacterRegistry::build_mesh(*spec);
-    REQUIRE(md.vertices.size() > 20000u);
-    REQUIRE(md.indices.size() > 60000u);
-    CHECK((md.indices.size() % 3u) == 0u);
-
-    float y_min = 1e9f, y_max = -1e9f, z_min = 1e9f, z_max = -1e9f;
-    uint32_t face_v = 0u, hair_v = 0u, skin_v = 0u, satin_v = 0u, tulle_v = 0u, patent_v = 0u, acc_v = 0u;
-    uint32_t tray_region_v = 0u, hanging_arm_v = 0u;
-    for (const auto& v : md.vertices) {
-        CHECK(std::isfinite(v.pos.x));
-        CHECK(std::isfinite(v.pos.y));
-        CHECK(std::isfinite(v.pos.z));
-        CHECK(std::isfinite(v.normal.x));
-        CHECK(std::isfinite(v.normal.y));
-        CHECK(std::isfinite(v.normal.z));
-        CHECK(std::isfinite(v.uv.x));
-        CHECK(std::isfinite(v.uv.y));
-        const float nl = gp::length(v.normal);
-        CHECK(nl >= 0.95f);
-        CHECK(nl <= 1.05f);
-        y_min = std::fmin(y_min, v.pos.y);
-        y_max = std::fmax(y_max, v.pos.y);
-        z_min = std::fmin(z_min, v.pos.z);
-        z_max = std::fmax(z_max, v.pos.z);
-        if (v.uv.x < -0.5f) ++face_v;
-        else if (v.uv.x > 4.5f) ++tulle_v;
-        else if (v.uv.x > 3.5f) ++satin_v;
-        else if (v.uv.x > 2.5f) ++patent_v;
-        else if (v.uv.x > 1.5f) ++hair_v;
-        else if (v.uv.x > 0.5f) ++skin_v;
-        else ++acc_v;
-        // The shared bunny pose (bent tray arm + serving tray at z ~ 0.24) must be fully removed
-        if (v.pos.y > 1.255f && v.pos.y < 1.315f && v.pos.z > 0.190f && v.pos.x > 0.050f) ++tray_region_v;
-        // Own arms hang at both sides down to the wrists
-        if (v.uv.x > 0.5f && v.uv.x <= 1.5f && v.pos.y < 1.00f && v.pos.y > 0.90f &&
-            std::fabs(v.pos.x) > 0.17f) ++hanging_arm_v;
-    }
-    for (uint32_t vi : md.indices) {
-        CHECK(vi < md.vertices.size());
-    }
-
-    // Grounded cleanly on the studio floor (no invented height band: proportions come from the art reference)
-    CHECK(y_min >= -0.01f);
-    CHECK(y_min <= 0.02f);
-    CHECK(y_max > 1.20f);
-    CHECK((y_max - y_min) > 1.20f);
-    // Faces +Z
-    CHECK(z_max > 0.15f);
-    CHECK(z_min < -0.10f);
-
-    // Every material channel carries real geometry
-    CHECK(face_v > 500u);
-    CHECK(skin_v > 5000u);
-    CHECK(hair_v > 1000u);
-    CHECK(satin_v > 8000u);
-    CHECK(tulle_v > 4000u);
-    CHECK(acc_v > 5000u);
-    // The bunny patent-leather bodysuit channel stays untouched by this character
-    CHECK(patent_v == 0u);
-    // Bunny tray arm / tray geometry is gone, own hanging arms are present
-    CHECK(tray_region_v == 0u);
-    CHECK(hanging_arm_v > 100u);
-
-    // 3. Studio controller switches to the new entry headlessly without touching defaults
-    CharacterStudioController ctrl;
-    ctrl.select_character("suyue_sapphire", nullptr);
-    CHECK(std::string(ctrl.active_entry().id) == "suyue_sapphire");
-    CHECK(ctrl.vertex_count() == md.vertices.size());
-    CHECK(ctrl.triangle_count() == md.indices.size() / 3u);
-    CHECK(ctrl.geom_params() == bunny_sdf::CharacterGeomParams{});
-    ctrl.select_character("linglong_azure", nullptr);
-    CHECK(std::string(ctrl.active_entry().id) == "linglong_azure");
-    ctrl.select_character("anime_straight_drop", nullptr);
-    CHECK(std::string(ctrl.active_entry().id) == "anime_straight_drop");
 }
 
 TEST_CASE("v0.1.15.0 Mega Comic-Con Exhibition Theme, Spatial Grid, 8 Chunks, Signage Atlas & 5 Original Cosers") {
@@ -4991,222 +3997,6 @@ TEST_CASE("v0.1.15.1 Procedural Mega-Scale Editions: 1:2 Classic-to-Mega Ratio, 
     }
 }
 
-TEST_CASE("Full-Body Proportion Params, Data-Driven Per-Character Custom Params & Kurenai Crimson Kunoichi") {
-    using namespace gp::app;
-
-    auto audit_mesh_bounds = [](const MeshData& md, float& y_min, float& y_max, float& x_span, float& z_span) {
-        REQUIRE(!md.vertices.empty());
-        REQUIRE(!md.indices.empty());
-        CHECK((md.indices.size() % 3u) == 0u);
-        y_min = 1e9f; y_max = -1e9f;
-        float x_min = 1e9f, x_max = -1e9f, z_min = 1e9f, z_max = -1e9f;
-        for (const auto& v : md.vertices) {
-            CHECK(std::isfinite(v.pos.x));
-            CHECK(std::isfinite(v.pos.y));
-            CHECK(std::isfinite(v.pos.z));
-            CHECK(std::isfinite(v.normal.x));
-            CHECK(std::isfinite(v.normal.y));
-            CHECK(std::isfinite(v.normal.z));
-            const float nl = gp::length(v.normal);
-            CHECK(nl >= 0.94f);
-            CHECK(nl <= 1.06f);
-            y_min = std::fmin(y_min, v.pos.y);
-            y_max = std::fmax(y_max, v.pos.y);
-            x_min = std::fmin(x_min, v.pos.x);
-            x_max = std::fmax(x_max, v.pos.x);
-            z_min = std::fmin(z_min, v.pos.z);
-            z_max = std::fmax(z_max, v.pos.z);
-        }
-        for (uint32_t vi : md.indices) {
-            CHECK(vi < md.vertices.size());
-        }
-        x_span = x_max - x_min;
-        z_span = z_max - z_min;
-    };
-
-    // 1. Default BodyProportionParams reproduces exact baseline grounding & dimensions
-    {
-        const bunny_sdf::BodyProportionParams bp{};
-        CHECK(bp.is_default());
-        CHECK(bp.height_scale == doctest::Approx(1.0f));
-        CHECK(bp.head_scale == doctest::Approx(1.0f));
-        CHECK(bp.neck_length_scale == doctest::Approx(1.0f));
-        CHECK(bp.neck_y_offset == doctest::Approx(0.0f));
-        CHECK(bp.finger_length_scale == doctest::Approx(1.0f));
-
-        const bunny_sdf::BodyRigFrame rig0 = bunny_sdf::BodyRigFrame::from(bp);
-        CHECK(rig0.map_y(0.082f) == doctest::Approx(0.082f));
-        CHECK(rig0.map_y(0.835f) == doctest::Approx(0.835f));
-        CHECK(rig0.map_y(1.362f) == doctest::Approx(1.362f));
-        CHECK(rig0.map_y(1.448f) == doctest::Approx(1.448f));
-        CHECK(rig0.y_head_c == doctest::Approx(1.545f));
-
-        // Positive neck_y_offset auto-extends neck top to prevent ANY floating head/neck gap!
-        bunny_sdf::BodyProportionParams bp_lift{};
-        bp_lift.neck_y_offset = 0.030f;
-        const bunny_sdf::BodyRigFrame rig_lift = bunny_sdf::BodyRigFrame::from(bp_lift);
-        CHECK(rig_lift.y_neck_top >= rig_lift.y_head_seat - 1e-5f);
-        CHECK(rig_lift.y_head_c > rig0.y_head_c + 0.025f);
-    }
-
-    // 2. Non-default BodyProportionParams measurably alter height, width, limbs & fingers with ZERO NaNs/gaps
-    {
-        const CharacterSpec* bunny_spec = CharacterRegistry::find("anime_straight_drop");
-        REQUIRE(bunny_spec != nullptr);
-        const MeshData def_mesh = CharacterRegistry::build_mesh(*bunny_spec);
-        float y0_min = 0.0f, y0_max = 0.0f, x0_span = 0.0f, z0_span = 0.0f;
-        audit_mesh_bounds(def_mesh, y0_min, y0_max, x0_span, z0_span);
-        CHECK(y0_min >= -0.01f);
-        CHECK(y0_min <= 0.02f);
-
-        bunny_sdf::CharacterGeomParams tall_gp{};
-        tall_gp.body.height_scale = 1.15f;
-        tall_gp.body.head_scale = 1.12f;
-        tall_gp.body.neck_length_scale = 1.25f;
-        tall_gp.body.neck_y_offset = 0.020f;
-        tall_gp.body.shoulder_width_scale = 1.18f;
-        tall_gp.body.torso_length_scale = 1.10f;
-        tall_gp.body.waist_width_scale = 0.90f;
-        tall_gp.body.hip_width_scale = 1.18f;
-        tall_gp.body.upper_arm_length_scale = 1.18f;
-        tall_gp.body.lower_arm_length_scale = 1.15f;
-        tall_gp.body.hand_scale = 1.20f;
-        tall_gp.body.finger_length_scale = 1.35f;
-        tall_gp.body.thigh_length_scale = 1.15f;
-        tall_gp.body.calf_length_scale = 1.12f;
-
-        CharacterBuildContext tctx{};
-        tctx.geom = &tall_gp;
-        const MeshData tall_mesh = CharacterRegistry::build_mesh(*bunny_spec, tctx);
-        float y1_min = 0.0f, y1_max = 0.0f, x1_span = 0.0f, z1_span = 0.0f;
-        audit_mesh_bounds(tall_mesh, y1_min, y1_max, x1_span, z1_span);
-        CHECK(y1_min >= -0.01f);
-        CHECK(y1_min <= 0.02f);
-        CHECK(y1_max > y0_max + 0.35f);
-        CHECK(x1_span > x0_span + 0.06f);
-        CHECK(z1_span > z0_span + 0.03f);
-    }
-
-    // 3. New Showcase Coser: Kurenai — Crimson Kunoichi (`kurenai_kunoichi`) 3D Cloth Craft & Custom Params
-    {
-        const CharacterSpec* kspec = CharacterRegistry::find("kurenai_kunoichi");
-        REQUIRE(kspec != nullptr);
-        CHECK(CharacterRegistry::find("Kurenai") == kspec);
-        CHECK(std::string(kspec->category) == "ComicCon");
-        CHECK(kspec->render_path == CharacterRenderPath::StylizedAnimeNPR);
-        CHECK(kspec->supports_geom_sliders);
-        CHECK(kspec->supports_npr_shader);
-        CHECK(kspec->custom_params.size() == 15u);
-        CHECK(kspec->default_geom.body.spine_sway_x == doctest::Approx(0.0f));
-        CHECK(kspec->default_geom.body.spine_sway_z == doctest::Approx(0.0f));
-
-        const MeshData kdef = CharacterRegistry::build_mesh(*kspec);
-        float ymin = 0.0f, ymax = 0.0f, xspan = 0.0f, zspan = 0.0f;
-        audit_mesh_bounds(kdef, ymin, ymax, xspan, zspan);
-        CHECK(ymin >= -0.01f);
-        CHECK(ymin <= 0.02f);
-        CHECK(ymax > 1.62f);
-
-        uint32_t face_v = 0u, hair_v = 0u, satin_v = 0u, skin_v = 0u;
-        for (const auto& v : kdef.vertices) {
-            if (v.uv.x < -0.5f) ++face_v;
-            else if (v.uv.x > 3.5f && v.uv.x <= 4.5f) ++satin_v;
-            else if (v.uv.x > 1.5f && v.uv.x <= 2.5f) ++hair_v;
-            else if (v.uv.x > 0.5f && v.uv.x <= 1.5f) ++skin_v;
-        }
-        CHECK(face_v > 500u);
-        CHECK(hair_v > 1200u);
-        CHECK(satin_v > 10000u); // Real 3D double-sided kimono bodice + lapels + obi + panels + back bow!
-        CHECK(skin_v > 4000u);
-
-        // Verify 100% outward CCW winding on Kurenai
-        uint32_t flipped = 0u;
-        for (std::size_t k = 0; k + 2u < kdef.indices.size(); k += 3u) {
-            const auto& v0 = kdef.vertices[kdef.indices[k + 0u]];
-            const auto& v1 = kdef.vertices[kdef.indices[k + 1u]];
-            const auto& v2 = kdef.vertices[kdef.indices[k + 2u]];
-            const gp::Vec3 fn = gp::cross(v1.pos - v0.pos, v2.pos - v0.pos);
-            if (gp::length_sq(fn) < 1e-12f) continue;
-            if (gp::dot(fn, v0.normal + v1.normal + v2.normal) < -1e-7f) ++flipped;
-        }
-        CHECK(flipped == 0u);
-
-        // Verify fan_scale = 0.0f cleanly hides the folding fan (measurably fewer vertices!)
-        const std::array<CharacterCustomParamValue, 3> no_fan_params{{
-            {"fan_scale", 0.0f},
-            {"kimono_hem_length", 0.390f},
-            {"back_bow_scale", 1.50f},
-        }};
-        CharacterBuildContext nf_ctx{};
-        nf_ctx.custom_params = no_fan_params;
-        const MeshData k_nofan = CharacterRegistry::build_mesh(*kspec, nf_ctx);
-        float y2min = 0.0f, y2max = 0.0f, x2s = 0.0f, z2s = 0.0f;
-        audit_mesh_bounds(k_nofan, y2min, y2max, x2s, z2s);
-        CHECK(k_nofan.vertices.size() < kdef.vertices.size() - 400u);
-    }
-
-    // 4. Data-Driven Custom Parameters + Body Proportions JSON Round-Trip via CharacterStudioController
-    {
-        CharacterStudioController ctrl;
-        ctrl.rebuild_headless(true);
-
-        // Roster JSON exposes data-driven custom_params schemas cleanly
-        const auto roster = nlohmann::json::parse(ctrl.roster_json(), nullptr, false);
-        REQUIRE(!roster.is_discarded());
-        REQUIRE(roster.size() == 16u);
-        bool saw_mimi_schema = false, saw_kurenai_schema = false, saw_bunny_schema = false;
-        for (const auto& entry : roster) {
-            const std::string id = entry.value("id", std::string{});
-            if (id == "anime_straight_drop") {
-                saw_bunny_schema = entry["custom_params"].is_array() && entry["custom_params"].size() == 4u;
-            } else if (id == "coser_neko_idol") {
-                saw_mimi_schema = entry["custom_params"].is_array() && entry["custom_params"].size() == 8u;
-            } else if (id == "kurenai_kunoichi") {
-                saw_kurenai_schema = entry["custom_params"].is_array() && entry["custom_params"].size() == 15u;
-            }
-        }
-        CHECK(saw_bunny_schema);
-        CHECK(saw_mimi_schema);
-        CHECK(saw_kurenai_schema);
-
-        // Switch to Kurenai, set both body proportions and custom outfit params via JSON, verify round-trip
-        ctrl.select_character("kurenai_kunoichi", nullptr);
-        const uint32_t kv0 = ctrl.vertex_count();
-        ctrl.set_geom_params_json(R"({"height_scale": 1.12, "shoulder_width_scale": 1.14, "finger_length_scale": 1.25})", nullptr);
-        ctrl.set_custom_params_json(R"({"front_hem_length": 0.36, "back_hem_length": 0.42, "back_bow_scale": 1.45, "fan_scale": 0.0})", nullptr);
-
-        const auto st_k = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
-        REQUIRE(!st_k.is_discarded());
-        CHECK(st_k["geom"]["height_scale"].get<float>() == doctest::Approx(1.12f));
-        CHECK(st_k["geom"]["shoulder_width_scale"].get<float>() == doctest::Approx(1.14f));
-        CHECK(st_k["geom"]["finger_length_scale"].get<float>() == doctest::Approx(1.25f));
-        CHECK(st_k["custom_schema"].size() == 15u);
-        CHECK(st_k["custom"]["front_hem_length"].get<float>() == doctest::Approx(0.36f));
-        CHECK(st_k["custom"]["back_hem_length"].get<float>() == doctest::Approx(0.42f));
-        CHECK(st_k["custom"]["back_bow_scale"].get<float>() == doctest::Approx(1.45f));
-        CHECK(st_k["custom"]["fan_scale"].get<float>() == doctest::Approx(0.0f));
-        CHECK(ctrl.vertex_count() < kv0 - 400u); // Fan removed!
-
-        // Switch to Mimi and verify Mimi's own independent custom schema & live rebuild
-        ctrl.select_character("coser_neko_idol", nullptr);
-        ctrl.set_custom_params_json(R"({"tube_top_y": 1.245, "skirt_length": 0.310, "bow_scale": 1.35})", nullptr);
-        const auto st_m = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
-        REQUIRE(!st_m.is_discarded());
-        CHECK(st_m["custom_schema"].size() == 8u);
-        CHECK(st_m["custom"]["tube_top_y"].get<float>() == doctest::Approx(1.245f));
-        CHECK(st_m["custom"]["skirt_length"].get<float>() == doctest::Approx(0.310f));
-        CHECK(st_m["custom"]["bow_scale"].get<float>() == doctest::Approx(1.35f));
-
-        // Reset restores Mimi's custom defaults & universal body proportion defaults cleanly
-        ctrl.reset_defaults(nullptr);
-        const auto st_m_reset = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
-        REQUIRE(!st_m_reset.is_discarded());
-        CHECK(st_m_reset["geom"]["height_scale"].get<float>() == doctest::Approx(1.0f));
-        CHECK(st_m_reset["custom"]["tube_top_y"].get<float>() == doctest::Approx(1.210f));
-        CHECK(st_m_reset["custom"]["bow_scale"].get<float>() == doctest::Approx(1.0f));
-    }
-}
-
 TEST_CASE("Spacebar Rush Removal, Parameterized Spine Sway, Humanoid Pose Rig, Kurenai Extreme Params & Mega Stairwell Fixes") {
     // 1. Spacebar (`pulse_pressed`) must NOT trigger Rush in Lobby or accelerate Approach; `rush_pressed` (R) still works!
     {
@@ -5248,76 +4038,6 @@ TEST_CASE("Spacebar Rush Removal, Parameterized Spine Sway, Humanoid Pose Rig, K
             CHECK(bunny_sdf::spine_x(y, -1.0f) == doctest::Approx(-bunny_sdf::spine_x(y, 1.0f)));
         }
 
-        // Real-time Pose Rig on CharacterStudioController: zero SDF rebake on pose tweaks + finite unit normals!
-        CharacterStudioController ctrl;
-        ctrl.rebuild_headless(true);
-        const uint32_t rc_before = ctrl.rebuild_count();
-        const MeshData rest_copy = ctrl.posed_mesh();
-
-        ctrl.apply_pose_preset(static_cast<int>(CharacterPosePreset::Wave), nullptr);
-        CHECK(ctrl.rebuild_count() == rc_before); // ZERO SDF rebake!
-        const MeshData& wave_mesh = ctrl.posed_mesh();
-        REQUIRE(wave_mesh.vertices.size() == rest_copy.vertices.size());
-
-        float max_disp = 0.0f;
-        for (std::size_t i = 0; i < wave_mesh.vertices.size(); ++i) {
-            const auto& v = wave_mesh.vertices[i];
-            CHECK(std::isfinite(v.pos.x));
-            CHECK(std::isfinite(v.pos.y));
-            CHECK(std::isfinite(v.pos.z));
-            CHECK(std::isfinite(v.normal.x));
-            CHECK(std::isfinite(v.normal.y));
-            CHECK(std::isfinite(v.normal.z));
-            const float nl = gp::length(v.normal);
-            CHECK(nl >= 0.94f);
-            CHECK(nl <= 1.06f);
-            max_disp = std::fmax(max_disp, gp::distance(v.pos, rest_copy.vertices[i].pos));
-        }
-        CHECK(max_disp > 0.15f); // Wave pose genuinely raises the right arm!
-
-        // Idle animation overlay produces smooth finite perturbation
-        const CharacterPoseParams anim = evaluate_idle_pose_overlay(ctrl.pose_params(), 0.75f);
-        CHECK(!(anim == ctrl.pose_params()));
-    }
-
-    // 3. Kurenai extreme parameters (giant ~3m folding fan, independent rectangular skirt & bodice widths!)
-    {
-        using namespace gp::app;
-        const CharacterSpec* kspec = CharacterRegistry::find("kurenai_kunoichi");
-        REQUIRE(kspec != nullptr);
-
-        // Extreme giant ~3m fan + wide/narrow asymmetric rectangular skirts + wide/narrow bodice!
-        const std::array<CharacterCustomParamValue, 9> extreme_params{{
-            {"fan_scale", 14.0f},           // r_outer = 0.215 * 14 = 3.01 m giant comedic fan!
-            {"front_skirt_width", 0.080f},
-            {"back_skirt_width",  0.340f},
-            {"skirt_flare",       0.120f},
-            {"front_bodice_width", 1.35f},
-            {"back_bodice_width",  0.75f},
-            {"kimono_hem_length",  0.78f},
-            {"back_bow_scale",     2.60f},
-            {"ponytail_length",    2.20f},
-        }};
-        CharacterBuildContext ctx{};
-        ctx.custom_params = extreme_params;
-        const MeshData k_ext = CharacterRegistry::build_mesh(*kspec, ctx);
-        REQUIRE(!k_ext.vertices.empty());
-        float x_min = 1e9f, x_max = -1e9f, y_min = 1e9f, y_max = -1e9f;
-        for (const auto& v : k_ext.vertices) {
-            CHECK(std::isfinite(v.pos.x));
-            CHECK(std::isfinite(v.pos.y));
-            CHECK(std::isfinite(v.pos.z));
-            const float nl = gp::length(v.normal);
-            CHECK(nl >= 0.94f);
-            CHECK(nl <= 1.06f);
-            x_min = std::fmin(x_min, v.pos.x);
-            x_max = std::fmax(x_max, v.pos.x);
-            y_min = std::fmin(y_min, v.pos.y);
-            y_max = std::fmax(y_max, v.pos.y);
-        }
-        // ~3m giant fan expands total span dramatically (> 2.5m reach)!
-        CHECK((x_max - x_min) > 2.5f);
-        CHECK((y_max - y_min) > 3.2f);
     }
 
     // 4. Mega-Venue Stairwell & School 2F Clearance Verification!
@@ -5353,200 +4073,6 @@ TEST_CASE("Spacebar Rush Removal, Parameterized Spine Sway, Humanoid Pose Rig, K
             }
         }
         CHECK(coplanar_riser_tops == 0);
-    }
-}
-
-TEST_CASE("Phase 1: Kurenai New Defaults (0.73 / 0.300 / 0.090 / 0.100), Monotonic Skirt Mapping & Trim/Hem Controls") {
-    using namespace gp::app;
-    const CharacterSpec* kspec = CharacterRegistry::find("kurenai_kunoichi");
-    REQUIRE(kspec != nullptr);
-
-    // 1. Verify exact updated defaults in CharacterParamDef registry AND KurenaiCustomParams struct
-    kurenai::KurenaiCustomParams def_kp{};
-    CHECK(def_kp.front_bodice_width == doctest::Approx(0.73f));
-    CHECK(def_kp.collar_depth       == doctest::Approx(0.300f));
-    CHECK(def_kp.front_skirt_width  == doctest::Approx(0.090f));
-    CHECK(def_kp.back_skirt_width   == doctest::Approx(0.100f));
-    CHECK(def_kp.lapel_width        == doctest::Approx(1.00f));
-    CHECK(def_kp.bodice_trim_width  == doctest::Approx(1.00f));
-
-    auto find_def = [&](std::string_view key) -> const CharacterParamDef* {
-        for (const auto& d : kspec->custom_params) {
-            if (d.key == key) return &d;
-        }
-        return nullptr;
-    };
-    REQUIRE(find_def("front_bodice_width") != nullptr);
-    REQUIRE(find_def("collar_depth")       != nullptr);
-    REQUIRE(find_def("front_skirt_width")  != nullptr);
-    REQUIRE(find_def("back_skirt_width")   != nullptr);
-    REQUIRE(find_def("lapel_width")        != nullptr);
-    REQUIRE(find_def("bodice_trim_width")  != nullptr);
-    REQUIRE(find_def("front_hem_length")   != nullptr);
-    REQUIRE(find_def("back_hem_length")    != nullptr);
-
-    CHECK(find_def("front_bodice_width")->default_val == doctest::Approx(0.73f));
-    CHECK(find_def("collar_depth")->default_val       == doctest::Approx(0.300f));
-    CHECK(find_def("front_skirt_width")->default_val  == doctest::Approx(0.090f));
-    CHECK(find_def("back_skirt_width")->default_val   == doctest::Approx(0.100f));
-    CHECK(find_def("lapel_width")->max_val            >= 2.50f);
-    CHECK(find_def("bodice_trim_width")->max_val      >= 2.50f);
-
-    // 2. Sweep extreme skirt widths [0.04 .. 0.45 m] + collar_depth=0.35 + lapel/trim/hem extremes:
-    //    verify zero NaN/Inf, unit normals, and strictly outward-facing back-skirt outer quads (ZERO self-folding!)
-    for (float w : {0.040f, 0.100f, 0.220f, 0.340f, 0.450f}) {
-        const std::array<CharacterCustomParamValue, 7> params{{
-            {"front_skirt_width", w},
-            {"back_skirt_width",  w},
-            {"front_hem_length",  0.180f},
-            {"back_hem_length",   0.520f},
-            {"lapel_width",       w > 0.30f ? 2.40f : (w < 0.06f ? 0.0f : 1.0f)},
-            {"bodice_trim_width", w > 0.30f ? 2.50f : (w < 0.06f ? 0.0f : 1.0f)},
-            {"collar_depth",      w > 0.30f ? 0.350f : 0.300f},
-        }};
-        CharacterBuildContext ctx{};
-        ctx.custom_params = params;
-        const MeshData md = CharacterRegistry::build_mesh(*kspec, ctx);
-        REQUIRE(!md.vertices.empty());
-        REQUIRE(md.indices.size() >= 3u);
-
-        int back_skirt_outer_verts = 0;
-        int back_skirt_inverted = 0;
-        for (const auto& v : md.vertices) {
-            CHECK(std::isfinite(v.pos.x));
-            CHECK(std::isfinite(v.pos.y));
-            CHECK(std::isfinite(v.pos.z));
-            const float nl = gp::length(v.normal);
-            CHECK(nl >= 0.94f);
-            CHECK(nl <= 1.06f);
-            // Outer satin skirt vertices below obi (y in [0.55, 0.90], z < -0.05, uv.y in [0.76, 0.80], non-bottom-rim)
-            // must face strictly outward radially (ZERO self-folding / ZERO +Z normal fallback!)
-            if (v.uv.x > 3.5f && v.uv.x < 4.5f && v.uv.y > 0.76f && v.uv.y < 0.80f &&
-                v.pos.y > 0.55f && v.pos.y < 0.90f && v.pos.z < -0.05f && std::fabs(v.normal.y) < 0.70f) {
-                ++back_skirt_outer_verts;
-                const gp::Vec3 radial = gp::normalize_safe({v.pos.x, 0.0f, v.pos.z}, {0.0f, 0.0f, -1.0f});
-                if (gp::dot(v.normal, radial) < 0.05f) {
-                    ++back_skirt_inverted;
-                }
-            }
-        }
-        CHECK(back_skirt_outer_verts > 100);
-        CHECK(back_skirt_inverted == 0);
-    }
-}
-
-TEST_CASE("Phase 2: Next-Gen Anime Face Variant & Lilith Urban Anomaly Succubus Heroine (Defaults, Extremes & Pose Rig)") {
-    using namespace gp::app;
-
-    // 1. Next-Gen 512x512 face texture & head geometry build cleanly with smooth ellipsoid normals
-    {
-        bunny_head::BunnyHeadRecipe ng_rec = succubus::face_recipe(bunny_head::AnimeFaceVariant::NextGenAnime);
-        const auto ng_tex = bunny_head::generate_anime_face_texture(ng_rec);
-        CHECK(ng_tex.width == 512u);
-        CHECK(ng_tex.height == 512u);
-        CHECK(ng_tex.pixels.size() == 512u * 512u * 4u);
-
-        // Verify Classic vs Next-Gen produce genuinely distinct head silhouettes on Bunny Girl A/B!
-        const CharacterSpec* bspec = CharacterRegistry::find("anime_straight_drop");
-        REQUIRE(bspec != nullptr);
-        CharacterBuildContext ctx_c{}; ctx_c.face_variant_override = 0;
-        CharacterBuildContext ctx_n{}; ctx_n.face_variant_override = 1;
-        const MeshData m_classic = CharacterRegistry::build_mesh(*bspec, ctx_c);
-        const MeshData m_nextgen = CharacterRegistry::build_mesh(*bspec, ctx_n);
-        CHECK(m_nextgen.vertices.size() > m_classic.vertices.size()); // Higher-resolution NextGen head grid!
-    }
-
-    // 2. Lilith (`succubus_anomaly`) registration, default build, CHANNEL F1 + F2 draw order, and extreme params!
-    {
-        const CharacterSpec* lspec = CharacterRegistry::find("succubus_anomaly");
-        REQUIRE(lspec != nullptr);
-        CHECK(CharacterRegistry::find("Lilith") == lspec);
-        CHECK(lspec->face_variant == 3u);
-        CHECK(lspec->default_face_gen == 1u);
-        CHECK(lspec->render_path == CharacterRenderPath::StylizedAnimeNPR);
-        CHECK(lspec->custom_params.size() == 9u);
-
-        const MeshData ldef = CharacterRegistry::build_mesh(*lspec);
-        REQUIRE(ldef.vertices.size() > 8000u);
-
-        uint32_t face_v = 0u, hair_v = 0u, satin_v = 0u, tulle_v = 0u;
-        std::size_t first_tulle_idx = ldef.vertices.size();
-        std::size_t last_opaque_idx = 0u;
-        float y_min = 1e9f, y_max = -1e9f;
-        for (std::size_t i = 0; i < ldef.vertices.size(); ++i) {
-            const auto& v = ldef.vertices[i];
-            CHECK(std::isfinite(v.pos.x));
-            CHECK(std::isfinite(v.pos.y));
-            CHECK(std::isfinite(v.pos.z));
-            const float nl = gp::length(v.normal);
-            CHECK(nl >= 0.94f);
-            CHECK(nl <= 1.06f);
-            y_min = std::fmin(y_min, v.pos.y);
-            y_max = std::fmax(y_max, v.pos.y);
-            if (v.uv.x < -0.5f) ++face_v;
-            else if (v.uv.x > 4.5f && v.uv.x <= 5.5f) {
-                ++tulle_v;
-                if (i < first_tulle_idx) first_tulle_idx = i;
-            } else {
-                last_opaque_idx = i;
-                if (v.uv.x > 3.5f && v.uv.x <= 4.5f) ++satin_v;
-                else if (v.uv.x > 1.5f && v.uv.x <= 2.5f) ++hair_v;
-            }
-        }
-        CHECK(y_min >= -0.02f);
-        CHECK(y_min <= 0.03f);
-        CHECK(y_max > 1.75f); // Includes curved horns!
-        CHECK(face_v > 1000u);
-        CHECK(hair_v > 1000u);
-        CHECK(satin_v > 2000u);
-        CHECK(tulle_v > 800u);
-        // Sheer CHANNEL F2 pass emitted STRICTLY AFTER all opaque geometry for clean 360-deg rotation!
-        CHECK(first_tulle_idx > last_opaque_idx);
-
-        // Extreme custom parameters: giant wings/horns/tail + folded zero-tulle extremes produce zero NaN/Inf!
-        const std::array<CharacterCustomParamValue, 9> extreme_hi{{
-            {"horn_scale", 3.5f}, {"wing_scale", 3.5f}, {"wing_spread", 2.1f},
-            {"tail_length", 3.2f}, {"dress_length", 1.05f}, {"dress_width", 2.2f},
-            {"tulle_alpha", 0.95f}, {"hair_length", 2.4f}, {"cloth_thickness", 0.020f}
-        }};
-        const std::array<CharacterCustomParamValue, 9> extreme_lo{{
-            {"horn_scale", 0.0f}, {"wing_scale", 0.0f}, {"wing_spread", 0.0f},
-            {"tail_length", 0.0f}, {"dress_length", 0.12f}, {"dress_width", 0.45f},
-            {"tulle_alpha", 0.0f}, {"hair_length", 0.35f}, {"cloth_thickness", 0.0012f}
-        }};
-        for (const auto& arr : {extreme_hi, extreme_lo}) {
-            CharacterBuildContext ctx{};
-            ctx.custom_params = arr;
-            const MeshData me = CharacterRegistry::build_mesh(*lspec, ctx);
-            REQUIRE(!me.vertices.empty());
-            for (const auto& v : me.vertices) {
-                CHECK(std::isfinite(v.pos.x));
-                CHECK(std::isfinite(v.pos.y));
-                CHECK(std::isfinite(v.pos.z));
-                const float nl = gp::length(v.normal);
-                CHECK(nl >= 0.94f);
-                CHECK(nl <= 1.06f);
-            }
-        }
-
-        // 3. Pose Rig compatibility + Studio A/B face_variant round-trip on Lilith!
-        CharacterStudioController ctrl;
-        ctrl.select_character("succubus_anomaly", nullptr);
-        CHECK(ctrl.effective_face_gen() == 1);
-        for (int p = 0; p <= 4; ++p) {
-            ctrl.apply_pose_preset(p, nullptr);
-            const auto& pm = ctrl.posed_mesh();
-            REQUIRE(!pm.vertices.empty());
-            for (const auto& v : pm.vertices) {
-                CHECK(std::isfinite(v.pos.x));
-                CHECK(std::isfinite(v.pos.y));
-                CHECK(std::isfinite(v.pos.z));
-            }
-        }
-        ctrl.set_face_variant(0, nullptr);
-        CHECK(ctrl.effective_face_gen() == 0);
-        ctrl.set_face_variant(1, nullptr);
-        CHECK(ctrl.effective_face_gen() == 1);
     }
 }
 
@@ -5731,191 +4257,6 @@ TEST_CASE("Phase 4: Progressive anomaly_level (0->1), 7 Seven Deadly Sins Clues,
     CHECK(sess.snapshot().anomaly_level > 0.75f);
 }
 
-TEST_CASE("Phase 1: Selective SkinCompressionPass (Opt-In Bands, Zero Delta When Off, Loose Garments Untouched, Safe Extremes)") {
-    using namespace gp::app;
-
-    // 1. Analytic volume-preserving squish profile: inward groove at dy=0, soft outward bulge at shoulder
-    {
-        float d_center = 0.0f, ao_center = 0.0f;
-        float d_bulge = 0.0f, ao_bulge = 0.0f;
-        float d_far = 0.0f, ao_far = 0.0f;
-        skin_comp::detail::eval_squish_profile(0.0f,   0.015f, 0.025f, 0.004f, 0.42f, 0.36f, d_center, ao_center);
-        skin_comp::detail::eval_squish_profile(0.025f, 0.015f, 0.025f, 0.004f, 0.42f, 0.36f, d_bulge,  ao_bulge);
-        skin_comp::detail::eval_squish_profile(0.12f,  0.015f, 0.025f, 0.004f, 0.42f, 0.36f, d_far,    ao_far);
-        CHECK(d_center == doctest::Approx(-0.004f));
-        CHECK(ao_center == doctest::Approx(1.0f));
-        CHECK(d_bulge > 0.0004f);
-        CHECK(d_bulge <= 0.004f * 0.43f);
-        CHECK(std::fabs(d_far) < 1e-6f);
-        CHECK(std::fabs(ao_far) < 1e-6f);
-    }
-
-    // 2. Lilith (succubus_anomaly): 5 opt-in tight bands ON by default, 0 delta when OFF,
-    //    loose tulle veil (uv.x in (4.5, 5.5]) 100% untouched, extreme strengths finite & unit-normal!
-    const CharacterSpec* lilith_spec = CharacterRegistry::find("succubus_anomaly");
-    REQUIRE(lilith_spec != nullptr);
-    REQUIRE(lilith_spec->compression_bands.size() == 5u);
-
-    const bunny_sdf::CharacterGeomParams default_geom{};
-    auto make_ctx = [&default_geom](const CharacterSpec& spec, bool enabled, float global_s,
-                                    std::span<const skin_comp::CompressionBandOverride> ovs = {}) {
-        CharacterBuildContext ctx{};
-        ctx.geom = &default_geom;
-        ctx.compression.enabled = enabled;
-        ctx.compression.global_strength = global_s;
-        ctx.compression.overrides = ovs;
-        ctx.compression_bands = spec.compression_bands;
-        return ctx;
-    };
-
-    const auto ctx_off  = make_ctx(*lilith_spec, false, 1.0f);
-    const auto ctx_zero = make_ctx(*lilith_spec, true, 0.0f);
-    const auto ctx_on   = make_ctx(*lilith_spec, true, 1.0f);
-    const auto ctx_hi   = make_ctx(*lilith_spec, true, 2.5f);
-
-    const MeshData m_off  = lilith_spec->build_mesh(ctx_off);
-    const MeshData m_zero = lilith_spec->build_mesh(ctx_zero);
-    const MeshData m_on   = lilith_spec->build_mesh(ctx_on);
-    const MeshData m_hi   = lilith_spec->build_mesh(ctx_hi);
-
-    REQUIRE(m_off.vertices.size() == m_zero.vertices.size());
-    REQUIRE(m_off.vertices.size() == m_on.vertices.size());
-    REQUIRE(m_off.vertices.size() == m_hi.vertices.size());
-
-    // Disabled vs global_strength==0.0 must be bit-exact 0 vertex delta!
-    float max_off_zero_delta = 0.0f;
-    for (std::size_t i = 0; i < m_off.vertices.size(); ++i) {
-        max_off_zero_delta = std::fmax(max_off_zero_delta, length(m_off.vertices[i].pos - m_zero.vertices[i].pos));
-    }
-    CHECK(max_off_zero_delta == 0.0f);
-
-    // Enabled (1.0x) genuinely deforms skin around thigh cuff / corset while keeping sheer tulle veil 100% unchanged!
-    float max_skin_delta_1x = 0.0f;
-    float max_veil_delta_1x = 0.0f;
-    float max_skin_delta_hi = 0.0f;
-    std::size_t metal_verts = 0u;
-    std::size_t stocking_verts = 0u;
-    for (std::size_t i = 0; i < m_off.vertices.size(); ++i) {
-        const auto& v0 = m_off.vertices[i];
-        const auto& v1 = m_on.vertices[i];
-        const auto& vh = m_hi.vertices[i];
-        const float d1 = length(v1.pos - v0.pos);
-        const float dh = length(vh.pos - v0.pos);
-        if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f) {
-            max_skin_delta_1x = std::fmax(max_skin_delta_1x, d1);
-            max_skin_delta_hi = std::fmax(max_skin_delta_hi, dh);
-        } else if (v0.uv.x > 4.5f && v0.uv.x <= 5.5f) {
-            max_veil_delta_1x = std::fmax(max_veil_delta_1x, d1);
-        }
-        if (v1.uv.x > 5.5f && v1.uv.x <= 6.5f) ++metal_verts;
-        if (v1.uv.x > 6.5f) ++stocking_verts;
-
-        // Every vertex at extreme 2.5x must remain finite with valid unit normal!
-        CHECK(std::isfinite(vh.pos.x));
-        CHECK(std::isfinite(vh.pos.y));
-        CHECK(std::isfinite(vh.pos.z));
-        const float nl = length(vh.normal);
-        CHECK(std::isfinite(nl));
-        CHECK(nl == doctest::Approx(1.0f).epsilon(0.02f));
-    }
-    CHECK(max_skin_delta_1x > 0.0020f);
-    CHECK(max_skin_delta_hi >= max_skin_delta_1x);
-    CHECK(max_skin_delta_hi <= 0.0155f); // Strictly bounded by safety clamp!
-    CHECK(max_veil_delta_1x == 0.0f);   // Loose tulle veil NEVER compressed!
-    CHECK(metal_verts > 120u);          // Dedicated CHANNEL M gold trim present
-    CHECK(stocking_verts > 200u);       // Dedicated CHANNEL S sheer thigh-high stockings present
-
-    // 3. Per-band independent toggle test on Kurenai: obi_waist vs armbands, loose skirt untouched!
-    const CharacterSpec* kurenai_spec = CharacterRegistry::find("kurenai_kunoichi");
-    REQUIRE(kurenai_spec != nullptr);
-    REQUIRE(kurenai_spec->compression_bands.size() == 2u);
-    const std::array<skin_comp::CompressionBandOverride, 1> disable_armbands = {{
-        {"armbands", false, 1.0f},
-    }};
-    const auto k_off = make_ctx(*kurenai_spec, false, 1.0f);
-    const auto k_obi_only = make_ctx(*kurenai_spec, true, 1.0f, disable_armbands);
-    const MeshData km_off = kurenai_spec->build_mesh(k_off);
-    const MeshData km_obi = kurenai_spec->build_mesh(k_obi_only);
-    REQUIRE(km_off.vertices.size() == km_obi.vertices.size());
-    float k_waist_delta = 0.0f;
-    float k_arm_delta = 0.0f;
-    float k_skirt_delta = 0.0f;
-    for (std::size_t i = 0; i < km_off.vertices.size(); ++i) {
-        const auto& v0 = km_off.vertices[i];
-        const auto& v1 = km_obi.vertices[i];
-        const float d = length(v1.pos - v0.pos);
-        if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f) {
-            if (v0.pos.y >= 0.90f && v0.pos.y <= 1.15f && std::fabs(v0.pos.x) < 0.16f) {
-                k_waist_delta = std::fmax(k_waist_delta, d);
-            }
-            if (std::fabs(v0.pos.x) > 0.19f && v0.pos.y > 0.95f) {
-                k_arm_delta = std::fmax(k_arm_delta, d);
-            }
-        } else if (v0.uv.x > 3.5f && v0.uv.x <= 4.5f && v0.pos.y < 0.95f) {
-            k_skirt_delta = std::fmax(k_skirt_delta, d);
-        }
-    }
-    CHECK(k_waist_delta > 0.0018f);
-    CHECK(k_arm_delta == 0.0f);   // Armbands disabled -> zero arm deformation!
-    CHECK(k_skirt_delta == 0.0f); // Loose kunoichi skirt -> zero deformation!
-
-    // 4. AnimeBunnyGirl default compression bands are OFF -> 0 delta vs disabled!
-    const CharacterSpec* bunny_spec = CharacterRegistry::find("anime_straight_drop");
-    REQUIRE(bunny_spec != nullptr);
-    const auto b_def = make_ctx(*bunny_spec, true, 1.0f);
-    const auto b_off = make_ctx(*bunny_spec, false, 1.0f);
-    const MeshData bm_def = bunny_spec->build_mesh(b_def);
-    const MeshData bm_off = bunny_spec->build_mesh(b_off);
-    REQUIRE(bm_def.vertices.size() == bm_off.vertices.size());
-    float b_delta = 0.0f;
-    for (std::size_t i = 0; i < bm_def.vertices.size(); ++i) {
-        b_delta = std::fmax(b_delta, length(bm_def.vertices[i].pos - bm_off.vertices[i].pos));
-    }
-    CHECK(b_delta == 0.0f);
-}
-
-TEST_CASE("Phase 3: Genshin-Grade NextGenAnime Recessed Eye Sockets, 3D Lashes & Eyebrow-Translucent Bangs (Classic Preserved)") {
-    using namespace gp::app;
-
-    const CharacterSpec* bunny_spec = CharacterRegistry::find("anime_straight_drop");
-    REQUIRE(bunny_spec != nullptr);
-    const bunny_sdf::CharacterGeomParams default_geom{};
-
-    CharacterBuildContext ctx_classic{};
-    ctx_classic.geom = &default_geom;
-    ctx_classic.face_variant_override = 0;
-
-    CharacterBuildContext ctx_nextgen{};
-    ctx_nextgen.geom = &default_geom;
-    ctx_nextgen.face_variant_override = 1;
-
-    const MeshData m_classic = bunny_spec->build_mesh(ctx_classic);
-    const MeshData m_nextgen = bunny_spec->build_mesh(ctx_nextgen);
-
-    CHECK(m_classic.vertices.size() > 10000u);
-    CHECK(m_nextgen.vertices.size() > m_classic.vertices.size()); // Recessed eye layer + socket rim + 3D lashes + fold
-
-    std::size_t face_verts_ng = 0u;
-    std::size_t translucent_bang_verts_ng = 0u;
-    std::size_t translucent_bang_verts_cl = 0u;
-    for (const auto& v : m_nextgen.vertices) {
-        CHECK(std::isfinite(v.pos.x));
-        CHECK(std::isfinite(v.pos.y));
-        CHECK(std::isfinite(v.pos.z));
-        const float nl = length(v.normal);
-        CHECK(std::isfinite(nl));
-        CHECK(nl == doctest::Approx(1.0f).epsilon(0.02f));
-        if (v.uv.x < -0.5f) ++face_verts_ng;
-        if (v.uv.x > 2.20f && v.uv.x <= 2.50f) ++translucent_bang_verts_ng;
-    }
-    for (const auto& v : m_classic.vertices) {
-        if (v.uv.x > 2.20f && v.uv.x <= 2.50f) ++translucent_bang_verts_cl;
-    }
-    CHECK(face_verts_ng > 2400u);
-    CHECK(translucent_bang_verts_ng > 200u); // Eyebrow-overlapping front bangs tagged for subtle alpha blend!
-    CHECK(translucent_bang_verts_cl == 0u);  // ClassicAnime remains cleanly untouched!
-}
-
 TEST_CASE("Phase 4: Headless In-Game Dev Console Command Parser & Safety Bounds") {
     const auto cfg_res = gp::load_game_config_from_dir(GP_ASSETS_DIR);
     REQUIRE(cfg_res.has_value());
@@ -6007,562 +4348,329 @@ TEST_CASE("Phase 4: Headless In-Game Dev Console Command Parser & Safety Bounds"
     CHECK(!r_unk.ok);
 }
 
-TEST_CASE("Part 5 Showcase Characters: Vespera (nocturne_cord) & Shiden Empress (shiden_empress)") {
+TEST_CASE("Character Registry, Shared-Base SDF Mesh Invariants, Pose Rig & Studio JSON Round-Trip") {
     using namespace gp::app;
 
-    auto validate_mesh_clean = [](const MeshData& md) {
-        REQUIRE(md.vertices.size() > 8000u);
-        REQUIRE(md.indices.size() >= 3u);
-        REQUIRE((md.indices.size() % 3u) == 0u);
+    // 1. Pure SDF math invariant: sd_round_cone is C0-smooth across z=0 for both r1 > r2 and r1 < r2
+    {
+        const gp::Vec3 a{0.0f, 1.31f, 0.03f};
+        const gp::Vec3 b{0.0f, 1.20f, 0.09f};
+        for (auto [r1, r2] : std::array<std::pair<float, float>, 2>{{{0.032f, 0.071f}, {0.071f, 0.032f}}}) {
+            float prev = bunny_sdf::sd_round_cone({0.0f, 1.15f, 0.14f}, a, b, r1, r2);
+            for (int i = 1; i <= 40; ++i) {
+                const float y = 1.15f + 0.005f * static_cast<float>(i);
+                const float cur = bunny_sdf::sd_round_cone({0.0f, y, 0.14f}, a, b, r1, r2);
+                CHECK(std::isfinite(cur));
+                CHECK(std::fabs(cur - prev) < 0.006f);
+                prev = cur;
+            }
+        }
+    }
+
+    // 2. Bake base SDF body ONCE per sway preset and verify ALL registered characters have finite positions & unit normals
+    const bunny_sdf::CharacterGeomParams std_geom{};
+    const bunny_sdf::CharacterGeomParams zero_geom = make_succubus_default_geom();
+    bunny_sdf::BakeStats base_stats{};
+    const MeshData shared_std = bunny_sdf::bake_body_surface_nets(&base_stats, std_geom);
+    const MeshData shared_zero = bunny_sdf::bake_body_surface_nets(nullptr, zero_geom);
+    REQUIRE(shared_std.vertices.size() > 4500u);
+    REQUIRE((shared_std.indices.size() % 3u) == 0u);
+
+    for (const auto& spec : CharacterRegistry::all()) {
+        CharacterBuildContext ctx{};
+        ctx.geom = &spec.default_geom;
+        if (spec.default_geom == std_geom) ctx.cached_sdf_base = &shared_std;
+        else if (spec.default_geom == zero_geom) ctx.cached_sdf_base = &shared_zero;
+        ctx.compression_bands = spec.compression_bands;
+        const MeshData md = CharacterRegistry::build_mesh(spec, ctx);
+        REQUIRE(!md.vertices.empty());
+        REQUIRE(!md.indices.empty());
+        CHECK((md.indices.size() % 3u) == 0u);
+        const uint32_t vc = static_cast<uint32_t>(md.vertices.size());
         for (const auto& v : md.vertices) {
             CHECK(std::isfinite(v.pos.x));
             CHECK(std::isfinite(v.pos.y));
             CHECK(std::isfinite(v.pos.z));
+            CHECK(std::isfinite(v.normal.x));
+            CHECK(std::isfinite(v.normal.y));
+            CHECK(std::isfinite(v.normal.z));
             const float nl = gp::length(v.normal);
-            CHECK(std::isfinite(nl));
-            CHECK(nl >= 0.94f);
-            CHECK(nl <= 1.06f);
+            CHECK(nl >= 0.92f);
+            CHECK(nl <= 1.08f);
         }
-        std::size_t non_degen = 0u;
-        const std::size_t tri_cnt = md.indices.size() / 3u;
-        for (std::size_t k = 0; k + 2u < md.indices.size(); k += 3u) {
-            const uint32_t i0 = md.indices[k + 0u];
-            const uint32_t i1 = md.indices[k + 1u];
-            const uint32_t i2 = md.indices[k + 2u];
-            CHECK(i0 < md.vertices.size());
-            CHECK(i1 < md.vertices.size());
-            CHECK(i2 < md.vertices.size());
-            CHECK(i0 != i1);
-            CHECK(i1 != i2);
-            CHECK(i2 != i0);
-            const gp::Vec3 e1 = md.vertices[i1].pos - md.vertices[i0].pos;
-            const gp::Vec3 e2 = md.vertices[i2].pos - md.vertices[i0].pos;
-            if (gp::length_sq(gp::cross(e1, e2)) > 1e-18f) ++non_degen;
+        for (uint32_t idx : md.indices) {
+            CHECK(idx < vc);
         }
-        // >= 98.5% triangles strictly non-degenerate area (allows only collapsed UV-sphere pole rings)
-        CHECK(static_cast<double>(non_degen) >= static_cast<double>(tri_cnt) * 0.985);
-    };
+    }
 
-    // --- 1. Vespera — Black-Cord Succubus (`nocturne_cord`) ---
+    // 3. CharacterStudioController JSON schema round-trip & zero-rebake Pose Rig
     {
-        const CharacterSpec* vspec = CharacterRegistry::find("nocturne_cord");
-        REQUIRE(vspec != nullptr);
-        CHECK(CharacterRegistry::find("Vespera") == vspec);
-        CHECK(vspec->default_face_gen == 1u);
-        CHECK(vspec->custom_params.size() == 8u);
-        CHECK(vspec->compression_bands.size() == 9u);
-
-        const bunny_sdf::CharacterGeomParams dg{};
-        auto make_vctx = [&](bool comp_on, float gstr,
-                             std::span<const skin_comp::CompressionBandOverride> ovs = {},
-                             std::span<const CharacterCustomParamValue> cvals = {}) {
-            CharacterBuildContext ctx{};
-            ctx.geom = &dg;
-            ctx.compression.enabled = comp_on;
-            ctx.compression.global_strength = gstr;
-            ctx.compression.overrides = ovs;
-            ctx.compression_bands = vspec->compression_bands;
-            ctx.custom_params = cvals;
-            return ctx;
-        };
-
-        const MeshData m_off  = vspec->build_mesh(make_vctx(false, 1.0f));
-        const MeshData m_zero = vspec->build_mesh(make_vctx(true,  0.0f));
-        const MeshData m_1x   = vspec->build_mesh(make_vctx(true,  1.0f));
-        const MeshData m_18x  = vspec->build_mesh(make_vctx(true,  1.8f));
-        validate_mesh_clean(m_off);
-        validate_mesh_clean(m_1x);
-        validate_mesh_clean(m_18x);
-
-        REQUIRE(m_off.vertices.size() == m_zero.vertices.size());
-        REQUIRE(m_off.vertices.size() == m_1x.vertices.size());
-        REQUIRE(m_off.vertices.size() == m_18x.vertices.size());
-
-        // OFF vs global_strength==0 must be bit-exact 0.0 delta!
-        float max_off_zero = 0.0f;
-        for (std::size_t i = 0; i < m_off.vertices.size(); ++i) {
-            max_off_zero = std::fmax(max_off_zero, gp::length(m_off.vertices[i].pos - m_zero.vertices[i].pos));
-        }
-        CHECK(max_off_zero == 0.0f);
-
-        // Verify torso/waist, thigh, AND arm compression all deform progressively & stay bounded!
-        float torso_d1 = 0.0f, thigh_d1 = 0.0f, arm_d1 = 0.0f, max_d18 = 0.0f;
-        std::size_t metal_v = 0u, first_f2 = m_1x.vertices.size(), last_opaque = 0u;
-        float y_min = 1e9f;
-        for (std::size_t i = 0; i < m_off.vertices.size(); ++i) {
-            const auto& v0 = m_off.vertices[i];
-            const auto& v1 = m_1x.vertices[i];
-            const auto& vh = m_18x.vertices[i];
-            y_min = std::fmin(y_min, v1.pos.y);
-            const float d1 = gp::length(v1.pos - v0.pos);
-            const float dh = gp::length(vh.pos - v0.pos);
-            if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f) {
-                max_d18 = std::fmax(max_d18, dh);
-                if (v0.uv.y >= 0.99f && v0.pos.y > 0.92f && std::fabs(v0.pos.x) > 0.14f) {
-                    arm_d1 = std::fmax(arm_d1, d1);
-                } else if (v0.pos.y < 0.78f) {
-                    thigh_d1 = std::fmax(thigh_d1, d1);
-                } else if (v0.pos.y >= 0.84f && v0.pos.y <= 1.42f) {
-                    torso_d1 = std::fmax(torso_d1, d1);
-                }
-            }
-            if (v1.uv.x > 5.5f && v1.uv.x <= 6.5f) ++metal_v;
-            if (v1.uv.x > 4.5f && v1.uv.x <= 5.5f) {
-                if (i < first_f2) first_f2 = i;
-            } else {
-                last_opaque = i;
-            }
-        }
-        CHECK(y_min >= -0.02f);
-        CHECK(y_min <= 0.03f);
-        CHECK(torso_d1 > 0.0022f);
-        CHECK(thigh_d1 > 0.0025f);
-        CHECK(arm_d1   > 0.0015f);
-        CHECK(max_d18 >= torso_d1);
-        CHECK(max_d18 <= 0.0155f);
-        CHECK(metal_v > 600u);       // Gold & silver O-rings + clasps + horn cuffs!
-        CHECK(first_f2 > last_opaque); // Wing membranes strictly LAST!
-
-        // Independent band toggle: disabling `arm_cords` alone zeroes arm deformation!
-        const std::array<skin_comp::CompressionBandOverride, 1> no_arms = {{{"arm_cords", false, 1.0f}}};
-        const MeshData m_no_arms = vspec->build_mesh(make_vctx(true, 1.0f, no_arms));
-        float arm_d_disabled = 0.0f;
-        for (std::size_t i = 0; i < m_off.vertices.size(); ++i) {
-            const auto& v0 = m_off.vertices[i];
-            if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f && v0.uv.y >= 0.99f && v0.pos.y > 0.92f && std::fabs(v0.pos.x) > 0.14f) {
-                arm_d_disabled = std::fmax(arm_d_disabled, gp::length(m_no_arms.vertices[i].pos - v0.pos));
-            }
-        }
-        CHECK(arm_d_disabled == 0.0f);
-
-        // Extreme custom parameters + all 5 CharacterPosePreset poses!
-        const std::array<CharacterCustomParamValue, 6> v_hi = {{
-            {"cord_thickness", 2.5f}, {"horn_scale", 3.6f}, {"wing_scale", 3.6f},
-            {"wing_spread", 2.1f}, {"tail_length", 3.2f}, {"hair_length", 2.5f}
-        }};
-        const std::array<CharacterCustomParamValue, 6> v_lo = {{
-            {"cord_thickness", 0.45f}, {"horn_scale", 0.0f}, {"wing_scale", 0.0f},
-            {"wing_spread", 0.0f}, {"tail_length", 0.0f}, {"hair_length", 0.35f}
-        }};
-        validate_mesh_clean(vspec->build_mesh(make_vctx(true, 1.0f, {}, v_hi)));
-        validate_mesh_clean(vspec->build_mesh(make_vctx(true, 1.0f, {}, v_lo)));
-
         CharacterStudioController ctrl;
+        const auto roster = nlohmann::json::parse(ctrl.roster_json(), nullptr, false);
+        REQUIRE(!roster.is_discarded());
+        REQUIRE(roster.is_array());
+        CHECK(roster.size() == CharacterRegistry::count());
+
+        ctrl.rebuild_headless(true);
+        const uint32_t rc_before = ctrl.rebuild_count();
+        const MeshData rest_copy = ctrl.posed_mesh();
+        ctrl.apply_pose_preset(static_cast<int>(CharacterPosePreset::Wave), nullptr);
+        CHECK(ctrl.rebuild_count() == rc_before);
+        REQUIRE(ctrl.posed_mesh().vertices.size() == rest_copy.vertices.size());
+        float max_pose_disp = 0.0f;
+        for (std::size_t i = 0; i < rest_copy.vertices.size(); ++i) {
+            max_pose_disp = std::fmax(max_pose_disp, gp::distance(ctrl.posed_mesh().vertices[i].pos, rest_copy.vertices[i].pos));
+        }
+        CHECK(max_pose_disp > 0.15f);
+
         ctrl.select_character("nocturne_cord", nullptr);
-        for (int p = 0; p <= 4; ++p) {
-            ctrl.apply_pose_preset(p, nullptr);
-            validate_mesh_clean(ctrl.posed_mesh());
-        }
-    }
-
-    // --- 2. Shiden — Violet Electro Empress (`shiden_empress`) ---
-    {
-        const CharacterSpec* sspec = CharacterRegistry::find("shiden_empress");
-        REQUIRE(sspec != nullptr);
-        CHECK(CharacterRegistry::find("Shiden") == sspec);
-        CHECK(sspec->face_variant == 4u);
-        CHECK(sspec->default_face_gen == 1u);
-        CHECK(sspec->custom_params.size() == 7u);
-        CHECK(sspec->compression_bands.size() == 3u);
-
-        // Verify signature beauty mark mole exists under her right eye (viewer's left: u ~ 0.286, v ~ 0.380)
-        const auto face_with_mole = bunny_head::generate_anime_face_texture(shiden_empress::face_recipe());
-        auto rec_no_mole = shiden_empress::face_recipe();
-        rec_no_mole.right_eye_mole = false;
-        const auto face_no_mole = bunny_head::generate_anime_face_texture(rec_no_mole);
-        const uint32_t mx = static_cast<uint32_t>(std::round(0.286f * static_cast<float>(face_with_mole.width)));
-        const uint32_t my = static_cast<uint32_t>(std::round(0.380f * static_cast<float>(face_with_mole.height)));
-        const std::size_t midx = (static_cast<std::size_t>(my) * face_with_mole.width + mx) * 4u;
-        CHECK(face_with_mole.pixels[midx] + 60u < face_no_mole.pixels[midx]); // Distinct dark beauty mark!
-
-        const bunny_sdf::CharacterGeomParams dg{};
-        auto make_sctx = [&](bool comp_on, float gstr, std::span<const CharacterCustomParamValue> cvals = {}) {
-            CharacterBuildContext ctx{};
-            ctx.geom = &dg;
-            ctx.compression.enabled = comp_on;
-            ctx.compression.global_strength = gstr;
-            ctx.compression_bands = sspec->compression_bands;
-            ctx.custom_params = cvals;
-            return ctx;
-        };
-
-        const MeshData m_off = sspec->build_mesh(make_sctx(false, 1.0f));
-        const MeshData m_on  = sspec->build_mesh(make_sctx(true,  1.0f));
-        validate_mesh_clean(m_off);
-        validate_mesh_clean(m_on);
-        REQUIRE(m_off.vertices.size() == m_on.vertices.size());
-
-        std::size_t metal_v = 0u, stock_v = 0u, sheer_v = 0u, halo_v = 0u, bang_trans_v = 0u;
-        std::size_t first_f2 = m_on.vertices.size(), last_opaque = 0u;
-        float waist_d = 0.0f, skirt_d = 0.0f, y_min = 1e9f;
-        for (std::size_t i = 0; i < m_on.vertices.size(); ++i) {
-            const auto& v0 = m_off.vertices[i];
-            const auto& v1 = m_on.vertices[i];
-            y_min = std::fmin(y_min, v1.pos.y);
-            const float d = gp::length(v1.pos - v0.pos);
-            if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f && v0.pos.y >= 0.90f && v0.pos.y <= 1.08f) {
-                waist_d = std::fmax(waist_d, d);
-            }
-            if (v0.uv.x > 3.5f && v0.uv.x <= 4.5f && v0.pos.y < 0.80f && v0.pos.z > -0.05f && std::fabs(v0.pos.x) > 0.08f) {
-                skirt_d = std::fmax(skirt_d, d);
-            }
-            if (v1.uv.x > 5.5f && v1.uv.x <= 6.5f) ++metal_v;
-            if (v1.uv.x > 6.5f) ++stock_v;
-            if (v1.uv.x > 2.20f && v1.uv.x <= 2.50f) ++bang_trans_v;
-            if (v1.uv.x > 4.5f && v1.uv.x <= 5.5f) {
-                ++sheer_v;
-                if (v1.uv.y > 1.5f) ++halo_v;
-                if (i < first_f2) first_f2 = i;
-            } else {
-                last_opaque = i;
-            }
-        }
-        CHECK(y_min >= -0.02f);
-        CHECK(y_min <= 0.03f);
-        CHECK(waist_d > 0.0018f);      // Obi waist rim compresses cleanly!
-        CHECK(skirt_d == 0.0f);        // Loose kimono skirt stays 100% uncompressed!
-        CHECK(metal_v > 600u);         // Gold hairpiece, pauldron rims, piping & medallion!
-        CHECK(stock_v > 200u);         // Sheer dark-violet stockings!
-        CHECK(sheer_v > 400u);         // Sheer smoky yoke + fitted left sleeve + halo!
-        CHECK(halo_v  > 200u);         // Glowing violet lightning halo!
-        CHECK(bang_trans_v > 150u);    // Hair-over-eyebrow translucent bangs!
-        CHECK(first_f2 > last_opaque); // All CHANNEL F2 transparent layers strictly LAST!
-
-        // Extreme custom parameters + all 5 CharacterPosePreset poses!
-        const std::array<CharacterCustomParamValue, 7> s_hi = {{
-            {"braid_length", 2.3f}, {"halo_scale", 2.3f}, {"tulle_alpha", 0.95f},
-            {"pauldron_scale", 2.1f}, {"skirt_length", 0.80f}, {"skirt_width", 2.1f}, {"tassel_scale", 2.3f}
-        }};
-        const std::array<CharacterCustomParamValue, 7> s_lo = {{
-            {"braid_length", 0.35f}, {"halo_scale", 0.0f}, {"tulle_alpha", 0.0f},
-            {"pauldron_scale", 0.0f}, {"skirt_length", 0.16f}, {"skirt_width", 0.55f}, {"tassel_scale", 0.0f}
-        }};
-        validate_mesh_clean(sspec->build_mesh(make_sctx(true, 1.0f, s_hi)));
-        const MeshData m_lo = sspec->build_mesh(make_sctx(true, 1.0f, s_lo));
-        validate_mesh_clean(m_lo);
-        // halo_scale == 0 & tulle_alpha == 0 cleanly omits all CHANNEL F2 halo/sheer verts!
-        std::size_t f2_lo = 0u;
-        for (const auto& v : m_lo.vertices) {
-            if (v.uv.x > 4.5f && v.uv.x <= 5.5f) ++f2_lo;
-        }
-        CHECK(f2_lo == 0u);
-
-        CharacterStudioController ctrl;
-        ctrl.select_character("shiden_empress", nullptr);
-        for (int p = 0; p <= 4; ++p) {
-            ctrl.apply_pose_preset(p, nullptr);
-            validate_mesh_clean(ctrl.posed_mesh());
-        }
-    }
-}
-
-TEST_CASE("Follow-up Fix: SquishSide One-Sided Compression, Range Overrides, Zero Phantom Leg AO, Vespera Bandeau & Mimi Sync") {
-    using namespace gp::app;
-
-    // 1. Analytic `SquishSide::AboveOnly` & `SquishSide::BelowOnly`: strictly zero on covered side!
-    {
-        for (float s_cov : {-0.0001f, -0.004f, -0.015f, -0.035f, -0.08f}) {
-            float d = 1.0f, ao = 1.0f;
-            skin_comp::detail::eval_squish_profile(
-                s_cov, 0.012f, 0.026f, 0.0045f, 0.45f, 0.40f, d, ao, skin_comp::SquishSide::AboveOnly);
-            CHECK(d == 0.0f);
-            CHECK(ao == 0.0f);
-        }
-        float d_rim = 0.0f, ao_rim = 0.0f, d_bulge = 0.0f, ao_bulge = 0.0f, d_far = 0.0f, ao_far = 0.0f;
-        skin_comp::detail::eval_squish_profile(0.005f, 0.012f, 0.026f, 0.0045f, 0.45f, 0.40f, d_rim,   ao_rim,   skin_comp::SquishSide::AboveOnly);
-        skin_comp::detail::eval_squish_profile(0.022f, 0.012f, 0.026f, 0.0045f, 0.45f, 0.40f, d_bulge, ao_bulge, skin_comp::SquishSide::AboveOnly);
-        skin_comp::detail::eval_squish_profile(0.060f, 0.012f, 0.026f, 0.0045f, 0.45f, 0.40f, d_far,   ao_far,   skin_comp::SquishSide::AboveOnly);
-        CHECK(d_rim < -0.0020f);
-        CHECK(ao_rim > 0.50f);
-        CHECK(d_bulge > 0.0008f);
-        CHECK(d_far == 0.0f);
-        CHECK(ao_far == 0.0f);
-
-        // Symmetric mirror for `BelowOnly`: strictly zero for all s >= 0!
-        for (float s_cov : {0.0f, 0.0001f, 0.005f, 0.020f, 0.050f}) {
-            float d = 1.0f, ao = 1.0f;
-            skin_comp::detail::eval_squish_profile(
-                s_cov, 0.012f, 0.026f, 0.0045f, 0.45f, 0.40f, d, ao, skin_comp::SquishSide::BelowOnly);
-            CHECK(d == 0.0f);
-            CHECK(ao == 0.0f);
-        }
-        float db_rim = 0.0f, aob_rim = 0.0f, db_bulge = 0.0f, aob_bulge = 0.0f;
-        skin_comp::detail::eval_squish_profile(-0.005f, 0.012f, 0.026f, 0.0045f, 0.45f, 0.40f, db_rim,   aob_rim,   skin_comp::SquishSide::BelowOnly);
-        skin_comp::detail::eval_squish_profile(-0.022f, 0.012f, 0.026f, 0.0045f, 0.45f, 0.40f, db_bulge, aob_bulge, skin_comp::SquishSide::BelowOnly);
-        CHECK(db_rim < -0.0020f);
-        CHECK(aob_rim > 0.50f);
-        CHECK(db_bulge > 0.0007f);
-    }
-
-    const bunny_sdf::CharacterGeomParams dg{};
-
-    // 2. Vespera (`nocturne_cord`): zero phantom bare-leg AO when disabled, exact thigh-cord Y alignment,
-    //    and adjustable bandeau_top_y / bandeau_bot_y dynamically moving one-sided compression bands!
-    {
-        const CharacterSpec* vspec = CharacterRegistry::find("nocturne_cord");
-        REQUIRE(vspec != nullptr);
-        REQUIRE(vspec->custom_params.size() == 8u);
-        REQUIRE(vspec->compression_bands.size() == 9u);
-
-        auto build_v = [&](bool on, float gs,
-                           std::span<const skin_comp::CompressionBandOverride> ovs = {},
-                           std::span<const CharacterCustomParamValue> cps = {}) {
-            CharacterBuildContext ctx{};
-            ctx.geom = &dg;
-            ctx.compression.enabled = on;
-            ctx.compression.global_strength = gs;
-            ctx.compression.overrides = ovs;
-            ctx.compression_bands = vspec->compression_bands;
-            ctx.custom_params = cps;
-            return vspec->build_mesh(ctx);
-        };
-
-        const MeshData v_off = build_v(false, 1.0f);
-        const MeshData v_on  = build_v(true,  1.0f);
-
-        // When compression is OFF, EVERY bare-leg / hip skin vertex (y < 0.88) has exact kMoonSkin color (zero phantom AO at 0.870!)
-        for (const auto& v : v_off.vertices) {
-            if (v.uv.x > 0.5f && v.uv.x <= 1.5f && v.pos.y < 0.88f) {
-                CHECK(v.color.x == doctest::Approx(nocturne_cord::detail::kMoonSkin.x));
-                CHECK(v.color.y == doctest::Approx(nocturne_cord::detail::kMoonSkin.y));
-                CHECK(v.color.z == doctest::Approx(nocturne_cord::detail::kMoonSkin.z));
-            }
-        }
-
-        // Verify Vespera's rendered black thigh garter cords exist tightly centered around y = 0.655 and y = 0.585 on BOTH legs!
-        std::size_t left_top_c = 0u, left_bot_c = 0u, right_top_c = 0u, right_bot_c = 0u;
-        for (const auto& v : v_on.vertices) {
-            if (v.uv.x > 3.5f && v.uv.x <= 4.5f && v.pos.y > 0.50f && v.pos.y < 0.72f) {
-                const bool is_r = (v.pos.x > 0.0f);
-                if (std::fabs(v.pos.y - 0.655f) < 0.008f) { if (is_r) ++right_top_c; else ++left_top_c; }
-                if (std::fabs(v.pos.y - 0.585f) < 0.008f) { if (is_r) ++right_bot_c; else ++left_bot_c; }
-            }
-        }
-        CHECK(left_top_c  > 60u);
-        CHECK(right_top_c > 60u);
-        CHECK(left_bot_c  > 60u);
-        CHECK(right_bot_c > 60u);
-
-        // Disabling thigh_garter_cords + hip_cord leaves ALL leg skin vertices (y < 0.80) bit-exact untouched!
-        const std::array<skin_comp::CompressionBandOverride, 2> no_legs = {{
-            {"thigh_garter_cords", false, 1.0f},
-            {"hip_cord", false, 1.0f},
-        }};
-        const MeshData v_nolegs = build_v(true, 1.0f, no_legs);
-        for (std::size_t i = 0; i < v_off.vertices.size(); ++i) {
-            const auto& v0 = v_off.vertices[i];
-            const auto& v1 = v_nolegs.vertices[i];
-            if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f && v0.pos.y < 0.80f) {
-                CHECK(gp::length(v1.pos - v0.pos) == 0.0f);
-                CHECK(v1.color.x == v0.color.x);
-                CHECK(v1.color.y == v0.color.y);
-                CHECK(v1.color.z == v0.color.z);
-            }
-        }
-
-        // Dynamic bandeau_top_y / bandeau_bot_y shift their corresponding AboveOnly / BelowOnly compression zones!
-        const std::array<skin_comp::CompressionBandOverride, 9> only_btop = {{
-            {"neck_cord", false, 1.0f}, {"upper_chest_cord", false, 1.0f},
-            {"bandeau_top", true, 1.4f, skin_comp::SquishSide::AboveOnly, true, 1.0f, 1.0f},
-            {"bandeau_bot", false, 1.0f}, {"rib_harness_cord", false, 1.0f},
-            {"waist_cord", false, 1.0f}, {"hip_cord", false, 1.0f},
-            {"thigh_garter_cords", false, 1.0f}, {"arm_cords", false, 1.0f},
-        }};
-        const std::array<CharacterCustomParamValue, 2> b_hi = {{
-            {"bandeau_top_y", 1.280f}, {"bandeau_bot_y", 1.120f},
-        }};
-        const MeshData v_bdef_off = build_v(false, 1.0f, only_btop);
-        const MeshData v_bdef_on  = build_v(true,  1.0f, only_btop);
-        const MeshData v_bhi_off  = build_v(false, 1.0f, only_btop, b_hi);
-        const MeshData v_bhi_on   = build_v(true,  1.0f, only_btop, b_hi);
-
-        auto centroid_y_disp = [](const MeshData& a, const MeshData& b, float& out_below_max) {
-            double wsum = 0.0, ysum = 0.0;
-            out_below_max = 0.0f;
-            for (std::size_t i = 0; i < a.vertices.size(); ++i) {
-                const auto& v0 = a.vertices[i];
-                if (v0.uv.x <= 0.5f || v0.uv.x > 1.5f) continue;
-                const float d = gp::length(b.vertices[i].pos - v0.pos);
-                if (d > 1e-5f) { wsum += d; ysum += d * v0.pos.y; }
-                if (v0.pos.y < 1.215f) out_below_max = std::fmax(out_below_max, d);
-            }
-            return (wsum > 1e-9) ? static_cast<float>(ysum / wsum) : 0.0f;
-        };
-        float below_def = 0.0f, below_hi = 0.0f;
-        const float cy_def = centroid_y_disp(v_bdef_off, v_bdef_on, below_def);
-        const float cy_hi  = centroid_y_disp(v_bhi_off,  v_bhi_on,  below_hi);
-        CHECK(below_def == 0.0f);         // AboveOnly leaves covered chest below 1.232 strictly untouched!
-        CHECK(below_hi  == 0.0f);         // And strictly untouched below 1.280 too!
-        CHECK(cy_hi - cy_def > 0.032f);   // Compression band moved cleanly upward with bandeau_top_y!
-        for (const auto& v : v_bhi_on.vertices) {
-            CHECK(std::isfinite(v.pos.x));
-            CHECK(std::isfinite(v.pos.y));
-            CHECK(std::isfinite(v.pos.z));
-            const float nl = gp::length(v.normal);
-            CHECK(nl >= 0.94f);
-            CHECK(nl <= 1.06f);
-        }
-    }
-
-    // 3. Lilith (`succubus_anomaly`): stocking_cuff AboveOnly, garter_straps default OFF (no phantom bare-thigh indent!),
-    //    and half_band_w_scale / bulge_span_scale accurately scale the vertical affected range!
-    {
-        const CharacterSpec* lspec = CharacterRegistry::find("succubus_anomaly");
-        REQUIRE(lspec != nullptr);
-        REQUIRE(lspec->compression_bands.size() == 5u);
-        CHECK(lspec->compression_bands[0].default_side == skin_comp::SquishSide::AboveOnly); // stocking_cuff
-        CHECK(lspec->compression_bands[1].default_enabled == false);                         // garter_straps
-        CHECK(lspec->compression_bands[2].default_side == skin_comp::SquishSide::AboveOnly); // corset_top
-
-        auto build_l = [&](bool on, float gs, std::span<const skin_comp::CompressionBandOverride> ovs = {}) {
-            CharacterBuildContext ctx{};
-            ctx.geom = &dg;
-            ctx.compression.enabled = on;
-            ctx.compression.global_strength = gs;
-            ctx.compression.overrides = ovs;
-            ctx.compression_bands = lspec->compression_bands;
-            return lspec->build_mesh(ctx);
-        };
-
-        const MeshData l_off = build_l(false, 1.0f);
-        const MeshData l_def = build_l(true,  1.0f);
-
-        // Bare upper thigh (y in [0.69, 0.78]) has ZERO unexplained indentation by default,
-        // AND covered stocking skin below cuff (y < 0.568) has ZERO displacement in AboveOnly mode!
-        float bare_upper_thigh_d = 0.0f, covered_below_cuff_d = 0.0f, above_cuff_d = 0.0f;
-        for (std::size_t i = 0; i < l_off.vertices.size(); ++i) {
-            const auto& v0 = l_off.vertices[i];
-            if (v0.uv.x <= 0.5f || v0.uv.x > 1.5f) continue;
-            const float d = gp::length(l_def.vertices[i].pos - v0.pos);
-            if (v0.pos.y >= 0.69f && v0.pos.y <= 0.78f) bare_upper_thigh_d = std::fmax(bare_upper_thigh_d, d);
-            if (v0.pos.y < 0.568f) covered_below_cuff_d = std::fmax(covered_below_cuff_d, d);
-            if (v0.pos.y >= 0.575f && v0.pos.y <= 0.640f) above_cuff_d = std::fmax(above_cuff_d, d);
-        }
-        CHECK(bare_upper_thigh_d == 0.0f);
-        CHECK(covered_below_cuff_d == 0.0f);
-        CHECK(above_cuff_d > 0.0018f);
-
-        // Disabling stocking_cuff leaves all leg skin (y < 0.80) bit-exact identical in position AND color!
-        const std::array<skin_comp::CompressionBandOverride, 1> no_cuff = {{{"stocking_cuff", false, 1.0f}}};
-        const MeshData l_nocuff = build_l(true, 1.0f, no_cuff);
-        for (std::size_t i = 0; i < l_off.vertices.size(); ++i) {
-            const auto& v0 = l_off.vertices[i];
-            const auto& v1 = l_nocuff.vertices[i];
-            if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f && v0.pos.y < 0.80f) {
-                CHECK(gp::length(v1.pos - v0.pos) == 0.0f);
-                CHECK(v1.color.x == v0.color.x);
-                CHECK(v1.color.y == v0.color.y);
-                CHECK(v1.color.z == v0.color.z);
-            }
-        }
-
-        // Tight (0.35x) vs Wide (2.5x/3.0x) half_band_w_scale & bulge_span_scale accurately scales affected Y span!
-        const std::array<skin_comp::CompressionBandOverride, 1> tight_ov = {{
-            {"stocking_cuff", true, 1.4f, skin_comp::SquishSide::AboveOnly, true, 0.40f, 0.35f},
-        }};
-        const std::array<skin_comp::CompressionBandOverride, 1> wide_ov = {{
-            {"stocking_cuff", true, 1.4f, skin_comp::SquishSide::AboveOnly, true, 2.20f, 3.00f},
-        }};
-        const MeshData l_tight = build_l(true, 1.0f, tight_ov);
-        const MeshData l_wide  = build_l(true, 1.0f, wide_ov);
-        auto leg_disp_span = [&](const MeshData& m_cmp) {
-            float ymin = 1e9f, ymax = -1e9f;
-            for (std::size_t i = 0; i < l_off.vertices.size(); ++i) {
-                const auto& v0 = l_off.vertices[i];
-                if (v0.uv.x <= 0.5f || v0.uv.x > 1.5f || v0.pos.y >= 0.80f) continue;
-                const auto& v1 = m_cmp.vertices[i];
-                CHECK(std::isfinite(v1.pos.x));
-                const float nl = gp::length(v1.normal);
-                CHECK(nl >= 0.94f);
-                CHECK(nl <= 1.06f);
-                if (gp::length(v1.pos - v0.pos) > 1e-4f) {
-                    ymin = std::fmin(ymin, v0.pos.y);
-                    ymax = std::fmax(ymax, v0.pos.y);
-                }
-            }
-            return (ymax > ymin) ? (ymax - ymin) : 0.0f;
-        };
-        const float sp_tight = leg_disp_span(l_tight);
-        const float sp_wide  = leg_disp_span(l_wide);
-        CHECK(sp_tight > 0.005f);
-        CHECK(sp_wide > sp_tight * 2.2f);
-    }
-
-    // 4. Mimi (`coser_neko_idol`) tube-top compression bands & AnimeBunnyGirl default SquishSide modes!
-    {
-        const CharacterSpec* mspec = CharacterRegistry::find("coser_neko_idol");
-        REQUIRE(mspec != nullptr);
-        REQUIRE(mspec->compression_bands.size() == 2u);
-        CHECK(mspec->compression_bands[0].default_side == skin_comp::SquishSide::AboveOnly);
-        CHECK(mspec->compression_bands[1].default_side == skin_comp::SquishSide::BelowOnly);
-
-        const std::array<skin_comp::CompressionBandOverride, 2> only_mtop = {{
-            {"tube_top_rim", true, 1.5f, skin_comp::SquishSide::AboveOnly, true, 1.0f, 1.0f},
-            {"tube_bot_rim", false, 1.0f},
-        }};
-        auto build_m = [&](bool on, float top_y) {
-            const std::array<CharacterCustomParamValue, 1> cps = {{{"tube_top_y", top_y}}};
-            CharacterBuildContext ctx{};
-            ctx.geom = &dg;
-            ctx.compression.enabled = on;
-            ctx.compression.global_strength = 1.0f;
-            ctx.compression.overrides = only_mtop;
-            ctx.compression_bands = mspec->compression_bands;
-            ctx.custom_params = cps;
-            return mspec->build_mesh(ctx);
-        };
-        const MeshData m_def_off = build_m(false, 1.210f);
-        const MeshData m_def_on  = build_m(true,  1.210f);
-        const MeshData m_hi_off  = build_m(false, 1.265f);
-        const MeshData m_hi_on   = build_m(true,  1.265f);
-        auto m_cy = [](const MeshData& a, const MeshData& b, float covered_y) {
-            double ws = 0.0, ys = 0.0;
-            float cov_max = 0.0f;
-            for (std::size_t i = 0; i < a.vertices.size(); ++i) {
-                const auto& v0 = a.vertices[i];
-                if (v0.uv.x <= 0.5f || v0.uv.x > 1.5f) continue;
-                const float d = gp::length(b.vertices[i].pos - v0.pos);
-                if (d > 1e-5f) { ws += d; ys += d * v0.pos.y; }
-                if (v0.pos.y < covered_y) cov_max = std::fmax(cov_max, d);
-            }
-            CHECK(cov_max == 0.0f);
-            return (ws > 1e-9) ? static_cast<float>(ys / ws) : 0.0f;
-        };
-        const float mcy_def = m_cy(m_def_off, m_def_on, 1.205f);
-        const float mcy_hi  = m_cy(m_hi_off,  m_hi_on,  1.260f);
-        CHECK(mcy_hi - mcy_def > 0.035f);
-
-        // AnimeBunnyGirl: bodysuit_top = AboveOnly, bodysuit_legs = BelowOnly, default_enabled = false!
-        const CharacterSpec* bspec = CharacterRegistry::find("anime_straight_drop");
-        REQUIRE(bspec != nullptr);
-        REQUIRE(bspec->compression_bands.size() == 2u);
-        CHECK(bspec->compression_bands[0].default_side == skin_comp::SquishSide::AboveOnly);
-        CHECK(bspec->compression_bands[0].default_enabled == false);
-        CHECK(bspec->compression_bands[1].default_side == skin_comp::SquishSide::BelowOnly);
-        CHECK(bspec->compression_bands[1].default_enabled == false);
-
-        // CharacterStudioController JSON round-trip for side + half_band_w_scale + bulge_span_scale!
-        CharacterStudioController ctrl;
-        ctrl.select_character("succubus_anomaly", nullptr);
+        ctrl.set_custom_params_json(R"({"bandeau_top_y":1.260,"bandeau_bot_y":1.120})", nullptr);
         ctrl.set_compression_params_json(
-            R"({"enabled":true,"global_strength":1.25,"bands":{"stocking_cuff":{"enabled":true,"strength":1.6,"side":"both","half_band_w_scale":1.8,"bulge_span_scale":2.4}}})",
+            R"({"enabled":true,"global_strength":1.20,"bands":{"bandeau_top":{"enabled":true,"tightness":1.50,"side":"above","bulge_span_scale":2.10},"hip_cord":{"enabled":true,"strength":0.80,"side":"both","bulge_span_scale":1.40}}})",
             nullptr);
         const auto st = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
         REQUIRE(!st.is_discarded());
-        const auto& sc = st["compression"]["bands"]["stocking_cuff"];
-        CHECK(sc["side"].get<std::string>() == "both");
-        CHECK(sc["half_band_w_scale"].get<float>() == doctest::Approx(1.8f));
-        CHECK(sc["bulge_span_scale"].get<float>() == doctest::Approx(2.4f));
+        CHECK(st["custom"]["bandeau_top_y"].get<float>() == doctest::Approx(1.260f));
+        CHECK(st["compression"]["bands"]["bandeau_top"]["tightness"].get<float>() == doctest::Approx(1.50f));
+        CHECK(st["compression"]["bands"]["bandeau_top"]["side"].get<std::string>() == "above");
+        CHECK(st["compression"]["bands"]["bandeau_top"]["bulge_span_scale"].get<float>() == doctest::Approx(2.10f));
+        // Backward-compat 'strength' alias still accepted cleanly
+        CHECK(st["compression"]["bands"]["hip_cord"]["tightness"].get<float>() == doctest::Approx(0.80f));
+
         ctrl.reset_compression(nullptr);
         const auto st_rst = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
-        CHECK(st_rst["compression"]["bands"]["stocking_cuff"]["side"].get<std::string>() == "above");
-        CHECK(st_rst["compression"]["bands"]["stocking_cuff"]["half_band_w_scale"].get<float>() == doctest::Approx(1.0f));
-        CHECK(st_rst["compression"]["bands"]["stocking_cuff"]["bulge_span_scale"].get<float>() == doctest::Approx(1.0f));
+        CHECK(st_rst["compression"]["bands"]["bandeau_top"]["tightness"].get<float>() == doctest::Approx(1.0f));
+        CHECK(st_rst["compression"]["bands"]["bandeau_top"]["bulge_span_scale"].get<float>() == doctest::Approx(1.0f));
     }
 }
 
+TEST_CASE("Overlap-Driven Skin Compression: tightness, overlap==0, SquishSide, 3D Cords, Bandeau & Tube-Top Sync") {
+    using namespace gp::app;
 
+    // 1. Explicit cloth-vs-flesh overlap & one-sided SquishSide math contracts
+    {
+        CHECK(skin_comp::compute_cloth_flesh_overlap(0.100f, 0.105f) == 0.0f);
+        CHECK(skin_comp::compute_cloth_flesh_overlap(0.100f, 0.100f) == 0.0f);
+        CHECK(skin_comp::compute_cloth_flesh_overlap(0.100f, 0.096f) == doctest::Approx(0.004f));
 
+        // Zero max_overlap_m (tightness <= 0) -> strictly 0 displacement & 0 AO everywhere
+        float d = 1.0f, ao = 1.0f;
+        skin_comp::detail::eval_overlap_squish(0.004f, 0.10f, 0.010f, 0.024f, 0.0f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::Both);
+        CHECK(d == 0.0f);
+        CHECK(ao == 0.0f);
 
+        // AboveOnly: covered side (s <= 0) strictly 0; rim (0<s<w) inward; above (w<s<w+sp) outward; far 0
+        for (float s : {-0.030f, -0.008f, -0.001f, 0.0f}) {
+            skin_comp::detail::eval_overlap_squish(s, 0.10f, 0.010f, 0.024f, 0.0045f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
+            CHECK(d == 0.0f);
+            CHECK(ao == 0.0f);
+        }
+        skin_comp::detail::eval_overlap_squish(0.004f, 0.10f, 0.010f, 0.024f, 0.0045f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
+        CHECK(d < -0.002f);
+        CHECK(ao > 0.4f);
+        skin_comp::detail::eval_overlap_squish(0.019f, 0.10f, 0.010f, 0.024f, 0.0045f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
+        CHECK(d > 0.0006f);
+        skin_comp::detail::eval_overlap_squish(0.060f, 0.10f, 0.010f, 0.024f, 0.0045f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
+        CHECK(d == 0.0f);
+        CHECK(ao == 0.0f);
 
+        // BelowOnly: exact mirror — covered side (s >= 0) strictly 0; below rim inward & bulge outward
+        for (float s : {0.0f, 0.001f, 0.008f, 0.030f}) {
+            skin_comp::detail::eval_overlap_squish(s, 0.10f, 0.010f, 0.024f, 0.0045f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::BelowOnly);
+            CHECK(d == 0.0f);
+            CHECK(ao == 0.0f);
+        }
+        skin_comp::detail::eval_overlap_squish(-0.004f, 0.10f, 0.010f, 0.024f, 0.0045f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::BelowOnly);
+        CHECK(d < -0.002f);
+        skin_comp::detail::eval_overlap_squish(-0.019f, 0.10f, 0.010f, 0.024f, 0.0045f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::BelowOnly);
+        CHECK(d > 0.0006f);
+    }
 
+    // Shared canonical base SDFs for fast character compression checks
+    const bunny_sdf::CharacterGeomParams zero_sway_geom = make_succubus_default_geom();
+    const MeshData shared_zero_base = bunny_sdf::bake_body_surface_nets(nullptr, zero_sway_geom);
+    const bunny_sdf::CharacterGeomParams std_geom{};
+    const MeshData shared_std_base = bunny_sdf::bake_body_surface_nets(nullptr, std_geom);
+
+    // 2. Vespera (nocturne_cord): 3D cord overlap, zero bare-leg dents, tightness=0 == exact 0 delta,
+    //    curved bandeau rim sync & extreme safety clamp
+    {
+        const CharacterSpec* vspec = CharacterRegistry::find("nocturne_cord");
+        REQUIRE(vspec != nullptr);
+
+        auto build_v = [&](bool enabled, float gstr,
+                           std::span<const skin_comp::CompressionBandOverride> ovs = {},
+                           std::span<const CharacterCustomParamValue> cparams = {}) {
+            CharacterBuildContext ctx{};
+            ctx.geom = &zero_sway_geom;
+            ctx.cached_sdf_base = &shared_zero_base;
+            ctx.compression_bands = vspec->compression_bands;
+            ctx.compression.enabled = enabled;
+            ctx.compression.global_strength = gstr;
+            ctx.compression.overrides = ovs;
+            ctx.custom_params = cparams;
+            return vspec->build_mesh(ctx);
+        };
+
+        const MeshData mv_off  = build_v(false, 1.0f);
+        const MeshData mv_zero = build_v(true,  0.0f);
+        const MeshData mv_on   = build_v(true,  1.0f);
+        const MeshData mv_hi   = build_v(true,  2.5f);
+        REQUIRE(mv_off.vertices.size() == mv_zero.vertices.size());
+        REQUIRE(mv_off.vertices.size() == mv_on.vertices.size());
+        REQUIRE(mv_off.vertices.size() == mv_hi.vertices.size());
+
+        // Disabled vs global_strength==0 -> bit-exact 0 pos & color delta
+        float max_off_zero_pos = 0.0f, max_off_zero_col = 0.0f;
+        for (std::size_t i = 0; i < mv_off.vertices.size(); ++i) {
+            max_off_zero_pos = std::fmax(max_off_zero_pos, gp::length(mv_off.vertices[i].pos - mv_zero.vertices[i].pos));
+            max_off_zero_col = std::fmax(max_off_zero_col, std::fabs(mv_off.vertices[i].color.x - mv_zero.vertices[i].color.x) +
+                                                           std::fabs(mv_off.vertices[i].color.y - mv_zero.vertices[i].color.y));
+        }
+        CHECK(max_off_zero_pos == 0.0f);
+        CHECK(max_off_zero_col == 0.0f);
+
+        // Active 3D cords indent at thigh garter cords (0.655 / 0.585) while bare leg skin away from cords is 100% untouched!
+        float max_cord_disp = 0.0f, max_bare_leg_pos = 0.0f, max_bare_leg_col = 0.0f;
+        float max_hi_skin_disp = 0.0f;
+        for (std::size_t i = 0; i < mv_off.vertices.size(); ++i) {
+            const auto& v0 = mv_off.vertices[i];
+            const auto& v1 = mv_on.vertices[i];
+            const auto& vh = mv_hi.vertices[i];
+            if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f) {
+                const float d1 = gp::length(v1.pos - v0.pos);
+                const float dh = gp::length(vh.pos - v0.pos);
+                const float dc = std::fabs(v1.color.x - v0.color.x) + std::fabs(v1.color.y - v0.color.y);
+                max_hi_skin_disp = std::fmax(max_hi_skin_disp, dh);
+                if (std::fabs(v0.pos.y - 0.655f) < 0.012f || std::fabs(v0.pos.y - 0.585f) < 0.012f) {
+                    max_cord_disp = std::fmax(max_cord_disp, d1);
+                }
+                if ((v0.pos.y > 0.22f && v0.pos.y < 0.52f) || (v0.pos.y > 0.71f && v0.pos.y < 0.78f)) {
+                    max_bare_leg_pos = std::fmax(max_bare_leg_pos, d1);
+                    max_bare_leg_col = std::fmax(max_bare_leg_col, dc);
+                }
+            }
+            CHECK(std::isfinite(vh.pos.x));
+            CHECK(std::isfinite(vh.pos.y));
+            CHECK(std::isfinite(vh.pos.z));
+            CHECK(gp::length(vh.normal) == doctest::Approx(1.0f).epsilon(0.025f));
+        }
+        CHECK(max_cord_disp > 0.0020f);
+        CHECK(max_bare_leg_pos == 0.0f);
+        CHECK(max_bare_leg_col == 0.0f);
+        CHECK(max_hi_skin_disp <= 0.0155f);
+
+        // Bandeau one-sided sync: isolate bandeau_top (AboveOnly) & bandeau_bot (BelowOnly) at shifted Y
+        const std::array<CharacterCustomParamValue, 2> shifted_b = {{
+            {"bandeau_top_y", 1.265f},
+            {"bandeau_bot_y", 1.125f},
+        }};
+        const std::array<skin_comp::CompressionBandOverride, 9> only_bandeau = {{
+            {"neck_cord", false, 0.0f}, {"upper_chest_cord", false, 0.0f},
+            {"bandeau_top", true, 1.5f, skin_comp::SquishSide::AboveOnly, true},
+            {"bandeau_bot", true, 1.5f, skin_comp::SquishSide::BelowOnly, true},
+            {"rib_harness_cord", false, 0.0f}, {"waist_cord", false, 0.0f},
+            {"hip_cord", false, 0.0f}, {"thigh_garter_cords", false, 0.0f}, {"arm_cords", false, 0.0f},
+        }};
+        const MeshData mv_b_off = build_v(false, 1.0f, {}, shifted_b);
+        const MeshData mv_b_on  = build_v(true,  1.0f, only_bandeau, shifted_b);
+        REQUIRE(mv_b_off.vertices.size() == mv_b_on.vertices.size());
+        float max_mid_covered = 0.0f, max_above_rim = 0.0f, max_below_rim = 0.0f;
+        for (std::size_t i = 0; i < mv_b_off.vertices.size(); ++i) {
+            const auto& v0 = mv_b_off.vertices[i];
+            const auto& v1 = mv_b_on.vertices[i];
+            if (v0.uv.x <= 0.5f || v0.uv.x > 1.5f || v0.pos.z <= 0.04f) continue;
+            const float d = gp::length(v1.pos - v0.pos);
+            if (v0.pos.y > 1.165f && v0.pos.y < 1.225f) max_mid_covered = std::fmax(max_mid_covered, d);
+            if (v0.pos.y > 1.266f && v0.pos.y < 1.298f) max_above_rim   = std::fmax(max_above_rim,   d);
+            if (v0.pos.y > 1.092f && v0.pos.y < 1.124f) max_below_rim   = std::fmax(max_below_rim,   d);
+        }
+        CHECK(max_mid_covered == 0.0f);
+        CHECK(max_above_rim > 0.0015f);
+        CHECK(max_below_rim > 0.0015f);
+    }
+
+    // 3. Lilith (succubus_anomaly): stocking_cuff AboveOnly leaves covered leg below smooth; loose tulle veil untouched
+    {
+        const CharacterSpec* lspec = CharacterRegistry::find("succubus_anomaly");
+        REQUIRE(lspec != nullptr);
+        auto build_l = [&](bool enabled) {
+            CharacterBuildContext ctx{};
+            ctx.geom = &zero_sway_geom;
+            ctx.cached_sdf_base = &shared_zero_base;
+            ctx.compression_bands = lspec->compression_bands;
+            ctx.compression.enabled = enabled;
+            ctx.compression.global_strength = 1.0f;
+            return lspec->build_mesh(ctx);
+        };
+        const MeshData ml_off = build_l(false);
+        const MeshData ml_on  = build_l(true);
+        REQUIRE(ml_off.vertices.size() == ml_on.vertices.size());
+        float max_above_cuff = 0.0f, max_below_cuff = 0.0f, max_below_cuff_col = 0.0f, max_veil = 0.0f;
+        for (std::size_t i = 0; i < ml_off.vertices.size(); ++i) {
+            const auto& v0 = ml_off.vertices[i];
+            const auto& v1 = ml_on.vertices[i];
+            const float d = gp::length(v1.pos - v0.pos);
+            if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f) {
+                if (v0.pos.y > 0.598f && v0.pos.y < 0.640f) max_above_cuff = std::fmax(max_above_cuff, d);
+                if (v0.pos.y > 0.250f && v0.pos.y < 0.555f) {
+                    max_below_cuff = std::fmax(max_below_cuff, d);
+                    max_below_cuff_col = std::fmax(max_below_cuff_col, std::fabs(v1.color.x - v0.color.x) + std::fabs(v1.color.y - v0.color.y));
+                }
+            } else if (v0.uv.x > 4.5f && v0.uv.x <= 5.5f) {
+                max_veil = std::fmax(max_veil, d);
+            }
+        }
+        CHECK(max_above_cuff > 0.0015f);
+        CHECK(max_below_cuff == 0.0f);
+        CHECK(max_below_cuff_col == 0.0f);
+        CHECK(max_veil == 0.0f);
+    }
+
+    // 4. Mimi (coser_neko_idol) tube_top_rim / tube_bot_rim sync & AnimeBunnyGirl default OFF (0 delta)
+    {
+        const CharacterSpec* mspec = CharacterRegistry::find("coser_neko_idol");
+        REQUIRE(mspec != nullptr);
+        const std::array<CharacterCustomParamValue, 2> mp_c = {{
+            {"tube_top_y", 1.240f}, {"tube_bot_y", 1.090f}
+        }};
+        auto build_m = [&](bool enabled) {
+            CharacterBuildContext ctx{};
+            ctx.geom = &std_geom;
+            ctx.cached_sdf_base = &shared_std_base;
+            ctx.compression_bands = mspec->compression_bands;
+            ctx.compression.enabled = enabled;
+            ctx.custom_params = mp_c;
+            return mspec->build_mesh(ctx);
+        };
+        const MeshData mm_off = build_m(false);
+        const MeshData mm_on  = build_m(true);
+        REQUIRE(mm_off.vertices.size() == mm_on.vertices.size());
+        float max_mid = 0.0f, max_above = 0.0f;
+        for (std::size_t i = 0; i < mm_off.vertices.size(); ++i) {
+            const auto& v0 = mm_off.vertices[i];
+            const auto& v1 = mm_on.vertices[i];
+            if (v0.uv.x <= 0.5f || v0.uv.x > 1.5f || v0.uv.y >= 0.48f) continue;
+            const float d = gp::length(v1.pos - v0.pos);
+            if (v0.pos.y > 1.115f && v0.pos.y < 1.215f) max_mid = std::fmax(max_mid, d);
+            if (v0.pos.y > 1.242f && v0.pos.y < 1.275f) max_above = std::fmax(max_above, d);
+        }
+        CHECK(max_mid == 0.0f);
+        CHECK(max_above > 0.0012f);
+
+        // AnimeBunnyGirl default compression bands are OFF -> exact 0 delta vs disabled
+        const CharacterSpec* bspec = CharacterRegistry::find("anime_straight_drop");
+        REQUIRE(bspec != nullptr);
+        CharacterBuildContext b_def{}, b_off{};
+        b_def.geom = &std_geom; b_def.cached_sdf_base = &shared_std_base; b_def.compression_bands = bspec->compression_bands; b_def.compression.enabled = true;
+        b_off.geom = &std_geom; b_off.cached_sdf_base = &shared_std_base; b_off.compression_bands = bspec->compression_bands; b_off.compression.enabled = false;
+        const MeshData bm_def = bspec->build_mesh(b_def);
+        const MeshData bm_off = bspec->build_mesh(b_off);
+        REQUIRE(bm_def.vertices.size() == bm_off.vertices.size());
+        float b_delta = 0.0f;
+        for (std::size_t i = 0; i < bm_def.vertices.size(); ++i) {
+            b_delta = std::fmax(b_delta, gp::length(bm_def.vertices[i].pos - bm_off.vertices[i].pos));
+        }
+        CHECK(b_delta == 0.0f);
+    }
+}

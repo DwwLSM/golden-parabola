@@ -1492,13 +1492,18 @@ inline void append_kunoichi_head_and_hair(
     const float obi_y_bot = std::fmax(0.78f, obi_yc - 0.5f * obi_h);
     const float obi_y_top = std::fmin(1.28f, obi_yc + 0.5f * obi_h);
 
-    // Subtle cloth-to-skin contact AO right under obi top/bottom rims!
-    skin_comp::apply_garment_contact_ao(
-        m, 0u, body_skin_end,
-        [&](Vec3 p) noexcept -> float {
-            return std::fmin(std::fabs(p.y - obi_y_top), std::fabs(p.y - obi_y_bot));
-        },
-        0.015f, 0.11f, false);
+    // Subtle cloth-to-skin contact AO right under obi top/bottom rims (strictly gated on active obi tightness!)
+    if (!ctx.compression_bands.empty() && ctx.compression.enabled) {
+        skin_comp::ResolvedBandParams rb_obi{};
+        if (ctx.compression.find_resolved_band(ctx.compression_bands, "obi_waist", rb_obi)) {
+            skin_comp::apply_garment_contact_ao(
+                m, 0u, body_skin_end,
+                [&](Vec3 p) noexcept -> float {
+                    return std::fmin(std::fabs(p.y - obi_y_top), std::fabs(p.y - obi_y_bot));
+                },
+                0.015f, 0.11f, false);
+        }
+    }
 
     // Disable legacy bunny fishnets on legs cleanly
     for (std::size_t i = 0; i < body_skin_end; ++i) {

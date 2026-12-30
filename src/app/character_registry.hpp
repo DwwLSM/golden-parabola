@@ -310,7 +310,7 @@ inline constexpr std::array<skin_comp::CompressionBandDef, 9> kNocturneCordCompr
     {"hip_cord",           "Hip Strap Cord",          skin_comp::BandRegion::TorsoY,
      0.888f, -1.0f,  0.010f,  0.022f, 0.0052f, 0.46f, 0.44f, 0.120f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
     {"thigh_garter_cords", "Thigh Garter Cords",      skin_comp::BandRegion::BothLegsDualY,
-     0.655f,  0.585f, 0.0085f, 0.018f, 0.0052f, 0.46f, 0.42f, 0.125f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
+     0.655f,  0.585f, 0.0075f, 0.016f, 0.0052f, 0.46f, 0.42f, 0.125f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
     {"arm_cords",          "Arm Wrap Cords",          skin_comp::BandRegion::BothArmsDualY,
      1.242f,  1.045f, 0.009f, 0.020f, 0.0038f, 0.42f, 0.40f, 0.110f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
 }};
@@ -766,7 +766,7 @@ struct CharacterRegistry {
                 {"key", b.key},
                 {"label", b.label},
                 {"default_enabled", b.default_enabled},
-                {"default_strength", b.default_strength},
+                {"default_tightness", b.default_tightness},
                 {"default_side", skin_comp::squish_side_name(b.default_side)},
                 {"half_band_w_mm", b.half_band_w * 1000.0f},
                 {"bulge_span_mm", b.bulge_span * 1000.0f},

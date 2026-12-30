@@ -486,6 +486,36 @@ public:
                             if (std::fabs(nv - cs.bands[i].strength) > 1e-5f) { cs.bands[i].strength = nv; changed = true; }
                         }
                     }
+                    if (auto di = bi->find("side"); di != bi->end()) {
+                        skin_comp::SquishSide nv = cs.bands[i].side;
+                        if (di->is_string()) {
+                            nv = skin_comp::parse_squish_side(di->get<std::string>(), cs.bands[i].side);
+                        } else if (di->is_number()) {
+                            const int iv = clamp_val(di->get<int>(), 0, 2);
+                            nv = static_cast<skin_comp::SquishSide>(iv);
+                        }
+                        if (nv != cs.bands[i].side) { cs.bands[i].side = nv; changed = true; }
+                    }
+                    if (auto wi = bi->find("half_band_w_scale"); wi != bi->end() && wi->is_number()) {
+                        const float raw = wi->get<float>();
+                        if (std::isfinite(raw)) {
+                            const float nv = clamp_val(raw, 0.25f, 3.00f);
+                            if (std::fabs(nv - cs.bands[i].half_band_w_scale) > 1e-5f) {
+                                cs.bands[i].half_band_w_scale = nv;
+                                changed = true;
+                            }
+                        }
+                    }
+                    if (auto ri = bi->find("bulge_span_scale"); ri != bi->end() && ri->is_number()) {
+                        const float raw = ri->get<float>();
+                        if (std::isfinite(raw)) {
+                            const float nv = clamp_val(raw, 0.25f, 3.50f);
+                            if (std::fabs(nv - cs.bands[i].bulge_span_scale) > 1e-5f) {
+                                cs.bands[i].bulge_span_scale = nv;
+                                changed = true;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -504,9 +534,15 @@ public:
         for (std::size_t i = 0; i < active_entry_->compression_bands.size(); ++i) {
             const auto& def = active_entry_->compression_bands[i];
             if (cs.bands[i].enabled != def.default_enabled ||
-                std::fabs(cs.bands[i].strength - def.default_strength) > 1e-5f) {
+                std::fabs(cs.bands[i].strength - def.default_strength) > 1e-5f ||
+                cs.bands[i].side != def.default_side ||
+                std::fabs(cs.bands[i].half_band_w_scale - 1.0f) > 1e-5f ||
+                std::fabs(cs.bands[i].bulge_span_scale - 1.0f) > 1e-5f) {
                 cs.bands[i].enabled = def.default_enabled;
                 cs.bands[i].strength = def.default_strength;
+                cs.bands[i].side = def.default_side;
+                cs.bands[i].half_band_w_scale = 1.0f;
+                cs.bands[i].bulge_span_scale = 1.0f;
                 changed = true;
             }
         }
@@ -582,6 +618,9 @@ public:
         for (std::size_t i = 0; i < active_entry_->compression_bands.size(); ++i) {
             cs.bands[i].enabled = active_entry_->compression_bands[i].default_enabled;
             cs.bands[i].strength = active_entry_->compression_bands[i].default_strength;
+            cs.bands[i].side = active_entry_->compression_bands[i].default_side;
+            cs.bands[i].half_band_w_scale = 1.0f;
+            cs.bands[i].bulge_span_scale = 1.0f;
         }
         sync_active_compression_values();
         if (geom_changed || !has_mesh_) {
@@ -904,6 +943,9 @@ private:
     struct CompressionBandState {
         bool enabled{true};
         float strength{1.0f};
+        skin_comp::SquishSide side{skin_comp::SquishSide::Both};
+        float half_band_w_scale{1.0f};
+        float bulge_span_scale{1.0f};
     };
     struct CompressionStoreEntry {
         bool enabled{true};
@@ -921,6 +963,9 @@ private:
             for (std::size_t i = 0; i < spec.compression_bands.size(); ++i) {
                 entry.bands[i].enabled = spec.compression_bands[i].default_enabled;
                 entry.bands[i].strength = spec.compression_bands[i].default_strength;
+                entry.bands[i].side = spec.compression_bands[i].default_side;
+                entry.bands[i].half_band_w_scale = 1.0f;
+                entry.bands[i].bulge_span_scale = 1.0f;
             }
         }
         return entry;
@@ -935,7 +980,11 @@ private:
             active_compression_overrides_[i] = {
                 active_entry_->compression_bands[i].key,
                 cs.bands[i].enabled,
-                cs.bands[i].strength
+                cs.bands[i].strength,
+                cs.bands[i].side,
+                true,
+                cs.bands[i].half_band_w_scale,
+                cs.bands[i].bulge_span_scale
             };
         }
     }
@@ -947,11 +996,19 @@ private:
         const float g_str = (it != compression_store_.end()) ? it->second.global_strength : 1.0f;
         for (std::size_t i = 0; i < active_entry_->compression_bands.size(); ++i) {
             const auto& def = active_entry_->compression_bands[i];
-            const bool en = (it != compression_store_.end() && i < it->second.bands.size())
-                ? it->second.bands[i].enabled : def.default_enabled;
-            const float st = (it != compression_store_.end() && i < it->second.bands.size())
-                ? it->second.bands[i].strength : def.default_strength;
-            bands_obj[std::string(def.key)] = {{"enabled", en}, {"strength", st}};
+            const bool has_it = (it != compression_store_.end() && i < it->second.bands.size());
+            const bool en = has_it ? it->second.bands[i].enabled : def.default_enabled;
+            const float st = has_it ? it->second.bands[i].strength : def.default_strength;
+            const auto sd = has_it ? it->second.bands[i].side : def.default_side;
+            const float ws = has_it ? it->second.bands[i].half_band_w_scale : 1.0f;
+            const float bs = has_it ? it->second.bands[i].bulge_span_scale : 1.0f;
+            bands_obj[std::string(def.key)] = {
+                {"enabled", en},
+                {"strength", st},
+                {"side", skin_comp::squish_side_name(sd)},
+                {"half_band_w_scale", ws},
+                {"bulge_span_scale", bs}
+            };
         }
         return {{"enabled", master_on}, {"global_strength", g_str}, {"bands", bands_obj}};
     }

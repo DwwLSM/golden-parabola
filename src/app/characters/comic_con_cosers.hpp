@@ -600,9 +600,9 @@ inline void append_mimi_strapless_tube_top(
     static constexpr int kSeamIdx = 4;
     static constexpr float kHemRollH = 0.0014f;
 
-    const float y_bot  = clamp_val(mp.tube_bot_y, 1.055f, 1.140f);
-    const float y_top  = clamp_val(mp.tube_top_y, y_bot + 0.040f, 1.275f);
-    const float y_seam = clamp_val(mp.tube_seam_y, y_bot + 0.015f, y_top - 0.015f);
+    const float y_bot  = clamp_val(mp.tube_bot_y, 0.960f, 1.220f);
+    const float y_top  = clamp_val(mp.tube_top_y, y_bot + 0.030f, 1.360f);
+    const float y_seam = clamp_val(mp.tube_seam_y, y_bot + 0.010f, y_top - 0.010f);
 
     std::array<float, kRings> y_outer{};
     for (int j = 0; j <= kSeamIdx; ++j) {
@@ -1490,30 +1490,63 @@ inline void append_mimi_sculpted_waist_bow(
         : base_vc;
 
     // 1. Keep the underlying SDF body mesh 100% pure porcelain skin (uv.x = 1.0, kSkin)!
-    //    Disable fishnets below y = 0.985f (uv.y = 0.95) and apply a delicate warm contact-shadow
-    //    AO band immediately beneath the tube-top edges and skirt waistband top (1.046).
-    const float y_bot_ao = clamp_val(mp.tube_bot_y, 1.055f, 1.140f);
-    const float y_top_ao = clamp_val(mp.tube_top_y, y_bot_ao + 0.040f, 1.275f);
+    const float y_bot_ao = clamp_val(mp.tube_bot_y, 0.960f, 1.220f);
+    const float y_top_ao = clamp_val(mp.tube_top_y, y_bot_ao + 0.030f, 1.360f);
+    for (std::size_t vi = 0; vi < base_vc; ++vi) {
+        auto& v = m.vertices[vi];
+        if (v.uv.x > 0.5f && v.uv.x <= 1.5f) {
+            v.color = kSkin;
+        }
+    }
+
+    // 1b. Dynamic One-Sided Tube-Top Compression (`tube_top_rim` AboveOnly + `tube_bot_rim` BelowOnly),
+    //     synced live to `tube_top_y` / `tube_bot_y` BEFORE disabling lower-body fishnets!
+    std::vector<skin_comp::CompressionBandDef> dyn_bands(ctx.compression_bands.begin(), ctx.compression_bands.end());
+    for (auto& b : dyn_bands) {
+        if (b.key == "tube_top_rim") b.center_y = y_top_ao;
+        else if (b.key == "tube_bot_rim") b.center_y = y_bot_ao;
+    }
+    if (!dyn_bands.empty() && ctx.compression.enabled) {
+        (void)skin_comp::apply_skin_compression_to_range(
+            m, 0u, torso_legs_end, dyn_bands, ctx.compression, gp);
+    }
+
+    // 1c. Subtle directional contact-shadow AO synced with active tube-top edges + skirt waistband (1.046),
+    //     then disable legacy bunny fishnets on lower body (y < 0.985f -> pure bare porcelain legs!).
+    skin_comp::ResolvedBandParams rb_top{}, rb_bot{};
+    const bool on_top = ctx.compression.enabled && ctx.compression.find_resolved_band(dyn_bands, "tube_top_rim", rb_top);
+    const bool on_bot = ctx.compression.enabled && ctx.compression.find_resolved_band(dyn_bands, "tube_bot_rim", rb_bot);
     for (std::size_t vi = 0; vi < base_vc; ++vi) {
         auto& v = m.vertices[vi];
         if (v.uv.x > 0.5f && v.uv.x <= 1.5f) {
             const float y = v.pos.y;
-            v.color = kSkin;
             if (vi < torso_legs_end && y < 0.985f) {
                 v.uv = {1.0f, 0.95f}; // Pure bare porcelain legs & hips (zero fishnets)
             } else if (v.uv.y < 0.45f) {
-                const float ao_top = bunny_sdf::smoothstep_f(y_top_ao + 0.014f, y_top_ao, y)
-                                   * bunny_sdf::smoothstep_f(y_top_ao - 0.012f, y_top_ao - 0.001f, y);
-                const float ao_bot = bunny_sdf::smoothstep_f(y_bot_ao - 0.015f, y_bot_ao, y)
-                                   * bunny_sdf::smoothstep_f(y_bot_ao + 0.012f, y_bot_ao + 0.001f, y);
+                float ao_top = 0.0f;
+                if (on_top) {
+                    const float s = y - y_top_ao;
+                    const bool ok = (rb_top.side == skin_comp::SquishSide::Both)
+                        || (rb_top.side == skin_comp::SquishSide::AboveOnly && s >= 0.0f)
+                        || (rb_top.side == skin_comp::SquishSide::BelowOnly && s <= 0.0f);
+                    if (ok) ao_top = bunny_sdf::smoothstep_f(0.014f, 0.0f, std::fabs(s));
+                }
+                float ao_bot = 0.0f;
+                if (on_bot) {
+                    const float s = y - y_bot_ao;
+                    const bool ok = (rb_bot.side == skin_comp::SquishSide::Both)
+                        || (rb_bot.side == skin_comp::SquishSide::AboveOnly && s >= 0.0f)
+                        || (rb_bot.side == skin_comp::SquishSide::BelowOnly && s <= 0.0f);
+                    if (ok) ao_bot = bunny_sdf::smoothstep_f(0.014f, 0.0f, std::fabs(s));
+                }
                 const float ao_wst = bunny_sdf::smoothstep_f(1.058f, 1.046f, y)
                                    * bunny_sdf::smoothstep_f(1.036f, 1.045f, y);
-                const float ao = clamp_val(std::fmax(ao_top, std::fmax(ao_bot, ao_wst * 0.85f)), 0.0f, 1.0f);
+                const float ao = clamp_val(std::fmax(ao_top * 0.85f, std::fmax(ao_bot * 0.85f, ao_wst * 0.80f)), 0.0f, 1.0f);
                 if (ao > 0.001f) {
                     v.color = {
-                        lerp_f(kSkin.x, kSkin.x * 0.89f, ao),
-                        lerp_f(kSkin.y, kSkin.y * 0.82f, ao),
-                        lerp_f(kSkin.z, kSkin.z * 0.81f, ao),
+                        lerp_f(v.color.x, v.color.x * 0.90f, ao),
+                        lerp_f(v.color.y, v.color.y * 0.83f, ao),
+                        lerp_f(v.color.z, v.color.z * 0.82f, ao),
                         1.0f
                     };
                 }

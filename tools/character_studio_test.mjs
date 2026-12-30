@@ -501,6 +501,22 @@ try {
   const bufMimiSide = await captureViewportPng(page, 'mimi_04_side_closeup.png');
   assertBuffersDistinct(bufMimi3Q, bufMimiSide, 'Mimi 3/4 vs Side Close-Up');
 
+  // Mimi AboveOnly Tube-Top Rim Squish Close-Up
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('chest');
+    window.gpStudio.setCompression({
+      enabled: true,
+      global_strength: 1.6,
+      bands: { tube_top_rim: { enabled: true, strength: 1.4, side: 'above' } },
+    });
+  });
+  await waitFrames(page, 5);
+  const bufMimiAboveOnly = await captureViewportPng(page, 'mimi_06_tube_top_above_only.png');
+  assertBuffersDistinct(bufMimiFrontClose, bufMimiAboveOnly, 'Mimi Front vs Tube-Top AboveOnly Close-Up');
+  await page.evaluate(() => {
+    window.gpStudio.resetCompression();
+  });
+
   await page.evaluate(() => {
     window.gpStudio.setCameraPreset('back');
     window.gpStudio.zoom(-3.8);
@@ -764,19 +780,78 @@ try {
   const bufComp2x = await captureViewportPng(page, 'comp_03_lilith_high_2x.png');
   assertBuffersDistinct(bufComp1x, bufComp2x, 'Skin Compression ON (1.0x) vs HIGH (2.0x)');
 
-  // Verify Compression appears in C++/JSON export and resets cleanly!
+  // Verify Compression side/width/span controls, AboveOnly vs Both mode, and Tight vs Wide range!
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('full');
+    window.gpStudio.zoom(-5.2);
+    window.gpStudio.pan(0, -45);
+    window.gpStudio.setCompression({
+      enabled: true,
+      global_strength: 1.5,
+      bands: {
+        stocking_cuff: { enabled: true, strength: 1.4, side: 'above', half_band_w_scale: 1.0, bulge_span_scale: 1.0 },
+      },
+    });
+  });
+  await waitFrames(page, 5);
+  const bufLilithAbove = await captureViewportPng(page, 'comp_04_lilith_above_only.png');
+
+  await page.evaluate(() => {
+    window.gpStudio.setCompression({
+      enabled: true,
+      global_strength: 1.5,
+      bands: {
+        stocking_cuff: { enabled: true, strength: 1.4, side: 'both', half_band_w_scale: 1.0, bulge_span_scale: 1.0 },
+      },
+    });
+  });
+  await waitFrames(page, 5);
+  const bufLilithBoth = await captureViewportPng(page, 'comp_05_lilith_both_mode.png');
+  assertBuffersDistinct(bufLilithAbove, bufLilithBoth, 'Lilith stocking_cuff AboveOnly vs Both');
+
+  await page.evaluate(() => {
+    window.gpStudio.setCompression({
+      enabled: true,
+      global_strength: 1.5,
+      bands: {
+        stocking_cuff: { enabled: true, strength: 1.5, side: 'above', half_band_w_scale: 0.45, bulge_span_scale: 0.35 },
+      },
+    });
+  });
+  await waitFrames(page, 5);
+  const bufLilithTight = await captureViewportPng(page, 'comp_06_lilith_tight_span.png');
+
+  await page.evaluate(() => {
+    window.gpStudio.setCompression({
+      enabled: true,
+      global_strength: 1.5,
+      bands: {
+        stocking_cuff: { enabled: true, strength: 1.5, side: 'above', half_band_w_scale: 2.0, bulge_span_scale: 3.0 },
+      },
+    });
+  });
+  await waitFrames(page, 5);
+  const bufLilithWide = await captureViewportPng(page, 'comp_07_lilith_wide_span.png');
+  assertBuffersDistinct(bufLilithTight, bufLilithWide, 'Lilith stocking_cuff Tight vs Wide bulge_span');
+
+  // Verify Compression side/width/span appear in C++/JSON export & DOM controls and reset cleanly!
   const compExportCheck = await page.evaluate(() => {
     const cpp = window.gpStudio.exportCpp();
     const js = JSON.parse(window.gpStudio.exportJson());
-    return { cpp, js };
+    const hasSideBtn = Boolean(document.getElementById('btn-comp-side-stocking_cuff-above'));
+    const hasWidthSl = Boolean(document.getElementById('slider-comp-width-stocking_cuff'));
+    const hasSpanSl  = Boolean(document.getElementById('slider-comp-span-stocking_cuff'));
+    return { cpp, js, hasSideBtn, hasWidthSl, hasSpanSl };
   });
-  if (!compExportCheck.cpp.includes('global_strength=2.00f') ||
-      Math.abs((compExportCheck.js.compression?.global_strength ?? 0) - 2.0) > 1e-3) {
-    throw new Error('Skin Compression export check failed: ' + compExportCheck.cpp);
+  if (!compExportCheck.hasSideBtn || !compExportCheck.hasWidthSl || !compExportCheck.hasSpanSl ||
+      !compExportCheck.cpp.includes('SquishSide::AboveOnly') ||
+      !compExportCheck.cpp.includes('3.00f') ||
+      Math.abs((compExportCheck.js.compression?.bands?.stocking_cuff?.bulge_span_scale ?? 0) - 3.0) > 1e-3) {
+    throw new Error('Skin Compression range/direction export check failed: ' + compExportCheck.cpp);
   }
   await page.evaluate(() => window.gpStudio.resetCompression());
   await waitFrames(page, 3);
-  console.log('[studio-e2e] 11. Captured Lilith (front, 3/4, open-back) + NextGen Face Front/3Q/Profile + Skin Compression OFF/1x/2x');
+  console.log('[studio-e2e] 11. Captured Lilith (front, 3/4, open-back) + NextGen Face + Compression OFF/1x/2x + AboveOnly vs Both + Tight vs Wide');
 
   await page.evaluate(() => window.gpStudio.reset());
   await waitFrames(page, 3);
@@ -835,14 +910,51 @@ try {
       hasWaistSlider: Boolean(document.getElementById('slider-comp-band-waist_cord')),
       hasThighSlider: Boolean(document.getElementById('slider-comp-band-thigh_garter_cords')),
       hasArmSlider: Boolean(document.getElementById('slider-comp-band-arm_cords')),
+      hasBandeauTopSlider: Boolean(document.getElementById('slider-custom-bandeau_top_y')),
+      hasBandeauTopBand: Boolean(document.getElementById('btn-comp-side-bandeau_top-above')),
     };
   });
   if (vesperaAudit.id !== 'nocturne_cord' || vesperaAudit.verts < 14000 ||
-      vesperaAudit.customLen !== 6 || vesperaAudit.bandCount !== 7 ||
-      !vesperaAudit.hasWaistSlider || !vesperaAudit.hasThighSlider || !vesperaAudit.hasArmSlider) {
+      vesperaAudit.customLen !== 8 || vesperaAudit.bandCount !== 9 ||
+      !vesperaAudit.hasWaistSlider || !vesperaAudit.hasThighSlider || !vesperaAudit.hasArmSlider ||
+      !vesperaAudit.hasBandeauTopSlider || !vesperaAudit.hasBandeauTopBand) {
     throw new Error('Vespera (nocturne_cord) Studio audit failed: ' + JSON.stringify(vesperaAudit));
   }
   const bufVesperaFull = await captureViewportPng(page, 'vespera_01_full_front.png');
+
+  // Vespera Hips + Bare Legs Close-Up: OFF vs ON (confirming zero unexplained bare-leg indentations & aligned cords!)
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('full');
+    window.gpStudio.zoom(-6.0);
+    window.gpStudio.pan(0, -48);
+    window.gpStudio.setCompression({ enabled: false, global_strength: 1.0 });
+  });
+  await waitFrames(page, 5);
+  const bufVespLegsOff = await captureViewportPng(page, 'vespera_06_legs_off.png');
+
+  await page.evaluate(() => {
+    window.gpStudio.setCompression({ enabled: true, global_strength: 1.0 });
+  });
+  await waitFrames(page, 5);
+  const bufVespLegsOn = await captureViewportPng(page, 'vespera_07_legs_on.png');
+  assertBuffersDistinct(bufVespLegsOff, bufVespLegsOn, 'Vespera Legs OFF vs ON');
+
+  // Vespera adjustable bandeau_top_y + AboveOnly top-rim squish close-up
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('chest');
+    window.gpStudio.setCustom({ bandeau_top_y: 1.248, bandeau_bot_y: 1.148 });
+    window.gpStudio.setCompression({
+      enabled: true,
+      global_strength: 1.5,
+      bands: { bandeau_top: { enabled: true, strength: 1.4, side: 'above' } },
+    });
+  });
+  await waitFrames(page, 5);
+  const bufVespBandeau = await captureViewportPng(page, 'vespera_08_bandeau_above_only.png');
+  await page.evaluate(() => {
+    window.gpStudio.resetCustom();
+    window.gpStudio.resetCompression();
+  });
 
   // Waist + Thigh Cords Close-Up: OFF vs ON (1.0x) vs HIGH (1.8x)
   await page.evaluate(() => {

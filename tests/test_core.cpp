@@ -6049,8 +6049,8 @@ TEST_CASE("Part 5 Showcase Characters: Vespera (nocturne_cord) & Shiden Empress 
         REQUIRE(vspec != nullptr);
         CHECK(CharacterRegistry::find("Vespera") == vspec);
         CHECK(vspec->default_face_gen == 1u);
-        CHECK(vspec->custom_params.size() == 6u);
-        CHECK(vspec->compression_bands.size() == 7u);
+        CHECK(vspec->custom_params.size() == 8u);
+        CHECK(vspec->compression_bands.size() == 9u);
 
         const bunny_sdf::CharacterGeomParams dg{};
         auto make_vctx = [&](bool comp_on, float gstr,
@@ -6253,6 +6253,311 @@ TEST_CASE("Part 5 Showcase Characters: Vespera (nocturne_cord) & Shiden Empress 
             ctrl.apply_pose_preset(p, nullptr);
             validate_mesh_clean(ctrl.posed_mesh());
         }
+    }
+}
+
+TEST_CASE("Follow-up Fix: SquishSide One-Sided Compression, Range Overrides, Zero Phantom Leg AO, Vespera Bandeau & Mimi Sync") {
+    using namespace gp::app;
+
+    // 1. Analytic `SquishSide::AboveOnly` & `SquishSide::BelowOnly`: strictly zero on covered side!
+    {
+        for (float s_cov : {-0.0001f, -0.004f, -0.015f, -0.035f, -0.08f}) {
+            float d = 1.0f, ao = 1.0f;
+            skin_comp::detail::eval_squish_profile(
+                s_cov, 0.012f, 0.026f, 0.0045f, 0.45f, 0.40f, d, ao, skin_comp::SquishSide::AboveOnly);
+            CHECK(d == 0.0f);
+            CHECK(ao == 0.0f);
+        }
+        float d_rim = 0.0f, ao_rim = 0.0f, d_bulge = 0.0f, ao_bulge = 0.0f, d_far = 0.0f, ao_far = 0.0f;
+        skin_comp::detail::eval_squish_profile(0.005f, 0.012f, 0.026f, 0.0045f, 0.45f, 0.40f, d_rim,   ao_rim,   skin_comp::SquishSide::AboveOnly);
+        skin_comp::detail::eval_squish_profile(0.022f, 0.012f, 0.026f, 0.0045f, 0.45f, 0.40f, d_bulge, ao_bulge, skin_comp::SquishSide::AboveOnly);
+        skin_comp::detail::eval_squish_profile(0.060f, 0.012f, 0.026f, 0.0045f, 0.45f, 0.40f, d_far,   ao_far,   skin_comp::SquishSide::AboveOnly);
+        CHECK(d_rim < -0.0020f);
+        CHECK(ao_rim > 0.50f);
+        CHECK(d_bulge > 0.0008f);
+        CHECK(d_far == 0.0f);
+        CHECK(ao_far == 0.0f);
+
+        // Symmetric mirror for `BelowOnly`: strictly zero for all s >= 0!
+        for (float s_cov : {0.0f, 0.0001f, 0.005f, 0.020f, 0.050f}) {
+            float d = 1.0f, ao = 1.0f;
+            skin_comp::detail::eval_squish_profile(
+                s_cov, 0.012f, 0.026f, 0.0045f, 0.45f, 0.40f, d, ao, skin_comp::SquishSide::BelowOnly);
+            CHECK(d == 0.0f);
+            CHECK(ao == 0.0f);
+        }
+        float db_rim = 0.0f, aob_rim = 0.0f, db_bulge = 0.0f, aob_bulge = 0.0f;
+        skin_comp::detail::eval_squish_profile(-0.005f, 0.012f, 0.026f, 0.0045f, 0.45f, 0.40f, db_rim,   aob_rim,   skin_comp::SquishSide::BelowOnly);
+        skin_comp::detail::eval_squish_profile(-0.022f, 0.012f, 0.026f, 0.0045f, 0.45f, 0.40f, db_bulge, aob_bulge, skin_comp::SquishSide::BelowOnly);
+        CHECK(db_rim < -0.0020f);
+        CHECK(aob_rim > 0.50f);
+        CHECK(db_bulge > 0.0007f);
+    }
+
+    const bunny_sdf::CharacterGeomParams dg{};
+
+    // 2. Vespera (`nocturne_cord`): zero phantom bare-leg AO when disabled, exact thigh-cord Y alignment,
+    //    and adjustable bandeau_top_y / bandeau_bot_y dynamically moving one-sided compression bands!
+    {
+        const CharacterSpec* vspec = CharacterRegistry::find("nocturne_cord");
+        REQUIRE(vspec != nullptr);
+        REQUIRE(vspec->custom_params.size() == 8u);
+        REQUIRE(vspec->compression_bands.size() == 9u);
+
+        auto build_v = [&](bool on, float gs,
+                           std::span<const skin_comp::CompressionBandOverride> ovs = {},
+                           std::span<const CharacterCustomParamValue> cps = {}) {
+            CharacterBuildContext ctx{};
+            ctx.geom = &dg;
+            ctx.compression.enabled = on;
+            ctx.compression.global_strength = gs;
+            ctx.compression.overrides = ovs;
+            ctx.compression_bands = vspec->compression_bands;
+            ctx.custom_params = cps;
+            return vspec->build_mesh(ctx);
+        };
+
+        const MeshData v_off = build_v(false, 1.0f);
+        const MeshData v_on  = build_v(true,  1.0f);
+
+        // When compression is OFF, EVERY bare-leg / hip skin vertex (y < 0.88) has exact kMoonSkin color (zero phantom AO at 0.870!)
+        for (const auto& v : v_off.vertices) {
+            if (v.uv.x > 0.5f && v.uv.x <= 1.5f && v.pos.y < 0.88f) {
+                CHECK(v.color.x == doctest::Approx(nocturne_cord::detail::kMoonSkin.x));
+                CHECK(v.color.y == doctest::Approx(nocturne_cord::detail::kMoonSkin.y));
+                CHECK(v.color.z == doctest::Approx(nocturne_cord::detail::kMoonSkin.z));
+            }
+        }
+
+        // Verify Vespera's rendered black thigh garter cords exist tightly centered around y = 0.655 and y = 0.585 on BOTH legs!
+        std::size_t left_top_c = 0u, left_bot_c = 0u, right_top_c = 0u, right_bot_c = 0u;
+        for (const auto& v : v_on.vertices) {
+            if (v.uv.x > 3.5f && v.uv.x <= 4.5f && v.pos.y > 0.50f && v.pos.y < 0.72f) {
+                const bool is_r = (v.pos.x > 0.0f);
+                if (std::fabs(v.pos.y - 0.655f) < 0.008f) { if (is_r) ++right_top_c; else ++left_top_c; }
+                if (std::fabs(v.pos.y - 0.585f) < 0.008f) { if (is_r) ++right_bot_c; else ++left_bot_c; }
+            }
+        }
+        CHECK(left_top_c  > 60u);
+        CHECK(right_top_c > 60u);
+        CHECK(left_bot_c  > 60u);
+        CHECK(right_bot_c > 60u);
+
+        // Disabling thigh_garter_cords + hip_cord leaves ALL leg skin vertices (y < 0.80) bit-exact untouched!
+        const std::array<skin_comp::CompressionBandOverride, 2> no_legs = {{
+            {"thigh_garter_cords", false, 1.0f},
+            {"hip_cord", false, 1.0f},
+        }};
+        const MeshData v_nolegs = build_v(true, 1.0f, no_legs);
+        for (std::size_t i = 0; i < v_off.vertices.size(); ++i) {
+            const auto& v0 = v_off.vertices[i];
+            const auto& v1 = v_nolegs.vertices[i];
+            if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f && v0.pos.y < 0.80f) {
+                CHECK(gp::length(v1.pos - v0.pos) == 0.0f);
+                CHECK(v1.color.x == v0.color.x);
+                CHECK(v1.color.y == v0.color.y);
+                CHECK(v1.color.z == v0.color.z);
+            }
+        }
+
+        // Dynamic bandeau_top_y / bandeau_bot_y shift their corresponding AboveOnly / BelowOnly compression zones!
+        const std::array<skin_comp::CompressionBandOverride, 9> only_btop = {{
+            {"neck_cord", false, 1.0f}, {"upper_chest_cord", false, 1.0f},
+            {"bandeau_top", true, 1.4f, skin_comp::SquishSide::AboveOnly, true, 1.0f, 1.0f},
+            {"bandeau_bot", false, 1.0f}, {"rib_harness_cord", false, 1.0f},
+            {"waist_cord", false, 1.0f}, {"hip_cord", false, 1.0f},
+            {"thigh_garter_cords", false, 1.0f}, {"arm_cords", false, 1.0f},
+        }};
+        const std::array<CharacterCustomParamValue, 2> b_hi = {{
+            {"bandeau_top_y", 1.280f}, {"bandeau_bot_y", 1.120f},
+        }};
+        const MeshData v_bdef_off = build_v(false, 1.0f, only_btop);
+        const MeshData v_bdef_on  = build_v(true,  1.0f, only_btop);
+        const MeshData v_bhi_off  = build_v(false, 1.0f, only_btop, b_hi);
+        const MeshData v_bhi_on   = build_v(true,  1.0f, only_btop, b_hi);
+
+        auto centroid_y_disp = [](const MeshData& a, const MeshData& b, float& out_below_max) {
+            double wsum = 0.0, ysum = 0.0;
+            out_below_max = 0.0f;
+            for (std::size_t i = 0; i < a.vertices.size(); ++i) {
+                const auto& v0 = a.vertices[i];
+                if (v0.uv.x <= 0.5f || v0.uv.x > 1.5f) continue;
+                const float d = gp::length(b.vertices[i].pos - v0.pos);
+                if (d > 1e-5f) { wsum += d; ysum += d * v0.pos.y; }
+                if (v0.pos.y < 1.215f) out_below_max = std::fmax(out_below_max, d);
+            }
+            return (wsum > 1e-9) ? static_cast<float>(ysum / wsum) : 0.0f;
+        };
+        float below_def = 0.0f, below_hi = 0.0f;
+        const float cy_def = centroid_y_disp(v_bdef_off, v_bdef_on, below_def);
+        const float cy_hi  = centroid_y_disp(v_bhi_off,  v_bhi_on,  below_hi);
+        CHECK(below_def == 0.0f);         // AboveOnly leaves covered chest below 1.232 strictly untouched!
+        CHECK(below_hi  == 0.0f);         // And strictly untouched below 1.280 too!
+        CHECK(cy_hi - cy_def > 0.032f);   // Compression band moved cleanly upward with bandeau_top_y!
+        for (const auto& v : v_bhi_on.vertices) {
+            CHECK(std::isfinite(v.pos.x));
+            CHECK(std::isfinite(v.pos.y));
+            CHECK(std::isfinite(v.pos.z));
+            const float nl = gp::length(v.normal);
+            CHECK(nl >= 0.94f);
+            CHECK(nl <= 1.06f);
+        }
+    }
+
+    // 3. Lilith (`succubus_anomaly`): stocking_cuff AboveOnly, garter_straps default OFF (no phantom bare-thigh indent!),
+    //    and half_band_w_scale / bulge_span_scale accurately scale the vertical affected range!
+    {
+        const CharacterSpec* lspec = CharacterRegistry::find("succubus_anomaly");
+        REQUIRE(lspec != nullptr);
+        REQUIRE(lspec->compression_bands.size() == 5u);
+        CHECK(lspec->compression_bands[0].default_side == skin_comp::SquishSide::AboveOnly); // stocking_cuff
+        CHECK(lspec->compression_bands[1].default_enabled == false);                         // garter_straps
+        CHECK(lspec->compression_bands[2].default_side == skin_comp::SquishSide::AboveOnly); // corset_top
+
+        auto build_l = [&](bool on, float gs, std::span<const skin_comp::CompressionBandOverride> ovs = {}) {
+            CharacterBuildContext ctx{};
+            ctx.geom = &dg;
+            ctx.compression.enabled = on;
+            ctx.compression.global_strength = gs;
+            ctx.compression.overrides = ovs;
+            ctx.compression_bands = lspec->compression_bands;
+            return lspec->build_mesh(ctx);
+        };
+
+        const MeshData l_off = build_l(false, 1.0f);
+        const MeshData l_def = build_l(true,  1.0f);
+
+        // Bare upper thigh (y in [0.69, 0.78]) has ZERO unexplained indentation by default,
+        // AND covered stocking skin below cuff (y < 0.568) has ZERO displacement in AboveOnly mode!
+        float bare_upper_thigh_d = 0.0f, covered_below_cuff_d = 0.0f, above_cuff_d = 0.0f;
+        for (std::size_t i = 0; i < l_off.vertices.size(); ++i) {
+            const auto& v0 = l_off.vertices[i];
+            if (v0.uv.x <= 0.5f || v0.uv.x > 1.5f) continue;
+            const float d = gp::length(l_def.vertices[i].pos - v0.pos);
+            if (v0.pos.y >= 0.69f && v0.pos.y <= 0.78f) bare_upper_thigh_d = std::fmax(bare_upper_thigh_d, d);
+            if (v0.pos.y < 0.568f) covered_below_cuff_d = std::fmax(covered_below_cuff_d, d);
+            if (v0.pos.y >= 0.575f && v0.pos.y <= 0.640f) above_cuff_d = std::fmax(above_cuff_d, d);
+        }
+        CHECK(bare_upper_thigh_d == 0.0f);
+        CHECK(covered_below_cuff_d == 0.0f);
+        CHECK(above_cuff_d > 0.0018f);
+
+        // Disabling stocking_cuff leaves all leg skin (y < 0.80) bit-exact identical in position AND color!
+        const std::array<skin_comp::CompressionBandOverride, 1> no_cuff = {{{"stocking_cuff", false, 1.0f}}};
+        const MeshData l_nocuff = build_l(true, 1.0f, no_cuff);
+        for (std::size_t i = 0; i < l_off.vertices.size(); ++i) {
+            const auto& v0 = l_off.vertices[i];
+            const auto& v1 = l_nocuff.vertices[i];
+            if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f && v0.pos.y < 0.80f) {
+                CHECK(gp::length(v1.pos - v0.pos) == 0.0f);
+                CHECK(v1.color.x == v0.color.x);
+                CHECK(v1.color.y == v0.color.y);
+                CHECK(v1.color.z == v0.color.z);
+            }
+        }
+
+        // Tight (0.35x) vs Wide (2.5x/3.0x) half_band_w_scale & bulge_span_scale accurately scales affected Y span!
+        const std::array<skin_comp::CompressionBandOverride, 1> tight_ov = {{
+            {"stocking_cuff", true, 1.4f, skin_comp::SquishSide::AboveOnly, true, 0.40f, 0.35f},
+        }};
+        const std::array<skin_comp::CompressionBandOverride, 1> wide_ov = {{
+            {"stocking_cuff", true, 1.4f, skin_comp::SquishSide::AboveOnly, true, 2.20f, 3.00f},
+        }};
+        const MeshData l_tight = build_l(true, 1.0f, tight_ov);
+        const MeshData l_wide  = build_l(true, 1.0f, wide_ov);
+        auto leg_disp_span = [&](const MeshData& m_cmp) {
+            float ymin = 1e9f, ymax = -1e9f;
+            for (std::size_t i = 0; i < l_off.vertices.size(); ++i) {
+                const auto& v0 = l_off.vertices[i];
+                if (v0.uv.x <= 0.5f || v0.uv.x > 1.5f || v0.pos.y >= 0.80f) continue;
+                const auto& v1 = m_cmp.vertices[i];
+                CHECK(std::isfinite(v1.pos.x));
+                const float nl = gp::length(v1.normal);
+                CHECK(nl >= 0.94f);
+                CHECK(nl <= 1.06f);
+                if (gp::length(v1.pos - v0.pos) > 1e-4f) {
+                    ymin = std::fmin(ymin, v0.pos.y);
+                    ymax = std::fmax(ymax, v0.pos.y);
+                }
+            }
+            return (ymax > ymin) ? (ymax - ymin) : 0.0f;
+        };
+        const float sp_tight = leg_disp_span(l_tight);
+        const float sp_wide  = leg_disp_span(l_wide);
+        CHECK(sp_tight > 0.005f);
+        CHECK(sp_wide > sp_tight * 2.2f);
+    }
+
+    // 4. Mimi (`coser_neko_idol`) tube-top compression bands & AnimeBunnyGirl default SquishSide modes!
+    {
+        const CharacterSpec* mspec = CharacterRegistry::find("coser_neko_idol");
+        REQUIRE(mspec != nullptr);
+        REQUIRE(mspec->compression_bands.size() == 2u);
+        CHECK(mspec->compression_bands[0].default_side == skin_comp::SquishSide::AboveOnly);
+        CHECK(mspec->compression_bands[1].default_side == skin_comp::SquishSide::BelowOnly);
+
+        const std::array<skin_comp::CompressionBandOverride, 2> only_mtop = {{
+            {"tube_top_rim", true, 1.5f, skin_comp::SquishSide::AboveOnly, true, 1.0f, 1.0f},
+            {"tube_bot_rim", false, 1.0f},
+        }};
+        auto build_m = [&](bool on, float top_y) {
+            const std::array<CharacterCustomParamValue, 1> cps = {{{"tube_top_y", top_y}}};
+            CharacterBuildContext ctx{};
+            ctx.geom = &dg;
+            ctx.compression.enabled = on;
+            ctx.compression.global_strength = 1.0f;
+            ctx.compression.overrides = only_mtop;
+            ctx.compression_bands = mspec->compression_bands;
+            ctx.custom_params = cps;
+            return mspec->build_mesh(ctx);
+        };
+        const MeshData m_def_off = build_m(false, 1.210f);
+        const MeshData m_def_on  = build_m(true,  1.210f);
+        const MeshData m_hi_off  = build_m(false, 1.265f);
+        const MeshData m_hi_on   = build_m(true,  1.265f);
+        auto m_cy = [](const MeshData& a, const MeshData& b, float covered_y) {
+            double ws = 0.0, ys = 0.0;
+            float cov_max = 0.0f;
+            for (std::size_t i = 0; i < a.vertices.size(); ++i) {
+                const auto& v0 = a.vertices[i];
+                if (v0.uv.x <= 0.5f || v0.uv.x > 1.5f) continue;
+                const float d = gp::length(b.vertices[i].pos - v0.pos);
+                if (d > 1e-5f) { ws += d; ys += d * v0.pos.y; }
+                if (v0.pos.y < covered_y) cov_max = std::fmax(cov_max, d);
+            }
+            CHECK(cov_max == 0.0f);
+            return (ws > 1e-9) ? static_cast<float>(ys / ws) : 0.0f;
+        };
+        const float mcy_def = m_cy(m_def_off, m_def_on, 1.205f);
+        const float mcy_hi  = m_cy(m_hi_off,  m_hi_on,  1.260f);
+        CHECK(mcy_hi - mcy_def > 0.035f);
+
+        // AnimeBunnyGirl: bodysuit_top = AboveOnly, bodysuit_legs = BelowOnly, default_enabled = false!
+        const CharacterSpec* bspec = CharacterRegistry::find("anime_straight_drop");
+        REQUIRE(bspec != nullptr);
+        REQUIRE(bspec->compression_bands.size() == 2u);
+        CHECK(bspec->compression_bands[0].default_side == skin_comp::SquishSide::AboveOnly);
+        CHECK(bspec->compression_bands[0].default_enabled == false);
+        CHECK(bspec->compression_bands[1].default_side == skin_comp::SquishSide::BelowOnly);
+        CHECK(bspec->compression_bands[1].default_enabled == false);
+
+        // CharacterStudioController JSON round-trip for side + half_band_w_scale + bulge_span_scale!
+        CharacterStudioController ctrl;
+        ctrl.select_character("succubus_anomaly", nullptr);
+        ctrl.set_compression_params_json(
+            R"({"enabled":true,"global_strength":1.25,"bands":{"stocking_cuff":{"enabled":true,"strength":1.6,"side":"both","half_band_w_scale":1.8,"bulge_span_scale":2.4}}})",
+            nullptr);
+        const auto st = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
+        REQUIRE(!st.is_discarded());
+        const auto& sc = st["compression"]["bands"]["stocking_cuff"];
+        CHECK(sc["side"].get<std::string>() == "both");
+        CHECK(sc["half_band_w_scale"].get<float>() == doctest::Approx(1.8f));
+        CHECK(sc["bulge_span_scale"].get<float>() == doctest::Approx(2.4f));
+        ctrl.reset_compression(nullptr);
+        const auto st_rst = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
+        CHECK(st_rst["compression"]["bands"]["stocking_cuff"]["side"].get<std::string>() == "above");
+        CHECK(st_rst["compression"]["bands"]["stocking_cuff"]["half_band_w_scale"].get<float>() == doctest::Approx(1.0f));
+        CHECK(st_rst["compression"]["bands"]["stocking_cuff"]["bulge_span_scale"].get<float>() == doctest::Approx(1.0f));
     }
 }
 

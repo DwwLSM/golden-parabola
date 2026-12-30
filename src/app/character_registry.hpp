@@ -236,8 +236,10 @@ inline constexpr std::array<CharacterParamDef, 9> kSuccubusCustomParams = {{
     {"hair_length",     "Flowing Hair Length","Hair",                0.30f,   2.60f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
 }};
 
-inline constexpr std::array<CharacterParamDef, 6> kNocturneCordCustomParams = {{
+inline constexpr std::array<CharacterParamDef, 8> kNocturneCordCustomParams = {{
     {"cord_thickness",  "Black Cord Thickness", "Cord Harness",         0.40f, 2.60f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"bandeau_top_y",   "Bandeau Top Y",        "Minimal Coverage",     1.060f, 1.340f, 0.002f, 1.232f, "m", CharacterParamKind::Float},
+    {"bandeau_bot_y",   "Bandeau Bottom Y",     "Minimal Coverage",     0.980f, 1.260f, 0.002f, 1.148f, "m", CharacterParamKind::Float},
     {"horn_scale",      "Obsidian Horn Scale",  "Supernatural Anatomy", 0.00f, 4.00f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
     {"wing_scale",      "Bat Wing Scale",       "Supernatural Anatomy", 0.00f, 4.00f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
     {"wing_spread",     "Wing Fold / Spread",   "Supernatural Anatomy", 0.00f, 2.20f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
@@ -260,55 +262,66 @@ inline constexpr std::array<CharacterParamDef, 7> kShidenCustomParams = {{
 // =============================================================================
 inline constexpr std::array<skin_comp::CompressionBandDef, 2> kAnimeBunnyCompressionBands = {{
     {"bodysuit_top",  "Bodysuit Neckline Rim", skin_comp::BandRegion::BodysuitTopCut,
-     1.22f, -1.0f, 0.010f, 0.024f, 0.0036f, 0.44f, 0.28f, 0.080f, 0.0f, kPi + 1.0f, false, false, 1.0f},
+     1.22f, -1.0f, 0.010f, 0.024f, 0.0036f, 0.44f, 0.28f, 0.080f, 0.0f, kPi + 1.0f, false, false, 1.0f, skin_comp::SquishSide::AboveOnly},
     {"bodysuit_legs", "Bodysuit High-Cut Legs", skin_comp::BandRegion::BodysuitLegCut,
-     0.82f, -1.0f, 0.010f, 0.024f, 0.0038f, 0.36f, 0.42f, 0.085f, 0.0f, kPi + 1.0f, false, false, 1.0f},
+     0.82f, -1.0f, 0.010f, 0.024f, 0.0038f, 0.36f, 0.42f, 0.085f, 0.0f, kPi + 1.0f, false, false, 1.0f, skin_comp::SquishSide::BelowOnly},
+}};
+
+inline constexpr std::array<skin_comp::CompressionBandDef, 2> kMimiCompressionBands = {{
+    {"tube_top_rim", "Tube-Top Upper Rim", skin_comp::BandRegion::TorsoY,
+     1.210f, -1.0f, 0.010f, 0.026f, 0.0038f, 0.46f, 0.30f, 0.085f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::AboveOnly},
+    {"tube_bot_rim", "Tube-Top Lower Rim", skin_comp::BandRegion::TorsoY,
+     1.110f, -1.0f, 0.010f, 0.024f, 0.0034f, 0.30f, 0.44f, 0.080f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::BelowOnly},
 }};
 
 inline constexpr std::array<skin_comp::CompressionBandDef, 2> kKurenaiCompressionBands = {{
     {"obi_waist", "Obi Sash Waist Rim", skin_comp::BandRegion::TorsoY,
-     1.016f, -1.0f, 0.044f, 0.032f, 0.0044f, 0.44f, 0.42f, 0.090f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+     1.016f, -1.0f, 0.044f, 0.032f, 0.0044f, 0.44f, 0.42f, 0.090f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
     {"armbands",  "Upper Armbands",     skin_comp::BandRegion::BothArmsY,
-     1.258f, -1.0f, 0.014f, 0.022f, 0.0034f, 0.40f, 0.38f, 0.080f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+     1.258f, -1.0f, 0.014f, 0.022f, 0.0034f, 0.40f, 0.38f, 0.080f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
 }};
 
 inline constexpr std::array<skin_comp::CompressionBandDef, 5> kSuccubusCompressionBands = {{
     {"stocking_cuff",    "Thigh-High Stocking Cuffs", skin_comp::BandRegion::BothLegsY,
-     0.597f, 0.573f, 0.011f, 0.032f, 0.0048f, 0.46f, 0.34f, 0.100f, 0.0f, kPi + 1.0f, false, true, 1.0f},
-    {"garter_straps",    "Garter Straps",             skin_comp::BandRegion::BothLegsY,
-     0.735f, 0.720f, 0.009f, 0.022f, 0.0030f, 0.38f, 0.36f, 0.075f, 1.10f, 0.95f, false, true, 1.0f},
+     0.597f, 0.573f, 0.010f, 0.026f, 0.0048f, 0.46f, 0.34f, 0.100f, 0.0f, kPi + 1.0f, false, true,  1.0f, skin_comp::SquishSide::AboveOnly},
+    {"garter_straps",    "Garter Straps (Optional)",  skin_comp::BandRegion::BothLegsY,
+     0.735f, 0.720f, 0.007f, 0.016f, 0.0028f, 0.38f, 0.36f, 0.075f, 1.10f, 0.95f,     false, false, 1.0f, skin_comp::SquishSide::Both},
     {"corset_top",       "Corset Top Rim",            skin_comp::BandRegion::TorsoY,
-     1.248f, -1.0f,  0.011f, 0.026f, 0.0034f, 0.44f, 0.28f, 0.080f, 0.0f, 1.35f, false, true, 1.0f},
+     1.248f, -1.0f,  0.010f, 0.024f, 0.0034f, 0.44f, 0.28f, 0.080f, 0.0f, 1.35f,      false, true,  1.0f, skin_comp::SquishSide::AboveOnly},
     {"corset_waist",     "Corset Waist Belt",         skin_comp::BandRegion::TorsoY,
-     0.968f, -1.0f,  0.018f, 0.030f, 0.0048f, 0.42f, 0.44f, 0.095f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+     0.968f, -1.0f,  0.018f, 0.030f, 0.0048f, 0.42f, 0.44f, 0.095f, 0.0f, kPi + 1.0f, false, true,  1.0f, skin_comp::SquishSide::Both},
     {"side_back_straps", "Side-Waist & Back Straps",  skin_comp::BandRegion::TorsoY,
-     1.046f, -1.0f,  0.013f, 0.024f, 0.0035f, 0.38f, 0.38f, 0.085f, 1.95f, 1.25f, true, true, 1.0f},
+     1.046f, -1.0f,  0.013f, 0.024f, 0.0035f, 0.38f, 0.38f, 0.085f, 1.95f, 1.25f,     true,  true,  1.0f, skin_comp::SquishSide::Both},
 }};
 
-inline constexpr std::array<skin_comp::CompressionBandDef, 7> kNocturneCordCompressionBands = {{
+inline constexpr std::array<skin_comp::CompressionBandDef, 9> kNocturneCordCompressionBands = {{
     {"neck_cord",          "Neck Choker Cord",        skin_comp::BandRegion::TorsoY,
-     1.386f, -1.0f,  0.009f, 0.020f, 0.0036f, 0.38f, 0.38f, 0.110f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+     1.386f, -1.0f,  0.009f,  0.020f, 0.0036f, 0.38f, 0.38f, 0.110f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
     {"upper_chest_cord",   "Upper Chest Harness Cord", skin_comp::BandRegion::TorsoXCross,
-     1.288f,  0.055f, 0.009f, 0.024f, 0.0044f, 0.44f, 0.42f, 0.115f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+     1.288f,  0.055f, 0.009f, 0.022f, 0.0044f, 0.44f, 0.42f, 0.115f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
+    {"bandeau_top",        "Bandeau Top Rim",         skin_comp::BandRegion::TorsoY,
+     1.232f, -1.0f,  0.009f,  0.024f, 0.0036f, 0.44f, 0.28f, 0.085f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::AboveOnly},
+    {"bandeau_bot",        "Bandeau Bottom Rim",      skin_comp::BandRegion::TorsoY,
+     1.148f, -1.0f,  0.009f,  0.022f, 0.0032f, 0.28f, 0.42f, 0.080f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::BelowOnly},
     {"rib_harness_cord",   "Ribcage Diamond Cord",    skin_comp::BandRegion::TorsoXCross,
-     1.110f,  0.068f, 0.010f, 0.026f, 0.0048f, 0.46f, 0.44f, 0.120f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+     1.110f,  0.068f, 0.009f, 0.022f, 0.0048f, 0.46f, 0.44f, 0.120f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
     {"waist_cord",         "Waist Cinch Cord",        skin_comp::BandRegion::TorsoY,
-     1.008f, -1.0f,  0.013f, 0.032f, 0.0054f, 0.48f, 0.46f, 0.125f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+     1.008f, -1.0f,  0.010f,  0.024f, 0.0054f, 0.48f, 0.46f, 0.125f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
     {"hip_cord",           "Hip Strap Cord",          skin_comp::BandRegion::TorsoY,
-     0.888f, -1.0f,  0.013f, 0.030f, 0.0052f, 0.46f, 0.44f, 0.120f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+     0.888f, -1.0f,  0.010f,  0.022f, 0.0052f, 0.46f, 0.44f, 0.120f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
     {"thigh_garter_cords", "Thigh Garter Cords",      skin_comp::BandRegion::BothLegsDualY,
-     0.655f,  0.585f, 0.014f, 0.030f, 0.0055f, 0.48f, 0.44f, 0.130f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+     0.655f,  0.585f, 0.0085f, 0.018f, 0.0052f, 0.46f, 0.42f, 0.125f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
     {"arm_cords",          "Arm Wrap Cords",          skin_comp::BandRegion::BothArmsDualY,
-     1.242f,  1.045f, 0.009f, 0.022f, 0.0038f, 0.42f, 0.40f, 0.110f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+     1.242f,  1.045f, 0.009f, 0.020f, 0.0038f, 0.42f, 0.40f, 0.110f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
 }};
 
 inline constexpr std::array<skin_comp::CompressionBandDef, 3> kShidenCompressionBands = {{
     {"obi_waist_rim", "Obi Waist Rim",           skin_comp::BandRegion::TorsoY,
-     0.990f, -1.0f, 0.052f, 0.032f, 0.0044f, 0.44f, 0.40f, 0.095f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+     0.990f, -1.0f, 0.052f, 0.032f, 0.0044f, 0.44f, 0.40f, 0.095f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
     {"collar_rim",    "High Collar Rim",         skin_comp::BandRegion::TorsoY,
-     1.388f, -1.0f, 0.014f, 0.020f, 0.0030f, 0.34f, 0.36f, 0.085f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+     1.388f, -1.0f, 0.014f, 0.020f, 0.0030f, 0.34f, 0.36f, 0.085f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
     {"sleeve_cuff",   "Fitted Sleeve Wrist Cuff", skin_comp::BandRegion::BothArmsY,
-     0.968f, -1.0f, 0.014f, 0.022f, 0.0032f, 0.40f, 0.32f, 0.085f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+     0.968f, -1.0f, 0.014f, 0.022f, 0.0032f, 0.40f, 0.32f, 0.085f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both},
 }};
 
 [[nodiscard]] constexpr bunny_sdf::CharacterGeomParams make_kurenai_default_geom() noexcept {
@@ -607,7 +620,9 @@ inline constexpr std::array<CharacterSpec, 16> kCharacterRegistry = {{
         rhi::CharacterShaderParams{},
         &comic_con_cosers::build_coser_neko_idol,
         0,
-        kMimiCustomParams
+        kMimiCustomParams,
+        0,
+        kMimiCompressionBands
     },
     {
         "kurenai_kunoichi",
@@ -752,6 +767,9 @@ struct CharacterRegistry {
                 {"label", b.label},
                 {"default_enabled", b.default_enabled},
                 {"default_strength", b.default_strength},
+                {"default_side", skin_comp::squish_side_name(b.default_side)},
+                {"half_band_w_mm", b.half_band_w * 1000.0f},
+                {"bulge_span_mm", b.bulge_span * 1000.0f},
                 {"depth_mm", b.depth_m * 1000.0f}
             });
         }

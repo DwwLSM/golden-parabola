@@ -275,7 +275,7 @@
     .param-row.comp-row input[type="range"].param-slider { accent-color: #ff88b2; }
     .comp-band-box {
       padding: 6px 8px; border-radius: 7px; background: rgba(12, 16, 24, 0.48);
-      border: 1px solid rgba(164, 184, 218, 0.12); display: flex; flex-direction: column; gap: 4px;
+      border: 1px solid rgba(164, 184, 218, 0.12); display: flex; flex-direction: column; gap: 5px;
     }
     .comp-band-head {
       display: flex; align-items: center; justify-content: space-between; gap: 6px;
@@ -286,6 +286,32 @@
     }
     .comp-band-box.modified .comp-band-label { color: var(--gold); }
     .comp-band-box.modified .param-diff-btn { display: inline-flex; }
+    .comp-side-row {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+    }
+    .comp-side-btn {
+      border: 1px solid rgba(164, 184, 218, 0.18); background: rgba(20, 26, 39, 0.72);
+      color: var(--text-dim); border-radius: 5px; padding: 3px 4px;
+      font-size: 10px; font-weight: 700; cursor: pointer; transition: all 0.1s ease;
+    }
+    .comp-side-btn:hover:not(:disabled) { background: rgba(34, 44, 66, 0.88); color: #eaf2ff; }
+    .comp-side-btn.active {
+      background: rgba(255, 136, 178, 0.22); border-color: #ff88b2; color: #ffd4e5;
+    }
+    .comp-side-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    .comp-subgrid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+    }
+    .comp-subctrl {
+      display: flex; flex-direction: column; gap: 2px;
+    }
+    .comp-subhead {
+      display: flex; align-items: center; justify-content: space-between; gap: 4px;
+      font-size: 10px; color: var(--text-dim); font-family: var(--mono);
+    }
+    .comp-subhead input.param-val-input {
+      width: 46px; font-size: 10px; padding: 1px 4px;
+    }
     .pose-subhead {
       font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
       color: var(--text-dim); padding-top: 6px; margin-top: 2px;
@@ -929,7 +955,11 @@
         const d = state.compressionDefaults.bands[key];
         const c = state.compression.bands[key];
         if (!d || !c) return false;
-        return (Boolean(c.enabled) !== Boolean(d.enabled)) || (Math.abs(Number(c.strength) - Number(d.strength)) > 1e-4);
+        return (Boolean(c.enabled) !== Boolean(d.enabled))
+          || (Math.abs(Number(c.strength) - Number(d.strength)) > 1e-4)
+          || (String(c.side || 'both') !== String(d.side || 'both'))
+          || (Math.abs(Number(c.half_band_w_scale ?? 1.0) - Number(d.half_band_w_scale ?? 1.0)) > 1e-4)
+          || (Math.abs(Number(c.bulge_span_scale ?? 1.0) - Number(d.bulge_span_scale ?? 1.0)) > 1e-4);
       }
       const cur = state[domain][key];
       const def = (domain === 'geom' ? state.geomDefaults : SHADER_DEFAULTS)[key];
@@ -1105,10 +1135,12 @@
             if (bRef.diffBtn) {
               const d = state.compressionDefaults.bands[def.key];
               const c = state.compression.bands[def.key];
-              const dTxt = `${d.enabled ? 'ON' : 'OFF'} ${Number(d.strength).toFixed(2)}x`;
-              const cTxt = `${c.enabled ? 'ON' : 'OFF'} ${Number(c.strength).toFixed(2)}x`;
+              const sideLabel = (s) => (s === 'above' ? '↑' : (s === 'below' ? '↓' : '↕'));
+              const dTxt = `${d.enabled ? 'ON' : 'OFF'} ${Number(d.strength).toFixed(2)}x ${sideLabel(d.side)} W${Number(d.half_band_w_scale).toFixed(2)} R${Number(d.bulge_span_scale).toFixed(2)}`;
+              const cTxt = `${c.enabled ? 'ON' : 'OFF'} ${Number(c.strength).toFixed(2)}x ${sideLabel(c.side)} W${Number(c.half_band_w_scale).toFixed(2)} R${Number(c.bulge_span_scale).toFixed(2)}`;
               bRef.diffBtn.innerHTML =
                 `<span>${dTxt}</span><span class="diff-arrow">&rarr;</span><span class="diff-cur">${cTxt}</span><span class="diff-reset">&#8634;</span>`;
+              bRef.diffBtn.title = `Click to reset ${def.key} to default`;
             }
           }
         }
@@ -1174,11 +1206,30 @@
         const bRef = compressionControlRefs.get(def.key);
         const bVal = state.compression.bands[def.key];
         if (bRef && bVal) {
+          const dis = !state.compression.enabled || !bVal.enabled;
           bRef.checkbox.checked = Boolean(bVal.enabled);
           bRef.slider.value = String(bVal.strength);
           bRef.num.value = Number(bVal.strength).toFixed(2);
-          bRef.slider.disabled = !state.compression.enabled || !bVal.enabled;
-          bRef.num.disabled = !state.compression.enabled || !bVal.enabled;
+          bRef.slider.disabled = dis;
+          bRef.num.disabled = dis;
+          if (bRef.sideBtns) {
+            for (const btn of bRef.sideBtns) {
+              btn.classList.toggle('active', btn.dataset.compSide === String(bVal.side || 'both'));
+              btn.disabled = dis;
+            }
+          }
+          if (bRef.wSlider && bRef.wNum) {
+            bRef.wSlider.value = String(bVal.half_band_w_scale);
+            bRef.wNum.value = Number(bVal.half_band_w_scale).toFixed(2);
+            bRef.wSlider.disabled = dis;
+            bRef.wNum.disabled = dis;
+          }
+          if (bRef.spSlider && bRef.spNum) {
+            bRef.spSlider.value = String(bVal.bulge_span_scale);
+            bRef.spNum.value = Number(bVal.bulge_span_scale).toFixed(2);
+            bRef.spSlider.disabled = dis;
+            bRef.spNum.disabled = dis;
+          }
         }
       }
       // Sync top toggles & debug mode buttons
@@ -1308,14 +1359,21 @@
       }
 
       for (const def of arr) {
+        const defSide = String(def.default_side || 'both');
         state.compressionDefaults.bands[def.key] = {
           enabled: Boolean(def.default_enabled),
           strength: Number(def.default_strength ?? 1.0),
+          side: defSide,
+          half_band_w_scale: 1.0,
+          bulge_span_scale: 1.0,
         };
         const curBand = (currentValues && currentValues.bands && currentValues.bands[def.key]) || null;
         state.compression.bands[def.key] = {
           enabled: curBand ? Boolean(curBand.enabled) : Boolean(def.default_enabled),
           strength: curBand ? Number(curBand.strength) : Number(def.default_strength ?? 1.0),
+          side: (curBand && typeof curBand.side === 'string') ? curBand.side : defSide,
+          half_band_w_scale: (curBand && typeof curBand.half_band_w_scale === 'number') ? Number(curBand.half_band_w_scale) : 1.0,
+          bulge_span_scale: (curBand && typeof curBand.bulge_span_scale === 'number') ? Number(curBand.bulge_span_scale) : 1.0,
         };
       }
 
@@ -1478,8 +1536,90 @@
         box.appendChild(head);
         box.appendChild(diffBtn);
         box.appendChild(slider);
+
+        // Direction selector: Both / Above Only ↑ / Below Only ↓
+        const sideRow = document.createElement('div');
+        sideRow.className = 'comp-side-row';
+        const sideOpts = [
+          { val: 'both',  text: 'Both ↕' },
+          { val: 'above', text: 'Above ↑' },
+          { val: 'below', text: 'Below ↓' },
+        ];
+        const sideBtns = [];
+        for (const opt of sideOpts) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'comp-side-btn' + (bVal.side === opt.val ? ' active' : '');
+          btn.id = `btn-comp-side-${def.key}-${opt.val}`;
+          btn.dataset.compSide = opt.val;
+          btn.textContent = opt.text;
+          btn.addEventListener('click', () => {
+            state.compression.bands[def.key].side = opt.val;
+            syncInputsFromState();
+            pushCompressionParamsImmediate();
+          });
+          sideRow.appendChild(btn);
+          sideBtns.push(btn);
+        }
+        box.appendChild(sideRow);
+
+        // Groove Width (`half_band_w_scale` [0.25..3.00]) + Bulge Spread Range (`bulge_span_scale` [0.25..3.50])
+        const subGrid = document.createElement('div');
+        subGrid.className = 'comp-subgrid';
+
+        const makeSubRange = (field, labelTxt, idPrefix, minV, maxV, baseMm) => {
+          const wrap = document.createElement('div');
+          wrap.className = 'comp-subctrl';
+          const sh = document.createElement('div');
+          sh.className = 'comp-subhead';
+          const sLbl = document.createElement('span');
+          sLbl.textContent = labelTxt;
+          sLbl.title = `${field} (base ${Number(baseMm || 10).toFixed(1)} mm)`;
+          const sNum = document.createElement('input');
+          sNum.type = 'number';
+          sNum.className = 'param-val-input';
+          sNum.id = `num-comp-${idPrefix}-${def.key}`;
+          sNum.min = String(minV); sNum.max = String(maxV); sNum.step = '0.05';
+          sNum.value = Number(bVal[field]).toFixed(2);
+          const sSlider = document.createElement('input');
+          sSlider.type = 'range';
+          sSlider.className = 'param-slider';
+          sSlider.id = `slider-comp-${idPrefix}-${def.key}`;
+          sSlider.min = String(minV); sSlider.max = String(maxV); sSlider.step = '0.05';
+          sSlider.value = String(bVal[field]);
+          sSlider.style.accentColor = '#ff88b2';
+          const applySub = (raw, imm) => {
+            let v = Number(raw);
+            if (!Number.isFinite(v)) return;
+            v = Math.max(minV, Math.min(maxV, v));
+            state.compression.bands[def.key][field] = v;
+            sSlider.value = String(v);
+            sNum.value = v.toFixed(2);
+            updateModifiedBadges();
+            if (imm) pushCompressionParamsImmediate();
+            else scheduleCompressionRebuild();
+          };
+          sSlider.addEventListener('input', () => applySub(sSlider.value, false));
+          sSlider.addEventListener('change', () => applySub(sSlider.value, true));
+          sSlider.addEventListener('dblclick', () => applySub(1.0, true));
+          sNum.addEventListener('change', () => applySub(sNum.value, true));
+          sh.appendChild(sLbl);
+          sh.appendChild(sNum);
+          wrap.appendChild(sh);
+          wrap.appendChild(sSlider);
+          subGrid.appendChild(wrap);
+          return { slider: sSlider, num: sNum };
+        };
+
+        const wCtrl = makeSubRange('half_band_w_scale', 'Width (x)', 'width', 0.25, 3.00, def.half_band_w_mm);
+        const spCtrl = makeSubRange('bulge_span_scale', 'Range (x)', 'span', 0.25, 3.50, def.bulge_span_mm);
+        box.appendChild(subGrid);
+
         body.appendChild(box);
-        compressionControlRefs.set(def.key, { box, checkbox: cb, slider, num, diffBtn, def });
+        compressionControlRefs.set(def.key, {
+          box, checkbox: cb, slider, num, diffBtn, def,
+          sideBtns, wSlider: wCtrl.slider, wNum: wCtrl.num, spSlider: spCtrl.slider, spNum: spCtrl.num,
+        });
       }
 
       det.appendChild(body);
@@ -2124,12 +2264,17 @@
         lines.push('};');
       }
       if (state.compressionSchema.length > 0) {
+        const cppSideEnum = (s) => (s === 'above' ? 'SquishSide::AboveOnly' : (s === 'below' ? 'SquishSide::BelowOnly' : 'SquishSide::Both'));
         lines.push('', `// Selective Skin Compression (${state.character_id}):`);
         lines.push(`//   enabled=${state.compression.enabled}, global_strength=${formatFloatCpp(state.compression.global_strength, 2)}`);
+        lines.push(`const std::array<gp::app::skin_comp::CompressionBandOverride, ${state.compressionSchema.length}> comp_overrides{{`);
         for (const def of state.compressionSchema) {
           const b = state.compression.bands[def.key];
-          if (b) lines.push(`//   band["${def.key}"] = { .enabled = ${b.enabled ? 'true' : 'false'}, .strength = ${formatFloatCpp(b.strength, 2)} }`);
+          if (b) {
+            lines.push(`    {"${def.key}", ${b.enabled ? 'true' : 'false'}, ${formatFloatCpp(b.strength, 2)}, gp::app::skin_comp::${cppSideEnum(b.side)}, true, ${formatFloatCpp(b.half_band_w_scale, 2)}, ${formatFloatCpp(b.bulge_span_scale, 2)}},`);
+          }
         }
+        lines.push('}};');
       }
       lines.push(`// Studio Lighting: azimuth=${state.shader.light_azimuth_deg} deg, elevation=${state.shader.light_elevation_deg} deg, preset=${state.shader.light_preset}`);
       const text = lines.join('\n');
@@ -2216,6 +2361,9 @@
             if (b && typeof b === 'object') {
               if (typeof b.enabled === 'boolean') state.compression.bands[def.key].enabled = b.enabled;
               if (typeof b.strength === 'number') state.compression.bands[def.key].strength = Number(b.strength);
+              if (typeof b.side === 'string') state.compression.bands[def.key].side = b.side;
+              if (typeof b.half_band_w_scale === 'number') state.compression.bands[def.key].half_band_w_scale = Math.max(0.25, Math.min(3.0, Number(b.half_band_w_scale)));
+              if (typeof b.bulge_span_scale === 'number') state.compression.bands[def.key].bulge_span_scale = Math.max(0.25, Math.min(3.5, Number(b.bulge_span_scale)));
             }
           }
         }
@@ -2521,6 +2669,23 @@
           diff[k] = { domain: 'pose', default: POSE_DEFAULTS[k], current: state.pose[k] };
         }
       }
+      if (state.compressionSchema.length > 0) {
+        if (isParamModified('compression', 'enabled')) {
+          diff['compression.enabled'] = { domain: 'compression', default: state.compressionDefaults.enabled, current: state.compression.enabled };
+        }
+        if (isParamModified('compression', 'global_strength')) {
+          diff['compression.global_strength'] = { domain: 'compression', default: state.compressionDefaults.global_strength, current: state.compression.global_strength };
+        }
+        for (const def of state.compressionSchema) {
+          if (isParamModified('compression', def.key)) {
+            diff[`compression.${def.key}`] = {
+              domain: 'compression',
+              default: { ...state.compressionDefaults.bands[def.key] },
+              current: { ...state.compression.bands[def.key] },
+            };
+          }
+        }
+      }
       return diff;
     }
 
@@ -2661,6 +2826,9 @@
               if (k in state.compression.bands && bv && typeof bv === 'object') {
                 if (typeof bv.enabled === 'boolean') state.compression.bands[k].enabled = bv.enabled;
                 if (typeof bv.strength === 'number') state.compression.bands[k].strength = Math.max(0, Math.min(2.5, Number(bv.strength)));
+                if (typeof bv.side === 'string') state.compression.bands[k].side = bv.side;
+                if (typeof bv.half_band_w_scale === 'number') state.compression.bands[k].half_band_w_scale = Math.max(0.25, Math.min(3.0, Number(bv.half_band_w_scale)));
+                if (typeof bv.bulge_span_scale === 'number') state.compression.bands[k].bulge_span_scale = Math.max(0.25, Math.min(3.5, Number(bv.bulge_span_scale)));
               }
             }
           }

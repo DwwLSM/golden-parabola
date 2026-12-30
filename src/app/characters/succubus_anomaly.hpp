@@ -1504,16 +1504,32 @@ inline void append_final_sheer_tulle_and_membranes(
             m, 0u, body_skin_end, ctx.compression_bands, ctx.compression, gp);
     }
 
-    // 1c. Subtle Cloth-to-Skin Contact AO right along corset, keyhole, choker & stocking cuff borders
-    skin_comp::apply_garment_contact_ao(
-        m, 0u, body_skin_end,
-        [&](Vec3 p) noexcept -> float {
-            const float d_choker = std::fabs(p.y - 1.388f);
-            const float d_belt   = std::fabs(p.y - 0.968f);
-            const float d_cuff   = std::fabs(p.y - (p.x >= 0.0f ? 0.573f : 0.597f));
-            return std::fmin(d_choker, std::fmin(d_belt, d_cuff));
-        },
-        0.016f, 0.11f, false);
+    // 1c. Active-band-driven Cloth-to-Skin Contact AO (zero phantom AO on legs when disabled or below one-sided cuffs!)
+    {
+        skin_comp::ResolvedBandParams rb_cuff{}, rb_belt{};
+        const bool on_cuff = ctx.compression.enabled &&
+            ctx.compression.find_resolved_band(ctx.compression_bands, "stocking_cuff", rb_cuff);
+        const bool on_belt = ctx.compression.enabled &&
+            ctx.compression.find_resolved_band(ctx.compression_bands, "corset_waist", rb_belt);
+        auto side_dist = [](float s, skin_comp::SquishSide side) noexcept -> float {
+            if (side == skin_comp::SquishSide::AboveOnly && s < 0.0f) return 1e6f;
+            if (side == skin_comp::SquishSide::BelowOnly && s > 0.0f) return 1e6f;
+            return std::fabs(s);
+        };
+        skin_comp::apply_garment_contact_ao(
+            m, 0u, body_skin_end,
+            [&](Vec3 p) noexcept -> float {
+                float d = (p.y > 1.34f) ? std::fabs(p.y - 1.388f) : 1e6f; // Halter choker on neck
+                if (on_belt) d = std::fmin(d, side_dist(p.y - 0.968f, rb_belt.side));
+                if (on_cuff && p.y < 0.80f) {
+                    const float sx = bunny_sdf::spine_x_for(p.y, gp);
+                    const float cuff_y = ((p.x - sx) >= 0.0f) ? 0.573f : 0.597f;
+                    d = std::fmin(d, side_dist(p.y - cuff_y, rb_cuff.side));
+                }
+                return d;
+            },
+            0.015f, 0.10f, false);
+    }
 
     // Disable legacy bunny fishnets on lower body (Lilith uses sculpted 3D Fresnel sheer stockings!)
     for (std::size_t i = 0; i < body_skin_end; ++i) {
@@ -1523,7 +1539,13 @@ inline void append_final_sheer_tulle_and_membranes(
         }
     }
 
-    const float cuff_inset = ctx.compression.query_band_groove_depth(ctx.compression_bands, "stocking_cuff");
+    skin_comp::ResolvedBandParams rb_cuff_mesh{};
+    const bool cuff_active = ctx.compression.find_resolved_band(ctx.compression_bands, "stocking_cuff", rb_cuff_mesh);
+    const float raw_cuff_inset = ctx.compression.query_band_groove_depth(ctx.compression_bands, "stocking_cuff");
+    // For AboveOnly, covered leg skin below cuff_y stays smooth (disp=0) while the pinch sits right at the upper lip!
+    const float cuff_inset = (cuff_active && rb_cuff_mesh.side == skin_comp::SquishSide::AboveOnly)
+        ? (raw_cuff_inset * 0.45f)
+        : raw_cuff_inset;
 
     // 2. Opaque Cutout Bodice, Halter Choker, Gold Spine Chain, Underskirt, Sculpted Stockings, Wing Skeletons & Tail
     append_succubus_bodice_and_cutouts(m, base_body, gp, sp);

@@ -45,6 +45,28 @@ enum class BandRegion : uint8_t {
     BothArmsDualY  = 7, // Twin arm cords at `center_y` (upper) AND `center_y_right` (forearm)
 };
 
+enum class SquishSide : uint8_t {
+    Both      = 0, // Symmetric groove & bulges (standalone cords, belts, straps)
+    AboveOnly = 1, // Compress at rim & bulge strictly above (`s > 0`); covered side below stays smooth
+    BelowOnly = 2, // Compress at rim & bulge strictly below (`s < 0`); covered side above stays smooth
+};
+
+[[nodiscard]] constexpr std::string_view squish_side_name(SquishSide side) noexcept {
+    switch (side) {
+        case SquishSide::AboveOnly: return "above";
+        case SquishSide::BelowOnly: return "below";
+        case SquishSide::Both:
+        default:                    return "both";
+    }
+}
+
+[[nodiscard]] inline SquishSide parse_squish_side(std::string_view s, SquishSide fallback = SquishSide::Both) noexcept {
+    if (s == "above" || s == "above_only" || s == "AboveOnly" || s == "1") return SquishSide::AboveOnly;
+    if (s == "below" || s == "below_only" || s == "BelowOnly" || s == "2") return SquishSide::BelowOnly;
+    if (s == "both"  || s == "Both"       || s == "0")                     return SquishSide::Both;
+    return fallback;
+}
+
 // Static POD per-band specification registered per character in `kCharacterRegistry`
 struct CompressionBandDef {
     std::string_view key;
@@ -63,6 +85,7 @@ struct CompressionBandDef {
     bool symmetric_theta{false};     // If true, evaluates |theta| against theta_center +- theta_half_span
     bool default_enabled{true};
     float default_strength{1.0f};
+    SquishSide default_side{SquishSide::Both};
 };
 
 // Runtime per-band override (zero heap alloc span passed in CharacterBuildContext)
@@ -70,6 +93,17 @@ struct CompressionBandOverride {
     std::string_view key;
     bool enabled{true};
     float strength{1.0f};
+    SquishSide side{SquishSide::Both};
+    bool has_side_override{false};
+    float half_band_w_scale{1.0f};   // Groove width multiplier [0.25 .. 3.00]
+    float bulge_span_scale{1.0f};    // Bulge spread range multiplier [0.25 .. 3.50]
+};
+
+struct ResolvedBandParams {
+    float eff_strength{0.0f};
+    SquishSide side{SquishSide::Both};
+    float half_band_w{0.012f};
+    float bulge_span{0.024f};
 };
 
 struct SkinCompressionParams {
@@ -77,21 +111,51 @@ struct SkinCompressionParams {
     float global_strength{1.0f};
     std::span<const CompressionBandOverride> overrides{};
 
-    [[nodiscard]] float effective_strength(const CompressionBandDef& def) const noexcept {
-        if (!enabled) return 0.0f;
+    [[nodiscard]] ResolvedBandParams resolve_band(const CompressionBandDef& def) const noexcept {
+        ResolvedBandParams out{};
+        out.side = def.default_side;
+        out.half_band_w = def.half_band_w;
+        out.bulge_span = def.bulge_span;
+        if (!enabled) return out;
         const float gs = std::isfinite(global_strength) ? clamp_val(global_strength, 0.0f, 2.5f) : 1.0f;
-        if (gs <= 1e-5f) return 0.0f;
+        if (gs <= 1e-5f) return out;
         bool band_on = def.default_enabled;
         float band_s = def.default_strength;
+        float w_scale = 1.0f;
+        float sp_scale = 1.0f;
         for (const auto& ov : overrides) {
             if (ov.key == def.key) {
                 band_on = ov.enabled;
                 if (std::isfinite(ov.strength)) band_s = clamp_val(ov.strength, 0.0f, 2.5f);
+                if (ov.has_side_override) out.side = ov.side;
+                if (std::isfinite(ov.half_band_w_scale)) w_scale = clamp_val(ov.half_band_w_scale, 0.25f, 3.00f);
+                if (std::isfinite(ov.bulge_span_scale)) sp_scale = clamp_val(ov.bulge_span_scale, 0.25f, 3.50f);
                 break;
             }
         }
-        if (!band_on || band_s <= 1e-5f) return 0.0f;
-        return gs * band_s;
+        out.half_band_w = def.half_band_w * w_scale;
+        out.bulge_span = def.bulge_span * sp_scale;
+        if (!band_on || band_s <= 1e-5f) return out;
+        out.eff_strength = gs * band_s;
+        return out;
+    }
+
+    [[nodiscard]] float effective_strength(const CompressionBandDef& def) const noexcept {
+        return resolve_band(def).eff_strength;
+    }
+
+    [[nodiscard]] bool find_resolved_band(
+        std::span<const CompressionBandDef> bands, std::string_view key,
+        ResolvedBandParams& out) const noexcept
+    {
+        for (const auto& b : bands) {
+            if (b.key == key) {
+                out = resolve_band(b);
+                return out.eff_strength > 1e-5f;
+            }
+        }
+        out = ResolvedBandParams{};
+        return false;
     }
 
     [[nodiscard]] float query_band_groove_depth(
@@ -122,18 +186,47 @@ namespace detail {
 }
 
 // Smooth C1 volume-preserving squish profile as a function of signed offset `s = y - center_y`:
-//   - Inside groove (`|s| <= w`): inward negative displacement peaking at `-depth`
-//   - Immediately outside (`w < |s| < w + span`): smooth outward positive bulge peaking at
-//     `+bulge_ratio * depth` right next to the tight edge and smoothly vanishing at `w + span`
+//   - `SquishSide::Both`: symmetric inward groove (`|s| <= w`) + smooth outward bulges on both sides
+//   - `SquishSide::AboveOnly`: strictly zero displacement & zero AO for `s <= 0` (covered side below);
+//     clean C1 inward pinch along rim `0 < s < w`, then smooth plush outward bulge strictly above `w <= s < w + sp`
+//   - `SquishSide::BelowOnly`: exact mirror on `-s` (strictly zero displacement & zero AO for `s >= 0`)
 inline void eval_squish_profile(
     float s, float half_w, float bulge_span,
     float depth, float bulge_above, float bulge_below,
-    float& out_disp, float& out_groove_ao) noexcept
+    float& out_disp, float& out_groove_ao,
+    SquishSide side = SquishSide::Both) noexcept
 {
-    const float abs_s = std::fabs(s);
     const float w = std::fmax(half_w, 0.002f);
     const float sp = std::fmax(bulge_span, 0.005f);
 
+    if (side != SquishSide::Both) {
+        const float t_s = (side == SquishSide::AboveOnly) ? s : -s;
+        if (t_s <= 0.0f || t_s >= w + sp) {
+            out_disp = 0.0f;
+            out_groove_ao = 0.0f;
+            return;
+        }
+        if (t_s < w) {
+            // Smooth C1 one-sided inward tuck right at the garment edge (zero at t_s=0 & t_s=w, peak near t_s=0.38*w)
+            const float u = t_s / w;
+            const float u_g = std::pow(u, 0.72f);
+            const float sw = std::sin(u_g * kPi);
+            const float g = sw * sw;
+            out_disp = -depth * g;
+            out_groove_ao = g;
+            return;
+        }
+        // Strictly one-sided outward plush bulge immediately outside the rim (w <= t_s < w + sp)
+        const float u = (t_s - w) / sp;
+        const float bulge_ratio = (side == SquishSide::AboveOnly) ? bulge_above : bulge_below;
+        const float u_skew = std::pow(u, 0.78f);
+        const float s_wave = std::sin(u_skew * kPi);
+        out_disp = depth * bulge_ratio * (s_wave * s_wave);
+        out_groove_ao = 0.22f * std::pow(1.0f - clamp_val(u / 0.28f, 0.0f, 1.0f), 2.0f);
+        return;
+    }
+
+    const float abs_s = std::fabs(s);
     if (abs_s >= w + sp) {
         out_disp = 0.0f;
         out_groove_ao = 0.0f;
@@ -233,7 +326,8 @@ inline CompressionStats apply_skin_compression_to_range(
         float max_ao = 0.0f;
 
         for (const auto& b : bands) {
-            const float eff = params.effective_strength(b);
+            const ResolvedBandParams rb = params.resolve_band(b);
+            const float eff = rb.eff_strength;
             if (eff <= 1e-5f) continue;
 
             float s = 0.0f;
@@ -302,9 +396,9 @@ inline CompressionStats apply_skin_compression_to_range(
 
             float d_band = 0.0f, ao_band = 0.0f;
             detail::eval_squish_profile(
-                s, b.half_band_w, b.bulge_span,
+                s, rb.half_band_w, rb.bulge_span,
                 b.depth_m * eff, b.bulge_above, b.bulge_below,
-                d_band, ao_band);
+                d_band, ao_band, rb.side);
 
             net_disp += d_band * ang_w;
             max_ao = std::fmax(max_ao, ao_band * b.ao_strength * ang_w * clamp_val(eff, 0.0f, 1.85f));

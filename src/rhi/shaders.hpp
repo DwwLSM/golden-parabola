@@ -19,7 +19,7 @@
 namespace gp::rhi::shaders {
 
 #if defined(__EMSCRIPTEN__) || defined(GP_PLATFORM_WEB)
-inline constexpr const char* kGlslHeader = "#version 300 es\nprecision highp float;\n";
+inline constexpr const char* kGlslHeader = "#version 300 es\nprecision highp float;\nprecision highp sampler2D;\n";
 #else
 inline constexpr const char* kGlslHeader = "#version 330 core\n";
 #endif
@@ -544,6 +544,9 @@ in vec2 vUv;
 
 uniform sampler2D uFaceTex;
 uniform sampler2D uFaceSdfTex;
+uniform sampler2D uContactDepthTex;
+uniform mat4 uViewProj;
+uniform float uHasContactDepth;
 uniform vec3 uCamPos;
 uniform vec3 uLightDir;
 uniform vec3 uLightColor;
@@ -871,10 +874,15 @@ void main() {
     } else if (vUv.x > 0.5) {
         // =====================================================================
         // CHANNEL D (uv.x in (0.5, 1.5]): LIVING PORCELAIN SKIN (2-TONE CEL +
-        //   WARM CORAL SSS TERMINATOR + SUBTLE ANATOMICAL BLUSH) + FISHNETS
+        //   3-LAYER MICRO-SHADOWS: BAKED CREASE AO + SCREEN-SPACE CONTACT SHADOWS
+        //   + WARM ROSE-PINK SSS & SOFT BULGE CREST SPECULAR) + FISHNETS
         // =====================================================================
         float y = vLocalPos.y / max(uBodyYScale, 0.5);
         float stock_dens = clamp((vUv.x - 0.55) / 0.45, 0.0, 2.0);
+        // Unpack Layer 1 CPU baked micro-raymarch crease AO (< 1.0) & outward bulge crest (> 1.0)
+        // Untouched skin vertices carry vColor.a == 1.0 -> baked_ao == 0.0, bulge_crest == 0.0!
+        float baked_ao    = clamp(1.0 - vColor.a, 0.0, 1.0);
+        float bulge_crest = clamp(vColor.a - 1.0, 0.0, 1.0);
         float dy_hip = (y - 0.85) / 0.14;
         float dy_ch  = (y - 1.24) / 0.12;
         float sx = uSpineSwayX * (-0.022 * exp(-(dy_hip * dy_hip)) + 0.009 * exp(-(dy_ch * dy_ch)));
@@ -910,11 +918,56 @@ void main() {
             vec3 N_uc_target = normalize(vHeadFwd + vec3(0.0, 0.25, 0.0));
             N_skin = normalize(mix(N, N_uc_target, clamp(uUpperChestNormalBlend, 0.0, 0.85) * uc_mask));
         }
+
+        // Layer 2: Real-Time 7-Step Screen-Space Micro-Contact Shadow Raymarch (~1.8 cm reach along L1)
+        // Tracks dynamic key-light direction & pose changes at 60 FPS with clean fallback when unavailable!
+        float ss_contact = 0.0;
+        float ndl1_gate = smoothstep(-0.06, 0.22, dot(N_skin, L1));
+        float cam_dist = length(uCamPos - vWorldPos);
+        float ss_fade = 1.0 - smoothstep(2.4, 4.5, cam_dist);
+        if (uHasContactDepth > 0.5 && ndl1_gate > 0.01 && ss_fade > 0.01) {
+            vec4 c0 = uViewProj * vec4(vWorldPos, 1.0);
+            vec4 c1 = uViewProj * vec4(vWorldPos + V * 0.010, 1.0);
+            float depth_per_cm = abs((c0.z / max(c0.w, 1e-4)) - (c1.z / max(c1.w, 1e-4))) * 0.5;
+            if (depth_per_cm > 1e-6) {
+                float ig_jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+                vec3 p_start = vWorldPos + N_skin * 0.0018 + L1 * 0.0012;
+                float hit_occ = 0.0;
+                for (int si = 1; si <= 7; ++si) {
+                    float frac = (float(si) - 0.35 + 0.30 * ig_jitter) / 7.0;
+                    float step_m = mix(0.0022, 0.0185, frac * frac);
+                    vec4 sc = uViewProj * vec4(p_start + L1 * step_m, 1.0);
+                    if (sc.w <= 1e-4) continue;
+                    vec3 ndc = sc.xyz / sc.w;
+                    vec2 suv = ndc.xy * 0.5 + 0.5;
+                    if (suv.x < 0.002 || suv.x > 0.998 || suv.y < 0.002 || suv.y > 0.998) continue;
+                    float ray_d = ndc.z * 0.5 + 0.5;
+                    float buf_d = texture(uContactDepthTex, suv).r;
+                    float dz_cm = (ray_d - buf_d) / depth_per_cm;
+                    if (buf_d < 0.9999 && dz_cm > 0.14 && dz_cm < 2.20) {
+                        float h_in  = smoothstep(0.14, 0.36, dz_cm);
+                        float h_out = 1.0 - smoothstep(1.10, 2.20, dz_cm);
+                        float d_att = 1.0 - smoothstep(0.45, 1.00, frac);
+                        hit_occ = max(hit_occ, h_in * h_out * d_att);
+                    }
+                }
+                ss_contact = hit_occ * ndl1_gate * ss_fade;
+            }
+        }
+
+        // Layer 2 modulates DIRECT key-light visibility; Layer 1 modulates AMBIENT/INDIRECT fill
+        // (orthogonal separation prevents double-darkening into muddy grey/black!)
         float wrap_skin = clamp(dot(N_skin, L1) * 0.42 + 0.58, 0.0, 1.0);
         float skin_cel_step = safe_smoothstep(uSkinCelLo, uSkinCelHi, wrap_skin);
-        float skin_cel = mix(uSkinCelDark, 1.00, skin_cel_step);
-        float shadow_t = 1.0 - skin_cel_step;
+        float key_vis = 1.0 - ss_contact * 0.62;
+        float eff_cel_step = skin_cel_step * key_vis;
+        float skin_cel = mix(uSkinCelDark, 1.00, eff_cel_step);
+        float shadow_t = 1.0 - eff_cel_step;
         vec3 skin_tint = mix(skin_albedo, skin_albedo * vec3(0.95, 0.80, 0.78), shadow_t * 0.42);
+
+        // Layer 3: Warm translucent rose-pink tint along compressed creases & contact shadows
+        float micro_tint_w = clamp(baked_ao * 0.34 + ss_contact * 0.22, 0.0, 0.44);
+        skin_tint = mix(skin_tint, skin_tint * vec3(0.99, 0.78, 0.82), micro_tint_w);
 
         // Tasteful subtle anatomical blush accents (collarbone/shoulder warmth, knees & elbows!)
         float blush_collar = exp(-pow((y - 1.335) / 0.036, 2.0)) * smoothstep(0.025, 0.085, abs(lx)) * (1.0 - arm_excl);
@@ -942,20 +995,40 @@ void main() {
         float cel_mid = 0.5 * (uSkinCelLo + uSkinCelHi);
         float sss_term = exp(-pow((wrap_skin - cel_mid) / 0.088, 2.0)) * groove_rim_atten;
 
-        // Exact v0.1.13 weights outside the groove: uAmbientColor * 0.74, uLightColor * 0.56, ndl2 * 0.22, ndl3 * 0.26
-        float ndl2_s = max(dot(N_skin, L2), 0.0) * mix(0.15, 1.0, groove_rim_atten);
-        float ndl3_s = max(dot(N_skin, L3), 0.0);
-        vec3 raw_skin_light = uAmbientColor * 0.74 + uLightColor * (skin_cel * 0.56)
+        // Layer 3: Translucent rose-pink / soft magenta SSS glow along compressed groove & contact-shadow transitions
+        float comp_sss_edge = clamp(
+            baked_ao * (1.15 - 0.60 * baked_ao) * 0.75 +
+            ss_contact * skin_cel_step * 0.70,
+            0.0, 1.0);
+        vec3 comp_sss_glow = vec3(0.98, 0.42, 0.54) * (comp_sss_edge * 0.095);
+
+        // Exact v0.1.13 weights outside grooves; Layer 1 warmly tints & gently deepens ambient/indirect fill!
+        vec3 amb_ao_mod = mix(vec3(1.0), vec3(0.92, 0.72, 0.76), baked_ao * 0.62);
+        float fill_ao_mod = mix(1.0, 0.70, baked_ao);
+        float ndl2_s = max(dot(N_skin, L2), 0.0) * mix(0.15, 1.0, groove_rim_atten) * fill_ao_mod;
+        float ndl3_s = max(dot(N_skin, L3), 0.0) * fill_ao_mod;
+        vec3 raw_skin_light = (uAmbientColor * 0.74) * amb_ao_mod
+                            + uLightColor * (skin_cel * 0.56)
                             + vec3(0.14, 0.12, 0.18) * (ndl2_s * 0.22)
                             + vec3(0.24, 0.20, 0.19) * (ndl3_s * 0.26);
         float skin_luma = dot(raw_skin_light, vec3(0.34, 0.44, 0.22));
         vec3 warm_skin_light = mix(raw_skin_light, vec3(skin_luma) * vec3(1.03, 0.99, 0.93), 0.30);
-        // Single gentle top highlight shoulder (>= 0.95, cap 1.04, floor 0.60)
+        // Single gentle top highlight shoulder (>= 0.95, cap 1.04, floor 0.56)
         vec3 skin_over = max(warm_skin_light - vec3(0.95), vec3(0.0));
         vec3 skin_light = warm_skin_light - skin_over + skin_over / (vec3(1.0) + skin_over * 2.2);
-        skin_light = clamp(skin_light, vec3(0.60), vec3(1.04));
+        skin_light = clamp(skin_light, vec3(0.56), vec3(1.04));
+
+        // Layer 3: Gentle broad elastic specular & warm rim sheen along rounded crests of outward flesh bulges!
+        float bulge_spec = (pow(max(dot(N_skin, H1), 0.0), 18.0) * 0.14 * key_vis
+                          + pow(max(dot(N_skin, H3), 0.0), 14.0) * 0.09) * bulge_crest;
+        float bulge_rim  = pow(1.0 - ndv, 2.4) * 0.075 * bulge_crest * groove_rim_atten;
+        vec3 bulge_sheen = vec3(1.00, 0.90, 0.88) * bulge_spec
+                         + vec3(1.00, 0.82, 0.86) * bulge_rim;
+
         vec3 skin_rgb = skin_tint * skin_light
                       + vec3(0.98, 0.44, 0.36) * (sss_term * 0.105)
+                      + comp_sss_glow
+                      + bulge_sheen
                       + vec3(1.00, 0.84, 0.82) * (pow(1.0 - ndv, 3.1) * (0.062 + 0.036 * ndl2_s) * groove_rim_atten);
 
         // Sheer Black Fishnet Stockings (Fresnel skin translucency + fwidth anti-aliased diamond weave!)
@@ -1026,7 +1099,50 @@ void main() {
 
     final_rgb *= clamp(uLightLevel, 0.25, 1.0);
     final_rgb += vec3(0.98, 0.84, 0.26) * (uHighlightBoost * 0.24);
-    FragColor = vec4(final_rgb, vColor.a);
+    float out_alpha = (vUv.x > 0.5 && vUv.x <= 1.5) ? 1.0 : vColor.a;
+    FragColor = vec4(final_rgb, out_alpha);
+}
+)GLSL";
+
+// -----------------------------------------------------------------------------
+// 4c-1b. Lightweight Depth-Only Pre-Pass for Real-Time Screen-Space Contact Shadows
+//        - Exact same GPU breathing animation as kBunnyVertBody so cords, metal
+//          rings, garment rims & flesh bulges match 1:1 to sub-millimeter precision
+//        - Discards sheer tulle / glowing halos (uv.x in (4.5, 5.5]) so translucent
+//          veils never cast opaque depth shadows onto legs/body beneath them!
+// -----------------------------------------------------------------------------
+inline constexpr const char* kBunnyDepthVertBody = R"GLSL(
+layout(location = 0) in vec3 aPos;
+layout(location = 3) in vec2 aUv;
+
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform float uTime;
+
+out vec2 vUv;
+
+void main() {
+    float br = sin(uTime * 2.2);
+    float sway = sin(uTime * 1.05);
+    float upper_lift = smoothstep(1.04, 1.38, aPos.y);
+    float chest_band = smoothstep(1.02, 1.22, aPos.y) * (1.0 - 0.72 * smoothstep(1.34, 1.48, aPos.y));
+    float front_chest = smoothstep(0.00, 0.11, aPos.z);
+
+    vec3 anim_pos = aPos;
+    anim_pos.y += 0.0030 * br * upper_lift;
+    anim_pos.z += 0.0036 * br * chest_band * front_chest;
+    anim_pos.x += 0.0022 * sway * smoothstep(0.42, 1.32, aPos.y);
+
+    vUv = aUv;
+    gl_Position = uViewProj * (uModel * vec4(anim_pos, 1.0));
+}
+)GLSL";
+
+inline constexpr const char* kBunnyDepthFragBody = R"GLSL(
+in vec2 vUv;
+
+void main() {
+    if (vUv.x > 4.5 && vUv.x <= 5.5) discard;
 }
 )GLSL";
 

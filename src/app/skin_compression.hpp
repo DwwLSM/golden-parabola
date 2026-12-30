@@ -16,12 +16,15 @@
 //      contact AO (bit-exact untouched skin!).
 //    - True one-sided `SquishSide`:
 //        * `Both`      : symmetric groove & flanking outward plush bulges.
-//        * `AboveOnly` : strictly 0 displacement & 0 AO on covered side (s<=0);
-//                        pinches at rim (0<s<w) and bulges strictly above.
-//        * `BelowOnly` : exact mirror (strictly 0 on covered side s>=0).
-//    - Hard radial safety clamp (`[-0.014 m, +0.010 m]`) and area-weighted
-//      smooth normal recomputation guarantee finite positions, unit normals,
-//      and ZERO inverted normals across extreme tightness `[0.0 .. 2.5]`.
+//        * `AboveOnly` : compresses inward under the covered side (`s <= 0`) and
+//                        immediately swells outward (`disp >= 0`) on the exposed
+//                        bare skin above (`s > 0`), with zero inward moat!
+//        * `BelowOnly` : exact mirror (compresses inward under `s >= 0`, swells
+//                        immediately outward on exposed bare skin below `s < 0`).
+//    - Adjacency Laplacian displacement/normal smoothing + CPU micro-raymarch
+//      crease AO baking (`v.color.w < 1.0` = baked AO, `> 1.0` = bulge crest)
+//      guarantee smooth organic flesh contours and finite unit normals across
+//      extreme tightness `[0.0 .. 2.5]`.
 // 2. Ownership & Boundaries:
 //    - Pure geometry header (zero SDL/GL/audio deps); directly unit-tested in
 //      `tests/test_core.cpp`.
@@ -52,8 +55,8 @@ enum class BandRegion : uint8_t {
 
 enum class SquishSide : uint8_t {
     Both      = 0, // Symmetric groove & bulges (standalone cords, belts, straps)
-    AboveOnly = 1, // Compress at rim & bulge strictly above (`s > 0`); covered side below stays smooth
-    BelowOnly = 2, // Compress at rim & bulge strictly below (`s < 0`); covered side above stays smooth
+    AboveOnly = 1, // Compress inward under covered side (`s <= 0`); swell immediately outward above (`s > 0`)
+    BelowOnly = 2, // Compress inward under covered side (`s >= 0`); swell immediately outward below (`s < 0`)
 };
 
 [[nodiscard]] constexpr std::string_view squish_side_name(SquishSide side) noexcept {
@@ -380,9 +383,11 @@ namespace detail {
 //   - Computes real `overlap = compute_cloth_flesh_overlap(r_skin, r_cloth_inner)`.
 //   - When the actual inner surface sits outside or flush with skin (`overlap <= 0`):
 //     strictly `0.0f` displacement and `0.0f` AO!
-//   - `SquishSide::AboveOnly`: strictly 0 on covered side (`s <= 0`); inward overlap pinch at `0 < s < w`,
-//     plush outward bulge strictly above (`w <= s < w + sp`).
-//   - `SquishSide::BelowOnly`: exact mirror on `-s` (strictly 0 on covered side `s >= 0`).
+//   - `SquishSide::AboveOnly`: compresses flesh inward under the covered side (`s <= 0`,
+//     `-2w < s <= 0`) and immediately swells flesh outward (`out_disp >= 0`) on the exposed
+//     bare skin above (`0 < s < sp`) with tight contact crease AO at `s ≈ 0` and ZERO inward moat!
+//   - `SquishSide::BelowOnly`: exact mirror on `-s` (inward compression under `s >= 0`,
+//     immediate outward bulge on exposed bare skin below `s < 0`).
 //   - `SquishSide::Both`: symmetric inward overlap groove (`|s| <= w`) + outward bulges on both sides.
 inline void eval_overlap_squish(
     float s, float r_skin, float r_cloth_inner,
@@ -403,26 +408,33 @@ inline void eval_overlap_squish(
 
     if (side != SquishSide::Both) {
         const float t_s = (side == SquishSide::AboveOnly) ? s : -s;
-        if (t_s <= 0.0f || t_s >= w + sp) {
+        const float w_cov = 2.0f * w;
+        if (t_s <= -w_cov || t_s >= sp) {
             out_disp = 0.0f;
             out_groove_ao = 0.0f;
             return;
         }
-        if (t_s < w) {
-            const float u = t_s / w;
-            const float u_g = std::pow(u, 0.72f);
-            const float sw = std::sin(u_g * kPi);
-            const float g = sw * sw;
+        if (t_s <= 0.0f) {
+            // Covered side UNDER the tight garment rim (`-w_cov < t_s <= 0`):
+            // compresses flesh inward beneath the rim and tapers C1-smoothly back into
+            // the covered interior (keeps garment shells seated cleanly with zero poke-through).
+            const float u = (-t_s) / w_cov;
+            const float one_m_u = 1.0f - u;
+            const float g = 6.75f * u * one_m_u * one_m_u; // peaks at u=1/3 (t_s=-0.67*w) with g=1.0
             out_disp = -overlap * g;
-            out_groove_ao = g;
+            out_groove_ao = one_m_u * one_m_u;
             return;
         }
-        const float u = (t_s - w) / sp;
-        const float bulge_ratio = (side == SquishSide::AboveOnly) ? bulge_above : bulge_below;
-        const float u_skew = std::pow(u, 0.78f);
-        const float s_wave = std::sin(u_skew * kPi);
-        out_disp = overlap * bulge_ratio * (s_wave * s_wave);
-        out_groove_ao = 0.22f * std::pow(1.0f - clamp_val(u / 0.28f, 0.0f, 1.0f), 2.0f);
+        // Exposed bare skin OUTSIDE the garment edge (`0 < t_s < sp`):
+        // STRICTLY zero inward indentation (`out_disp >= 0` everywhere on `t_s > 0`);
+        // displaced flesh immediately swells outward right outside the rim!
+        const float u = t_s / sp;
+        const float one_m_u = 1.0f - u;
+        const float bulge_ratio = ((side == SquishSide::AboveOnly) ? bulge_above : bulge_below) * 1.15f;
+        const float b_wave = 6.75f * u * one_m_u * one_m_u; // peaks smoothly near rim (u=1/3)
+        out_disp = overlap * bulge_ratio * b_wave;
+        const float ao_u = clamp_val(u / 0.36f, 0.0f, 1.0f);
+        out_groove_ao = (1.0f - ao_u) * (1.0f - ao_u);
         return;
     }
 
@@ -613,6 +625,88 @@ struct BodyPartBounds {
     return true;
 }
 
+// Layer 1 CPU Build-Time Micro-Raymarch Crease AO against Active 3D Cords:
+// Casts 8 upper-hemisphere short micro-rays (4 @ ~32 deg + 4 @ ~62 deg elevation,
+// 3 steps out to 1.6 cm) from compressed skin vertex `p` with smooth normal `n`
+// against nearby active 3D cord segments so cords read as physically embedded in flesh!
+[[nodiscard]] inline float eval_micro_raymarch_cord_ao(
+    Vec3 p, Vec3 n, bool is_arm_vert,
+    std::span<const CordPolyline* const> active_cords) noexcept
+{
+    if (active_cords.empty()) return 0.0f;
+    static constexpr float kReach = 0.018f;
+    static constexpr float kPad   = 0.022f;
+
+    // Collect only segments whose local AABB overlaps this vertex's 1.8 cm micro-sphere
+    struct SegRef { Vec3 a; Vec3 b; float r; };
+    SegRef segs[24];
+    int seg_cnt = 0;
+    for (const CordPolyline* cp : active_cords) {
+        if (!cp || cp->is_arm != is_arm_vert) continue;
+        const float bb_pad = kPad + cp->radius;
+        if (p.x < cp->bb_min.x - bb_pad || p.x > cp->bb_max.x + bb_pad ||
+            p.y < cp->bb_min.y - bb_pad || p.y > cp->bb_max.y + bb_pad ||
+            p.z < cp->bb_min.z - bb_pad || p.z > cp->bb_max.z + bb_pad) {
+            continue;
+        }
+        const float seg_pad = kReach + cp->radius + 0.004f;
+        const float seg_pad2 = seg_pad * seg_pad;
+        for (std::size_t i = 0; i + 1u < cp->pts.size(); ++i) {
+            const Vec3& a = cp->pts[i];
+            const Vec3& b = cp->pts[i + 1u];
+            const Vec3 q = closest_point_on_segment(p, a, b);
+            if (length_sq(p - q) <= seg_pad2) {
+                segs[seg_cnt++] = {a, b, cp->radius};
+                if (seg_cnt >= 24) break;
+            }
+        }
+        if (seg_cnt >= 24) break;
+    }
+    if (seg_cnt == 0) return 0.0f;
+
+    // Orthonormal tangent basis (T, B, N)
+    const Vec3 up_ref = (std::fabs(n.y) < 0.90f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+    const Vec3 t_vec  = normalize_safe(cross(up_ref, n), {1.0f, 0.0f, 0.0f});
+    const Vec3 b_vec  = cross(n, t_vec);
+
+    // 8 balanced upper-hemisphere directions (cos_el, sin_el, cos_az, sin_az)
+    static constexpr float kDirs[8][3] = {
+        { 0.848f,  0.000f, 0.530f}, // 32 deg ring (0, 90, 180, 270)
+        { 0.000f,  0.848f, 0.530f},
+        {-0.848f,  0.000f, 0.530f},
+        { 0.000f, -0.848f, 0.530f},
+        { 0.332f,  0.332f, 0.883f}, // 62 deg ring (45, 135, 225, 315)
+        {-0.332f,  0.332f, 0.883f},
+        {-0.332f, -0.332f, 0.883f},
+        { 0.332f, -0.332f, 0.883f},
+    };
+    static constexpr float kSteps[3] = {0.0035f, 0.0085f, 0.0150f};
+
+    float total_occ = 0.0f;
+    for (int d_i = 0; d_i < 8; ++d_i) {
+        const Vec3 rdir = t_vec * kDirs[d_i][0] + b_vec * kDirs[d_i][1] + n * kDirs[d_i][2];
+        float ray_occ = 0.0f;
+        for (int s_i = 0; s_i < 3; ++s_i) {
+            const float dist_m = kSteps[s_i];
+            const Vec3 q = p + rdir * dist_m;
+            float min_sd = 1e6f;
+            for (int k = 0; k < seg_cnt; ++k) {
+                const Vec3 c = closest_point_on_segment(q, segs[k].a, segs[k].b);
+                const float sd = length(q - c) - segs[k].r;
+                if (sd < min_sd) min_sd = sd;
+            }
+            const float cone_r = dist_m * 0.52f;
+            if (min_sd < cone_r) {
+                const float cover = clamp_val(1.0f - (min_sd / std::fmax(cone_r, 1e-4f)), 0.0f, 1.0f);
+                const float falloff = 1.0f - clamp_val(dist_m / (kReach + 0.002f), 0.0f, 1.0f);
+                ray_occ = std::fmax(ray_occ, cover * (0.42f + 0.58f * falloff));
+            }
+        }
+        total_occ += ray_occ;
+    }
+    return clamp_val(total_occ * (1.0f / 8.0f), 0.0f, 1.0f);
+}
+
 } // namespace detail
 
 // =============================================================================
@@ -624,6 +718,11 @@ struct BodyPartBounds {
 //     computes exact 3D cord-vs-skin overlap directly against those rendered
 //     polylines, and any band with a `RimCurveOverride` evaluates its exact
 //     curved SDF boundary!
+//   - Applies 2 lightweight mesh-adjacency Laplacian smoothing passes over the
+//     displaced region's displacement & AO fields, recomputes normals across ALL
+//     adjacent faces (softened 0.55f blend + 2 light adjacency normal-smoothing
+//     passes), and bakes Layer 1 CPU micro-raymarch crease AO + outward bulge
+//     crest into `v.color.w` (`< 1.0` = crease AO, `> 1.0` = bulge crest).
 //   - When `params.enabled == false`, `tightness <= 0`, or `overlap == 0`:
 //     bit-exact `0.0f` vertex displacement and `0.0f` contact AO!
 // =============================================================================
@@ -648,6 +747,7 @@ inline CompressionStats apply_skin_compression_to_range(
     std::vector<uint8_t> has_cords(bands.size(), 0u);
     std::vector<const RimCurveOverride*> rim_ovs(bands.size(), nullptr);
     std::vector<float> band_inner_offset(bands.size(), 1.0f); // Actual rendered inner wall offset for non-cord garments
+    std::vector<const CordPolyline*> active_cords;
     bool any_active = false;
     for (std::size_t bi = 0; bi < bands.size(); ++bi) {
         resolved[bi] = params.resolve_band(bands[bi]);
@@ -658,6 +758,11 @@ inline CompressionStats apply_skin_compression_to_range(
         if (resolved[bi].eff_tightness <= 1e-5f) continue;
         if (has_cords[bi]) {
             any_active = true;
+            if (colliders) {
+                for (const auto& c : colliders->cords) {
+                    if (c.band_key == bands[bi].key) active_cords.push_back(&c);
+                }
+            }
         } else {
             const float base_clear = colliders
                 ? colliders->resolve_band_clearance(bands[bi].key, bands[bi].default_inner_clearance_m)
@@ -673,13 +778,21 @@ inline CompressionStats apply_skin_compression_to_range(
     if (!any_active) return stats;
 
     const std::size_t range_len = v_end - v_start;
-    std::vector<float> vert_disp_mag(range_len, 0.0f);
+    std::vector<uint8_t> is_skin(range_len, 0u);
+    std::vector<uint8_t> is_arm_arr(range_len, 0u);
+    std::vector<uint8_t> raw_active(range_len, 0u);
+    std::vector<Vec3> orig_n(range_len, {0.0f, 1.0f, 0.0f});
+    std::vector<float> disp(range_len, 0.0f);
+    std::vector<float> ao_field(range_len, 0.0f);
     const detail::BodyPartBounds bounds = detail::BodyPartBounds::from(gp);
     const float leg_span_y = std::fmax(bounds.leg_y_max - bounds.leg_y_min, 0.10f);
 
+    uint32_t raw_active_count = 0u;
+
+    // Stage 1: Evaluate raw per-vertex overlap displacement & analytical crease AO (before mutating v.pos!)
     for (std::size_t vi = v_start; vi < v_end; ++vi) {
-        auto& v = m.vertices[vi];
-        // Strictly skin vertices only!
+        const auto& v = m.vertices[vi];
+        const std::size_t l = vi - v_start;
         if (v.uv.x <= 0.5f || v.uv.x > 1.5f) continue;
 
         const float y = v.pos.y;
@@ -692,6 +805,10 @@ inline CompressionStats apply_skin_compression_to_range(
         const Vec3 n_out = normalize_safe(v.normal, {lx, 0.0f, lz});
         const Vec3 body_axis_pt{sx, y, sz};
         const float r_skin_torso = std::sqrt(lx * lx + lz * lz);
+
+        is_skin[l] = 1u;
+        is_arm_arr[l] = is_arm_vert ? 1u : 0u;
+        orig_n[l] = n_out;
 
         float in_depth = 0.0f;   // Smooth-max combined inward groove depth (>= 0)
         float out_bulge = 0.0f;  // Smooth-max combined outward plush bulge (>= 0)
@@ -811,64 +928,277 @@ inline CompressionStats apply_skin_compression_to_range(
 
         // Tight cord grooves smoothly suppress competing bulges from adjacent bands at intersections
         const float groove_suppress = 1.0f - bunny_sdf::smoothstep_f(0.0f, 0.0025f, in_depth);
-        float net_disp = out_bulge * groove_suppress - in_depth;
-
+        const float net_disp = out_bulge * groove_suppress - in_depth;
         if (std::fabs(net_disp) <= 1e-6f && max_ao <= 1e-5f) continue;
 
-        // C1 soft-knee saturation into hard safety bounds (-0.014 m, +0.010 m): zero harsh flat-topping!
-        if (net_disp < 0.0f) {
-            net_disp = -detail::soft_cap_positive(-net_disp, 0.0105f, 0.0140f);
-        } else {
-            net_disp =  detail::soft_cap_positive( net_disp, 0.0072f, 0.0100f);
-        }
-
-        // Displace cleanly along true local surface normal so bust, glute, hip-crease, and
-        // shoulder slopes deform naturally instead of flattening vertical normal components!
-        v.pos = v.pos + n_out * net_disp;
-
-        if (max_ao > 1e-4f) {
-            const float ao = clamp_val(max_ao, 0.0f, 0.24f);
-            v.color.x *= lerp_f(1.0f, 0.90f, ao);
-            v.color.y *= lerp_f(1.0f, 0.74f, ao);
-            v.color.z *= lerp_f(1.0f, 0.78f, ao);
-        }
-
-        vert_disp_mag[vi - v_start] = std::fabs(net_disp);
-        ++stats.displaced_vertices;
-        if (net_disp < 0.0f) stats.max_inward_m = std::fmax(stats.max_inward_m, -net_disp);
-        else                 stats.max_outward_m = std::fmax(stats.max_outward_m, net_disp);
+        disp[l] = net_disp;
+        ao_field[l] = max_ao;
+        raw_active[l] = 1u;
+        ++raw_active_count;
     }
 
-    if (stats.displaced_vertices == 0u) return stats;
+    if (raw_active_count == 0u) return stats;
 
-    // Recompute smooth area-weighted vertex normals for triangles touching displaced skin vertices!
-    std::vector<Vec3> acc_n(range_len, {0.0f, 0.0f, 0.0f});
-    std::vector<uint8_t> touched(range_len, 0u);
+    // Stage 2: Build compact CSR skin-mesh adjacency over [v_start, v_end) (zero per-vertex heap allocs)
     const std::size_t ic = m.indices.size();
+    std::vector<uint32_t> adj_off(range_len + 1u, 0u);
     for (std::size_t k = 0; k + 2u < ic; k += 3u) {
         const uint32_t i0 = m.indices[k + 0u];
         const uint32_t i1 = m.indices[k + 1u];
         const uint32_t i2 = m.indices[k + 2u];
         if (i0 < v_start || i0 >= v_end || i1 < v_start || i1 >= v_end || i2 < v_start || i2 >= v_end) continue;
         const std::size_t l0 = i0 - v_start, l1 = i1 - v_start, l2 = i2 - v_start;
-        if (vert_disp_mag[l0] <= 1e-6f && vert_disp_mag[l1] <= 1e-6f && vert_disp_mag[l2] <= 1e-6f) continue;
+        if (is_skin[l0] && is_skin[l1]) { adj_off[l0 + 1u] += 1u; adj_off[l1 + 1u] += 1u; }
+        if (is_skin[l1] && is_skin[l2]) { adj_off[l1 + 1u] += 1u; adj_off[l2 + 1u] += 1u; }
+        if (is_skin[l2] && is_skin[l0]) { adj_off[l2 + 1u] += 1u; adj_off[l0 + 1u] += 1u; }
+    }
+    for (std::size_t l = 0; l < range_len; ++l) adj_off[l + 1u] += adj_off[l];
+
+    std::vector<uint32_t> adj_nbr(adj_off[range_len], 0u);
+    {
+        std::vector<uint32_t> cursor = adj_off;
+        for (std::size_t k = 0; k + 2u < ic; k += 3u) {
+            const uint32_t i0 = m.indices[k + 0u];
+            const uint32_t i1 = m.indices[k + 1u];
+            const uint32_t i2 = m.indices[k + 2u];
+            if (i0 < v_start || i0 >= v_end || i1 < v_start || i1 >= v_end || i2 < v_start || i2 >= v_end) continue;
+            const std::size_t l0 = i0 - v_start, l1 = i1 - v_start, l2 = i2 - v_start;
+            if (is_skin[l0] && is_skin[l1]) {
+                adj_nbr[cursor[l0]++] = static_cast<uint32_t>(l1);
+                adj_nbr[cursor[l1]++] = static_cast<uint32_t>(l0);
+            }
+            if (is_skin[l1] && is_skin[l2]) {
+                adj_nbr[cursor[l1]++] = static_cast<uint32_t>(l2);
+                adj_nbr[cursor[l2]++] = static_cast<uint32_t>(l1);
+            }
+            if (is_skin[l2] && is_skin[l0]) {
+                adj_nbr[cursor[l2]++] = static_cast<uint32_t>(l0);
+                adj_nbr[cursor[l0]++] = static_cast<uint32_t>(l2);
+            }
+        }
+    }
+
+    // Stage 3: 2 Lightweight Mesh-Adjacency Laplacian Smoothing Passes over the displaced region's
+    // displacement & AO fields (untouched bare skin stays pinned at 0.0f as clean Dirichlet boundary!)
+    {
+        std::vector<float> tmp_disp(range_len, 0.0f);
+        std::vector<float> tmp_ao(range_len, 0.0f);
+        static constexpr float kLapLambdas[2] = {0.42f, 0.34f};
+        for (float lam : kLapLambdas) {
+            for (std::size_t l = 0; l < range_len; ++l) {
+                if (!raw_active[l]) {
+                    tmp_disp[l] = 0.0f;
+                    tmp_ao[l] = 0.0f;
+                    continue;
+                }
+                const uint32_t b0 = adj_off[l], b1 = adj_off[l + 1u];
+                if (b0 == b1) {
+                    tmp_disp[l] = disp[l];
+                    tmp_ao[l] = ao_field[l];
+                    continue;
+                }
+                const Vec3 pl = m.vertices[v_start + l].pos;
+                float w_sum = 0.0f, d_sum = 0.0f, a_sum = 0.0f;
+                for (uint32_t e = b0; e < b1; ++e) {
+                    const uint32_t nb = adj_nbr[e];
+                    const float w_e = 1.0f / (length(m.vertices[v_start + nb].pos - pl) + 0.004f);
+                    w_sum += w_e;
+                    d_sum += disp[nb] * w_e;
+                    a_sum += ao_field[nb] * w_e;
+                }
+                if (w_sum > 1e-6f) {
+                    tmp_disp[l] = lerp_f(disp[l], d_sum / w_sum, lam);
+                    tmp_ao[l]   = lerp_f(ao_field[l], a_sum / w_sum, lam);
+                } else {
+                    tmp_disp[l] = disp[l];
+                    tmp_ao[l] = ao_field[l];
+                }
+            }
+            disp.swap(tmp_disp);
+            ao_field.swap(tmp_ao);
+        }
+    }
+
+    // Stage 4: Apply soft-knee capped smoothed displacements along true local surface normals
+    for (std::size_t l = 0; l < range_len; ++l) {
+        if (!raw_active[l]) continue;
+        float net_disp = disp[l];
+        if (net_disp < 0.0f) {
+            net_disp = -detail::soft_cap_positive(-net_disp, 0.0105f, 0.0140f);
+        } else if (net_disp > 0.0f) {
+            net_disp =  detail::soft_cap_positive( net_disp, 0.0072f, 0.0100f);
+        }
+        disp[l] = net_disp;
+        if (std::fabs(net_disp) > 1e-6f) {
+            auto& v = m.vertices[v_start + l];
+            v.pos = v.pos + orig_n[l] * net_disp;
+            ++stats.displaced_vertices;
+            if (net_disp < 0.0f) stats.max_inward_m = std::fmax(stats.max_inward_m, -net_disp);
+            else                 stats.max_outward_m = std::fmax(stats.max_outward_m, net_disp);
+        }
+    }
+
+    if (stats.displaced_vertices == 0u) return stats;
+
+    // Stage 5: Recompute smooth vertex normals by accumulating ALL adjacent faces for every touched
+    // vertex (both displaced & bordering undisturbed faces!), blend softly (0.55f), then apply 2 light
+    // adjacency normal-smoothing passes so diagonal/horizontal cord transitions read as soft flesh!
+    std::vector<uint8_t> touched(range_len, 0u);
+    for (std::size_t k = 0; k + 2u < ic; k += 3u) {
+        const uint32_t i0 = m.indices[k + 0u];
+        const uint32_t i1 = m.indices[k + 1u];
+        const uint32_t i2 = m.indices[k + 2u];
+        if (i0 < v_start || i0 >= v_end || i1 < v_start || i1 >= v_end || i2 < v_start || i2 >= v_end) continue;
+        const std::size_t l0 = i0 - v_start, l1 = i1 - v_start, l2 = i2 - v_start;
+        if (std::fabs(disp[l0]) > 1e-6f || std::fabs(disp[l1]) > 1e-6f || std::fabs(disp[l2]) > 1e-6f) {
+            touched[l0] = 1u;
+            touched[l1] = 1u;
+            touched[l2] = 1u;
+        }
+    }
+
+    std::vector<Vec3> acc_n(range_len, {0.0f, 0.0f, 0.0f});
+    for (std::size_t k = 0; k + 2u < ic; k += 3u) {
+        const uint32_t i0 = m.indices[k + 0u];
+        const uint32_t i1 = m.indices[k + 1u];
+        const uint32_t i2 = m.indices[k + 2u];
+        if (i0 < v_start || i0 >= v_end || i1 < v_start || i1 >= v_end || i2 < v_start || i2 >= v_end) continue;
+        const std::size_t l0 = i0 - v_start, l1 = i1 - v_start, l2 = i2 - v_start;
+        if (!touched[l0] && !touched[l1] && !touched[l2]) continue;
 
         Vec3 fn = cross(m.vertices[i1].pos - m.vertices[i0].pos, m.vertices[i2].pos - m.vertices[i0].pos);
-        const Vec3 avg_orig = m.vertices[i0].normal + m.vertices[i1].normal + m.vertices[i2].normal;
+        const Vec3 avg_orig = orig_n[l0] + orig_n[l1] + orig_n[l2];
         if (dot(fn, avg_orig) < 0.0f) fn = fn * -1.0f;
-        acc_n[l0] = acc_n[l0] + fn; touched[l0] = 1u;
-        acc_n[l1] = acc_n[l1] + fn; touched[l1] = 1u;
-        acc_n[l2] = acc_n[l2] + fn; touched[l2] = 1u;
+        if (touched[l0]) acc_n[l0] = acc_n[l0] + fn;
+        if (touched[l1]) acc_n[l1] = acc_n[l1] + fn;
+        if (touched[l2]) acc_n[l2] = acc_n[l2] + fn;
     }
 
     for (std::size_t l = 0; l < range_len; ++l) {
         if (!touched[l]) continue;
         auto& v = m.vertices[v_start + l];
         if (length_sq(acc_n[l]) > 1e-12f) {
-            Vec3 nn = normalize_safe(acc_n[l], v.normal);
-            if (dot(nn, v.normal) > 0.15f) {
-                v.normal = normalize_safe(lerp_v3(v.normal, nn, 0.85f), v.normal);
+            const Vec3 nn = normalize_safe(acc_n[l], orig_n[l]);
+            if (dot(nn, orig_n[l]) > 0.15f) {
+                v.normal = normalize_safe(lerp_v3(orig_n[l], nn, 0.55f), orig_n[l]);
             }
+        }
+    }
+
+    // 2 light adjacency normal-smoothing passes over touched skin vertices (eliminates faceted creases!)
+    {
+        std::vector<Vec3> tmp_n(range_len, {0.0f, 1.0f, 0.0f});
+        static constexpr float kNormLap[2] = {0.38f, 0.30f};
+        for (float lam : kNormLap) {
+            for (std::size_t l = 0; l < range_len; ++l) {
+                if (!touched[l] || !is_skin[l]) continue;
+                const uint32_t b0 = adj_off[l], b1 = adj_off[l + 1u];
+                const Vec3 cur_n = m.vertices[v_start + l].normal;
+                if (b0 == b1) { tmp_n[l] = cur_n; continue; }
+                const Vec3 pl = m.vertices[v_start + l].pos;
+                Vec3 n_sum{0.0f, 0.0f, 0.0f};
+                float w_sum = 0.0f;
+                for (uint32_t e = b0; e < b1; ++e) {
+                    const uint32_t nb = adj_nbr[e];
+                    const float w_e = 1.0f / (length(m.vertices[v_start + nb].pos - pl) + 0.004f);
+                    n_sum = n_sum + m.vertices[v_start + nb].normal * w_e;
+                    w_sum += w_e;
+                }
+                if (w_sum > 1e-6f && length_sq(n_sum) > 1e-12f) {
+                    const Vec3 avg_n = normalize_safe(n_sum, cur_n);
+                    const Vec3 cand = normalize_safe(lerp_v3(cur_n, avg_n, lam), cur_n);
+                    tmp_n[l] = (dot(cand, orig_n[l]) > 0.15f) ? cand : cur_n;
+                } else {
+                    tmp_n[l] = cur_n;
+                }
+            }
+            for (std::size_t l = 0; l < range_len; ++l) {
+                if (touched[l] && is_skin[l]) m.vertices[v_start + l].normal = tmp_n[l];
+            }
+        }
+    }
+
+    // Stage 6: Layer 1 — Bake CPU Micro-Raymarch Crease AO (against active 3D cords + compressed
+    // skin heightfield + garment rims) & outward bulge crest into `v.color.w` (zero FPS cost!):
+    //   * v.color.w == 1.0f           : untouched neutral skin
+    //   * v.color.w in [0.10, 1.0)    : Layer 1 baked micro-raymarch crease AO (`1.0 - baked_ao`)
+    //   * v.color.w in (1.0, 2.0]     : outward flesh bulge crest intensity (`1.0 + bulge_crest`)
+    std::vector<float> baked_ao(range_len, 0.0f);
+    for (std::size_t l = 0; l < range_len; ++l) {
+        if (!raw_active[l]) continue;
+        const auto& v = m.vertices[v_start + l];
+
+        // 1) Micro-raymarch against active 3D cord tubes
+        const float cord_occ = detail::eval_micro_raymarch_cord_ao(
+            v.pos, v.normal, is_arm_arr[l] != 0u, active_cords);
+
+        // 2) Compressed skin heightfield self-occlusion (concave grooves surrounded by raised bulges)
+        float cavity_occ = 0.0f;
+        const uint32_t b0 = adj_off[l], b1 = adj_off[l + 1u];
+        if (b0 < b1) {
+            float w_sum = 0.0f, nb_d_sum = 0.0f;
+            for (uint32_t e = b0; e < b1; ++e) {
+                const uint32_t nb = adj_nbr[e];
+                const float w_e = 1.0f / (length(m.vertices[v_start + nb].pos - v.pos) + 0.004f);
+                w_sum += w_e;
+                nb_d_sum += disp[nb] * w_e;
+            }
+            if (w_sum > 1e-6f) {
+                const float avg_nb = nb_d_sum / w_sum;
+                const float trough = std::fmax(0.0f, avg_nb - disp[l]) + std::fmax(0.0f, -disp[l]) * 0.35f;
+                cavity_occ = clamp_val(trough / 0.0042f, 0.0f, 0.80f);
+            }
+        }
+
+        // 3) Smooth analytical garment-rim contact crease occlusion
+        const float anal_occ = clamp_val(ao_field[l] * 3.8f, 0.0f, 0.85f);
+        const float base_occ = std::fmax(cord_occ * 0.88f, std::fmax(cavity_occ * 0.62f, anal_occ * 0.78f));
+        baked_ao[l] = clamp_val(base_occ + 0.18f * std::fmin(cord_occ, std::fmax(cavity_occ, anal_occ)), 0.0f, 0.90f);
+    }
+
+    // 1 light adjacency smoothing pass over baked_ao for silky-smooth crease transitions
+    {
+        std::vector<float> tmp_bao(range_len, 0.0f);
+        for (std::size_t l = 0; l < range_len; ++l) {
+            if (!raw_active[l]) continue;
+            const uint32_t b0 = adj_off[l], b1 = adj_off[l + 1u];
+            if (b0 == b1) { tmp_bao[l] = baked_ao[l]; continue; }
+            const Vec3 pl = m.vertices[v_start + l].pos;
+            float w_sum = 0.0f, a_sum = 0.0f;
+            for (uint32_t e = b0; e < b1; ++e) {
+                const uint32_t nb = adj_nbr[e];
+                const float w_e = 1.0f / (length(m.vertices[v_start + nb].pos - pl) + 0.004f);
+                w_sum += w_e;
+                a_sum += baked_ao[nb] * w_e;
+            }
+            tmp_bao[l] = (w_sum > 1e-6f) ? lerp_f(baked_ao[l], a_sum / w_sum, 0.40f) : baked_ao[l];
+        }
+        baked_ao.swap(tmp_bao);
+    }
+
+    for (std::size_t l = 0; l < range_len; ++l) {
+        if (!raw_active[l]) continue;
+        auto& v = m.vertices[v_start + l];
+        const float ao_val = baked_ao[l];
+        const float bulge_raw = (disp[l] > 0.00025f)
+            ? clamp_val((disp[l] - 0.00025f) / 0.0026f, 0.0f, 1.0f)
+            : 0.0f;
+        const float bulge_crest = bulge_raw * (1.0f - clamp_val(ao_val * 1.55f, 0.0f, 1.0f));
+
+        if (ao_val > bulge_crest * 0.35f && ao_val > 1e-4f) {
+            v.color.w = clamp_val(1.0f - ao_val, 0.10f, 1.0f);
+        } else if (bulge_crest > 1e-4f) {
+            v.color.w = clamp_val(1.0f + bulge_crest, 1.0f, 2.0f);
+        } else {
+            v.color.w = 1.0f;
+        }
+
+        // Subtle warm rose-peach vertex RGB tint (lightweight so CHANNEL D Layer 1+2+3 never double-darkens!)
+        if (ao_val > 1e-4f) {
+            const float vt = clamp_val(ao_val * 0.14f, 0.0f, 0.12f);
+            v.color.x *= lerp_f(1.0f, 0.96f, vt);
+            v.color.y *= lerp_f(1.0f, 0.84f, vt);
+            v.color.z *= lerp_f(1.0f, 0.87f, vt);
         }
     }
 
@@ -900,9 +1230,16 @@ inline void apply_garment_contact_ao(
         if (d >= band_m) continue;
         const float t = 1.0f - clamp_val(d * inv_b, 0.0f, 1.0f);
         const float ao = clamp_val(strength * (t * t), 0.0f, 0.22f);
-        v.color.x *= lerp_f(1.0f, 0.88f, ao);
-        v.color.y *= lerp_f(1.0f, 0.72f, ao);
-        v.color.z *= lerp_f(1.0f, 0.76f, ao);
+        const float vt = clamp_val(ao * 0.45f, 0.0f, 0.10f);
+        v.color.x *= lerp_f(1.0f, 0.95f, vt);
+        v.color.y *= lerp_f(1.0f, 0.82f, vt);
+        v.color.z *= lerp_f(1.0f, 0.85f, vt);
+        // Merge cleanly into Layer 1 baked crease AO channel without overwriting deeper cord grooves
+        const float existing_ao = clamp_val(1.0f - v.color.w, 0.0f, 0.90f);
+        const float merged_ao = std::fmax(existing_ao, clamp_val(ao * 2.4f, 0.0f, 0.48f));
+        if (merged_ao > existing_ao + 1e-4f) {
+            v.color.w = clamp_val(1.0f - merged_ao, 0.10f, 1.0f);
+        }
     }
 }
 

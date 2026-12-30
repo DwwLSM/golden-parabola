@@ -158,20 +158,37 @@ TEST_CASE("Character: Overlap-Driven Skin Compression Invariants (Zero Outside S
         CHECK(d == 0.0f);
         CHECK(ao == 0.0f);
 
-        std::size_t side_leaks = 0u;
-        for (float s : {-0.030f, -0.008f, 0.0f}) {
-            skin_comp::detail::eval_overlap_squish(s, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
-            if (d != 0.0f || ao != 0.0f) ++side_leaks;
-            skin_comp::detail::eval_overlap_squish(-s, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::BelowOnly);
-            if (d != 0.0f || ao != 0.0f) ++side_leaks;
+        // Physically correct one-sided rim profile:
+        //   - Covered side under garment (`t_s <= 0`): compresses inward (`d <= 0`, real indent under rim)
+        //   - Exposed bare skin outside garment (`t_s > 0`): STRICTLY zero inward dent (`d >= 0`),
+        //     immediate outward bulge peaking near rim & tight contact crease AO at `t_s ~ 0+`!
+        std::size_t covered_violations = 0u;
+        std::size_t exposed_inward_dents = 0u;
+        for (float t_s : {-0.030f, -0.020f, -0.012f, -0.006f, -0.002f, 0.0f}) {
+            skin_comp::detail::eval_overlap_squish(t_s, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
+            if (d > 0.0f) ++covered_violations;
+            skin_comp::detail::eval_overlap_squish(-t_s, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::BelowOnly);
+            if (d > 0.0f) ++covered_violations;
         }
-        CHECK(side_leaks == 0u);
+        for (float t_s : {0.0005f, 0.002f, 0.005f, 0.008f, 0.014f, 0.020f, 0.024f, 0.035f}) {
+            skin_comp::detail::eval_overlap_squish(t_s, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
+            if (d < 0.0f) ++exposed_inward_dents;
+            skin_comp::detail::eval_overlap_squish(-t_s, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::BelowOnly);
+            if (d < 0.0f) ++exposed_inward_dents;
+        }
+        CHECK(covered_violations == 0u);
+        CHECK(exposed_inward_dents == 0u);
 
-        skin_comp::detail::eval_overlap_squish(0.004f, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
-        CHECK(d < -0.002f);
-        CHECK(ao > 0.4f);
-        skin_comp::detail::eval_overlap_squish(0.019f, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
-        CHECK(d > 0.0006f);
+        // Covered interior right beneath rim compresses inward; exposed skin right outside swells outward!
+        skin_comp::detail::eval_overlap_squish(-0.0067f, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
+        CHECK(d < -0.0035f);
+        skin_comp::detail::eval_overlap_squish(0.0015f, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
+        CHECK(d > 0.0005f);
+        CHECK(ao > 0.55f);
+        skin_comp::detail::eval_overlap_squish(0.0080f, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::AboveOnly);
+        CHECK(d > 0.0018f);
+        skin_comp::detail::eval_overlap_squish(-0.0080f, 0.100f, 0.0955f, 0.010f, 0.024f, 0.44f, 0.36f, d, ao, skin_comp::SquishSide::BelowOnly);
+        CHECK(d > 0.0014f);
 
         // 3D Cord collider: floating cord -> 0 overlap; back cord -> rejected on front vertex; diagonal -> continuous sign
         skin_comp::OverlapColliders col{};
@@ -332,6 +349,7 @@ TEST_CASE("Character: Overlap-Driven Skin Compression Invariants (Zero Outside S
         const MeshData mv_hi   = run_vespera_comp(2.5f, col_cords);
 
         float off_zero = 0.0f, cord_disp = 0.0f, bare_leg = 0.0f, upper_back = 0.0f, hi_disp = 0.0f;
+        float min_baked_w = 1.0f, max_bulge_w = 1.0f;
         for (std::size_t i = 0; i < torso_legs_end; ++i) {
             const auto& v0 = base_mesh.vertices[i];
             const auto& v1 = mv_on.vertices[i];
@@ -340,6 +358,8 @@ TEST_CASE("Character: Overlap-Driven Skin Compression Invariants (Zero Outside S
 
             const float d1 = gp::length(v1.pos - v0.pos);
             hi_disp = std::fmax(hi_disp, gp::length(mv_hi.vertices[i].pos - v0.pos));
+            min_baked_w = std::fmin(min_baked_w, v1.color.w);
+            max_bulge_w = std::fmax(max_bulge_w, v1.color.w);
             if (std::fabs(v0.pos.y - 0.655f) < 0.012f || std::fabs(v0.pos.y - 0.585f) < 0.012f) {
                 cord_disp = std::fmax(cord_disp, d1);
             }
@@ -348,12 +368,18 @@ TEST_CASE("Character: Overlap-Driven Skin Compression Invariants (Zero Outside S
                 upper_back = std::fmax(upper_back, d1);
             }
         }
+        const auto on_audit = audit_mesh(mv_on);
         const auto hi_audit = audit_mesh(mv_hi);
         CHECK(off_zero == 0.0f);
         CHECK(cord_disp > 0.0020f);
         CHECK(bare_leg == 0.0f);
         CHECK(upper_back == 0.0f);
         CHECK(hi_disp <= 0.0155f);
+        // Layer 1 baked micro-raymarch crease AO (< 1.0) & outward bulge crest (> 1.0) encoded cleanly in color.w
+        CHECK(min_baked_w < 0.72f);
+        CHECK(max_bulge_w > 1.08f);
+        CHECK(on_audit.bad_pos == 0u);
+        CHECK(on_audit.bad_norm == 0u);
         CHECK(hi_audit.bad_pos == 0u);
         CHECK(hi_audit.bad_norm == 0u);
 
@@ -371,6 +397,7 @@ TEST_CASE("Character: Overlap-Driven Skin Compression Invariants (Zero Outside S
         for (std::size_t i = 0; i < torso_legs_end; ++i) {
             lb_pos = std::fmax(lb_pos, gp::length(mv_lb.vertices[i].pos - base_mesh.vertices[i].pos));
             lb_col = std::fmax(lb_col, std::fabs(mv_lb.vertices[i].color.x - base_mesh.vertices[i].color.x));
+            lb_col = std::fmax(lb_col, std::fabs(mv_lb.vertices[i].color.w - base_mesh.vertices[i].color.w));
         }
         CHECK(lb_pos == 0.0f);
         CHECK(lb_col == 0.0f);

@@ -87,6 +87,7 @@ struct Procs {
     PFNGLCHECKFRAMEBUFFERSTATUSPROC CheckFramebufferStatus{nullptr};
     PFNGLDELETEFRAMEBUFFERSPROC DeleteFramebuffers{nullptr};
     PFNGLDELETERENDERBUFFERSPROC DeleteRenderbuffers{nullptr};
+    PFNGLDRAWBUFFERSPROC DrawBuffers{nullptr};
 
     template <typename Fn>
     static bool load_one(Fn& dst, const char* name) noexcept {
@@ -138,6 +139,7 @@ struct Procs {
         (void)load_one(CheckFramebufferStatus, "glCheckFramebufferStatus");
         (void)load_one(DeleteFramebuffers, "glDeleteFramebuffers");
         (void)load_one(DeleteRenderbuffers, "glDeleteRenderbuffers");
+        (void)load_one(DrawBuffers, "glDrawBuffers");
         if (!ok) {
             return Result<void>::err("Failed to resolve required OpenGL 3.3 Core entry points via SDL_GL_GetProcAddress");
         }
@@ -188,6 +190,10 @@ public:
         auto p8 = build_program("BunnyCharacter", shaders::kBunnyVertBody, shaders::kBunnyFragBody);
         if (!p8) return Result<void>::err(p8.error());
         prog_bunny_ = p8.value();
+
+        auto p8d = build_program("BunnyDepth", shaders::kBunnyDepthVertBody, shaders::kBunnyDepthFragBody);
+        if (!p8d) return Result<void>::err(p8d.error());
+        prog_bunny_depth_ = p8d.value();
 
         auto p8b = build_program("BunnyOutline", shaders::kBunnyOutlineVertBody, shaders::kBunnyOutlineFragBody);
         if (!p8b) return Result<void>::err(p8b.error());
@@ -259,6 +265,8 @@ public:
         u_bunny_hl_ = get_loc(prog_bunny_, "uHighlightBoost");
         u_bunny_face_tex_ = get_loc(prog_bunny_, "uFaceTex");
         u_bunny_face_sdf_tex_ = get_loc(prog_bunny_, "uFaceSdfTex");
+        u_bunny_cdepth_tex_ = get_loc(prog_bunny_, "uContactDepthTex");
+        u_bunny_has_cdepth_ = get_loc(prog_bunny_, "uHasContactDepth");
         u_bunny_dbg_ = get_loc(prog_bunny_, "uDebugView");
         u_bunny_cel_lo_ = get_loc(prog_bunny_, "uSkinCelLo");
         u_bunny_cel_hi_ = get_loc(prog_bunny_, "uSkinCelHi");
@@ -274,6 +282,10 @@ public:
         u_bunny_body_yscale_ = get_loc(prog_bunny_, "uBodyYScale");
         u_bunny_spine_sway_x_ = get_loc(prog_bunny_, "uSpineSwayX");
         u_bunny_spine_sway_z_ = get_loc(prog_bunny_, "uSpineSwayZ");
+
+        u_bdep_vp_ = get_loc(prog_bunny_depth_, "uViewProj");
+        u_bdep_model_ = get_loc(prog_bunny_depth_, "uModel");
+        u_bdep_time_ = get_loc(prog_bunny_depth_, "uTime");
 
         u_bout_vp_ = get_loc(prog_bunny_outline_, "uViewProj");
         u_bout_model_ = get_loc(prog_bunny_outline_, "uModel");
@@ -375,12 +387,14 @@ public:
         if (tex2d_vbo_) { gl_del_bufs(1, &tex2d_vbo_); tex2d_vbo_ = 0; }
         if (post_vao_) { gl_del_vaos(1, &post_vao_); post_vao_ = 0; }
         destroy_post_fbo();
+        destroy_contact_depth_fbo();
         if (prog_scene_) { gl_del_prog(prog_scene_); prog_scene_ = 0; }
         if (prog_fluid_) { gl_del_prog(prog_fluid_); prog_fluid_ = 0; }
         if (prog_particle_) { gl_del_prog(prog_particle_); prog_particle_ = 0; }
         if (prog_splat_) { gl_del_prog(prog_splat_); prog_splat_ = 0; }
         if (prog_wet_tissue_) { gl_del_prog(prog_wet_tissue_); prog_wet_tissue_ = 0; }
         if (prog_bunny_) { gl_del_prog(prog_bunny_); prog_bunny_ = 0; }
+        if (prog_bunny_depth_) { gl_del_prog(prog_bunny_depth_); prog_bunny_depth_ = 0; }
         if (prog_bunny_outline_) { gl_del_prog(prog_bunny_outline_); prog_bunny_outline_ = 0; }
         if (prog_wireframe_) { gl_del_prog(prog_wireframe_); prog_wireframe_ = 0; }
         if (prog_tex3d_) { gl_del_prog(prog_tex3d_); prog_tex3d_ = 0; }
@@ -392,9 +406,13 @@ public:
     }
 
     void begin_frame(int viewport_w, int viewport_h, Vec4 clear_color) noexcept override {
+        const int vw = viewport_w > 0 ? viewport_w : 1;
+        const int vh = viewport_h > 0 ? viewport_h : 1;
+        cur_vp_w_ = vw;
+        cur_vp_h_ = vh;
         post_fbo_active_ = false;
         if (has_fbo_support()) gl_bind_fbo(GL_FRAMEBUFFER, 0);
-        glViewport(0, 0, viewport_w > 0 ? viewport_w : 1, viewport_h > 0 ? viewport_h : 1);
+        glViewport(0, 0, vw, vh);
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
         glDisable(GL_CULL_FACE);
@@ -405,6 +423,8 @@ public:
     bool begin_scene_post_target(int viewport_w, int viewport_h, Vec4 clear_color) noexcept override {
         const int vw = viewport_w > 0 ? viewport_w : 1;
         const int vh = viewport_h > 0 ? viewport_h : 1;
+        cur_vp_w_ = vw;
+        cur_vp_h_ = vh;
         if (!has_fbo_support() || !prog_post_ || !ensure_post_fbo(vw, vh)) {
             begin_frame(vw, vh, clear_color);
             return false;
@@ -717,6 +737,36 @@ public:
         const auto& gm = meshes_[handle.id - 1u];
         if (gm.index_count <= 0) return;
 
+        // Layer 2 Depth Pre-Pass: render opaque character depth into dedicated readable GL_DEPTH_COMPONENT24
+        // texture (zero feedback loop; WebGL2 + Desktop GL 3.3/4.1 Core safe; graceful fallback if unavailable)
+        bool has_contact_depth = false;
+        if (u.debug_view == 0 && prog_bunny_depth_ && has_contact_depth_support() &&
+            cur_vp_w_ > 0 && cur_vp_h_ > 0 && ensure_contact_depth_fbo(cur_vp_w_, cur_vp_h_))
+        {
+            gl_bind_fbo(GL_FRAMEBUFFER, cs_depth_fbo_);
+            glViewport(0, 0, cs_w_, cs_h_);
+            glDisable(GL_BLEND);
+            glEnable(GL_DEPTH_TEST);
+            glDepthMask(GL_TRUE);
+            glDepthFunc(GL_LESS);
+            glDisable(GL_CULL_FACE);
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            glClear(GL_DEPTH_BUFFER_BIT);
+
+            gl_use_prog(prog_bunny_depth_);
+            gl_uni_mat4(u_bdep_vp_, u.view_proj.m);
+            gl_uni_mat4(u_bdep_model_, u.model.m);
+            gl_uni_1f(u_bdep_time_, u.time_sec);
+            gl_bind_vao(gm.vao);
+            glDrawElements(GL_TRIANGLES, gm.index_count, GL_UNSIGNED_INT, nullptr);
+            gl_bind_vao(0);
+
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            gl_bind_fbo(GL_FRAMEBUFFER, post_fbo_active_ ? post_fbo_ : 0u);
+            glViewport(0, 0, cur_vp_w_, cur_vp_h_);
+            has_contact_depth = true;
+        }
+
         // Blending enabled for CHANNEL F2 sheer tulle (every other channel emits alpha = 1.0)
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -759,6 +809,15 @@ public:
             glBindTexture(GL_TEXTURE_2D, textures_[face_sdf_tex.id - 1u].gl_id);
             gl_uni_1i(u_bunny_face_sdf_tex_, 1);
         }
+        if (has_contact_depth) {
+            gl_active_tex(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D, cs_depth_tex_);
+            gl_uni_1i(u_bunny_cdepth_tex_, 2);
+            gl_uni_1f(u_bunny_has_cdepth_, 1.0f);
+        } else {
+            gl_uni_1i(u_bunny_cdepth_tex_, 0);
+            gl_uni_1f(u_bunny_has_cdepth_, 0.0f);
+        }
 
         if (u.debug_view == 3) {
             glEnable(GL_POLYGON_OFFSET_FILL);
@@ -793,6 +852,10 @@ public:
 
         gl_bind_vao(0);
         glDisable(GL_BLEND);
+        if (has_contact_depth) {
+            gl_active_tex(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
         if (face_sdf_tex.valid() && face_sdf_tex.id <= textures_.size()) {
             gl_active_tex(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, 0);
@@ -1101,6 +1164,8 @@ private:
     GLenum gl_check_fbo(GLenum t) noexcept { return glCheckFramebufferStatus(t); }
     void gl_del_fbos(GLsizei n, const GLuint* f) noexcept { glDeleteFramebuffers(n, f); }
     void gl_del_rbos(GLsizei n, const GLuint* r) noexcept { glDeleteRenderbuffers(n, r); }
+    bool has_contact_depth_support() const noexcept { return true; }
+    void gl_draw_buffers(GLsizei n, const GLenum* bufs) noexcept { glDrawBuffers(n, bufs); }
 #else
     gl_loader::Procs fn_{};
     GLuint gl_create_shader(GLenum t) noexcept { return fn_.CreateShader(t); }
@@ -1150,7 +1215,60 @@ private:
     GLenum gl_check_fbo(GLenum t) noexcept { return fn_.CheckFramebufferStatus(t); }
     void gl_del_fbos(GLsizei n, const GLuint* f) noexcept { fn_.DeleteFramebuffers(n, f); }
     void gl_del_rbos(GLsizei n, const GLuint* r) noexcept { fn_.DeleteRenderbuffers(n, r); }
+    bool has_contact_depth_support() const noexcept { return has_fbo_support() && fn_.DrawBuffers != nullptr; }
+    void gl_draw_buffers(GLsizei n, const GLenum* bufs) noexcept { fn_.DrawBuffers(n, bufs); }
 #endif
+
+    void destroy_contact_depth_fbo() noexcept {
+        if (cs_depth_fbo_ && has_fbo_support()) { gl_del_fbos(1, &cs_depth_fbo_); cs_depth_fbo_ = 0; }
+        if (cs_depth_tex_) { glDeleteTextures(1, &cs_depth_tex_); cs_depth_tex_ = 0; }
+        cs_w_ = 0;
+        cs_h_ = 0;
+    }
+
+    bool ensure_contact_depth_fbo(int vp_w, int vp_h) noexcept {
+        if (!has_contact_depth_support() || vp_w <= 0 || vp_h <= 0) return false;
+        int w = vp_w;
+        int h = vp_h;
+        if (w > 1920 || h > 1920) {
+            const float sc = 1920.0f / static_cast<float>(w > h ? w : h);
+            w = static_cast<int>(static_cast<float>(w) * sc);
+            h = static_cast<int>(static_cast<float>(h) * sc);
+            if (w < 1) w = 1;
+            if (h < 1) h = 1;
+        }
+        if (cs_depth_fbo_ && cs_w_ == w && cs_h_ == h) return true;
+        destroy_contact_depth_fbo();
+
+        gl_gen_fbos(1, &cs_depth_fbo_);
+        gl_bind_fbo(GL_FRAMEBUFFER, cs_depth_fbo_);
+
+        glGenTextures(1, &cs_depth_tex_);
+        glBindTexture(GL_TEXTURE_2D, cs_depth_tex_);
+        // GL_NEAREST is REQUIRED for non-shadow sampler2D depth textures in WebGL 2 / ES 3.0!
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, w, h, 0,
+                     GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+        gl_fbo_tex2d(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, cs_depth_tex_, 0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+
+        const GLenum none_buf = GL_NONE;
+        gl_draw_buffers(1, &none_buf);
+        glReadBuffer(GL_NONE);
+
+        const GLenum status = gl_check_fbo(GL_FRAMEBUFFER);
+        gl_bind_fbo(GL_FRAMEBUFFER, post_fbo_active_ ? post_fbo_ : 0u);
+        if (status != GL_FRAMEBUFFER_COMPLETE) {
+            destroy_contact_depth_fbo();
+            return false;
+        }
+        cs_w_ = w;
+        cs_h_ = h;
+        return true;
+    }
 
     void destroy_post_fbo() noexcept {
         if (post_fbo_ && has_fbo_support()) { gl_del_fbos(1, &post_fbo_); post_fbo_ = 0; }
@@ -1202,6 +1320,7 @@ private:
     GLuint prog_splat_{0};
     GLuint prog_wet_tissue_{0};
     GLuint prog_bunny_{0};
+    GLuint prog_bunny_depth_{0};
     GLuint prog_bunny_outline_{0};
     GLuint prog_wireframe_{0};
     GLuint prog_tex3d_{0};
@@ -1218,6 +1337,12 @@ private:
     int post_w_{0};
     int post_h_{0};
     bool post_fbo_active_{false};
+    GLuint cs_depth_fbo_{0};
+    GLuint cs_depth_tex_{0};
+    int cs_w_{0};
+    int cs_h_{0};
+    int cur_vp_w_{0};
+    int cur_vp_h_{0};
 
     GLint u_scene_vp_{-1}, u_scene_model_{-1}, u_scene_ldir_{-1}, u_scene_lcol_{-1};
     GLint u_scene_amb_{-1}, u_scene_emg_{-1}, u_scene_llvl_{-1}, u_scene_gloss_{-1}, u_scene_hl_{-1}, u_scene_dbg_{-1};
@@ -1229,11 +1354,12 @@ private:
     GLint u_wtis_vp_{-1}, u_wtis_model_{-1}, u_wtis_cam_{-1}, u_wtis_ldir_{-1}, u_wtis_llvl_{-1};
     GLint u_bunny_vp_{-1}, u_bunny_model_{-1}, u_bunny_time_{-1}, u_bunny_cam_{-1};
     GLint u_bunny_ldir_{-1}, u_bunny_lcol_{-1}, u_bunny_amb_{-1}, u_bunny_llvl_{-1}, u_bunny_hl_{-1};
-    GLint u_bunny_face_tex_{-1}, u_bunny_face_sdf_tex_{-1}, u_bunny_dbg_{-1};
+    GLint u_bunny_face_tex_{-1}, u_bunny_face_sdf_tex_{-1}, u_bunny_cdepth_tex_{-1}, u_bunny_has_cdepth_{-1}, u_bunny_dbg_{-1};
     GLint u_bunny_cel_lo_{-1}, u_bunny_cel_hi_{-1}, u_bunny_cel_dark_{-1};
     GLint u_bunny_cl_ylo0_{-1}, u_bunny_cl_ylo1_{-1}, u_bunny_cl_yhi0_{-1}, u_bunny_cl_yhi1_{-1};
     GLint u_bunny_cl_xin_{-1}, u_bunny_cl_xout_{-1}, u_bunny_cl_ao_{-1}, u_bunny_uc_nblend_{-1}, u_bunny_body_yscale_{-1};
     GLint u_bunny_spine_sway_x_{-1}, u_bunny_spine_sway_z_{-1};
+    GLint u_bdep_vp_{-1}, u_bdep_model_{-1}, u_bdep_time_{-1};
     GLint u_bout_vp_{-1}, u_bout_model_{-1}, u_bout_cam_{-1}, u_bout_time_{-1}, u_bout_llvl_{-1}, u_bout_hl_{-1};
     GLint u_bout_width_{-1}, u_bout_mask_fc_{-1};
     GLint u_wire_vp_{-1}, u_wire_model_{-1}, u_wire_time_{-1}, u_wire_anim_{-1}, u_wire_col_{-1};

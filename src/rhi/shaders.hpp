@@ -874,15 +874,14 @@ void main() {
     } else if (vUv.x > 0.5) {
         // =====================================================================
         // CHANNEL D (uv.x in (0.5, 1.5]): LIVING PORCELAIN SKIN (2-TONE CEL +
-        //   3-LAYER MICRO-SHADOWS: BAKED CREASE AO + SCREEN-SPACE CONTACT SHADOWS
-        //   + WARM ROSE-PINK SSS & SOFT BULGE CREST SPECULAR) + FISHNETS
+        //   MONOTONIC MICRO-SHADOWS: LAYER 1 BAKED CREASE AO + LAYER 2
+        //   SUB-MM SCREEN-SPACE CONTACT SHADOWS) + FISHNETS
         // =====================================================================
         float y = vLocalPos.y / max(uBodyYScale, 0.5);
         float stock_dens = clamp((vUv.x - 0.55) / 0.45, 0.0, 2.0);
-        // Unpack Layer 1 CPU baked micro-raymarch crease AO (< 1.0) & outward bulge crest (> 1.0)
-        // Untouched skin vertices carry vColor.a == 1.0 -> baked_ao == 0.0, bulge_crest == 0.0!
-        float baked_ao    = clamp(1.0 - vColor.a, 0.0, 1.0);
-        float bulge_crest = clamp(vColor.a - 1.0, 0.0, 1.0);
+        // Unpack Layer 1 CPU baked micro-raymarch crease AO (vColor.a strictly in [0.10, 1.0])
+        // Untouched skin vertices carry vColor.a == 1.0 -> baked_ao == 0.0!
+        float baked_ao = clamp(1.0 - vColor.a, 0.0, 1.0);
         float dy_hip = (y - 0.85) / 0.14;
         float dy_ch  = (y - 1.24) / 0.12;
         float sx = uSpineSwayX * (-0.022 * exp(-(dy_hip * dy_hip)) + 0.009 * exp(-(dy_ch * dy_ch)));
@@ -919,10 +918,10 @@ void main() {
             N_skin = normalize(mix(N, N_uc_target, clamp(uUpperChestNormalBlend, 0.0, 0.85) * uc_mask));
         }
 
-        // Layer 2: Real-Time 7-Step Screen-Space Micro-Contact Shadow Raymarch (~1.8 cm reach along L1)
-        // Tracks dynamic key-light direction & pose changes at 60 FPS with clean fallback when unavailable!
+        // Layer 2: Real-Time 7-Step Sub-Millimeter Screen-Space Micro-Contact Shadow Raymarch
+        // Calibrated for 3.4 mm cords & tight garment rims (~1.2 mm..14 mm reach along L1)
         float ss_contact = 0.0;
-        float ndl1_gate = smoothstep(-0.06, 0.22, dot(N_skin, L1));
+        float ndl1_gate = smoothstep(0.02, 0.25, dot(N_skin, L1));
         float cam_dist = length(uCamPos - vWorldPos);
         float ss_fade = 1.0 - smoothstep(2.4, 4.5, cam_dist);
         if (uHasContactDepth > 0.5 && ndl1_gate > 0.01 && ss_fade > 0.01) {
@@ -931,11 +930,11 @@ void main() {
             float depth_per_cm = abs((c0.z / max(c0.w, 1e-4)) - (c1.z / max(c1.w, 1e-4))) * 0.5;
             if (depth_per_cm > 1e-6) {
                 float ig_jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-                vec3 p_start = vWorldPos + N_skin * 0.0018 + L1 * 0.0012;
+                vec3 p_start = vWorldPos + N_skin * 0.0006 + L1 * 0.0006;
                 float hit_occ = 0.0;
                 for (int si = 1; si <= 7; ++si) {
-                    float frac = (float(si) - 0.35 + 0.30 * ig_jitter) / 7.0;
-                    float step_m = mix(0.0022, 0.0185, frac * frac);
+                    float frac = (float(si) - 0.50 + 0.14 * (ig_jitter - 0.5)) / 7.0;
+                    float step_m = mix(0.0012, 0.0140, frac * frac);
                     vec4 sc = uViewProj * vec4(p_start + L1 * step_m, 1.0);
                     if (sc.w <= 1e-4) continue;
                     vec3 ndc = sc.xyz / sc.w;
@@ -944,9 +943,9 @@ void main() {
                     float ray_d = ndc.z * 0.5 + 0.5;
                     float buf_d = texture(uContactDepthTex, suv).r;
                     float dz_cm = (ray_d - buf_d) / depth_per_cm;
-                    if (buf_d < 0.9999 && dz_cm > 0.14 && dz_cm < 2.20) {
-                        float h_in  = smoothstep(0.14, 0.36, dz_cm);
-                        float h_out = 1.0 - smoothstep(1.10, 2.20, dz_cm);
+                    if (buf_d < 0.9999 && dz_cm > 0.055 && dz_cm < 1.60) {
+                        float h_in  = smoothstep(0.055, 0.22, dz_cm);
+                        float h_out = 1.0 - smoothstep(0.90, 1.60, dz_cm);
                         float d_att = 1.0 - smoothstep(0.45, 1.00, frac);
                         hit_occ = max(hit_occ, h_in * h_out * d_att);
                     }
@@ -955,19 +954,12 @@ void main() {
             }
         }
 
-        // Layer 2 modulates DIRECT key-light visibility; Layer 1 modulates AMBIENT/INDIRECT fill
-        // (orthogonal separation prevents double-darkening into muddy grey/black!)
+        // Crisp 2-tone cel lighting (exact v0.1.13 baseline on untouched skin)
         float wrap_skin = clamp(dot(N_skin, L1) * 0.42 + 0.58, 0.0, 1.0);
         float skin_cel_step = safe_smoothstep(uSkinCelLo, uSkinCelHi, wrap_skin);
-        float key_vis = 1.0 - ss_contact * 0.62;
-        float eff_cel_step = skin_cel_step * key_vis;
-        float skin_cel = mix(uSkinCelDark, 1.00, eff_cel_step);
-        float shadow_t = 1.0 - eff_cel_step;
+        float skin_cel = mix(uSkinCelDark, 1.00, skin_cel_step);
+        float shadow_t = 1.0 - skin_cel_step;
         vec3 skin_tint = mix(skin_albedo, skin_albedo * vec3(0.95, 0.80, 0.78), shadow_t * 0.42);
-
-        // Layer 3: Warm translucent rose-pink tint along compressed creases & contact shadows
-        float micro_tint_w = clamp(baked_ao * 0.34 + ss_contact * 0.22, 0.0, 0.44);
-        skin_tint = mix(skin_tint, skin_tint * vec3(0.99, 0.78, 0.82), micro_tint_w);
 
         // Tasteful subtle anatomical blush accents (collarbone/shoulder warmth, knees & elbows!)
         float blush_collar = exp(-pow((y - 1.335) / 0.036, 2.0)) * smoothstep(0.025, 0.085, abs(lx)) * (1.0 - arm_excl);
@@ -995,19 +987,10 @@ void main() {
         float cel_mid = 0.5 * (uSkinCelLo + uSkinCelHi);
         float sss_term = exp(-pow((wrap_skin - cel_mid) / 0.088, 2.0)) * groove_rim_atten;
 
-        // Layer 3: Translucent rose-pink / soft magenta SSS glow along compressed groove & contact-shadow transitions
-        float comp_sss_edge = clamp(
-            baked_ao * (1.15 - 0.60 * baked_ao) * 0.75 +
-            ss_contact * skin_cel_step * 0.70,
-            0.0, 1.0);
-        vec3 comp_sss_glow = vec3(0.98, 0.42, 0.54) * (comp_sss_edge * 0.095);
-
-        // Exact v0.1.13 weights outside grooves; Layer 1 warmly tints & gently deepens ambient/indirect fill!
-        vec3 amb_ao_mod = mix(vec3(1.0), vec3(0.92, 0.72, 0.76), baked_ao * 0.62);
-        float fill_ao_mod = mix(1.0, 0.70, baked_ao);
-        float ndl2_s = max(dot(N_skin, L2), 0.0) * mix(0.15, 1.0, groove_rim_atten) * fill_ao_mod;
-        float ndl3_s = max(dot(N_skin, L3), 0.0) * fill_ao_mod;
-        vec3 raw_skin_light = (uAmbientColor * 0.74) * amb_ao_mod
+        // Exact v0.1.13 skin_light weights (unmodified before multiplicative micro-shadow pass)
+        float ndl2_s = max(dot(N_skin, L2), 0.0) * mix(0.15, 1.0, groove_rim_atten);
+        float ndl3_s = max(dot(N_skin, L3), 0.0);
+        vec3 raw_skin_light = uAmbientColor * 0.74
                             + uLightColor * (skin_cel * 0.56)
                             + vec3(0.14, 0.12, 0.18) * (ndl2_s * 0.22)
                             + vec3(0.24, 0.20, 0.19) * (ndl3_s * 0.26);
@@ -1018,18 +1001,19 @@ void main() {
         vec3 skin_light = warm_skin_light - skin_over + skin_over / (vec3(1.0) + skin_over * 2.2);
         skin_light = clamp(skin_light, vec3(0.56), vec3(1.04));
 
-        // Layer 3: Gentle broad elastic specular & warm rim sheen along rounded crests of outward flesh bulges!
-        float bulge_spec = (pow(max(dot(N_skin, H1), 0.0), 18.0) * 0.14 * key_vis
-                          + pow(max(dot(N_skin, H3), 0.0), 14.0) * 0.09) * bulge_crest;
-        float bulge_rim  = pow(1.0 - ndv, 2.4) * 0.075 * bulge_crest * groove_rim_atten;
-        vec3 bulge_sheen = vec3(1.00, 0.90, 0.88) * bulge_spec
-                         + vec3(1.00, 0.82, 0.86) * bulge_rim;
+        // Combine Layer 1 (baked crease AO) + Layer 2 (screen-space contact shadow) smoothly,
+        // applied strictly multiplicatively AFTER skin_light so ALL three RGB channels genuinely
+        // darken in grooves/contacts (~20-30% darker at deepest contact) with subtle warm-skin hue shift
+        // and ZERO additive glow or glossy plastic highlight patches!
+        float ss_eff = ss_contact * mix(0.45, 1.0, skin_cel_step);
+        float micro_occ = clamp(max(baked_ao * 0.85, ss_eff * 0.92) + 0.25 * min(baked_ao, ss_eff), 0.0, 1.0);
+        vec3 micro_shadow_mul = mix(vec3(1.0), vec3(0.76, 0.65, 0.66), micro_occ);
+        float occ_rim_atten = 1.0 - micro_occ * 0.75;
 
-        vec3 skin_rgb = skin_tint * skin_light
-                      + vec3(0.98, 0.44, 0.36) * (sss_term * 0.105)
-                      + comp_sss_glow
-                      + bulge_sheen
-                      + vec3(1.00, 0.84, 0.82) * (pow(1.0 - ndv, 3.1) * (0.062 + 0.036 * ndl2_s) * groove_rim_atten);
+        vec3 skin_rgb = (skin_tint * skin_light
+                      + vec3(0.98, 0.44, 0.36) * (sss_term * 0.105 * occ_rim_atten)
+                      + vec3(1.00, 0.84, 0.82) * (pow(1.0 - ndv, 3.1) * (0.062 + 0.036 * ndl2_s) * groove_rim_atten * occ_rim_atten))
+                      * micro_shadow_mul;
 
         // Sheer Black Fishnet Stockings (Fresnel skin translucency + fwidth anti-aliased diamond weave!)
         float t_leg = clamp((y - 0.082) / (0.835 - 0.082), 0.0, 1.0);

@@ -721,8 +721,9 @@ struct BodyPartBounds {
 //   - Applies 2 lightweight mesh-adjacency Laplacian smoothing passes over the
 //     displaced region's displacement & AO fields, recomputes normals across ALL
 //     adjacent faces (softened 0.55f blend + 2 light adjacency normal-smoothing
-//     passes), and bakes Layer 1 CPU micro-raymarch crease AO + outward bulge
-//     crest into `v.color.w` (`< 1.0` = crease AO, `> 1.0` = bulge crest).
+//     passes), and dedicates `v.color.w` strictly to Layer 1 CPU micro-raymarch
+//     crease AO (`clamp(1.0 - ao_val, 0.10, 1.0)`) for strictly monotonic
+//     triangle interpolation with zero cancellation band.
 //   - When `params.enabled == false`, `tightness <= 0`, or `overlap == 0`:
 //     bit-exact `0.0f` vertex displacement and `0.0f` contact AO!
 // =============================================================================
@@ -1119,10 +1120,10 @@ inline CompressionStats apply_skin_compression_to_range(
     }
 
     // Stage 6: Layer 1 — Bake CPU Micro-Raymarch Crease AO (against active 3D cords + compressed
-    // skin heightfield + garment rims) & outward bulge crest into `v.color.w` (zero FPS cost!):
-    //   * v.color.w == 1.0f           : untouched neutral skin
-    //   * v.color.w in [0.10, 1.0)    : Layer 1 baked micro-raymarch crease AO (`1.0 - baked_ao`)
-    //   * v.color.w in (1.0, 2.0]     : outward flesh bulge crest intensity (`1.0 + bulge_crest`)
+    // skin heightfield + garment rims) strictly into `v.color.w` (zero FPS cost!):
+    //   * v.color.w == 1.0f        : untouched neutral skin
+    //   * v.color.w in [0.10, 1.0] : Layer 1 baked micro-raymarch crease AO (`1.0 - baked_ao`),
+    //                                strictly monotonic across groove-to-bulge triangles!
     std::vector<float> baked_ao(range_len, 0.0f);
     for (std::size_t l = 0; l < range_len; ++l) {
         if (!raw_active[l]) continue;
@@ -1180,20 +1181,9 @@ inline CompressionStats apply_skin_compression_to_range(
         if (!raw_active[l]) continue;
         auto& v = m.vertices[v_start + l];
         const float ao_val = baked_ao[l];
-        const float bulge_raw = (disp[l] > 0.00025f)
-            ? clamp_val((disp[l] - 0.00025f) / 0.0026f, 0.0f, 1.0f)
-            : 0.0f;
-        const float bulge_crest = bulge_raw * (1.0f - clamp_val(ao_val * 1.55f, 0.0f, 1.0f));
+        v.color.w = clamp_val(1.0f - ao_val, 0.10f, 1.0f);
 
-        if (ao_val > bulge_crest * 0.35f && ao_val > 1e-4f) {
-            v.color.w = clamp_val(1.0f - ao_val, 0.10f, 1.0f);
-        } else if (bulge_crest > 1e-4f) {
-            v.color.w = clamp_val(1.0f + bulge_crest, 1.0f, 2.0f);
-        } else {
-            v.color.w = 1.0f;
-        }
-
-        // Subtle warm rose-peach vertex RGB tint (lightweight so CHANNEL D Layer 1+2+3 never double-darkens!)
+        // Subtle warm rose-peach vertex RGB tint (lightweight, purely multiplicative <= 1.0)
         if (ao_val > 1e-4f) {
             const float vt = clamp_val(ao_val * 0.14f, 0.0f, 0.12f);
             v.color.x *= lerp_f(1.0f, 0.96f, vt);

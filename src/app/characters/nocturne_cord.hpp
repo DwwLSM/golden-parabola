@@ -816,17 +816,17 @@ inline void append_bare_arms_and_wrapped_cords(
 
     struct AKey { Vec3 c; float r; };
     const std::array<AKey, 6> kBaseL = {{
-        {{-0.154f, 1.306f, -0.006f}, 0.0335f},
-        {{-0.174f, 1.260f, -0.008f}, 0.0305f},
+        {{-0.154f, 1.306f, -0.008f}, 0.0335f},
+        {{-0.173f, 1.261f, -0.010f}, 0.0298f},
         {{-0.198f, 1.196f, -0.006f}, 0.0272f},
         {{-0.218f, 1.106f,  0.006f}, 0.0242f},
         {{-0.212f, 1.022f,  0.032f}, 0.0218f},
         {{-0.196f, 0.946f,  0.062f}, 0.0178f}
     }};
     const std::array<AKey, 6> kBaseR = {{
-        {{ 0.154f, 1.306f, -0.006f}, 0.0335f},
-        {{ 0.174f, 1.260f, -0.008f}, 0.0305f},
-        {{ 0.198f, 1.196f, -0.006f}, 0.0272f},
+        {{ 0.158f, 1.308f, -0.004f}, 0.0335f},
+        {{ 0.177f, 1.264f,  0.005f}, 0.0298f},
+        {{ 0.198f, 1.196f,  0.004f}, 0.0272f},
         {{ 0.218f, 1.106f,  0.006f}, 0.0242f},
         {{ 0.212f, 1.022f,  0.032f}, 0.0218f},
         {{ 0.196f, 0.946f,  0.062f}, 0.0178f}
@@ -852,13 +852,16 @@ inline void append_bare_arms_and_wrapped_cords(
     const auto arm_r = rig_arm(kBaseR);
 
     static constexpr int kRadialSegs = 20;
-    static constexpr int kRings = 28;
+    static constexpr int kRings = 32;
+    static constexpr float kArmUStart = 0.40f; // Tucked deep inside the SDF deltoid interior
     const std::size_t arm_skin_start = m.vertices.size();
 
     struct ArmCache {
         std::array<Vec3, kRings + 1> centers{};
         std::array<float, kRings + 1> rads{};
+        std::array<float, kRings + 1> u_vals{};
         std::array<Vec3, kRings + 1> fu{}, fv{};
+        uint32_t base_v = 0u;
     };
     ArmCache caches[2]{};
 
@@ -868,14 +871,18 @@ inline void append_bare_arms_and_wrapped_cords(
         auto& ac = caches[side];
 
         for (int r = 0; r <= kRings; ++r) {
-            const float u = 1.0f + 4.0f * (static_cast<float>(r) / static_cast<float>(kRings));
+            const float u = lerp_f(kArmUStart, 5.0f, static_cast<float>(r) / static_cast<float>(kRings));
             const int i1 = std::min(static_cast<int>(std::floor(u)), 4);
             const float t = u - static_cast<float>(i1);
             const int i0 = std::max(0, i1 - 1);
             const int i2 = std::min(5, i1 + 1);
             const int i3 = std::min(5, i1 + 2);
             ac.centers[r] = bunny_sdf::catmull_rom(keys[i0].c, keys[i1].c, keys[i2].c, keys[i3].c, t);
-            ac.rads[r]    = bunny_sdf::catmull_rom_f(keys[i0].r, keys[i1].r, keys[i2].r, keys[i3].r, t);
+            const float raw_r = bunny_sdf::catmull_rom_f(keys[i0].r, keys[i1].r, keys[i2].r, keys[i3].r, t);
+            // Gently taper the top tucked rings inward so the open cylinder rim stays safely inside the SDF deltoid!
+            const float top_taper = lerp_f(0.76f, 1.0f, bunny_sdf::smoothstep_f(kArmUStart, 1.05f, u));
+            ac.rads[r]   = raw_r * top_taper;
+            ac.u_vals[r] = u;
         }
 
         Vec3 prev_t = normalize_safe(ac.centers[1] - ac.centers[0], {0.0f, -1.0f, 0.0f});
@@ -892,6 +899,7 @@ inline void append_bare_arms_and_wrapped_cords(
         }
 
         const uint32_t base_v = static_cast<uint32_t>(m.vertices.size());
+        ac.base_v = base_v;
         for (int r = 0; r <= kRings; ++r) {
             for (int s = 0; s <= kRadialSegs; ++s) {
                 const float ang = kTwoPi * (static_cast<float>(s) / static_cast<float>(kRadialSegs));
@@ -915,6 +923,15 @@ inline void append_bare_arms_and_wrapped_cords(
     const std::size_t arm_skin_end = m.vertices.size();
     const float cord_off = cord_surface_offset(r_cord, arm_groove_d);
     if (!bands.empty() && comp_params.enabled) {
+        std::vector<Vec3> orig_arm_pos;
+        std::vector<Vec3> orig_arm_nrm;
+        orig_arm_pos.reserve(arm_skin_end - arm_skin_start);
+        orig_arm_nrm.reserve(arm_skin_end - arm_skin_start);
+        for (std::size_t vi = arm_skin_start; vi < arm_skin_end; ++vi) {
+            orig_arm_pos.push_back(m.vertices[vi].pos);
+            orig_arm_nrm.push_back(m.vertices[vi].normal);
+        }
+
         skin_comp::OverlapColliders arm_col{};
         for (int side = 0; side < 2; ++side) {
             const auto& ac = caches[side];
@@ -940,6 +957,39 @@ inline void append_bare_arms_and_wrapped_cords(
         (void)skin_comp::apply_skin_compression_to_range(
             m, arm_skin_start, arm_skin_end, bands, comp_params, gp,
             bunny_sdf::BunnyOutfitCut::StraightDrop, &arm_col);
+
+        // Fade `arm_cords` outward bulge smoothly to 0 near the tucked open top rim so the cylinder edge
+        // stays buried inside the SDF deltoid socket with zero seam poke-through at any tightness!
+        const uint32_t stride = static_cast<uint32_t>(kRadialSegs + 1);
+        for (int side = 0; side < 2; ++side) {
+            const auto& ac = caches[side];
+            for (int r = 0; r <= kRings; ++r) {
+                const float u = ac.u_vals[r];
+                if (u >= 1.20f) break;
+                const float bulge_w = bunny_sdf::smoothstep_f(0.55f, 1.20f, u);
+                const float tuck_w  = bunny_sdf::smoothstep_f(0.48f, 0.80f, u);
+                for (int s = 0; s <= kRadialSegs; ++s) {
+                    const std::size_t vi = static_cast<std::size_t>(ac.base_v)
+                                         + static_cast<std::size_t>(r) * stride
+                                         + static_cast<std::size_t>(s);
+                    const std::size_t li = vi - arm_skin_start;
+                    auto& v = m.vertices[vi];
+                    const Vec3& op = orig_arm_pos[li];
+                    const Vec3& on = orig_arm_nrm[li];
+                    Vec3 delta = v.pos - op;
+                    const float dr = dot(delta, on);
+                    if (dr > 0.0f) {
+                        delta = delta - on * (dr * (1.0f - bulge_w));
+                    }
+                    delta = delta * tuck_w;
+                    v.pos = op + delta;
+                    v.normal = normalize_safe(lerp_v3(on, v.normal, std::fmin(bulge_w, tuck_w)), on);
+                    if (tuck_w < 1.0f) {
+                        v.color.w = lerp_f(1.0f, v.color.w, tuck_w);
+                    }
+                }
+            }
+        }
     }
 
     // Now wrap matte-black cords + crisp gold O-rings/clasps right into the arm grooves + hands!
@@ -974,12 +1024,15 @@ inline void append_bare_arms_and_wrapped_cords(
                                0.0085f * lerp_f(1.0f, ct, 0.35f), 0.0020f * lerp_f(1.0f, ct, 0.35f), kGold);
         }
 
-        // Sleek criss-cross spiral cord around forearm (rings 16..24)
+        // Sleek criss-cross spiral cord around forearm (`u in [3.286, 4.50]`)
         for (int ds : {-1, 1}) {
             std::vector<Vec3> spts;
             for (int k = 0; k <= 18; ++k) {
                 const float t = static_cast<float>(k) / 18.0f;
-                const float rf = lerp_f(16.0f, 24.5f, t);
+                const float u_s = lerp_f(3.286f, 4.50f, t);
+                const float rf = clamp_val(
+                    ((u_s - kArmUStart) / (5.0f - kArmUStart)) * static_cast<float>(kRings),
+                    0.0f, static_cast<float>(kRings - 1) - 1e-4f);
                 const int r0 = std::min(kRings - 1, static_cast<int>(rf));
                 const float frac = rf - static_cast<float>(r0);
                 const Vec3 cc = lerp_v3(ac.centers[r0], ac.centers[r0 + 1], frac);

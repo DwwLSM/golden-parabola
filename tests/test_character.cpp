@@ -349,7 +349,7 @@ TEST_CASE("Character: Overlap-Driven Skin Compression Invariants (Zero Outside S
         const MeshData mv_hi   = run_vespera_comp(2.5f, col_cords);
 
         float off_zero = 0.0f, cord_disp = 0.0f, bare_leg = 0.0f, upper_back = 0.0f, hi_disp = 0.0f;
-        float min_baked_w = 1.0f, max_bulge_w = 1.0f;
+        float min_baked_w = 1.0f, max_baked_w = 0.0f;
         for (std::size_t i = 0; i < torso_legs_end; ++i) {
             const auto& v0 = base_mesh.vertices[i];
             const auto& v1 = mv_on.vertices[i];
@@ -359,7 +359,7 @@ TEST_CASE("Character: Overlap-Driven Skin Compression Invariants (Zero Outside S
             const float d1 = gp::length(v1.pos - v0.pos);
             hi_disp = std::fmax(hi_disp, gp::length(mv_hi.vertices[i].pos - v0.pos));
             min_baked_w = std::fmin(min_baked_w, v1.color.w);
-            max_bulge_w = std::fmax(max_bulge_w, v1.color.w);
+            max_baked_w = std::fmax(max_baked_w, v1.color.w);
             if (std::fabs(v0.pos.y - 0.655f) < 0.012f || std::fabs(v0.pos.y - 0.585f) < 0.012f) {
                 cord_disp = std::fmax(cord_disp, d1);
             }
@@ -375,13 +375,38 @@ TEST_CASE("Character: Overlap-Driven Skin Compression Invariants (Zero Outside S
         CHECK(bare_leg == 0.0f);
         CHECK(upper_back == 0.0f);
         CHECK(hi_disp <= 0.0155f);
-        // Layer 1 baked micro-raymarch crease AO (< 1.0) & outward bulge crest (> 1.0) encoded cleanly in color.w
+        // Layer 1 v.color.w is strictly dedicated to monotonic baked crease AO in [0.10, 1.0] (never > 1.0)
+        CHECK(min_baked_w >= 0.10f);
         CHECK(min_baked_w < 0.72f);
-        CHECK(max_bulge_w > 1.08f);
+        CHECK(max_baked_w <= 1.0f);
         CHECK(on_audit.bad_pos == 0u);
         CHECK(on_audit.bad_norm == 0u);
         CHECK(hi_audit.bad_pos == 0u);
         CHECK(hi_audit.bad_norm == 0u);
+
+        // Verify Vespera's tucked parametric bare arm top rim stays strictly inside the SDF deltoid
+        // with zero seam poke-through even under strong (2.5x) `arm_cords` compression!
+        {
+            skin_comp::SkinCompressionParams cp_arm_hi{};
+            cp_arm_hi.enabled = true;
+            cp_arm_hi.global_strength = 2.5f;
+            const float arm_gd = cp_arm_hi.query_band_groove_depth(vspec->compression_bands, "arm_cords");
+            MeshData arm_m{};
+            nocturne_cord::detail::append_bare_arms_and_wrapped_cords(
+                arm_m, base_geom, vcp, vspec->compression_bands, cp_arm_hi, arm_gd);
+            // First ring (r = 0, 21 vertices) of left arm & right arm (r = 0 at offset 33*21) must sit
+            // strictly inside the SDF upper-arm deltoid socket (sd < -0.002 m)!
+            const std::size_t side_stride = 33u * 21u;
+            float max_top_rim_sdf = -1e6f;
+            for (std::size_t side = 0; side < 2; ++side) {
+                const std::size_t ring0 = side * side_stride;
+                for (std::size_t s = 0; s < 21u; ++s) {
+                    const float sd = bunny_sdf::sd_upper_arm_sockets(arm_m.vertices[ring0 + s].pos, base_geom);
+                    max_top_rim_sdf = std::fmax(max_top_rim_sdf, sd);
+                }
+            }
+            CHECK(max_top_rim_sdf < -0.0020f);
+        }
 
         // Loose bandeau (0.40x -> tighten < +0.0018 m inner clearance) -> strictly 0 displacement & 0 AO!
         const std::array<skin_comp::CompressionBandOverride, 10> loose_b = {{

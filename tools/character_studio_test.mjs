@@ -813,6 +813,123 @@ try {
   await page.evaluate(() => window.gpStudio.reset());
   console.log('[studio-e2e] 9-10. Verified Kurenai polish, giant 3m fan & 60 FPS Pose Rig presets');
 
+  // 12. Part 5 Showcase Characters: Vespera (`nocturne_cord`) Skin Compression Stress-Test
+  //     + Shiden Empress (`shiden_empress`) Face/Outfit/Halo Benchmark Captures!
+  await page.click('.roster-card[data-char-id="nocturne_cord"]');
+  await page.evaluate(() => {
+    window.gpStudio.setDebugView('npr');
+    window.gpStudio.setCameraPreset('full');
+    window.gpStudio.setCompression({ enabled: true, global_strength: 1.0 });
+  });
+  await waitFrames(page, 5);
+  const vesperaAudit = await page.evaluate(() => {
+    const st = window.gpStudio.getStats();
+    const comp = window.gpStudio.getCompression();
+    const customSchema = window.gpStudio.getCustomSchema();
+    return {
+      id: st.character_id,
+      verts: st.vertex_count,
+      customLen: customSchema.length,
+      bandCount: Object.keys(comp.bands || {}).length,
+      hasWaistSlider: Boolean(document.getElementById('slider-comp-band-waist_cord')),
+      hasThighSlider: Boolean(document.getElementById('slider-comp-band-thigh_garter_cords')),
+      hasArmSlider: Boolean(document.getElementById('slider-comp-band-arm_cords')),
+    };
+  });
+  if (vesperaAudit.id !== 'nocturne_cord' || vesperaAudit.verts < 14000 ||
+      vesperaAudit.customLen !== 6 || vesperaAudit.bandCount !== 7 ||
+      !vesperaAudit.hasWaistSlider || !vesperaAudit.hasThighSlider || !vesperaAudit.hasArmSlider) {
+    throw new Error('Vespera (nocturne_cord) Studio audit failed: ' + JSON.stringify(vesperaAudit));
+  }
+  const bufVesperaFull = await captureViewportPng(page, 'vespera_01_full_front.png');
+
+  // Waist + Thigh Cords Close-Up: OFF vs ON (1.0x) vs HIGH (1.8x)
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('full');
+    window.gpStudio.zoom(-5.6);
+    window.gpStudio.pan(0, -18);
+    window.gpStudio.orbit(-26, 4);
+    window.gpStudio.setCompression({ enabled: false, global_strength: 1.0 });
+  });
+  await waitFrames(page, 5);
+  const bufVespOff = await captureViewportPng(page, 'vespera_02_comp_off_closeup.png');
+
+  await page.evaluate(() => {
+    window.gpStudio.setCompression({ enabled: true, global_strength: 1.0 });
+  });
+  await waitFrames(page, 5);
+  const bufVesp1x = await captureViewportPng(page, 'vespera_03_comp_1x_closeup.png');
+  assertBuffersDistinct(bufVespOff, bufVesp1x, 'Vespera Compression OFF vs 1.0x');
+
+  await page.evaluate(() => {
+    window.gpStudio.setCompression({ enabled: true, global_strength: 1.8 });
+  });
+  await waitFrames(page, 5);
+  const bufVesp18x = await captureViewportPng(page, 'vespera_04_comp_18x_closeup.png');
+  assertBuffersDistinct(bufVesp1x, bufVesp18x, 'Vespera Compression 1.0x vs 1.8x');
+
+  // Bare back + crossing cords + bat wings + heart tail
+  await page.evaluate(() => {
+    window.gpStudio.setCompression({ enabled: true, global_strength: 1.0 });
+    window.gpStudio.setCameraPreset('back');
+    window.gpStudio.zoom(-0.8);
+  });
+  await waitFrames(page, 5);
+  const bufVespBack = await captureViewportPng(page, 'vespera_05_back_wings_tail.png');
+  assertBuffersDistinct(bufVesperaFull, bufVespBack, 'Vespera Front vs Back Wings/Tail');
+
+  // Switch to Shiden — Violet Electro Empress (`shiden_empress`)
+  await page.click('.roster-card[data-char-id="shiden_empress"]');
+  await page.evaluate(() => {
+    window.gpStudio.setDebugView('npr');
+    window.gpStudio.setCameraPreset('face');
+  });
+  await waitFrames(page, 5);
+  const shidenAudit = await page.evaluate(() => {
+    const st = window.gpStudio.getStats();
+    const comp = window.gpStudio.getCompression();
+    const customSchema = window.gpStudio.getCustomSchema();
+    return {
+      id: st.character_id,
+      verts: st.vertex_count,
+      customLen: customSchema.length,
+      bandCount: Object.keys(comp.bands || {}).length,
+      hasHaloSlider: Boolean(document.getElementById('slider-custom-halo_scale')),
+      hasPauldronSlider: Boolean(document.getElementById('slider-custom-pauldron_scale')),
+      hasObiBand: Boolean(document.getElementById('slider-comp-band-obi_waist_rim')),
+    };
+  });
+  if (shidenAudit.id !== 'shiden_empress' || shidenAudit.verts < 14000 ||
+      shidenAudit.customLen !== 7 || shidenAudit.bandCount !== 3 ||
+      !shidenAudit.hasHaloSlider || !shidenAudit.hasPauldronSlider || !shidenAudit.hasObiBand) {
+    throw new Error('Shiden Empress (shiden_empress) Studio audit failed: ' + JSON.stringify(shidenAudit));
+  }
+  const bufShidenFace = await captureViewportPng(page, 'shiden_01_face_closeup.png');
+
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('full');
+  });
+  await waitFrames(page, 5);
+  const bufShidenFront = await captureViewportPng(page, 'shiden_02_full_front.png');
+  assertBuffersDistinct(bufShidenFace, bufShidenFront, 'Shiden Face vs Full Front');
+
+  await page.evaluate(() => {
+    window.gpStudio.orbit(-68, 6);
+    window.gpStudio.zoom(-1.6);
+  });
+  await waitFrames(page, 5);
+  const bufShiden3Q = await captureViewportPng(page, 'shiden_03_threequarter.png');
+  assertBuffersDistinct(bufShidenFront, bufShiden3Q, 'Shiden Front vs 3/4');
+
+  await page.evaluate(() => {
+    window.gpStudio.setCameraPreset('back');
+    window.gpStudio.zoom(-0.6);
+  });
+  await waitFrames(page, 5);
+  const bufShidenBack = await captureViewportPng(page, 'shiden_04_full_back.png');
+  assertBuffersDistinct(bufShiden3Q, bufShidenBack, 'Shiden 3/4 vs Full Back');
+  console.log('[studio-e2e] 12. Captured Vespera (OFF/1x/1.8x + back) & Shiden Empress (face + front/3Q/back)');
+
   if (pageErrors.length > 0) throw new Error('Uncaught pageerror(s):\n' + pageErrors.join('\n'));
   if (consoleErrors.length > 0) throw new Error('Console error(s):\n' + consoleErrors.join('\n'));
   if (badResponses.length > 0) throw new Error('HTTP >= 400 response(s):\n' + badResponses.join('\n'));

@@ -723,9 +723,17 @@ void main() {
                   + mix(vColor.rgb, vec3(1.00, 0.92, 0.62), 0.65) * metal_rim;
     } else if (vUv.x > 4.5) {
         // =====================================================================
-        // CHANNEL F2 (uv.x in (4.5, 5.5]): SHEER TULLE / ORGANZA VEIL (alpha blended)
-        //   vColor.a = cloth opacity; uv.y = sheen amount [0,1]
+        // CHANNEL F2 (uv.x in (4.5, 5.5]): SHEER TULLE / ORGANZA VEIL & GLOWING HALO VFX
+        //   vColor.a = opacity; uv.y in [0,1] = tulle sheen; uv.y > 1.5 = luminous energy halo!
         // =====================================================================
+        if (vUv.y > 1.5) {
+            float rim_h = pow(1.0 - ndv, 1.8);
+            vec3 glow_core = vColor.rgb * (1.28 + 0.46 * pow(ndv, 1.1))
+                           + mix(vColor.rgb, vec3(0.96, 0.88, 1.00), 0.62) * (0.28 + 0.44 * rim_h);
+            float glow_a = clamp(vColor.a * (0.76 + 0.36 * rim_h), 0.0, 1.0);
+            FragColor = vec4(glow_core, glow_a);
+            return;
+        }
         float sheen = clamp(vUv.y, 0.0, 1.0);
         float rim_t = pow(1.0 - ndv, 2.2);
         vec3 tulle_lit = vColor.rgb * (diffuse_light * 0.94 + vec3(0.04, 0.04, 0.08));
@@ -1080,8 +1088,8 @@ void main() {
         // Dedicated Metal / Gold trim, chains & clasps: delicate fine metallic edge
         w = 0.50;
     } else if (aUv.x > 4.5) {
-        // Sheer tulle/organza: whisper-thin contour (still readable, never heavy)
-        w = 0.46;
+        // Sheer tulle/organza: whisper-thin contour; emissive halo VFX (uv.y > 1.5): zero outline!
+        w = (aUv.y > 1.5) ? 0.0 : 0.46;
     } else if (aUv.x > 3.5) {
         // Satin/brocade cloth: fine tailored contour
         w = 0.78;

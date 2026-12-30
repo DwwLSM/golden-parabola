@@ -65,6 +65,7 @@ struct BunnyHeadRecipe {
     BunnyEarPose ear_pose{BunnyEarPose::Upright};
     bool starlight_eyes{false};
     bool knowing_smile{false};
+    bool right_eye_mole{false}; // Tiny beauty mark mole under character's right eye (viewer's left!)
     Vec4 skin_color{0.975f, 0.855f, 0.780f, 1.0f};
     Vec4 hair_root{0.92f, 0.94f, 0.99f, 1.0f};
     Vec4 hair_tip{0.79f, 0.83f, 0.92f, 1.0f};
@@ -167,6 +168,15 @@ struct NextGenEyeSpec {
             if (br2 < 2.8f) {
                 col = mix3(col, recipe.blush_color, 0.44f * std::exp(-br2 * 1.25f));
             }
+        }
+
+        // --- A2. Optional Signature Beauty Mark Mole Under Right Eye (Viewer's Left: sx < 0) ---
+        if (recipe.right_eye_mole) {
+            const float mx_m = (sx + 0.214f) / 0.0082f;
+            const float my_m = (v  - 0.380f) / 0.0082f;
+            const float mr = std::sqrt(mx_m * mx_m + my_m * my_m);
+            const float mm = 1.0f - sstep(0.62f, 1.08f, mr);
+            col = mix3(col, {0.145f, 0.082f, 0.140f}, mm * 0.94f);
         }
 
         // --- B. Refined Genshin-Proportioned Almond Anime Eyes + Larger Jewel Iris + Aegyo-Sal ---
@@ -440,6 +450,12 @@ struct NextGenEyeSpec {
                     col = mix3(col, {0.95f, 0.38f, 0.50f}, stroke * 0.32f);
                 }
             }
+        }
+        if (recipe.right_eye_mole) {
+            const float mx_m = (sx + 0.214f) / 0.0082f;
+            const float my_m = (v  - 0.392f) / 0.0082f;
+            const float mr = std::sqrt(mx_m * mx_m + my_m * my_m);
+            col = mix3(col, {0.145f, 0.082f, 0.140f}, (1.0f - sstep(0.62f, 1.08f, mr)) * 0.94f);
         }
 
         // --- B. True Figurine-Proportioned Anime Eyes (Centered at Mid-Face v = 0.475, ~1 Eye-Width Apart!) ---

@@ -4088,8 +4088,8 @@ TEST_CASE("v0.1.14.4 Tuned Character Baseline, PCHIP Torso Spline, Smooth Cleava
         CHECK(gp::dot(nl_smooth, nr_smooth) > gp::dot(nl_hard, nr_hard) + 0.35f);
     }
 
-    // 2. Roster & Controller Headless Verification (all 13 variants + camera preservation + wireframe edges)
-    REQUIRE(kStudioCharacterRoster.size() == 14u);
+    // 2. Roster & Controller Headless Verification (all 16 variants + camera preservation + wireframe edges)
+    REQUIRE(kStudioCharacterRoster.size() == 16u);
     CharacterStudioController ctrl;
     ctrl.rebuild_headless(true);
     const uint32_t v0 = ctrl.vertex_count();
@@ -4144,7 +4144,7 @@ TEST_CASE("v0.1.14.4 Tuned Character Baseline, PCHIP Torso Spline, Smooth Cleava
     // Roster & stats JSON serialize cleanly and parse back (including cleavage_u_smin)
     const auto rj = nlohmann::json::parse(ctrl.roster_json(), nullptr, false);
     REQUIRE(!rj.is_discarded());
-    CHECK(rj.size() == 14u);
+    CHECK(rj.size() == 16u);
     const auto sj = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
     REQUIRE(!sj.is_discarded());
     CHECK(sj["geom"]["lobe_rx"].get<float>() == doctest::Approx(0.092f));
@@ -5153,7 +5153,7 @@ TEST_CASE("Full-Body Proportion Params, Data-Driven Per-Character Custom Params 
         // Roster JSON exposes data-driven custom_params schemas cleanly
         const auto roster = nlohmann::json::parse(ctrl.roster_json(), nullptr, false);
         REQUIRE(!roster.is_discarded());
-        REQUIRE(roster.size() == 14u);
+        REQUIRE(roster.size() == 16u);
         bool saw_mimi_schema = false, saw_kurenai_schema = false, saw_bunny_schema = false;
         for (const auto& entry : roster) {
             const std::string id = entry.value("id", std::string{});
@@ -6005,6 +6005,255 @@ TEST_CASE("Phase 4: Headless In-Game Dev Console Command Parser & Safety Bounds"
 
     const auto r_unk = gp::execute_dev_command(sess, "sudo_make_sandwich");
     CHECK(!r_unk.ok);
+}
+
+TEST_CASE("Part 5 Showcase Characters: Vespera (nocturne_cord) & Shiden Empress (shiden_empress)") {
+    using namespace gp::app;
+
+    auto validate_mesh_clean = [](const MeshData& md) {
+        REQUIRE(md.vertices.size() > 8000u);
+        REQUIRE(md.indices.size() >= 3u);
+        REQUIRE((md.indices.size() % 3u) == 0u);
+        for (const auto& v : md.vertices) {
+            CHECK(std::isfinite(v.pos.x));
+            CHECK(std::isfinite(v.pos.y));
+            CHECK(std::isfinite(v.pos.z));
+            const float nl = gp::length(v.normal);
+            CHECK(std::isfinite(nl));
+            CHECK(nl >= 0.94f);
+            CHECK(nl <= 1.06f);
+        }
+        std::size_t non_degen = 0u;
+        const std::size_t tri_cnt = md.indices.size() / 3u;
+        for (std::size_t k = 0; k + 2u < md.indices.size(); k += 3u) {
+            const uint32_t i0 = md.indices[k + 0u];
+            const uint32_t i1 = md.indices[k + 1u];
+            const uint32_t i2 = md.indices[k + 2u];
+            CHECK(i0 < md.vertices.size());
+            CHECK(i1 < md.vertices.size());
+            CHECK(i2 < md.vertices.size());
+            CHECK(i0 != i1);
+            CHECK(i1 != i2);
+            CHECK(i2 != i0);
+            const gp::Vec3 e1 = md.vertices[i1].pos - md.vertices[i0].pos;
+            const gp::Vec3 e2 = md.vertices[i2].pos - md.vertices[i0].pos;
+            if (gp::length_sq(gp::cross(e1, e2)) > 1e-18f) ++non_degen;
+        }
+        // >= 98.5% triangles strictly non-degenerate area (allows only collapsed UV-sphere pole rings)
+        CHECK(static_cast<double>(non_degen) >= static_cast<double>(tri_cnt) * 0.985);
+    };
+
+    // --- 1. Vespera — Black-Cord Succubus (`nocturne_cord`) ---
+    {
+        const CharacterSpec* vspec = CharacterRegistry::find("nocturne_cord");
+        REQUIRE(vspec != nullptr);
+        CHECK(CharacterRegistry::find("Vespera") == vspec);
+        CHECK(vspec->default_face_gen == 1u);
+        CHECK(vspec->custom_params.size() == 6u);
+        CHECK(vspec->compression_bands.size() == 7u);
+
+        const bunny_sdf::CharacterGeomParams dg{};
+        auto make_vctx = [&](bool comp_on, float gstr,
+                             std::span<const skin_comp::CompressionBandOverride> ovs = {},
+                             std::span<const CharacterCustomParamValue> cvals = {}) {
+            CharacterBuildContext ctx{};
+            ctx.geom = &dg;
+            ctx.compression.enabled = comp_on;
+            ctx.compression.global_strength = gstr;
+            ctx.compression.overrides = ovs;
+            ctx.compression_bands = vspec->compression_bands;
+            ctx.custom_params = cvals;
+            return ctx;
+        };
+
+        const MeshData m_off  = vspec->build_mesh(make_vctx(false, 1.0f));
+        const MeshData m_zero = vspec->build_mesh(make_vctx(true,  0.0f));
+        const MeshData m_1x   = vspec->build_mesh(make_vctx(true,  1.0f));
+        const MeshData m_18x  = vspec->build_mesh(make_vctx(true,  1.8f));
+        validate_mesh_clean(m_off);
+        validate_mesh_clean(m_1x);
+        validate_mesh_clean(m_18x);
+
+        REQUIRE(m_off.vertices.size() == m_zero.vertices.size());
+        REQUIRE(m_off.vertices.size() == m_1x.vertices.size());
+        REQUIRE(m_off.vertices.size() == m_18x.vertices.size());
+
+        // OFF vs global_strength==0 must be bit-exact 0.0 delta!
+        float max_off_zero = 0.0f;
+        for (std::size_t i = 0; i < m_off.vertices.size(); ++i) {
+            max_off_zero = std::fmax(max_off_zero, gp::length(m_off.vertices[i].pos - m_zero.vertices[i].pos));
+        }
+        CHECK(max_off_zero == 0.0f);
+
+        // Verify torso/waist, thigh, AND arm compression all deform progressively & stay bounded!
+        float torso_d1 = 0.0f, thigh_d1 = 0.0f, arm_d1 = 0.0f, max_d18 = 0.0f;
+        std::size_t metal_v = 0u, first_f2 = m_1x.vertices.size(), last_opaque = 0u;
+        float y_min = 1e9f;
+        for (std::size_t i = 0; i < m_off.vertices.size(); ++i) {
+            const auto& v0 = m_off.vertices[i];
+            const auto& v1 = m_1x.vertices[i];
+            const auto& vh = m_18x.vertices[i];
+            y_min = std::fmin(y_min, v1.pos.y);
+            const float d1 = gp::length(v1.pos - v0.pos);
+            const float dh = gp::length(vh.pos - v0.pos);
+            if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f) {
+                max_d18 = std::fmax(max_d18, dh);
+                if (v0.uv.y >= 0.99f && v0.pos.y > 0.92f && std::fabs(v0.pos.x) > 0.14f) {
+                    arm_d1 = std::fmax(arm_d1, d1);
+                } else if (v0.pos.y < 0.78f) {
+                    thigh_d1 = std::fmax(thigh_d1, d1);
+                } else if (v0.pos.y >= 0.84f && v0.pos.y <= 1.42f) {
+                    torso_d1 = std::fmax(torso_d1, d1);
+                }
+            }
+            if (v1.uv.x > 5.5f && v1.uv.x <= 6.5f) ++metal_v;
+            if (v1.uv.x > 4.5f && v1.uv.x <= 5.5f) {
+                if (i < first_f2) first_f2 = i;
+            } else {
+                last_opaque = i;
+            }
+        }
+        CHECK(y_min >= -0.02f);
+        CHECK(y_min <= 0.03f);
+        CHECK(torso_d1 > 0.0022f);
+        CHECK(thigh_d1 > 0.0025f);
+        CHECK(arm_d1   > 0.0015f);
+        CHECK(max_d18 >= torso_d1);
+        CHECK(max_d18 <= 0.0155f);
+        CHECK(metal_v > 600u);       // Gold & silver O-rings + clasps + horn cuffs!
+        CHECK(first_f2 > last_opaque); // Wing membranes strictly LAST!
+
+        // Independent band toggle: disabling `arm_cords` alone zeroes arm deformation!
+        const std::array<skin_comp::CompressionBandOverride, 1> no_arms = {{{"arm_cords", false, 1.0f}}};
+        const MeshData m_no_arms = vspec->build_mesh(make_vctx(true, 1.0f, no_arms));
+        float arm_d_disabled = 0.0f;
+        for (std::size_t i = 0; i < m_off.vertices.size(); ++i) {
+            const auto& v0 = m_off.vertices[i];
+            if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f && v0.uv.y >= 0.99f && v0.pos.y > 0.92f && std::fabs(v0.pos.x) > 0.14f) {
+                arm_d_disabled = std::fmax(arm_d_disabled, gp::length(m_no_arms.vertices[i].pos - v0.pos));
+            }
+        }
+        CHECK(arm_d_disabled == 0.0f);
+
+        // Extreme custom parameters + all 5 CharacterPosePreset poses!
+        const std::array<CharacterCustomParamValue, 6> v_hi = {{
+            {"cord_thickness", 2.5f}, {"horn_scale", 3.6f}, {"wing_scale", 3.6f},
+            {"wing_spread", 2.1f}, {"tail_length", 3.2f}, {"hair_length", 2.5f}
+        }};
+        const std::array<CharacterCustomParamValue, 6> v_lo = {{
+            {"cord_thickness", 0.45f}, {"horn_scale", 0.0f}, {"wing_scale", 0.0f},
+            {"wing_spread", 0.0f}, {"tail_length", 0.0f}, {"hair_length", 0.35f}
+        }};
+        validate_mesh_clean(vspec->build_mesh(make_vctx(true, 1.0f, {}, v_hi)));
+        validate_mesh_clean(vspec->build_mesh(make_vctx(true, 1.0f, {}, v_lo)));
+
+        CharacterStudioController ctrl;
+        ctrl.select_character("nocturne_cord", nullptr);
+        for (int p = 0; p <= 4; ++p) {
+            ctrl.apply_pose_preset(p, nullptr);
+            validate_mesh_clean(ctrl.posed_mesh());
+        }
+    }
+
+    // --- 2. Shiden — Violet Electro Empress (`shiden_empress`) ---
+    {
+        const CharacterSpec* sspec = CharacterRegistry::find("shiden_empress");
+        REQUIRE(sspec != nullptr);
+        CHECK(CharacterRegistry::find("Shiden") == sspec);
+        CHECK(sspec->face_variant == 4u);
+        CHECK(sspec->default_face_gen == 1u);
+        CHECK(sspec->custom_params.size() == 7u);
+        CHECK(sspec->compression_bands.size() == 3u);
+
+        // Verify signature beauty mark mole exists under her right eye (viewer's left: u ~ 0.286, v ~ 0.380)
+        const auto face_with_mole = bunny_head::generate_anime_face_texture(shiden_empress::face_recipe());
+        auto rec_no_mole = shiden_empress::face_recipe();
+        rec_no_mole.right_eye_mole = false;
+        const auto face_no_mole = bunny_head::generate_anime_face_texture(rec_no_mole);
+        const uint32_t mx = static_cast<uint32_t>(std::round(0.286f * static_cast<float>(face_with_mole.width)));
+        const uint32_t my = static_cast<uint32_t>(std::round(0.380f * static_cast<float>(face_with_mole.height)));
+        const std::size_t midx = (static_cast<std::size_t>(my) * face_with_mole.width + mx) * 4u;
+        CHECK(face_with_mole.pixels[midx] + 60u < face_no_mole.pixels[midx]); // Distinct dark beauty mark!
+
+        const bunny_sdf::CharacterGeomParams dg{};
+        auto make_sctx = [&](bool comp_on, float gstr, std::span<const CharacterCustomParamValue> cvals = {}) {
+            CharacterBuildContext ctx{};
+            ctx.geom = &dg;
+            ctx.compression.enabled = comp_on;
+            ctx.compression.global_strength = gstr;
+            ctx.compression_bands = sspec->compression_bands;
+            ctx.custom_params = cvals;
+            return ctx;
+        };
+
+        const MeshData m_off = sspec->build_mesh(make_sctx(false, 1.0f));
+        const MeshData m_on  = sspec->build_mesh(make_sctx(true,  1.0f));
+        validate_mesh_clean(m_off);
+        validate_mesh_clean(m_on);
+        REQUIRE(m_off.vertices.size() == m_on.vertices.size());
+
+        std::size_t metal_v = 0u, stock_v = 0u, sheer_v = 0u, halo_v = 0u, bang_trans_v = 0u;
+        std::size_t first_f2 = m_on.vertices.size(), last_opaque = 0u;
+        float waist_d = 0.0f, skirt_d = 0.0f, y_min = 1e9f;
+        for (std::size_t i = 0; i < m_on.vertices.size(); ++i) {
+            const auto& v0 = m_off.vertices[i];
+            const auto& v1 = m_on.vertices[i];
+            y_min = std::fmin(y_min, v1.pos.y);
+            const float d = gp::length(v1.pos - v0.pos);
+            if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f && v0.pos.y >= 0.90f && v0.pos.y <= 1.08f) {
+                waist_d = std::fmax(waist_d, d);
+            }
+            if (v0.uv.x > 3.5f && v0.uv.x <= 4.5f && v0.pos.y < 0.80f && v0.pos.z > -0.05f && std::fabs(v0.pos.x) > 0.08f) {
+                skirt_d = std::fmax(skirt_d, d);
+            }
+            if (v1.uv.x > 5.5f && v1.uv.x <= 6.5f) ++metal_v;
+            if (v1.uv.x > 6.5f) ++stock_v;
+            if (v1.uv.x > 2.20f && v1.uv.x <= 2.50f) ++bang_trans_v;
+            if (v1.uv.x > 4.5f && v1.uv.x <= 5.5f) {
+                ++sheer_v;
+                if (v1.uv.y > 1.5f) ++halo_v;
+                if (i < first_f2) first_f2 = i;
+            } else {
+                last_opaque = i;
+            }
+        }
+        CHECK(y_min >= -0.02f);
+        CHECK(y_min <= 0.03f);
+        CHECK(waist_d > 0.0018f);      // Obi waist rim compresses cleanly!
+        CHECK(skirt_d == 0.0f);        // Loose kimono skirt stays 100% uncompressed!
+        CHECK(metal_v > 600u);         // Gold hairpiece, pauldron rims, piping & medallion!
+        CHECK(stock_v > 200u);         // Sheer dark-violet stockings!
+        CHECK(sheer_v > 400u);         // Sheer smoky yoke + fitted left sleeve + halo!
+        CHECK(halo_v  > 200u);         // Glowing violet lightning halo!
+        CHECK(bang_trans_v > 150u);    // Hair-over-eyebrow translucent bangs!
+        CHECK(first_f2 > last_opaque); // All CHANNEL F2 transparent layers strictly LAST!
+
+        // Extreme custom parameters + all 5 CharacterPosePreset poses!
+        const std::array<CharacterCustomParamValue, 7> s_hi = {{
+            {"braid_length", 2.3f}, {"halo_scale", 2.3f}, {"tulle_alpha", 0.95f},
+            {"pauldron_scale", 2.1f}, {"skirt_length", 0.80f}, {"skirt_width", 2.1f}, {"tassel_scale", 2.3f}
+        }};
+        const std::array<CharacterCustomParamValue, 7> s_lo = {{
+            {"braid_length", 0.35f}, {"halo_scale", 0.0f}, {"tulle_alpha", 0.0f},
+            {"pauldron_scale", 0.0f}, {"skirt_length", 0.16f}, {"skirt_width", 0.55f}, {"tassel_scale", 0.0f}
+        }};
+        validate_mesh_clean(sspec->build_mesh(make_sctx(true, 1.0f, s_hi)));
+        const MeshData m_lo = sspec->build_mesh(make_sctx(true, 1.0f, s_lo));
+        validate_mesh_clean(m_lo);
+        // halo_scale == 0 & tulle_alpha == 0 cleanly omits all CHANNEL F2 halo/sheer verts!
+        std::size_t f2_lo = 0u;
+        for (const auto& v : m_lo.vertices) {
+            if (v.uv.x > 4.5f && v.uv.x <= 5.5f) ++f2_lo;
+        }
+        CHECK(f2_lo == 0u);
+
+        CharacterStudioController ctrl;
+        ctrl.select_character("shiden_empress", nullptr);
+        for (int p = 0; p <= 4; ++p) {
+            ctrl.apply_pose_preset(p, nullptr);
+            validate_mesh_clean(ctrl.posed_mesh());
+        }
+    }
 }
 
 

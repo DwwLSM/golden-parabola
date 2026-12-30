@@ -607,7 +607,9 @@ public:
         rhi::TextureHandle tex_succubus_face = {},
         rhi::TextureHandle tex_nextgen_face = {},
         rhi::TextureHandle tex_nextgen_alt_face = {},
-        rhi::TextureHandle tex_succubus_classic_face = {}) noexcept
+        rhi::TextureHandle tex_succubus_classic_face = {},
+        rhi::TextureHandle tex_shiden_face = {},
+        rhi::TextureHandle tex_shiden_classic_face = {}) noexcept
     {
         if (vp_w <= 0) vp_w = 1;
         if (vp_h <= 0) vp_h = 1;
@@ -693,6 +695,8 @@ public:
                 rhi::TextureHandle ftex = tex_anime_face;
                 if (is_uncle) {
                     ftex = tex_uncle_face;
+                } else if (active_entry_->face_variant == 4u && tex_shiden_face.valid()) {
+                    ftex = (!use_ng && tex_shiden_classic_face.valid()) ? tex_shiden_classic_face : tex_shiden_face;
                 } else if (active_entry_->face_variant == 3u && tex_succubus_face.valid()) {
                     ftex = (!use_ng && tex_succubus_classic_face.valid()) ? tex_succubus_classic_face : tex_succubus_face;
                 } else if (active_entry_->face_variant == 2u && tex_face2.valid()) {

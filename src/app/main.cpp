@@ -97,6 +97,8 @@ struct AppState {
     gp::rhi::TextureHandle tex_studio_face2{};
     gp::rhi::TextureHandle tex_succubus_face{};
     gp::rhi::TextureHandle tex_succubus_classic_face{};
+    gp::rhi::TextureHandle tex_shiden_face{};
+    gp::rhi::TextureHandle tex_shiden_classic_face{};
     gp::rhi::TextureHandle tex_nextgen_face{};
     gp::rhi::TextureHandle tex_nextgen_alt_face{};
     gp::rhi::TextureHandle tex_school_atlas{};
@@ -436,6 +438,10 @@ void ensure_comic_con_assets(AppState& app) {
         const auto sf_img = gp::app::bunny_head::generate_anime_face_texture(gp::app::succubus::face_recipe());
         app.tex_succubus_face = app.rhi.create_texture_rgba8(sf_img.width, sf_img.height, sf_img.pixels.data(), true);
     }
+    if (!app.tex_shiden_face.valid()) {
+        const auto sh_img = gp::app::bunny_head::generate_anime_face_texture(gp::app::shiden_empress::face_recipe());
+        app.tex_shiden_face = app.rhi.create_texture_rgba8(sh_img.width, sh_img.height, sh_img.pixels.data(), true);
+    }
 
     // Lazily build & cache every CharacterRegistry entry referenced by Comic-Con CoserSlots ONCE!
     // Share ONE baked SDF torso across all NPR characters (Bunny, Linglong, Suyue, Neko Idol) for fast load!
@@ -517,6 +523,10 @@ void ensure_succubus_guide_assets(AppState& app) {
     if (!app.tex_succubus_face.valid()) {
         const auto sf_img = gp::app::bunny_head::generate_anime_face_texture(gp::app::succubus::face_recipe());
         app.tex_succubus_face = app.rhi.create_texture_rgba8(sf_img.width, sf_img.height, sf_img.pixels.data(), true);
+    }
+    if (!app.tex_shiden_face.valid()) {
+        const auto sh_img = gp::app::bunny_head::generate_anime_face_texture(gp::app::shiden_empress::face_recipe());
+        app.tex_shiden_face = app.rhi.create_texture_rgba8(sh_img.width, sh_img.height, sh_img.pixels.data(), true);
     }
     if (!app.mesh_succubus_guide.valid()) {
         if (const auto* spec = gp::app::CharacterRegistry::find("succubus_anomaly")) {
@@ -1781,7 +1791,8 @@ void render_scene(AppState& app, int w, int h, float dt) {
                     u.spine_sway_x = spec->default_geom.body.spine_sway_x;
                     u.spine_sway_z = spec->default_geom.body.spine_sway_z;
                     gp::rhi::TextureHandle ftex = app.tex_bunny_face;
-                    if (spec->face_variant == 3u && app.tex_succubus_face.valid()) ftex = app.tex_succubus_face;
+                    if (spec->face_variant == 4u && app.tex_shiden_face.valid()) ftex = app.tex_shiden_face;
+                    else if (spec->face_variant == 3u && app.tex_succubus_face.valid()) ftex = app.tex_succubus_face;
                     else if (spec->face_variant == 1u && app.tex_studio_alt_face.valid()) ftex = app.tex_studio_alt_face;
                     else if (spec->face_variant == 2u && app.tex_studio_face2.valid()) ftex = app.tex_studio_face2;
                     app.rhi.draw_bunny_mesh(app.mesh_registry_chars[ridx], ftex, app.tex_bunny_face_sdf, u, true);
@@ -2754,7 +2765,7 @@ void tick_one_frame(void* arg) {
             app.rhi, app.tex_bunny_face, app.tex_bunny_face_sdf, app.tex_uncle_face,
             w, h, app.time_sec, app.tex_studio_alt_face, app.tex_studio_face2,
             app.tex_succubus_face, app.tex_nextgen_face, app.tex_nextgen_alt_face,
-            app.tex_succubus_classic_face);
+            app.tex_succubus_classic_face, app.tex_shiden_face, app.tex_shiden_classic_face);
         SDL_GL_SwapWindow(app.window);
 #if defined(__EMSCRIPTEN__)
         if (!app.running) emscripten_cancel_main_loop();
@@ -4007,6 +4018,14 @@ int main(int argc, char* argv[]) {
                 gp::app::succubus::face_recipe(gp::app::bunny_head::AnimeFaceVariant::ClassicAnime));
             app.tex_succubus_classic_face = app.rhi.create_texture_rgba8(
                 sf_cl_img.width, sf_cl_img.height, sf_cl_img.pixels.data(), true);
+            // Next-Gen violet-magenta + beauty-mark face texture for Shiden Empress (`shiden_empress`, face_variant == 4)
+            const auto sh_img = gp::app::bunny_head::generate_anime_face_texture(gp::app::shiden_empress::face_recipe());
+            app.tex_shiden_face = app.rhi.create_texture_rgba8(
+                sh_img.width, sh_img.height, sh_img.pixels.data(), true);
+            const auto sh_cl_img = gp::app::bunny_head::generate_anime_face_texture(
+                gp::app::shiden_empress::face_recipe(gp::app::bunny_head::AnimeFaceVariant::ClassicAnime));
+            app.tex_shiden_classic_face = app.rhi.create_texture_rgba8(
+                sh_cl_img.width, sh_cl_img.height, sh_cl_img.pixels.data(), true);
             // Next-Gen A/B face textures for porcelain-blue & warm-amber characters!
             gp::app::bunny_head::BunnyHeadRecipe ng_blue{};
             ng_blue.face_variant = gp::app::bunny_head::AnimeFaceVariant::NextGenAnime;

@@ -35,11 +35,14 @@
 namespace gp::app::skin_comp {
 
 enum class BandRegion : uint8_t {
-    TorsoY         = 0, // Torso/waist/bust horizontal ring (`uv.y < 0.45`, y >= 0.72)
+    TorsoY         = 0, // Torso/waist/bust/neck horizontal ring (`uv.y < 0.45`, y >= 0.72)
     BothLegsY      = 1, // Left & right thigh/leg horizontal cuffs (`uv.y < 0.45`, y < 0.86)
     BothArmsY      = 2, // Left & right parametric arms (`uv.y >= 0.50`)
     BodysuitTopCut = 3, // AnimeBunnyGirl bodysuit neckline contour (eval_bodysuit_y_top)
     BodysuitLegCut = 4, // AnimeBunnyGirl bodysuit high-cut leg contour (eval_bodysuit_y_bot)
+    TorsoXCross    = 5, // Diagonal X/diamond crossing harness cords (`center_y` + slope `center_y_right`)
+    BothLegsDualY  = 6, // Twin thigh cords at `center_y` AND `center_y_right` on both legs
+    BothArmsDualY  = 7, // Twin arm cords at `center_y` (upper) AND `center_y_right` (forearm)
 };
 
 // Static POD per-band specification registered per character in `kCharacterRegistry`
@@ -236,17 +239,29 @@ inline CompressionStats apply_skin_compression_to_range(
             float s = 0.0f;
             float ang_w = 1.0f;
 
-            if (b.region == BandRegion::BothArmsY) {
+            if (b.region == BandRegion::BothArmsY || b.region == BandRegion::BothArmsDualY) {
                 if (!is_arm_vert) continue;
-                s = y - b.center_y;
+                if (b.region == BandRegion::BothArmsDualY && b.center_y_right >= 0.0f) {
+                    const float s1 = y - b.center_y;
+                    const float s2 = y - b.center_y_right;
+                    s = (std::fabs(s1) <= std::fabs(s2)) ? s1 : s2;
+                } else {
+                    s = y - b.center_y;
+                }
             } else {
                 if (is_arm_vert) continue;
 
-                if (b.region == BandRegion::BothLegsY) {
+                if (b.region == BandRegion::BothLegsY || b.region == BandRegion::BothLegsDualY) {
                     if (y > 0.86f || y < 0.08f) continue;
                     const bool is_right = (lx >= 0.0f);
-                    const float cy = (is_right && b.center_y_right >= 0.0f) ? b.center_y_right : b.center_y;
-                    s = y - cy;
+                    if (b.region == BandRegion::BothLegsDualY && b.center_y_right >= 0.0f) {
+                        const float s1 = y - b.center_y;
+                        const float s2 = y - b.center_y_right;
+                        s = (std::fabs(s1) <= std::fabs(s2)) ? s1 : s2;
+                    } else {
+                        const float cy = (is_right && b.center_y_right >= 0.0f) ? b.center_y_right : b.center_y;
+                        s = y - cy;
+                    }
                     if (b.theta_half_span < kPi) {
                         // Compute local angle around leg centerline
                         const float t_est = clamp_val((0.83f - y) / 0.74f, 0.0f, 1.0f);
@@ -257,8 +272,18 @@ inline CompressionStats apply_skin_compression_to_range(
                         ang_w = detail::eval_angular_weight(th_leg, b);
                     }
                 } else if (b.region == BandRegion::TorsoY) {
-                    if (y < 0.72f || y > 1.44f) continue;
+                    if (y < 0.72f || y > 1.46f) continue;
                     s = y - b.center_y;
+                    ang_w = detail::eval_angular_weight(theta_torso, b);
+                } else if (b.region == BandRegion::TorsoXCross) {
+                    if (y < 0.76f || y > 1.42f) continue;
+                    const float slope = (b.center_y_right > 1e-4f) ? b.center_y_right : 0.065f;
+                    const float d_th = std::fabs(theta_torso) - std::fabs(b.theta_center);
+                    const float y_a = b.center_y + slope * d_th;
+                    const float y_b = b.center_y - slope * d_th;
+                    const float sa = y - y_a;
+                    const float sb = y - y_b;
+                    s = ((std::fabs(sa) <= std::fabs(sb)) ? sa : sb) * 0.86f;
                     ang_w = detail::eval_angular_weight(theta_torso, b);
                 } else if (b.region == BandRegion::BodysuitTopCut) {
                     if (y < 0.85f || y > 1.40f) continue;
@@ -290,9 +315,9 @@ inline CompressionStats apply_skin_compression_to_range(
         // Hard radial safety clamp so skin can NEVER invert or self-intersect even at 2.5x * 2.5x!
         net_disp = clamp_val(net_disp, -0.014f, 0.010f);
 
-        // Displace predominantly along horizontal outward normal so grooves pinch cleanly radially
+        // Displace predominantly along horizontal outward normal on torso/legs, or full cylinder normal on arms!
         Vec3 n_out = normalize_safe(v.normal, {lx, 0.0f, lz});
-        Vec3 radial_dir = normalize_safe({n_out.x, n_out.y * 0.25f, n_out.z}, n_out);
+        Vec3 radial_dir = is_arm_vert ? n_out : normalize_safe({n_out.x, n_out.y * 0.25f, n_out.z}, n_out);
         v.pos = v.pos + radial_dir * net_disp;
 
         if (max_ao > 1e-4f) {

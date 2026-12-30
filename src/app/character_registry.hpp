@@ -169,6 +169,8 @@ struct CharacterSpec {
 #include "app/characters/comic_con_cosers.hpp"
 #include "app/characters/kurenai_kunoichi.hpp"
 #include "app/characters/succubus_anomaly.hpp"
+#include "app/characters/nocturne_cord.hpp"
+#include "app/characters/shiden_empress.hpp"
 
 namespace gp::app {
 
@@ -234,6 +236,25 @@ inline constexpr std::array<CharacterParamDef, 9> kSuccubusCustomParams = {{
     {"hair_length",     "Flowing Hair Length","Hair",                0.30f,   2.60f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
 }};
 
+inline constexpr std::array<CharacterParamDef, 6> kNocturneCordCustomParams = {{
+    {"cord_thickness",  "Black Cord Thickness", "Cord Harness",         0.40f, 2.60f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"horn_scale",      "Obsidian Horn Scale",  "Supernatural Anatomy", 0.00f, 4.00f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"wing_scale",      "Bat Wing Scale",       "Supernatural Anatomy", 0.00f, 4.00f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"wing_spread",     "Wing Fold / Spread",   "Supernatural Anatomy", 0.00f, 2.20f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"tail_length",     "Heart Tail Length",    "Supernatural Anatomy", 0.00f, 3.50f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"hair_length",     "Flowing Hair Length",  "Hair",                 0.30f, 2.60f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+}};
+
+inline constexpr std::array<CharacterParamDef, 7> kShidenCustomParams = {{
+    {"braid_length",    "Braided Ponytail",     "Hair & Halo VFX",      0.30f,  2.40f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"halo_scale",      "Violet Electro Halo",  "Hair & Halo VFX",      0.00f,  2.40f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"tulle_alpha",     "Sheer Yoke & Sleeve",  "Kimono & Armor",       0.00f,  1.00f,  0.02f,  0.58f,  "",  CharacterParamKind::Float},
+    {"pauldron_scale",  "Left Pauldron Scale",  "Kimono & Armor",       0.00f,  2.20f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"skirt_length",    "Kimono Skirt Length",  "Kimono & Armor",       0.140f, 0.850f, 0.010f, 0.330f, "m", CharacterParamKind::Float},
+    {"skirt_width",     "Kimono Skirt Flare",   "Kimono & Armor",       0.50f,  2.20f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"tassel_scale",    "Gold & Red Tassels",   "Ornaments",            0.00f,  2.50f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+}};
+
 // =============================================================================
 // Selective Opt-In Skin Compression Band Registrations (Per Character!)
 // =============================================================================
@@ -262,6 +283,32 @@ inline constexpr std::array<skin_comp::CompressionBandDef, 5> kSuccubusCompressi
      0.968f, -1.0f,  0.018f, 0.030f, 0.0048f, 0.42f, 0.44f, 0.095f, 0.0f, kPi + 1.0f, false, true, 1.0f},
     {"side_back_straps", "Side-Waist & Back Straps",  skin_comp::BandRegion::TorsoY,
      1.046f, -1.0f,  0.013f, 0.024f, 0.0035f, 0.38f, 0.38f, 0.085f, 1.95f, 1.25f, true, true, 1.0f},
+}};
+
+inline constexpr std::array<skin_comp::CompressionBandDef, 7> kNocturneCordCompressionBands = {{
+    {"neck_cord",          "Neck Choker Cord",        skin_comp::BandRegion::TorsoY,
+     1.386f, -1.0f,  0.009f, 0.020f, 0.0036f, 0.38f, 0.38f, 0.110f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+    {"upper_chest_cord",   "Upper Chest Harness Cord", skin_comp::BandRegion::TorsoXCross,
+     1.288f,  0.055f, 0.009f, 0.024f, 0.0044f, 0.44f, 0.42f, 0.115f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+    {"rib_harness_cord",   "Ribcage Diamond Cord",    skin_comp::BandRegion::TorsoXCross,
+     1.110f,  0.068f, 0.010f, 0.026f, 0.0048f, 0.46f, 0.44f, 0.120f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+    {"waist_cord",         "Waist Cinch Cord",        skin_comp::BandRegion::TorsoY,
+     1.008f, -1.0f,  0.011f, 0.030f, 0.0054f, 0.48f, 0.46f, 0.125f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+    {"hip_cord",           "Hip Strap Cord",          skin_comp::BandRegion::TorsoY,
+     0.888f, -1.0f,  0.010f, 0.028f, 0.0052f, 0.46f, 0.44f, 0.120f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+    {"thigh_garter_cords", "Thigh Garter Cords",      skin_comp::BandRegion::BothLegsDualY,
+     0.655f,  0.585f, 0.010f, 0.028f, 0.0055f, 0.48f, 0.44f, 0.130f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+    {"arm_cords",          "Arm Wrap Cords",          skin_comp::BandRegion::BothArmsDualY,
+     1.242f,  1.045f, 0.009f, 0.022f, 0.0038f, 0.42f, 0.40f, 0.110f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+}};
+
+inline constexpr std::array<skin_comp::CompressionBandDef, 3> kShidenCompressionBands = {{
+    {"obi_waist_rim", "Obi Waist Rim",           skin_comp::BandRegion::TorsoY,
+     0.990f, -1.0f, 0.052f, 0.032f, 0.0044f, 0.44f, 0.40f, 0.095f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+    {"collar_rim",    "High Collar Rim",         skin_comp::BandRegion::TorsoY,
+     1.388f, -1.0f, 0.014f, 0.020f, 0.0030f, 0.34f, 0.36f, 0.085f, 0.0f, kPi + 1.0f, false, true, 1.0f},
+    {"sleeve_cuff",   "Fitted Sleeve Wrist Cuff", skin_comp::BandRegion::BothArmsY,
+     0.968f, -1.0f, 0.014f, 0.022f, 0.0032f, 0.40f, 0.32f, 0.085f, 0.0f, kPi + 1.0f, false, true, 1.0f},
 }};
 
 [[nodiscard]] constexpr bunny_sdf::CharacterGeomParams make_kurenai_default_geom() noexcept {
@@ -339,7 +386,7 @@ namespace detail {
 // Central Data-Driven Character Registry Table
 // (Append upcoming Comic-Con Cosers, School NPCs, or GlbAsset characters here!)
 // =============================================================================
-inline constexpr std::array<CharacterSpec, 14> kCharacterRegistry = {{
+inline constexpr std::array<CharacterSpec, 16> kCharacterRegistry = {{
     {
         "anime_straight_drop",
         "Anime Bunny — StraightDrop",
@@ -603,6 +650,48 @@ inline constexpr std::array<CharacterSpec, 14> kCharacterRegistry = {{
         kSuccubusCustomParams,
         1,
         kSuccubusCompressionBands
+    },
+    {
+        "nocturne_cord",
+        "Vespera — Black-Cord Succubus",
+        "Showcase",
+        "showcase",
+        "Skin Compression Stress-Test · 7 Cord Bands · Gold/Silver O-Rings · Horns, Wings & Tail",
+        CharacterMeshSource::Procedural,
+        "",
+        14,
+        true,
+        true,
+        false,
+        CharacterRenderPath::StylizedAnimeNPR,
+        make_succubus_default_geom(),
+        rhi::CharacterShaderParams{},
+        &nocturne_cord::build_nocturne_cord,
+        3,
+        kNocturneCordCustomParams,
+        1,
+        kNocturneCordCompressionBands
+    },
+    {
+        "shiden_empress",
+        "Shiden — Violet Electro Empress",
+        "Showcase",
+        "showcase",
+        "Next-Gen Face & Beauty Mark · Sheer Yoke & Sleeve · Asymmetric Pauldron, Blossom Hairpiece & Halo",
+        CharacterMeshSource::Procedural,
+        "",
+        15,
+        true,
+        true,
+        false,
+        CharacterRenderPath::StylizedAnimeNPR,
+        make_succubus_default_geom(),
+        rhi::CharacterShaderParams{},
+        &shiden_empress::build_shiden_empress,
+        4,
+        kShidenCustomParams,
+        1,
+        kShidenCompressionBands
     }
 }};
 
@@ -633,6 +722,8 @@ struct CharacterRegistry {
         if (id_or_alias == "Mimi" || id_or_alias == "NekoIdol" || id_or_alias == "11") return &kCharacterRegistry[11];
         if (id_or_alias == "Kurenai" || id_or_alias == "CrimsonKunoichi" || id_or_alias == "12") return &kCharacterRegistry[12];
         if (id_or_alias == "Lilith" || id_or_alias == "Succubus" || id_or_alias == "13") return &kCharacterRegistry[13];
+        if (id_or_alias == "Vespera" || id_or_alias == "NocturneCord" || id_or_alias == "14") return &kCharacterRegistry[14];
+        if (id_or_alias == "Shiden" || id_or_alias == "ShidenEmpress" || id_or_alias == "15") return &kCharacterRegistry[15];
         return nullptr;
     }
 

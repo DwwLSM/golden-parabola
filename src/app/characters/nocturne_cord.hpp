@@ -223,8 +223,7 @@ inline void append_metal_clasp(MeshData& m, Vec3 pos, Vec3 radii, Vec4 col = kSi
 // =============================================================================
 template <typename KeepSdfFn>
 inline void append_minimal_matte_shell(
-    MeshData& m, const MeshData& base,
-    const bunny_sdf::CharacterGeomParams& gp,
+    MeshData& m, const MeshData& base_ref, const MeshData& compressed_ref,
     float y_lo, float y_hi, float offset, float thick,
     KeepSdfFn&& keep_sdf)
 {
@@ -235,24 +234,21 @@ inline void append_minimal_matte_shell(
         if (inner) return {pos + n * std::fmax(0.0008f, offset - thick), n * -1.0f, col, uv};
         return {pos + n * offset, n, col, uv};
     };
-    auto interp_edge = [&](const rhi::Vertex3D& va, float da, const rhi::Vertex3D& vb, float db, bool inner) noexcept -> rhi::Vertex3D {
+    // Clip factor `t` evaluated strictly on canonical `base_ref` (100% identical topology across
+    // all compression strengths!), while output pos/normal interpolate `compressed_ref` so the
+    // bandeau & shorts ride smoothly over compressed skin bulges with ZERO poke-through!
+    auto interp_edge = [&](const rhi::Vertex3D& va_ref, float da, const rhi::Vertex3D& vb_ref, float db,
+                           const rhi::Vertex3D& va_out, const rhi::Vertex3D& vb_out, bool inner) noexcept -> rhi::Vertex3D {
         float t0 = 0.0f, t1 = 1.0f, f0 = da;
         for (int it = 0; it < 6; ++it) {
             const float tm = 0.5f * (t0 + t1);
-            const float fm = keep_sdf(lerp_v3(va.pos, vb.pos, tm));
+            const float fm = keep_sdf(lerp_v3(va_ref.pos, vb_ref.pos, tm));
             if ((fm <= 0.0f) == (f0 <= 0.0f)) { t0 = tm; f0 = fm; }
             else { t1 = tm; }
         }
         const float t = (std::fabs(db - da) > 1e-7f) ? (0.5f * (t0 + t1)) : 0.5f;
-        Vec3 pos = lerp_v3(va.pos, vb.pos, t);
-        Vec3 nrm = normalize_safe(lerp_v3(va.normal, vb.normal, t), va.normal);
-        const float f = bunny_sdf::evaluate_torso_shell_sdf(pos, gp);
-        const Vec3 g = bunny_sdf::evaluate_torso_shell_grad(pos, gp);
-        const float g2 = dot(g, g);
-        if (g2 > 1e-8f) {
-            pos = pos - g * clamp_val(f / g2, -0.004f, 0.004f);
-            nrm = normalize_safe(bunny_sdf::evaluate_torso_shell_grad(pos, gp), nrm);
-        }
+        const Vec3 pos = lerp_v3(va_out.pos, vb_out.pos, t);
+        const Vec3 nrm = normalize_safe(lerp_v3(va_out.normal, vb_out.normal, t), va_out.normal);
         return make_v(pos, nrm, inner);
     };
     auto push_double_tri = [&](const rhi::Vertex3D& ao, const rhi::Vertex3D& bo, const rhi::Vertex3D& co,
@@ -276,24 +272,32 @@ inline void append_minimal_matte_shell(
         m.indices.push_back(b + 0u); m.indices.push_back(b + 2u); m.indices.push_back(b + 3u);
     };
 
-    const std::size_t ic = base.indices.size();
+    const std::size_t ic = compressed_ref.indices.size();
     for (std::size_t k = 0; k + 2u < ic; k += 3u) {
-        const auto& v0 = base.vertices[base.indices[k + 0u]];
-        const auto& v1 = base.vertices[base.indices[k + 1u]];
-        const auto& v2 = base.vertices[base.indices[k + 2u]];
-        if (v0.uv.x < 0.5f || v0.uv.x > 1.5f || v0.uv.y > 0.45f) continue;
-        if (v1.uv.x < 0.5f || v1.uv.x > 1.5f || v1.uv.y > 0.45f) continue;
-        if (v2.uv.x < 0.5f || v2.uv.x > 1.5f || v2.uv.y > 0.45f) continue;
-        const float ymax = std::fmax(v0.pos.y, std::fmax(v1.pos.y, v2.pos.y));
-        const float ymin = std::fmin(v0.pos.y, std::fmin(v1.pos.y, v2.pos.y));
+        const uint32_t idx0 = compressed_ref.indices[k + 0u];
+        const uint32_t idx1 = compressed_ref.indices[k + 1u];
+        const uint32_t idx2 = compressed_ref.indices[k + 2u];
+        if (idx0 >= base_ref.vertices.size() || idx1 >= base_ref.vertices.size() || idx2 >= base_ref.vertices.size()) continue;
+        const auto& v0r = base_ref.vertices[idx0];
+        const auto& v1r = base_ref.vertices[idx1];
+        const auto& v2r = base_ref.vertices[idx2];
+        const auto& v0  = compressed_ref.vertices[idx0];
+        const auto& v1  = compressed_ref.vertices[idx1];
+        const auto& v2  = compressed_ref.vertices[idx2];
+        if (v0r.uv.x < 0.5f || v0r.uv.x > 1.5f || v0r.uv.y > 0.45f) continue;
+        if (v1r.uv.x < 0.5f || v1r.uv.x > 1.5f || v1r.uv.y > 0.45f) continue;
+        if (v2r.uv.x < 0.5f || v2r.uv.x > 1.5f || v2r.uv.y > 0.45f) continue;
+        const float ymax = std::fmax(v0r.pos.y, std::fmax(v1r.pos.y, v2r.pos.y));
+        const float ymin = std::fmin(v0r.pos.y, std::fmin(v1r.pos.y, v2r.pos.y));
         if (ymax < y_lo || ymin > y_hi) continue;
 
-        const float d[3] = {keep_sdf(v0.pos), keep_sdf(v1.pos), keep_sdf(v2.pos)};
+        const float d[3] = {keep_sdf(v0r.pos), keep_sdf(v1r.pos), keep_sdf(v2r.pos)};
         const bool in[3] = {d[0] <= 0.0f, d[1] <= 0.0f, d[2] <= 0.0f};
         const int cnt = (in[0] ? 1 : 0) + (in[1] ? 1 : 0) + (in[2] ? 1 : 0);
         if (cnt == 0) continue;
 
-        const rhi::Vertex3D* vs[3] = {&v0, &v1, &v2};
+        const rhi::Vertex3D* vsr[3] = {&v0r, &v1r, &v2r};
+        const rhi::Vertex3D* vso[3] = {&v0,  &v1,  &v2};
         if (cnt == 3) {
             push_double_tri(
                 make_v(v0.pos, v0.normal, false), make_v(v1.pos, v1.normal, false), make_v(v2.pos, v2.normal, false),
@@ -301,25 +305,25 @@ inline void append_minimal_matte_shell(
         } else if (cnt == 1) {
             int i0 = in[0] ? 0 : (in[1] ? 1 : 2);
             int i1 = (i0 + 1) % 3, i2 = (i0 + 2) % 3;
-            auto a_o = make_v(vs[i0]->pos, vs[i0]->normal, false);
-            auto b_o = interp_edge(*vs[i0], d[i0], *vs[i1], d[i1], false);
-            auto c_o = interp_edge(*vs[i0], d[i0], *vs[i2], d[i2], false);
-            auto a_i = make_v(vs[i0]->pos, vs[i0]->normal, true);
-            auto b_i = interp_edge(*vs[i0], d[i0], *vs[i1], d[i1], true);
-            auto c_i = interp_edge(*vs[i0], d[i0], *vs[i2], d[i2], true);
+            auto a_o = make_v(vso[i0]->pos, vso[i0]->normal, false);
+            auto b_o = interp_edge(*vsr[i0], d[i0], *vsr[i1], d[i1], *vso[i0], *vso[i1], false);
+            auto c_o = interp_edge(*vsr[i0], d[i0], *vsr[i2], d[i2], *vso[i0], *vso[i2], false);
+            auto a_i = make_v(vso[i0]->pos, vso[i0]->normal, true);
+            auto b_i = interp_edge(*vsr[i0], d[i0], *vsr[i1], d[i1], *vso[i0], *vso[i1], true);
+            auto c_i = interp_edge(*vsr[i0], d[i0], *vsr[i2], d[i2], *vso[i0], *vso[i2], true);
             push_double_tri(a_o, b_o, c_o, a_i, b_i, c_i);
             push_rim(b_o, c_o, b_i, c_i);
         } else {
             int o0 = !in[0] ? 0 : (!in[1] ? 1 : 2);
             int i1 = (o0 + 1) % 3, i2 = (o0 + 2) % 3;
-            auto a_o = make_v(vs[i1]->pos, vs[i1]->normal, false);
-            auto b_o = make_v(vs[i2]->pos, vs[i2]->normal, false);
-            auto c_o = interp_edge(*vs[i2], d[i2], *vs[o0], d[o0], false);
-            auto e_o = interp_edge(*vs[i1], d[i1], *vs[o0], d[o0], false);
-            auto a_i = make_v(vs[i1]->pos, vs[i1]->normal, true);
-            auto b_i = make_v(vs[i2]->pos, vs[i2]->normal, true);
-            auto c_i = interp_edge(*vs[i2], d[i2], *vs[o0], d[o0], true);
-            auto e_i = interp_edge(*vs[i1], d[i1], *vs[o0], d[o0], true);
+            auto a_o = make_v(vso[i1]->pos, vso[i1]->normal, false);
+            auto b_o = make_v(vso[i2]->pos, vso[i2]->normal, false);
+            auto c_o = interp_edge(*vsr[i2], d[i2], *vsr[o0], d[o0], *vso[i2], *vso[o0], false);
+            auto e_o = interp_edge(*vsr[i1], d[i1], *vsr[o0], d[o0], *vso[i1], *vso[o0], false);
+            auto a_i = make_v(vso[i1]->pos, vso[i1]->normal, true);
+            auto b_i = make_v(vso[i2]->pos, vso[i2]->normal, true);
+            auto c_i = interp_edge(*vsr[i2], d[i2], *vsr[o0], d[o0], *vso[i2], *vso[o0], true);
+            auto e_i = interp_edge(*vsr[i1], d[i1], *vsr[o0], d[o0], *vso[i1], *vso[o0], true);
             push_double_tri(a_o, b_o, c_o, a_i, b_i, c_i);
             push_double_tri(a_o, c_o, e_o, a_i, c_i, e_i);
             push_rim(c_o, e_o, c_i, e_i);
@@ -328,7 +332,8 @@ inline void append_minimal_matte_shell(
 }
 
 inline void append_minimal_base_coverage(
-    MeshData& m, const MeshData& base, const bunny_sdf::CharacterGeomParams& gp)
+    MeshData& m, const MeshData& base_ref, const MeshData& compressed_ref,
+    const bunny_sdf::CharacterGeomParams& gp)
 {
     // 1a. Tasteful Minimal Solid Matte-Black Strapless Bandeau (cleanly leaves collarbones, upper chest,
     //     sternum/ribcage, waist & upper back completely bare for the crossing cord stress test!)
@@ -344,7 +349,7 @@ inline void append_minimal_base_coverage(
         const float y_bot = lerp_f(1.148f, 1.164f, back_w);
         return std::fmax(p.y - y_top, y_bot - p.y);
     };
-    append_minimal_matte_shell(m, base, gp, 1.13f, 1.26f, 0.0036f, 0.0026f, bandeau_sdf);
+    append_minimal_matte_shell(m, base_ref, compressed_ref, 1.13f, 1.26f, 0.0046f, 0.0028f, bandeau_sdf);
 
     // 1b. Tasteful Minimal Solid Matte-Black High-Cut Shorts (sits cleanly beneath hip_cord at y=0.888!)
     auto shorts_sdf = [&](Vec3 p) noexcept -> float {
@@ -358,7 +363,7 @@ inline void append_minimal_base_coverage(
         const float y_bot = 0.742f + 0.088f * std::pow(side_w, 1.45f);
         return std::fmax(p.y - y_top, y_bot - p.y);
     };
-    append_minimal_matte_shell(m, base, gp, 0.72f, 0.89f, 0.0036f, 0.0026f, shorts_sdf);
+    append_minimal_matte_shell(m, base_ref, compressed_ref, 0.72f, 0.89f, 0.0046f, 0.0028f, shorts_sdf);
 }
 
 // =============================================================================
@@ -388,7 +393,7 @@ inline void append_black_cord_harness_and_hardware(
     auto emit_torso_ring = [&](float y_ring, float groove_d, float cord_r, int segs = 44) {
         std::vector<Vec3> pts;
         pts.reserve(static_cast<std::size_t>(segs + 1));
-        const float off = cord_r * 0.52f - groove_d * 0.74f;
+        const float off = cord_r * 0.72f - groove_d * 0.48f;
         for (int s = 0; s <= segs; ++s) {
             const float th = -kPi + kTwoPi * (static_cast<float>(s) / static_cast<float>(segs));
             pts.push_back(sample_torso_pt(th, y_ring, off, gp));
@@ -400,7 +405,7 @@ inline void append_black_cord_harness_and_hardware(
                                 float groove_d, float cord_r, int segs = 22) {
         std::vector<Vec3> pts;
         pts.reserve(static_cast<std::size_t>(segs + 1));
-        const float off = cord_r * 0.58f - groove_d * 0.70f;
+        const float off = cord_r * 0.74f - groove_d * 0.42f;
         for (int s = 0; s <= segs; ++s) {
             const float t = static_cast<float>(s) / static_cast<float>(segs);
             const float th = lerp_f(th0, th1, t);
@@ -501,7 +506,7 @@ inline void append_black_cord_harness_and_hardware(
     for (int side = 0; side < 2; ++side) {
         const bool is_right = (side == 1);
         const float sgn = is_right ? 1.0f : -1.0f;
-        const float off_leg = r_main * 0.54f - gd.thigh * 0.74f;
+        const float off_leg = r_main * 0.74f - gd.thigh * 0.42f;
 
         Vec3 ring_outer_pts[2]{};
         for (int ri = 0; ri < 2; ++ri) {
@@ -1141,6 +1146,10 @@ inline void append_head_horns_and_hair(
             m, 0u, body_skin_end, ctx.compression_bands, ctx.compression, gp);
     }
 
+    // Snapshot compressed body surface BEFORE overriding lower-body uv.y so bandeau & shorts
+    // conform 1:1 over compressed skin bulges with ZERO poke-through even at 1.8x-2.5x!
+    const MeshData compressed_body = m;
+
     // Subtle cloth-to-skin grounding AO along bandeau & shorts borders
     skin_comp::apply_garment_contact_ao(
         m, 0u, body_skin_end,
@@ -1171,7 +1180,7 @@ inline void append_head_horns_and_hair(
     gd.arm         = ctx.compression.query_band_groove_depth(ctx.compression_bands, "arm_cords");
 
     // 2. Minimal Matte-Black Base Coverage, Crossing Cord Harness + Gold/Silver Hardware, Wings & Tail
-    append_minimal_base_coverage(m, base_body, gp);
+    append_minimal_base_coverage(m, base_body, compressed_body, gp);
     append_black_cord_harness_and_hardware(m, gp, cp, gd);
     const WingData wd = append_wings_and_tail(m, gp, cp);
 

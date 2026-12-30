@@ -243,7 +243,56 @@ TEST_CASE("Character: Overlap-Driven Skin Compression Invariants (Zero Outside S
         REQUIRE(vspec != nullptr);
         const nocturne_cord::NocturneCordCustomParams vcp{};
         const auto bcp = nocturne_cord::detail::BandeauCurveParams::from(vcp.bandeau_bot_y, vcp.bandeau_top_y);
-        const nocturne_cord::detail::ShortsCurveParams scp{&base_geom};
+        const auto scp = nocturne_cord::detail::ShortsCurveParams::from(&base_geom, vcp);
+
+        // Verify Vespera shorts-cut controls: registry exposure, default side separation from hip_cord (~0.8837 m),
+        // independent front/arch/back offsets, safe >= 14 mm band clamp, and eval_bot_cb parity
+        {
+            const auto schema = CharacterRegistry::custom_schema_json(*vspec);
+            std::set<std::string> keys;
+            for (const auto& item : schema) keys.insert(item["key"].get<std::string>());
+            CHECK(keys.contains("shorts_top_y"));
+            CHECK(keys.contains("shorts_front_cut"));
+            CHECK(keys.contains("shorts_front_arch"));
+            CHECK(keys.contains("shorts_back_cut"));
+        }
+        CHECK(scp.y_top_at(gp::kPi * 0.5f) == doctest::Approx(0.866f));
+        CHECK(0.8837f - scp.y_top_at(gp::kPi * 0.5f) > 0.017f);
+        {
+            nocturne_cord::NocturneCordCustomParams cp_front = vcp;
+            cp_front.shorts_front_cut = 0.026f;
+            const auto scp_front = nocturne_cord::detail::ShortsCurveParams::from(&base_geom, cp_front);
+            CHECK(scp_front.y_bot_at(0.0f) == doctest::Approx(scp.y_bot_at(0.0f) + 0.020f));
+            CHECK(scp_front.y_bot_at(gp::kPi) == doctest::Approx(scp.y_bot_at(gp::kPi)));
+
+            nocturne_cord::NocturneCordCustomParams cp_arch = vcp;
+            cp_arch.shorts_front_arch = 0.025f;
+            const auto scp_arch = nocturne_cord::detail::ShortsCurveParams::from(&base_geom, cp_arch);
+            CHECK(scp_arch.y_bot_at(0.0f) == doctest::Approx(scp.y_bot_at(0.0f)));
+            CHECK(scp_arch.y_bot_at(0.65f) == doctest::Approx(scp.y_bot_at(0.65f) + 0.025f));
+            CHECK(scp_arch.y_bot_at(1.55f) == doctest::Approx(scp.y_bot_at(1.55f)));
+            CHECK(scp_arch.y_bot_at(gp::kPi) == doctest::Approx(scp.y_bot_at(gp::kPi)));
+
+            nocturne_cord::NocturneCordCustomParams cp_back = vcp;
+            cp_back.shorts_back_cut = -0.030f;
+            const auto scp_back = nocturne_cord::detail::ShortsCurveParams::from(&base_geom, cp_back);
+            CHECK(scp_back.y_bot_at(0.0f) == doctest::Approx(scp.y_bot_at(0.0f)));
+            CHECK(scp_back.y_bot_at(gp::kPi) == doctest::Approx(scp.y_bot_at(gp::kPi) - 0.030f));
+
+            nocturne_cord::NocturneCordCustomParams cp_ext{};
+            cp_ext.shorts_top_y = 0.810f;
+            cp_ext.shorts_front_cut = 0.045f;
+            cp_ext.shorts_front_arch = 0.040f;
+            cp_ext.shorts_back_cut = 0.050f;
+            const auto scp_ext = nocturne_cord::detail::ShortsCurveParams::from(&base_geom, cp_ext);
+            std::size_t clamp_violations = 0u;
+            for (int i = -16; i <= 16; ++i) {
+                const float th = gp::kPi * (static_cast<float>(i) / 16.0f);
+                const float yb = nocturne_cord::detail::ShortsCurveParams::eval_bot_cb(th, &scp_ext);
+                if (yb > scp_ext.y_top_at(th) - 0.0139f) ++clamp_violations;
+            }
+            CHECK(clamp_violations == 0u);
+        }
 
         skin_comp::SkinCompressionParams cp_on{};
         cp_on.enabled = true;

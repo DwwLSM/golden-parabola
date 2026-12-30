@@ -38,14 +38,18 @@
 namespace gp::app::nocturne_cord {
 
 struct NocturneCordCustomParams {
-    float cord_thickness{1.00f}; // Black harness cord radius multiplier [0.40 .. 2.60]
-    float bandeau_top_y{1.232f}; // Strapless bandeau top edge Y [1.060 .. 1.340]
-    float bandeau_bot_y{1.148f}; // Strapless bandeau bottom edge Y [0.980 .. 1.260]
-    float horn_scale{1.00f};     // Curved obsidian horn scale [0.00 .. 4.00]
-    float wing_scale{1.00f};     // Foldable bat-wing scale [0.00 .. 4.00]
-    float wing_spread{1.00f};    // Wing fold/unfurl spread [0.00 .. 2.20]
-    float tail_length{1.00f};    // S-curved heart-tipped tail scale [0.00 .. 3.50]
-    float hair_length{1.00f};    // Flowing dark hair length [0.30 .. 2.60]
+    float cord_thickness{1.00f};     // Black harness cord radius multiplier [0.40 .. 2.60]
+    float bandeau_top_y{1.232f};     // Strapless bandeau top edge Y [1.060 .. 1.340]
+    float bandeau_bot_y{1.148f};     // Strapless bandeau bottom edge Y [0.980 .. 1.260]
+    float shorts_top_y{0.862f};      // High-cut shorts waistline Y [0.810 .. 0.920]
+    float shorts_front_cut{0.006f};  // Front leg-opening offset vs inguinal crease [-0.035 .. 0.045]
+    float shorts_front_arch{0.000f}; // Front diagonal inward-arch scoop curvature [-0.030 .. 0.040]
+    float shorts_back_cut{0.000f};   // Back leg-opening height/coverage offset [-0.045 .. 0.050]
+    float horn_scale{1.00f};         // Curved obsidian horn scale [0.00 .. 4.00]
+    float wing_scale{1.00f};         // Foldable bat-wing scale [0.00 .. 4.00]
+    float wing_spread{1.00f};        // Wing fold/unfurl spread [0.00 .. 2.20]
+    float tail_length{1.00f};        // S-curved heart-tipped tail scale [0.00 .. 3.50]
+    float hair_length{1.00f};        // Flowing dark hair length [0.30 .. 2.60]
 };
 
 namespace detail {
@@ -373,24 +377,44 @@ struct BandeauCurveParams {
 };
 
 // Single-Source High-Cut Shorts Leg-Cut Anchored Directly to `bunny_sdf::eval_inguinal_crease_y`!
-// Pulls front & side leg openings cleanly inside the anatomical inguinal fold so the matte-black
-// shorts hug the crease naturally and showcase the soft anterior upper-quadriceps contour below.
+// Pulls front & side leg openings cleanly inside the anatomical inguinal fold while exposing live
+// waistline, front cut, diagonal inward-arch scoop, and back coverage sliders (1:1 synced with compression).
 struct ShortsCurveParams {
     const bunny_sdf::CharacterGeomParams* gp{nullptr};
+    float top_y{0.862f};
+    float front_cut{0.006f};
+    float front_arch{0.000f};
+    float back_cut{0.000f};
+
+    [[nodiscard]] static ShortsCurveParams from(
+        const bunny_sdf::CharacterGeomParams* gp,
+        const NocturneCordCustomParams& cp) noexcept
+    {
+        ShortsCurveParams p{};
+        p.gp         = gp;
+        p.top_y      = clamp_val(cp.shorts_top_y,       0.810f, 0.920f);
+        p.front_cut  = clamp_val(cp.shorts_front_cut,  -0.035f, 0.045f);
+        p.front_arch = clamp_val(cp.shorts_front_arch, -0.030f, 0.040f);
+        p.back_cut   = clamp_val(cp.shorts_back_cut,   -0.045f, 0.050f);
+        return p;
+    }
 
     [[nodiscard]] float y_top_at(float theta) const noexcept {
         const float abs_th = std::fabs(theta);
         const float side_w = std::sin(clamp_val(abs_th, 0.0f, kPi));
-        return 0.872f + 0.012f * side_w;
+        return top_y + 0.004f * side_w;
     }
 
     [[nodiscard]] float y_bot_at(float theta) const noexcept {
         const float y_ing = gp ? bunny_sdf::eval_inguinal_crease_y(theta, *gp)
                                : bunny_sdf::eval_inguinal_crease_y(theta);
         const float abs_th = std::fabs(theta);
-        const float front_arc = 1.0f - bunny_sdf::smoothstep_f(1.35f, 2.05f, abs_th);
-        const float y_cut = y_ing + 0.006f * front_arc;
-        return std::fmin(y_cut, y_top_at(theta) - 0.020f);
+        const float back_w = bunny_sdf::smoothstep_f(1.35f, 2.05f, abs_th);
+        const float front_arc = 1.0f - back_w;
+        const float arch_w = bunny_sdf::smoothstep_f(0.0f, 0.65f, abs_th)
+                           * (1.0f - bunny_sdf::smoothstep_f(0.65f, 1.55f, abs_th));
+        const float y_cut = y_ing + front_cut * front_arc + front_arch * arch_w + back_cut * back_w;
+        return std::fmin(y_cut, y_top_at(theta) - 0.014f);
     }
 
     static float eval_bot_cb(float theta, const void* user) noexcept {
@@ -445,7 +469,7 @@ inline void append_minimal_base_coverage(
         return std::fmax(p.y - y_top, y_bot - p.y);
     };
     const float s_inner = std::fmax(0.0005f, kMinimalShellInnerClr - std::fmax(0.0f, shorts_ov));
-    append_minimal_matte_shell(m, base_ref, compressed_ref, 0.72f, 0.90f,
+    append_minimal_matte_shell(m, base_ref, compressed_ref, 0.66f, scp.top_y + 0.025f,
                                s_inner + kMinimalShellThick, kMinimalShellThick, shorts_sdf);
 }
 
@@ -1333,17 +1357,21 @@ inline void append_head_horns_and_hair(
     const bunny_sdf::BodyRigFrame rig = bunny_sdf::BodyRigFrame::from(gp.body);
 
     NocturneCordCustomParams cp{};
-    cp.cord_thickness = ctx.custom_param("cord_thickness", 1.00f);
-    cp.bandeau_top_y  = ctx.custom_param("bandeau_top_y",  1.232f);
-    cp.bandeau_bot_y  = ctx.custom_param("bandeau_bot_y",  1.148f);
-    cp.horn_scale     = ctx.custom_param("horn_scale",     1.00f);
-    cp.wing_scale     = ctx.custom_param("wing_scale",     1.00f);
-    cp.wing_spread    = ctx.custom_param("wing_spread",    1.00f);
-    cp.tail_length    = ctx.custom_param("tail_length",    1.00f);
-    cp.hair_length    = ctx.custom_param("hair_length",    1.00f);
+    cp.cord_thickness    = ctx.custom_param("cord_thickness",    1.00f);
+    cp.bandeau_top_y     = ctx.custom_param("bandeau_top_y",     1.232f);
+    cp.bandeau_bot_y     = ctx.custom_param("bandeau_bot_y",     1.148f);
+    cp.shorts_top_y      = ctx.custom_param("shorts_top_y",      0.862f);
+    cp.shorts_front_cut  = ctx.custom_param("shorts_front_cut",  0.006f);
+    cp.shorts_front_arch = ctx.custom_param("shorts_front_arch", 0.000f);
+    cp.shorts_back_cut   = ctx.custom_param("shorts_back_cut",   0.000f);
+    cp.horn_scale        = ctx.custom_param("horn_scale",        1.00f);
+    cp.wing_scale        = ctx.custom_param("wing_scale",        1.00f);
+    cp.wing_spread       = ctx.custom_param("wing_spread",       1.00f);
+    cp.tail_length       = ctx.custom_param("tail_length",       1.00f);
+    cp.hair_length       = ctx.custom_param("hair_length",       1.00f);
 
     const BandeauCurveParams bcp = BandeauCurveParams::from(cp.bandeau_bot_y, cp.bandeau_top_y);
-    const ShortsCurveParams scp{&gp};
+    const ShortsCurveParams scp = ShortsCurveParams::from(&gp, cp);
 
     // Build dynamic band list so `bandeau_top` & `bandeau_bot` track live bandeau_top_y / bandeau_bot_y!
     std::vector<skin_comp::CompressionBandDef> dyn_bands(ctx.compression_bands.begin(), ctx.compression_bands.end());

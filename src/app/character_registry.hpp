@@ -236,15 +236,19 @@ inline constexpr std::array<CharacterParamDef, 9> kSuccubusCustomParams = {{
     {"hair_length",     "Flowing Hair Length","Hair",                0.30f,   2.60f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
 }};
 
-inline constexpr std::array<CharacterParamDef, 8> kNocturneCordCustomParams = {{
-    {"cord_thickness",  "Black Cord Thickness", "Cord Harness",         0.40f, 2.60f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
-    {"bandeau_top_y",   "Bandeau Top Y",        "Minimal Coverage",     1.060f, 1.340f, 0.002f, 1.232f, "m", CharacterParamKind::Float},
-    {"bandeau_bot_y",   "Bandeau Bottom Y",     "Minimal Coverage",     0.980f, 1.260f, 0.002f, 1.148f, "m", CharacterParamKind::Float},
-    {"horn_scale",      "Obsidian Horn Scale",  "Supernatural Anatomy", 0.00f, 4.00f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
-    {"wing_scale",      "Bat Wing Scale",       "Supernatural Anatomy", 0.00f, 4.00f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
-    {"wing_spread",     "Wing Fold / Spread",   "Supernatural Anatomy", 0.00f, 2.20f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
-    {"tail_length",     "Heart Tail Length",    "Supernatural Anatomy", 0.00f, 3.50f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
-    {"hair_length",     "Flowing Hair Length",  "Hair",                 0.30f, 2.60f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+inline constexpr std::array<CharacterParamDef, 12> kNocturneCordCustomParams = {{
+    {"cord_thickness",    "Black Cord Thickness", "Cord Harness",         0.40f,   2.60f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"bandeau_top_y",     "Bandeau Top Y",        "Minimal Coverage",     1.060f,  1.340f, 0.002f, 1.232f, "m", CharacterParamKind::Float},
+    {"bandeau_bot_y",     "Bandeau Bottom Y",     "Minimal Coverage",     0.980f,  1.260f, 0.002f, 1.148f, "m", CharacterParamKind::Float},
+    {"shorts_top_y",      "Shorts Top Y",         "Minimal Coverage",     0.810f,  0.920f, 0.002f, 0.862f, "m", CharacterParamKind::Float},
+    {"shorts_front_cut",  "Shorts Front Cut",     "Minimal Coverage",    -0.035f,  0.045f, 0.002f, 0.006f, "m", CharacterParamKind::Float},
+    {"shorts_front_arch", "Shorts Front Arch",    "Minimal Coverage",    -0.030f,  0.040f, 0.002f, 0.000f, "m", CharacterParamKind::Float},
+    {"shorts_back_cut",   "Shorts Back Cut",      "Minimal Coverage",    -0.045f,  0.050f, 0.002f, 0.000f, "m", CharacterParamKind::Float},
+    {"horn_scale",        "Obsidian Horn Scale",  "Supernatural Anatomy", 0.00f,   4.00f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"wing_scale",        "Bat Wing Scale",       "Supernatural Anatomy", 0.00f,   4.00f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"wing_spread",       "Wing Fold / Spread",   "Supernatural Anatomy", 0.00f,   2.20f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"tail_length",       "Heart Tail Length",    "Supernatural Anatomy", 0.00f,   3.50f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"hair_length",       "Flowing Hair Length",  "Hair",                 0.30f,   2.60f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
 }};
 
 inline constexpr std::array<CharacterParamDef, 7> kShidenCustomParams = {{

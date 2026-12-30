@@ -1865,10 +1865,20 @@ inline void ensure_outward_ccw_winding(MeshData& m) noexcept {
         ? (base_vc - bunny_sdf::kParametricArmVertCount)
         : base_vc;
 
-    // Optional selective skin compression along bodysuit neckline & high-cut leg arches (default OFF!)
+    // Optional selective skin compression along bodysuit neckline & high-cut leg arches (default OFF!):
+    // Passes actual rendered resting shell clearance (`suit_shell_offset`) so whenever the bodysuit
+    // sits outside the skin (`r_cloth_inner >= r_skin`), displacement & AO stay strictly 0.0!
+    const float suit_base_clear = clamp_val(outfit_custom.suit_shell_offset, 0.0010f, 0.030f);
+    float top_rim_ov = 0.0f;
+    float leg_rim_ov = 0.0f;
     if (!comp_bands.empty() && comp_params.enabled) {
+        skin_comp::OverlapColliders suit_col{};
+        suit_col.set_band_clearance("bodysuit_top",  suit_base_clear);
+        suit_col.set_band_clearance("bodysuit_legs", suit_base_clear);
         (void)skin_comp::apply_skin_compression_to_range(
-            m, 0u, torso_legs_end, comp_bands, comp_params, gp, recipe.body.cut);
+            m, 0u, torso_legs_end, comp_bands, comp_params, gp, recipe.body.cut, &suit_col);
+        top_rim_ov = comp_params.query_band_overlap(comp_bands, "bodysuit_top",  suit_base_clear);
+        leg_rim_ov = comp_params.query_band_overlap(comp_bands, "bodysuit_legs", suit_base_clear);
     }
 
     // Encode stocking toggle / density into Channel D uv.x (1.0f at exact default -> bit-exact v0.1.14.5!)
@@ -1885,9 +1895,9 @@ inline void ensure_outward_ccw_winding(MeshData& m) noexcept {
         }
     }
 
-    // Build bodysuit shell & torso-mounted accessories in canonical Y (flush against canonical SDF!)
+    // Build bodysuit shell & torso-mounted accessories in canonical Y (cinching rims 1:1 with overlap!)
     const std::size_t suit_and_acc_start = m.vertices.size();
-    bunny_sdf::append_bodysuit_shell_and_trim(m, base_body, recipe.body, gp, outfit_custom);
+    bunny_sdf::append_bodysuit_shell_and_trim(m, base_body, recipe.body, gp, outfit_custom, top_rim_ov, leg_rim_ov);
     bunny_sdf::append_torso_mounted_accessories(m, recipe.body, gp);
     const std::size_t suit_and_acc_end = m.vertices.size();
 

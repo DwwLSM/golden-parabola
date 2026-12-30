@@ -857,10 +857,14 @@ inline void append_asymmetric_arms_pauldron_and_sleeves(
         }
     }
 
-    // Apply `sleeve_cuff` SkinCompressionPass cleanly on arm skin before sleeves & cuffs!
+    // Apply `sleeve_cuff` SkinCompressionPass cleanly on arm skin using actual cuff inner clearance!
     const std::size_t arm_skin_end = m.vertices.size();
     if (!bands.empty() && comp_params.enabled) {
-        (void)skin_comp::apply_skin_compression_to_range(m, arm_skin_start, arm_skin_end, bands, comp_params, gp);
+        skin_comp::OverlapColliders arm_col{};
+        arm_col.set_band_clearance("sleeve_cuff", 0.0012f);
+        (void)skin_comp::apply_skin_compression_to_range(
+            m, arm_skin_start, arm_skin_end, bands, comp_params, gp,
+            bunny_sdf::BunnyOutfitCut::StraightDrop, &arm_col);
     }
 
     // --- 3a. Character's RIGHT Arm (`side == 0`, `-X`, viewer's LEFT):
@@ -1397,17 +1401,27 @@ inline void append_sheer_yoke_and_violet_halo(
         if (v.uv.x > 0.5f && v.uv.x <= 1.5f) v.color = kPorcelain;
     }
 
-    // 1b. Selective SkinCompressionPass (`obi_waist_rim` & `collar_rim` — loose drapes & skirt untouched!)
+    // 1b. Selective SkinCompressionPass passing ACTUAL rendered inner clearances (`obi_waist_rim`, `collar_rim`)!
+    static constexpr float kShidenCollarClear = 0.0026f;
+    static constexpr float kShidenObiClear    = 0.0055f;
+    static constexpr float kShidenCuffClear   = 0.0012f;
     if (!ctx.compression_bands.empty() && ctx.compression.enabled) {
+        skin_comp::OverlapColliders shiden_col{};
+        shiden_col.set_band_clearance("collar_rim",    kShidenCollarClear);
+        shiden_col.set_band_clearance("obi_waist_rim", kShidenObiClear);
+        shiden_col.set_band_clearance("sleeve_cuff",   kShidenCuffClear);
         (void)skin_comp::apply_skin_compression_to_range(
-            m, 0u, body_skin_end, ctx.compression_bands, ctx.compression, gp);
+            m, 0u, body_skin_end, ctx.compression_bands, ctx.compression, gp,
+            bunny_sdf::BunnyOutfitCut::StraightDrop, &shiden_col);
     }
 
-    // Grounding Contact AO right under active collar/obi rims (strictly zero when tightness <= 0 or disabled!)
+    // Grounding Contact AO right under active collar/obi rims (strictly gated on POSITIVE overlap > 0!)
+    const float collar_ov = ctx.compression.query_band_overlap(ctx.compression_bands, "collar_rim",    kShidenCollarClear);
+    const float obi_ov    = ctx.compression.query_band_overlap(ctx.compression_bands, "obi_waist_rim", kShidenObiClear);
+    const float cuff_ov   = ctx.compression.query_band_overlap(ctx.compression_bands, "sleeve_cuff",   kShidenCuffClear);
     if (!ctx.compression_bands.empty() && ctx.compression.enabled) {
-        skin_comp::ResolvedBandParams rb_col{}, rb_obi{};
-        const bool on_col = ctx.compression.find_resolved_band(ctx.compression_bands, "collar_rim", rb_col);
-        const bool on_obi = ctx.compression.find_resolved_band(ctx.compression_bands, "obi_waist_rim", rb_obi);
+        const bool on_col = collar_ov > 1e-6f;
+        const bool on_obi = obi_ov    > 1e-6f;
         if (on_col || on_obi) {
             skin_comp::apply_garment_contact_ao(
                 m, 0u, body_skin_end,
@@ -1429,9 +1443,9 @@ inline void append_sheer_yoke_and_violet_halo(
         }
     }
 
-    const float collar_inset = ctx.compression.query_band_groove_depth(ctx.compression_bands, "collar_rim");
-    const float obi_inset    = ctx.compression.query_band_groove_depth(ctx.compression_bands, "obi_waist_rim");
-    const float cuff_inset   = ctx.compression.query_band_groove_depth(ctx.compression_bands, "sleeve_cuff");
+    const float collar_inset = (collar_ov > 1e-6f) ? ctx.compression.query_band_groove_depth(ctx.compression_bands, "collar_rim") : 0.0f;
+    const float obi_inset    = (obi_ov    > 1e-6f) ? ctx.compression.query_band_groove_depth(ctx.compression_bands, "obi_waist_rim") : 0.0f;
+    const float cuff_inset   = (cuff_ov   > 1e-6f) ? ctx.compression.query_band_groove_depth(ctx.compression_bands, "sleeve_cuff") : 0.0f;
 
     // 2. High Collar, Scalloped Off-Shoulder Kimono Bodice, Crimson Pleated Obi & Crest, Skirt & Stockings
     append_collar_bodice_and_obi(m, gp, sp, collar_inset, obi_inset);

@@ -77,6 +77,17 @@ enum class SquishSide : uint8_t {
     return std::fmax(0.0f, r_skin - r_cloth_inner);
 }
 
+// Exact physical inner-surface radial offset of a garment rim/shell relative to resting skin:
+//   - `base_inner_clearance_m`: actual rendered resting inner-wall clearance above skin (>= 0)
+//   - `tighten_inward_m`: how far `tightness` pulls that garment rim inward
+//   - Result >= 0 => garment inner wall sits on/outside resting skin => overlap == 0 (strictly 0 indent!)
+//   - Result < 0  => garment inner wall penetrates inward past resting skin => overlap == -result > 0!
+[[nodiscard]] inline float compute_garment_inner_offset(
+    float base_inner_clearance_m, float tighten_inward_m) noexcept
+{
+    return std::fmax(0.0f, base_inner_clearance_m) - std::fmax(0.0f, tighten_inward_m);
+}
+
 // Static POD per-garment/band specification registered per character in `kCharacterRegistry`
 struct CompressionBandDef {
     std::string_view key;
@@ -86,7 +97,7 @@ struct CompressionBandDef {
     float center_y_right{-1.0f};       // Optional right-leg Y center (< 0 => uses center_y)
     float half_band_w{0.012f};         // Half-width of contact rim / groove (m)
     float bulge_span{0.024f};          // Smooth outward bulge decay distance outside rim (m)
-    float depth_m{0.0040f};            // Baseline inward overlap at tightness = 1.0 (m)
+    float depth_m{0.0040f};            // Baseline inward tightening stroke at tightness = 1.0 (m)
     float bulge_above{0.42f};          // Outward plush bulge ratio above rim
     float bulge_below{0.36f};          // Outward plush bulge ratio below rim
     float ao_strength{0.085f};         // Subtle warm-rose/plum crease darkening along active contact border
@@ -96,6 +107,7 @@ struct CompressionBandDef {
     bool default_enabled{true};
     float default_tightness{1.0f};     // 0.0 = loose/off (zero overlap), 1.0 = baseline snug fit
     SquishSide default_side{SquishSide::Both};
+    float default_inner_clearance_m{0.0034f}; // Resting inner-wall radial clearance above skin (>= 0)
 };
 
 // Runtime per-band override (zero heap alloc span passed in CharacterBuildContext)
@@ -111,7 +123,7 @@ struct CompressionBandOverride {
 
 struct ResolvedBandParams {
     float eff_tightness{0.0f};         // 0 when disabled or tightness <= 0 -> exact 0 overlap
-    float max_overlap_m{0.0f};         // Effective inward radial overlap at contact centerline (m)
+    float tighten_m{0.0f};             // Effective inward tightening stroke from tightness * depth_m (m)
     SquishSide side{SquishSide::Both};
     float half_band_w{0.012f};
     float bulge_span{0.024f};
@@ -148,7 +160,7 @@ struct SkinCompressionParams {
         out.bulge_span = def.bulge_span * sp_scale;
         if (!band_on || band_t <= 1e-5f) return out;
         out.eff_tightness = gs * band_t;
-        out.max_overlap_m = clamp_val(def.depth_m * out.eff_tightness, 0.0f, 0.014f);
+        out.tighten_m = clamp_val(def.depth_m * out.eff_tightness, 0.0f, 0.014f);
         return out;
     }
 
@@ -174,12 +186,30 @@ struct SkinCompressionParams {
         return false;
     }
 
+    // Inward tightening stroke (used for 3D cord cinch offset `cord_r - tighten_m`)
     [[nodiscard]] float query_band_groove_depth(
         std::span<const CompressionBandDef> bands, std::string_view key) const noexcept
     {
         for (const auto& b : bands) {
             if (b.key == key) {
-                return resolve_band(b).max_overlap_m;
+                return resolve_band(b).tighten_m;
+            }
+        }
+        return 0.0f;
+    }
+
+    // True physical cloth-vs-flesh overlap for a non-cord garment whose resting inner wall sits at
+    // `actual_base_clearance_m` outside skin: strictly 0 whenever `actual_base_clearance_m >= tighten_m`!
+    [[nodiscard]] float query_band_overlap(
+        std::span<const CompressionBandDef> bands, std::string_view key,
+        float actual_base_clearance_m) const noexcept
+    {
+        for (const auto& b : bands) {
+            if (b.key == key) {
+                const ResolvedBandParams rb = resolve_band(b);
+                if (rb.eff_tightness <= 1e-5f) return 0.0f;
+                const float h_inner = compute_garment_inner_offset(actual_base_clearance_m, rb.tighten_m);
+                return compute_cloth_flesh_overlap(0.0f, h_inner);
             }
         }
         return 0.0f;
@@ -208,9 +238,16 @@ struct RimCurveOverride {
     float inner_clearance_m{0.0f};     // Resting radial inner clearance (>= 0; loose garments have > 0)
 };
 
+// Live resting inner-surface clearance override for any non-cord garment band
+struct BandClearanceOverride {
+    std::string_view band_key;
+    float inner_clearance_m{0.0f};
+};
+
 struct OverlapColliders {
     std::vector<CordPolyline> cords;
     std::vector<RimCurveOverride> rims;
+    std::vector<BandClearanceOverride> clearances;
 
     void add_cord(std::string_view band_key, std::vector<Vec3> pts, float radius,
                   bool is_arm = false, std::vector<Vec3> normals = {}) {
@@ -256,6 +293,29 @@ struct OverlapColliders {
                  const void* user, float inner_clearance_m = 0.0f) {
         if (!fn) return;
         rims.push_back({band_key, fn, user, std::fmax(0.0f, inner_clearance_m)});
+    }
+
+    void set_band_clearance(std::string_view band_key, float inner_clearance_m) {
+        const float c = std::fmax(0.0f, inner_clearance_m);
+        for (auto& entry : clearances) {
+            if (entry.band_key == band_key) {
+                entry.inner_clearance_m = c;
+                return;
+            }
+        }
+        clearances.push_back({band_key, c});
+    }
+
+    [[nodiscard]] float resolve_band_clearance(
+        std::string_view band_key, float fallback_clearance_m) const noexcept
+    {
+        for (const auto& r : rims) {
+            if (r.band_key == band_key) return r.inner_clearance_m;
+        }
+        for (const auto& entry : clearances) {
+            if (entry.band_key == band_key) return entry.inner_clearance_m;
+        }
+        return std::fmax(0.0f, fallback_clearance_m);
     }
 
     [[nodiscard]] bool has_cords_for(std::string_view band_key) const noexcept {
@@ -583,17 +643,31 @@ inline CompressionStats apply_skin_compression_to_range(
     v_end = std::min(v_end, vc);
     if (v_start >= v_end) return stats;
 
-    // Pre-resolve every band once per mesh build (fast early-out if all tightness <= 0!)
+    // Pre-resolve every band once per mesh build (fast early-out if all bands have 0 real overlap!)
     std::vector<ResolvedBandParams> resolved(bands.size());
     std::vector<uint8_t> has_cords(bands.size(), 0u);
     std::vector<const RimCurveOverride*> rim_ovs(bands.size(), nullptr);
+    std::vector<float> band_inner_offset(bands.size(), 1.0f); // Actual rendered inner wall offset for non-cord garments
     bool any_active = false;
     for (std::size_t bi = 0; bi < bands.size(); ++bi) {
         resolved[bi] = params.resolve_band(bands[bi]);
-        if (resolved[bi].eff_tightness > 1e-5f) any_active = true;
         if (colliders) {
             has_cords[bi] = colliders->has_cords_for(bands[bi].key) ? 1u : 0u;
             rim_ovs[bi] = colliders->find_rim(bands[bi].key);
+        }
+        if (resolved[bi].eff_tightness <= 1e-5f) continue;
+        if (has_cords[bi]) {
+            any_active = true;
+        } else {
+            const float base_clear = colliders
+                ? colliders->resolve_band_clearance(bands[bi].key, bands[bi].default_inner_clearance_m)
+                : std::fmax(0.0f, bands[bi].default_inner_clearance_m);
+            const float h_inner = compute_garment_inner_offset(base_clear, resolved[bi].tighten_m);
+            band_inner_offset[bi] = h_inner;
+            // Strictly skip any non-cord garment whose actual inner wall sits on or outside resting skin!
+            if (h_inner < -1e-6f) {
+                any_active = true;
+            }
         }
     }
     if (!any_active) return stats;
@@ -626,7 +700,8 @@ inline CompressionStats apply_skin_compression_to_range(
         for (std::size_t bi = 0; bi < bands.size(); ++bi) {
             const auto& b = bands[bi];
             const auto& rb = resolved[bi];
-            if (rb.eff_tightness <= 1e-5f || rb.max_overlap_m <= 1e-6f) continue;
+            if (rb.eff_tightness <= 1e-5f || rb.tighten_m <= 1e-6f) continue;
+            if (!has_cords[bi] && band_inner_offset[bi] >= -1e-6f) continue;
 
             float s = 0.0f;
             float ang_w = 1.0f;
@@ -641,77 +716,78 @@ inline CompressionStats apply_skin_compression_to_range(
                         rb.half_band_w, rb.bulge_span, s, eff_half_w, r_cloth_inner)) {
                     continue;
                 }
-            } else if (b.region == BandRegion::BothArmsY || b.region == BandRegion::BothArmsDualY) {
-                if (!is_arm_vert) continue;
-                if (b.region == BandRegion::BothArmsDualY && b.center_y_right >= 0.0f) {
-                    const float s1 = y - b.center_y;
-                    const float s2 = y - b.center_y_right;
-                    s = (std::fabs(s1) <= std::fabs(s2)) ? s1 : s2;
-                } else {
-                    s = y - b.center_y;
-                }
-                r_cloth_inner = r_skin - rb.max_overlap_m;
             } else {
-                if (is_arm_vert) continue;
-
-                if (rim_ovs[bi] && rim_ovs[bi]->eval_rim_y) {
-                    // Exact curved garment SDF boundary (e.g., sweetheart bandeau, inguinal shorts cut!)
-                    if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
-                    const float y_rim = rim_ovs[bi]->eval_rim_y(theta_torso, rim_ovs[bi]->user);
-                    s = y - y_rim;
-                    ang_w = detail::eval_angular_weight(theta_torso, b);
-                    r_cloth_inner = r_skin + rim_ovs[bi]->inner_clearance_m - rb.max_overlap_m;
-                } else if (b.region == BandRegion::BothLegsY || b.region == BandRegion::BothLegsDualY) {
-                    if (y > bounds.leg_y_max || y < bounds.leg_y_min) continue;
-                    const bool is_right = (lx >= 0.0f);
-                    if (b.region == BandRegion::BothLegsDualY && b.center_y_right >= 0.0f) {
+                if (b.region == BandRegion::BothArmsY || b.region == BandRegion::BothArmsDualY) {
+                    if (!is_arm_vert) continue;
+                    if (b.region == BandRegion::BothArmsDualY && b.center_y_right >= 0.0f) {
                         const float s1 = y - b.center_y;
                         const float s2 = y - b.center_y_right;
                         s = (std::fabs(s1) <= std::fabs(s2)) ? s1 : s2;
                     } else {
-                        const float cy = (is_right && b.center_y_right >= 0.0f) ? b.center_y_right : b.center_y;
-                        s = y - cy;
+                        s = y - b.center_y;
                     }
-                    const float t_est = clamp_val((bounds.leg_y_max - y) / leg_span_y, 0.0f, 1.0f);
-                    Vec3 lc{}; float lrx = 0.05f, lrz = 0.05f;
-                    bunny_sdf::sample_leg_spline(is_right, t_est, lc, lrx, lrz, gp);
-                    r_skin = std::fmax(0.025f, std::sqrt((v.pos.x - lc.x) * (v.pos.x - lc.x) +
-                                                         (v.pos.z - lc.z) * (v.pos.z - lc.z)));
-                    if (b.theta_half_span < kPi) {
-                        const float th_leg = std::atan2((v.pos.x - lc.x) * (is_right ? 1.0f : -1.0f),
-                                                        (v.pos.z - lc.z) + 1e-6f);
-                        ang_w = detail::eval_angular_weight(th_leg, b);
+                } else {
+                    if (is_arm_vert) continue;
+
+                    if (rim_ovs[bi] && rim_ovs[bi]->eval_rim_y) {
+                        // Exact curved garment SDF boundary (e.g., sweetheart bandeau, inguinal shorts cut!)
+                        if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
+                        const float y_rim = rim_ovs[bi]->eval_rim_y(theta_torso, rim_ovs[bi]->user);
+                        s = y - y_rim;
+                        ang_w = detail::eval_angular_weight(theta_torso, b);
+                    } else if (b.region == BandRegion::BothLegsY || b.region == BandRegion::BothLegsDualY) {
+                        if (y > bounds.leg_y_max || y < bounds.leg_y_min) continue;
+                        const bool is_right = (lx >= 0.0f);
+                        if (b.region == BandRegion::BothLegsDualY && b.center_y_right >= 0.0f) {
+                            const float s1 = y - b.center_y;
+                            const float s2 = y - b.center_y_right;
+                            s = (std::fabs(s1) <= std::fabs(s2)) ? s1 : s2;
+                        } else {
+                            const float cy = (is_right && b.center_y_right >= 0.0f) ? b.center_y_right : b.center_y;
+                            s = y - cy;
+                        }
+                        const float t_est = clamp_val((bounds.leg_y_max - y) / leg_span_y, 0.0f, 1.0f);
+                        Vec3 lc{}; float lrx = 0.05f, lrz = 0.05f;
+                        bunny_sdf::sample_leg_spline(is_right, t_est, lc, lrx, lrz, gp);
+                        r_skin = std::fmax(0.025f, std::sqrt((v.pos.x - lc.x) * (v.pos.x - lc.x) +
+                                                             (v.pos.z - lc.z) * (v.pos.z - lc.z)));
+                        if (b.theta_half_span < kPi) {
+                            const float th_leg = std::atan2((v.pos.x - lc.x) * (is_right ? 1.0f : -1.0f),
+                                                            (v.pos.z - lc.z) + 1e-6f);
+                            ang_w = detail::eval_angular_weight(th_leg, b);
+                        }
+                    } else if (b.region == BandRegion::TorsoY) {
+                        if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
+                        s = y - b.center_y;
+                        ang_w = detail::eval_angular_weight(theta_torso, b);
+                    } else if (b.region == BandRegion::TorsoXCross) {
+                        if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
+                        const float slope = (b.center_y_right > 1e-4f) ? b.center_y_right : 0.065f;
+                        const float d_th = std::fabs(theta_torso) - std::fabs(b.theta_center);
+                        const float y_a = b.center_y + slope * d_th;
+                        const float y_b = b.center_y - slope * d_th;
+                        const float sa = y - y_a;
+                        const float sb = y - y_b;
+                        s = ((std::fabs(sa) <= std::fabs(sb)) ? sa : sb) * 0.86f;
+                        ang_w = detail::eval_angular_weight(theta_torso, b);
+                    } else if (b.region == BandRegion::BodysuitTopCut) {
+                        if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
+                        const float y_cut = bunny_sdf::eval_bodysuit_y_top(theta_torso, bunny_cut);
+                        s = y - y_cut;
+                        ang_w = detail::eval_angular_weight(theta_torso, b);
+                    } else if (b.region == BandRegion::BodysuitLegCut) {
+                        if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
+                        const float y_cut = bunny_sdf::eval_bodysuit_y_bot(theta_torso);
+                        s = y - y_cut;
+                        ang_w = detail::eval_angular_weight(theta_torso, b);
+                    } else {
+                        continue;
                     }
-                    r_cloth_inner = r_skin - rb.max_overlap_m;
-                } else if (b.region == BandRegion::TorsoY) {
-                    if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
-                    s = y - b.center_y;
-                    ang_w = detail::eval_angular_weight(theta_torso, b);
-                    r_cloth_inner = r_skin - rb.max_overlap_m;
-                } else if (b.region == BandRegion::TorsoXCross) {
-                    if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
-                    const float slope = (b.center_y_right > 1e-4f) ? b.center_y_right : 0.065f;
-                    const float d_th = std::fabs(theta_torso) - std::fabs(b.theta_center);
-                    const float y_a = b.center_y + slope * d_th;
-                    const float y_b = b.center_y - slope * d_th;
-                    const float sa = y - y_a;
-                    const float sb = y - y_b;
-                    s = ((std::fabs(sa) <= std::fabs(sb)) ? sa : sb) * 0.86f;
-                    ang_w = detail::eval_angular_weight(theta_torso, b);
-                    r_cloth_inner = r_skin - rb.max_overlap_m;
-                } else if (b.region == BandRegion::BodysuitTopCut) {
-                    if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
-                    const float y_cut = bunny_sdf::eval_bodysuit_y_top(theta_torso, bunny_cut);
-                    s = y - y_cut;
-                    ang_w = detail::eval_angular_weight(theta_torso, b);
-                    r_cloth_inner = r_skin - rb.max_overlap_m;
-                } else if (b.region == BandRegion::BodysuitLegCut) {
-                    if (y < bounds.torso_y_min || y > bounds.torso_y_max) continue;
-                    const float y_cut = bunny_sdf::eval_bodysuit_y_bot(theta_torso);
-                    s = y - y_cut;
-                    ang_w = detail::eval_angular_weight(theta_torso, b);
-                    r_cloth_inner = r_skin - rb.max_overlap_m;
                 }
+                // Universal physical inner-wall radius for all non-cord garments:
+                //   r_cloth_inner = r_skin + (actual_base_inner_clearance - tighten_inward)
+                // Strictly >= r_skin (overlap == 0) whenever the garment's inner wall clears skin!
+                r_cloth_inner = r_skin + band_inner_offset[bi];
             }
 
             if (ang_w <= 1e-4f) continue;

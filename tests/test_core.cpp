@@ -4603,6 +4603,42 @@ TEST_CASE("Overlap-Driven Skin Compression: tightness, overlap==0, SquishSide, 3
         CHECK(max_bare_leg_col == 0.0f);
         CHECK(max_hi_skin_disp <= 0.0155f);
 
+        // Vespera bare upper back (y in [1.26, 1.35], z < -0.02) has ZERO bleed-through X dents from front cords!
+        float max_upper_back_disp = 0.0f, max_upper_back_col = 0.0f;
+        for (std::size_t i = 0; i < mv_off.vertices.size(); ++i) {
+            const auto& v0 = mv_off.vertices[i];
+            const auto& v1 = mv_on.vertices[i];
+            if (v0.uv.x > 0.5f && v0.uv.x <= 1.5f && v0.uv.y < 0.48f &&
+                v0.pos.y > 1.260f && v0.pos.y < 1.350f && v0.pos.z < -0.025f) {
+                max_upper_back_disp = std::fmax(max_upper_back_disp, gp::length(v1.pos - v0.pos));
+                max_upper_back_col  = std::fmax(max_upper_back_col,
+                    std::fabs(v1.color.x - v0.color.x) + std::fabs(v1.color.y - v0.color.y));
+            }
+        }
+        CHECK(max_upper_back_disp == 0.0f);
+        CHECK(max_upper_back_col == 0.0f);
+
+        // Vespera bandeau with loose tightness (0.40x -> tighten < 0.0018 m inner clearance) -> strictly 0 disp & 0 AO!
+        const std::array<skin_comp::CompressionBandOverride, 10> loose_bandeau = {{
+            {"neck_cord", false, 0.0f}, {"upper_chest_cord", false, 0.0f},
+            {"bandeau_top", true, 0.40f, skin_comp::SquishSide::AboveOnly, true},
+            {"bandeau_bot", true, 0.40f, skin_comp::SquishSide::BelowOnly, true},
+            {"rib_harness_cord", false, 0.0f}, {"waist_cord", false, 0.0f},
+            {"hip_cord", false, 0.0f}, {"shorts_leg_rim", false, 0.0f},
+            {"thigh_garter_cords", false, 0.0f}, {"arm_cords", false, 0.0f},
+        }};
+        const MeshData mv_b_loose = build_v(true, 1.0f, loose_bandeau);
+        float max_loose_b_disp = 0.0f, max_loose_b_col = 0.0f;
+        for (std::size_t i = 0; i < mv_off.vertices.size(); ++i) {
+            const auto& v0 = mv_off.vertices[i];
+            const auto& v1 = mv_b_loose.vertices[i];
+            if (v0.uv.x <= 0.5f || v0.uv.x > 1.5f) continue;
+            max_loose_b_disp = std::fmax(max_loose_b_disp, gp::length(v1.pos - v0.pos));
+            max_loose_b_col  = std::fmax(max_loose_b_col, std::fabs(v1.color.x - v0.color.x) + std::fabs(v1.color.y - v0.color.y));
+        }
+        CHECK(max_loose_b_disp == 0.0f);
+        CHECK(max_loose_b_col == 0.0f);
+
         // Bandeau one-sided sync: isolate bandeau_top (AboveOnly) & bandeau_bot (BelowOnly) at shifted Y
         const std::array<CharacterCustomParamValue, 2> shifted_b = {{
             {"bandeau_top_y", 1.265f},
@@ -4702,20 +4738,61 @@ TEST_CASE("Overlap-Driven Skin Compression: tightness, overlap==0, SquishSide, 3
         CHECK(max_mid == 0.0f);
         CHECK(max_above > 0.0012f);
 
-        // AnimeBunnyGirl default compression bands are OFF -> exact 0 delta vs disabled
+        // AnimeBunnyGirl:
+        //   (a) Default bands OFF -> exact 0 delta vs disabled
+        //   (b) Bodysuit bands ON at default suit_shell_offset (+0.0034 m, r_cloth_inner >= r_skin) -> STRICTLY 0 disp & 0 AO!
+        //   (c) Bodysuit bands ON when tightened past clearance (suit_shell_offset=0.0010 m or tightness=2.0 -> r_cloth_inner < r_skin) -> real indent!
         const CharacterSpec* bspec = CharacterRegistry::find("anime_straight_drop");
         REQUIRE(bspec != nullptr);
-        CharacterBuildContext b_def{}, b_off{};
-        b_def.geom = &std_geom; b_def.cached_sdf_base = &shared_std_base; b_def.compression_bands = bspec->compression_bands; b_def.compression.enabled = true;
-        b_off.geom = &std_geom; b_off.cached_sdf_base = &shared_std_base; b_off.compression_bands = bspec->compression_bands; b_off.compression.enabled = false;
-        const MeshData bm_def = bspec->build_mesh(b_def);
-        const MeshData bm_off = bspec->build_mesh(b_off);
+        auto build_b = [&](bool enabled,
+                           std::span<const skin_comp::CompressionBandOverride> ovs = {},
+                           std::span<const CharacterCustomParamValue> cparams = {}) {
+            CharacterBuildContext ctx{};
+            ctx.geom = &std_geom;
+            ctx.cached_sdf_base = &shared_std_base;
+            ctx.compression_bands = bspec->compression_bands;
+            ctx.compression.enabled = enabled;
+            ctx.compression.overrides = ovs;
+            ctx.custom_params = cparams;
+            return bspec->build_mesh(ctx);
+        };
+        const MeshData bm_def = build_b(true);
+        const MeshData bm_off = build_b(false);
         REQUIRE(bm_def.vertices.size() == bm_off.vertices.size());
         float b_delta = 0.0f;
         for (std::size_t i = 0; i < bm_def.vertices.size(); ++i) {
             b_delta = std::fmax(b_delta, gp::length(bm_def.vertices[i].pos - bm_off.vertices[i].pos));
         }
         CHECK(b_delta == 0.0f);
+
+        const std::array<skin_comp::CompressionBandOverride, 2> suit_on_1x = {{
+            {"bodysuit_top",  true, 1.0f},
+            {"bodysuit_legs", true, 1.0f},
+        }};
+        const MeshData bm_clear = build_b(true, suit_on_1x); // default suit_shell_offset = +0.0034 m > 0.0030 m tighten -> overlap == 0!
+        REQUIRE(bm_clear.vertices.size() == bm_off.vertices.size());
+        float clear_skin_pos = 0.0f, clear_skin_col = 0.0f;
+        for (std::size_t i = 0; i < bm_off.vertices.size(); ++i) {
+            if (bm_off.vertices[i].uv.x <= 0.5f || bm_off.vertices[i].uv.x > 1.5f) continue;
+            clear_skin_pos = std::fmax(clear_skin_pos, gp::length(bm_clear.vertices[i].pos - bm_off.vertices[i].pos));
+            clear_skin_col = std::fmax(clear_skin_col,
+                std::fabs(bm_clear.vertices[i].color.x - bm_off.vertices[i].color.x) +
+                std::fabs(bm_clear.vertices[i].color.y - bm_off.vertices[i].color.y));
+        }
+        CHECK(clear_skin_pos == 0.0f);
+        CHECK(clear_skin_col == 0.0f);
+
+        // Tightened past resting clearance (suit_shell_offset = 0.0010 m < 0.0030 m tighten -> r_cloth_inner < r_skin!)
+        const std::array<CharacterCustomParamValue, 1> snug_suit_cp = {{{"suit_shell_offset", 0.0010f}}};
+        const MeshData bm_snug_off = build_b(false, {}, snug_suit_cp);
+        const MeshData bm_snug_on  = build_b(true,  suit_on_1x, snug_suit_cp);
+        REQUIRE(bm_snug_off.vertices.size() == bm_snug_on.vertices.size());
+        float snug_skin_pos = 0.0f;
+        for (std::size_t i = 0; i < bm_snug_off.vertices.size(); ++i) {
+            if (bm_snug_off.vertices[i].uv.x <= 0.5f || bm_snug_off.vertices[i].uv.x > 1.5f) continue;
+            snug_skin_pos = std::fmax(snug_skin_pos, gp::length(bm_snug_on.vertices[i].pos - bm_snug_off.vertices[i].pos));
+        }
+        CHECK(snug_skin_pos > 0.0012f);
     }
 
     // 5. Anatomical Hip-Thigh Contour (`hip_crease_depth`), Shared Inguinal Curve & Semantic Compression Bounds

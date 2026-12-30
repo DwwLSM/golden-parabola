@@ -628,7 +628,8 @@ struct ObiAnchors {
 };
 
 [[nodiscard]] inline ObiAnchors append_obi_and_skirt_panels(
-    MeshData& m, const bunny_sdf::CharacterGeomParams& gp, const KurenaiCustomParams& kp)
+    MeshData& m, const bunny_sdf::CharacterGeomParams& gp, const KurenaiCustomParams& kp,
+    float obi_cinch_m = 0.0f)
 {
     ObiAnchors anc{};
     const float obi_h = clamp_val(kp.obi_height, 0.030f, 0.380f);
@@ -637,8 +638,9 @@ struct ObiAnchors {
     anc.y_top = std::fmin(1.28f, anc.y_mid + 0.5f * obi_h);
 
     const float thick = clamp_val(kp.cloth_thickness, 0.0010f, 0.030f);
-    const float obi_off = std::fmax(0.0120f, thick * 2.1f + 0.0040f);
     const float obi_thick = thick + 0.0032f;
+    const float obi_base_off = std::fmax(0.0120f, thick * 2.1f + 0.0040f);
+    const float obi_off = std::fmax(obi_thick - 0.008f, obi_base_off - std::fmax(0.0f, obi_cinch_m));
 
     // --- 3a. 360-deg Wide Sculpted Obi Waistband (White + Deep Plum Brocade + Gold Piping) ---
     static constexpr int kOSegs = 96;
@@ -993,7 +995,8 @@ inline void append_back_obi_bow(
 //    Skin Poke-Through!), Natural Splayed Left Hand & Wide-Range Folding Fan!
 // =============================================================================
 inline void append_kunoichi_arms_hands_and_fan(
-    MeshData& m, const bunny_sdf::CharacterGeomParams& gp, const KurenaiCustomParams& kp)
+    MeshData& m, const bunny_sdf::CharacterGeomParams& gp, const KurenaiCustomParams& kp,
+    float armband_cinch_m = 0.0f)
 {
     const bunny_sdf::BodyRigFrame rig = bunny_sdf::BodyRigFrame::from(gp.body);
     const float sw = gp.body.shoulder_width_scale;
@@ -1149,11 +1152,14 @@ inline void append_kunoichi_arms_hands_and_fan(
         emit_spline_sleeve(24, 25, 0.0068f, kWhiteSilk); // Lower white silk wrist cuff
     }
 
-    // 2. Crimson Silk Upper Armbands (concealing deltoid-to-arm seam cleanly!)
+    // 2. Crimson Silk Upper Armbands (concealing deltoid-to-arm seam cleanly, cinched consistently with overlap!)
     {
+        const float ab_c = std::fmax(0.0f, armband_cinch_m);
         const std::size_t sb = m.vertices.size();
-        m.add_tapered_limb(lerp_v3(arm_l[0].c, arm_l[2].c, 0.36f), lerp_v3(arm_l[0].c, arm_l[2].c, 0.56f), 0.037f, 0.0355f, 18, kCrimson, true);
-        m.add_tapered_limb(lerp_v3(arm_r[0].c, arm_r[2].c, 0.36f), lerp_v3(arm_r[0].c, arm_r[2].c, 0.56f), 0.037f, 0.0355f, 18, kCrimson, true);
+        m.add_tapered_limb(lerp_v3(arm_l[0].c, arm_l[2].c, 0.36f), lerp_v3(arm_l[0].c, arm_l[2].c, 0.56f),
+                           std::fmax(0.024f, 0.037f - ab_c), std::fmax(0.023f, 0.0355f - ab_c), 18, kCrimson, true);
+        m.add_tapered_limb(lerp_v3(arm_r[0].c, arm_r[2].c, 0.36f), lerp_v3(arm_r[0].c, arm_r[2].c, 0.56f),
+                           std::fmax(0.024f, 0.037f - ab_c), std::fmax(0.023f, 0.0355f - ab_c), 18, kCrimson, true);
         for (std::size_t i = sb; i < m.vertices.size(); ++i) m.vertices[i].uv = {kChSatin, 0.78f};
     }
 
@@ -1474,7 +1480,17 @@ inline void append_kunoichi_head_and_hair(
         }
     }
 
-    // Pure porcelain skin everywhere + Selective Skin Compression (obi waist rim; loose skirt stays uncompressed!)
+    // Pure porcelain skin everywhere + Selective Skin Compression passing ACTUAL rendered inner clearances!
+    const float k_thick = clamp_val(kp.cloth_thickness, 0.0010f, 0.030f);
+    const float obi_base_off = std::fmax(0.0120f, k_thick * 2.1f + 0.0040f);
+    const float obi_thick_m  = k_thick + 0.0032f;
+    const float obi_inner_clear = std::fmax(0.0015f, obi_base_off - obi_thick_m);
+    static constexpr float kArmbandInnerClear = 0.0055f;
+
+    skin_comp::OverlapColliders kurenai_col{};
+    kurenai_col.set_band_clearance("obi_waist", obi_inner_clear);
+    kurenai_col.set_band_clearance("armbands",  kArmbandInnerClear);
+
     const std::size_t body_skin_end = m.vertices.size();
     for (auto& v : m.vertices) {
         if (v.uv.x > 0.5f && v.uv.x <= 1.5f) {
@@ -1483,7 +1499,8 @@ inline void append_kunoichi_head_and_hair(
     }
     if (!ctx.compression_bands.empty() && ctx.compression.enabled) {
         (void)skin_comp::apply_skin_compression_to_range(
-            m, 0u, body_skin_end, ctx.compression_bands, ctx.compression, gp);
+            m, 0u, body_skin_end, ctx.compression_bands, ctx.compression, gp,
+            bunny_sdf::BunnyOutfitCut::StraightDrop, &kurenai_col);
     }
 
     // 2. Real 3D Layered Kimono Outfit (built in canonical Y against canonical SDF!)
@@ -1492,17 +1509,17 @@ inline void append_kunoichi_head_and_hair(
     const float obi_y_bot = std::fmax(0.78f, obi_yc - 0.5f * obi_h);
     const float obi_y_top = std::fmin(1.28f, obi_yc + 0.5f * obi_h);
 
-    // Subtle cloth-to-skin contact AO right under obi top/bottom rims (strictly gated on active obi tightness!)
-    if (!ctx.compression_bands.empty() && ctx.compression.enabled) {
-        skin_comp::ResolvedBandParams rb_obi{};
-        if (ctx.compression.find_resolved_band(ctx.compression_bands, "obi_waist", rb_obi)) {
-            skin_comp::apply_garment_contact_ao(
-                m, 0u, body_skin_end,
-                [&](Vec3 p) noexcept -> float {
-                    return std::fmin(std::fabs(p.y - obi_y_top), std::fabs(p.y - obi_y_bot));
-                },
-                0.015f, 0.11f, false);
-        }
+    const float obi_ov = ctx.compression.query_band_overlap(ctx.compression_bands, "obi_waist", obi_inner_clear);
+    const float armband_ov = ctx.compression.query_band_overlap(ctx.compression_bands, "armbands", kArmbandInnerClear);
+
+    // Subtle cloth-to-skin contact AO right under obi top/bottom rims (strictly gated on POSITIVE overlap > 0!)
+    if (!ctx.compression_bands.empty() && ctx.compression.enabled && obi_ov > 1e-6f) {
+        skin_comp::apply_garment_contact_ao(
+            m, 0u, body_skin_end,
+            [&](Vec3 p) noexcept -> float {
+                return std::fmin(std::fabs(p.y - obi_y_top), std::fabs(p.y - obi_y_bot));
+            },
+            0.015f, 0.11f, false);
     }
 
     // Disable legacy bunny fishnets on legs cleanly
@@ -1515,7 +1532,8 @@ inline void append_kunoichi_head_and_hair(
 
     append_kunoichi_undershorts(m, gp, obi_y_bot);
     append_kimono_bodice_and_collar(m, gp, kp, obi_yc, obi_y_top);
-    const ObiAnchors obi_anc = append_obi_and_skirt_panels(m, gp, kp);
+    const float obi_cinch = (obi_ov > 1e-6f) ? ctx.compression.query_band_groove_depth(ctx.compression_bands, "obi_waist") : 0.0f;
+    const ObiAnchors obi_anc = append_obi_and_skirt_panels(m, gp, kp, obi_cinch);
     append_back_obi_bow(m, obi_anc, kp);
 
     // Apply piecewise-monotonic vertical rig to body + canonical 3D kimono outfit!
@@ -1525,10 +1543,12 @@ inline void append_kunoichi_head_and_hair(
 
     // 3. Dedicated Rigged Kunoichi Arms, Curved-Spline Kote, Natural Left Hand & Folding Fan
     const std::size_t arms_start = m.vertices.size();
-    append_kunoichi_arms_hands_and_fan(m, gp, kp);
+    const float armband_cinch = (armband_ov > 1e-6f) ? ctx.compression.query_band_groove_depth(ctx.compression_bands, "armbands") : 0.0f;
+    append_kunoichi_arms_hands_and_fan(m, gp, kp, armband_cinch);
     if (!ctx.compression_bands.empty() && ctx.compression.enabled) {
         (void)skin_comp::apply_skin_compression_to_range(
-            m, arms_start, m.vertices.size(), ctx.compression_bands, ctx.compression, gp);
+            m, arms_start, m.vertices.size(), ctx.compression_bands, ctx.compression, gp,
+            bunny_sdf::BunnyOutfitCut::StraightDrop, &kurenai_col);
     }
 
     // 4. Grounded Kunoichi Footwear + Shin Wraps (y = 0.0 m!)

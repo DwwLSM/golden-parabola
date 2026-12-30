@@ -593,7 +593,9 @@ struct MimiCustomParams {
 inline void append_mimi_strapless_tube_top(
     MeshData& m,
     const bunny_sdf::CharacterGeomParams& gp,
-    const MimiCustomParams& mp = {})
+    const MimiCustomParams& mp = {},
+    float top_rim_overlap = 0.0f,
+    float bot_rim_overlap = 0.0f)
 {
     static constexpr int kSegs = 96;
     static constexpr int kRings = 11; // Index 0 = bot, Index 4 = seam, Index 10 = top
@@ -715,6 +717,11 @@ inline void append_mimi_strapless_tube_top(
         const float y = y_outer[j];
         const float sx = bunny_sdf::spine_x(y);
         const float sz = bunny_sdf::spine_z(y);
+        // For AboveOnly/BelowOnly rim compression, covered interior rings stay flush over
+        // uncompressed skin while ONLY the exact top/bottom rim rings cinch into the rim pinch!
+        float rim_inward = 0.0f;
+        if (j == kRings - 1 && top_rim_overlap > 1e-6f) rim_inward = top_rim_overlap;
+        else if (j == 0     && bot_rim_overlap > 1e-6f) rim_inward = bot_rim_overlap;
         P_out[j].resize(static_cast<std::size_t>(kSegs));
         P_in[j].resize(static_cast<std::size_t>(kSegs));
         N_out[j].resize(static_cast<std::size_t>(kSegs));
@@ -722,8 +729,10 @@ inline void append_mimi_strapless_tube_top(
         for (int i = 0; i < kSegs; ++i) {
             const float th = static_cast<float>(i) * dth;
             const float st = std::sin(th), ct = std::cos(th);
-            const float ro = r_cloth[j][static_cast<std::size_t>(i)];
-            const float ri = std::fmax(r_skin[j][static_cast<std::size_t>(i)] + 0.0012f, ro - cloth_thick);
+            const float ro = r_cloth[j][static_cast<std::size_t>(i)] - rim_inward * 0.45f;
+            const float ri = (rim_inward > 1e-6f)
+                ? (r_cloth[j][static_cast<std::size_t>(i)] - cloth_thick - rim_inward)
+                : std::fmax(r_skin[j][static_cast<std::size_t>(i)] + 0.0012f, ro - cloth_thick);
             P_out[j][static_cast<std::size_t>(i)] = {sx + st * ro, y, sz + ct * ro};
             P_in[j][static_cast<std::size_t>(i)]  = {sx + st * ri, y, sz + ct * ri};
         }
@@ -1500,22 +1509,31 @@ inline void append_mimi_sculpted_waist_bow(
     }
 
     // 1b. Dynamic One-Sided Tube-Top Compression (`tube_top_rim` AboveOnly + `tube_bot_rim` BelowOnly),
-    //     synced live to `tube_top_y` / `tube_bot_y` BEFORE disabling lower-body fishnets!
+    //     passing the tube-top's ACTUAL rendered inner-wall clearance (`base_offset - cloth_thick`)!
+    const float tube_thick = clamp_val(mp.cloth_thickness, 0.0015f, 0.0085f);
+    const float tube_base_off = std::fmax(0.0054f, tube_thick + 0.0016f);
+    const float tube_inner_clear = std::fmax(0.0012f, tube_base_off - tube_thick);
+
     std::vector<skin_comp::CompressionBandDef> dyn_bands(ctx.compression_bands.begin(), ctx.compression_bands.end());
     for (auto& b : dyn_bands) {
         if (b.key == "tube_top_rim") b.center_y = y_top_ao;
         else if (b.key == "tube_bot_rim") b.center_y = y_bot_ao;
     }
     if (!dyn_bands.empty() && ctx.compression.enabled) {
+        skin_comp::OverlapColliders tube_col{};
+        tube_col.set_band_clearance("tube_top_rim", tube_inner_clear);
+        tube_col.set_band_clearance("tube_bot_rim", tube_inner_clear);
         (void)skin_comp::apply_skin_compression_to_range(
-            m, 0u, torso_legs_end, dyn_bands, ctx.compression, gp);
+            m, 0u, torso_legs_end, dyn_bands, ctx.compression, gp,
+            bunny_sdf::BunnyOutfitCut::StraightDrop, &tube_col);
     }
 
-    // 1c. Subtle directional contact-shadow AO synced with active tube-top edges + skirt waistband (1.046),
-    //     then disable legacy bunny fishnets on lower body (y < 0.985f -> pure bare porcelain legs!).
+    // 1c. Subtle directional contact-shadow AO strictly gated on positive overlap > 0!
+    const float top_ov = ctx.compression.query_band_overlap(dyn_bands, "tube_top_rim", tube_inner_clear);
+    const float bot_ov = ctx.compression.query_band_overlap(dyn_bands, "tube_bot_rim", tube_inner_clear);
     skin_comp::ResolvedBandParams rb_top{}, rb_bot{};
-    const bool on_top = ctx.compression.enabled && ctx.compression.find_resolved_band(dyn_bands, "tube_top_rim", rb_top);
-    const bool on_bot = ctx.compression.enabled && ctx.compression.find_resolved_band(dyn_bands, "tube_bot_rim", rb_bot);
+    const bool on_top = ctx.compression.enabled && ctx.compression.find_resolved_band(dyn_bands, "tube_top_rim", rb_top) && (top_ov > 1e-6f);
+    const bool on_bot = ctx.compression.enabled && ctx.compression.find_resolved_band(dyn_bands, "tube_bot_rim", rb_bot) && (bot_ov > 1e-6f);
     for (std::size_t vi = 0; vi < base_vc; ++vi) {
         auto& v = m.vertices[vi];
         if (v.uv.x > 0.5f && v.uv.x <= 1.5f) {
@@ -1554,9 +1572,9 @@ inline void append_mimi_sculpted_waist_bow(
         }
     }
 
-    // 2. Real 3D Strapless Tube-Top / Bodice (built in canonical Y against SDF!)
+    // 2. Real 3D Strapless Tube-Top / Bodice (built in canonical Y against SDF, rims synced to overlap!)
     const std::size_t outfit_start = m.vertices.size();
-    append_mimi_strapless_tube_top(m, gp, mp);
+    append_mimi_strapless_tube_top(m, gp, mp, top_ov, bot_ov);
 
     // 3. Body-Fitted Elliptical Layered Pleated Stage Skirt (snug waistband + cyan/pink knife pleats)
     const SkirtBowAnchor bow_anchor = append_mimi_fitted_pleated_skirt(m, gp, mp);

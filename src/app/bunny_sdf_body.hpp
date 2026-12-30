@@ -1096,11 +1096,34 @@ inline void append_bodysuit_shell_and_trim(
     const MeshData& base_body,
     const BunnyBodyRecipe& recipe,
     const CharacterGeomParams& gp = {},
-    const BunnyOutfitCustomParams& outfit_custom = {})
+    const BunnyOutfitCustomParams& outfit_custom = {},
+    float top_rim_overlap = 0.0f,
+    float leg_rim_overlap = 0.0f)
 {
     const float shell_offset = clamp_val(outfit_custom.suit_shell_offset, 0.0010f, 0.030f);
     const float pipe_top_r = clamp_val(outfit_custom.piping_radius, 0.0010f, 0.030f);
     const float pipe_bot_r = pipe_top_r * (0.0038f / 0.0042f);
+    const float top_cinch = std::fmax(0.0f, top_rim_overlap);
+    const float leg_cinch = std::fmax(0.0f, leg_rim_overlap);
+
+    // Local shell offset: stays at exact resting `shell_offset` when overlap == 0, and cinches cleanly
+    // inward at top/leg rims whenever tightness pulls the inner wall past the resting skin!
+    auto local_shell_offset = [&](Vec3 p) noexcept -> float {
+        if (top_cinch <= 1e-6f && leg_cinch <= 1e-6f) return shell_offset;
+        const float sx = spine_x_for(p.y, gp);
+        const float sz = spine_z_for(p.y, gp);
+        const float theta = std::atan2(p.x - sx, p.z - sz + 1e-6f);
+        float off = shell_offset;
+        if (top_cinch > 1e-6f) {
+            const float d_top = std::fabs(p.y - eval_bodysuit_y_top(theta, recipe.cut));
+            off -= top_cinch * (1.0f - smoothstep_f(0.0f, 0.030f, d_top));
+        }
+        if (leg_cinch > 1e-6f) {
+            const float d_bot = std::fabs(p.y - eval_bodysuit_y_bot(theta));
+            off -= leg_cinch * (1.0f - smoothstep_f(0.0f, 0.030f, d_bot));
+        }
+        return std::fmax(-0.010f, off);
+    };
 
     // Helper: compute exact front-weight for vertical princess seam shading
     auto calc_front_w = [&](Vec3 p) noexcept -> float {
@@ -1108,10 +1131,10 @@ inline void append_bodysuit_shell_and_trim(
         return smoothstep_f(-0.02f, 0.04f, lz);
     };
 
-    // Helper: push a physical shell vertex offset cleanly outward along its exact analytic normal
+    // Helper: push a physical shell vertex offset cleanly along its exact analytic normal
     auto make_shell_vert = [&](Vec3 pos, Vec3 nrm) noexcept -> rhi::Vertex3D {
         const Vec3 n = normalize_safe(nrm, {0.0f, 0.0f, 1.0f});
-        return {pos + n * shell_offset, n, recipe.suit_black, {3.0f, calc_front_w(pos)}};
+        return {pos + n * local_shell_offset(pos), n, recipe.suit_black, {3.0f, calc_front_w(pos)}};
     };
 
     // Helper: exact edge crossing onto sd == 0 + snap smoothly onto f_body == 0 isosurface!
@@ -1236,13 +1259,13 @@ inline void append_bodysuit_shell_and_trim(
 
     // 3. Real 3D Rolled Crimson Piping swept cleanly along top neckline (y_top) & bottom leg arch (y_bot)!
     static constexpr int kNPipe = 120;
-    auto project_pipe_point = [&](float theta, float y, Vec3& out_pos, Vec3& out_nrm) noexcept {
+    auto project_pipe_point = [&](float theta, float y, float target_off, Vec3& out_pos, Vec3& out_nrm) noexcept {
         const Vec3 c{spine_x_for(y, gp), y, spine_z_for(y, gp)};
         const Vec3 dir{std::sin(theta), 0.0f, std::cos(theta)};
         float r_hi = 0.250f * std::fmax(1.0f, std::fmax(gp.body.hip_width_scale, gp.body.shoulder_width_scale));
         float r_lo = 0.020f;
         for (float r = r_hi; r >= r_lo; r -= 0.0025f) {
-            if (evaluate_torso_shell_sdf(c + dir * r, gp) - shell_offset <= 0.0f) {
+            if (evaluate_torso_shell_sdf(c + dir * r, gp) - target_off <= 0.0f) {
                 r_lo = r;
                 r_hi = std::fmin(r_hi, r + 0.0025f);
                 break;
@@ -1250,12 +1273,12 @@ inline void append_bodysuit_shell_and_trim(
         }
         for (int it = 0; it < 7; ++it) {
             const float rm = 0.5f * (r_lo + r_hi);
-            if (evaluate_torso_shell_sdf(c + dir * rm, gp) - shell_offset <= 0.0f) r_lo = rm;
+            if (evaluate_torso_shell_sdf(c + dir * rm, gp) - target_off <= 0.0f) r_lo = rm;
             else r_hi = rm;
         }
         Vec3 pos = c + dir * (0.5f * (r_lo + r_hi));
         for (int it = 0; it < 2; ++it) {
-            const float f = evaluate_torso_shell_sdf(pos, gp) - shell_offset;
+            const float f = evaluate_torso_shell_sdf(pos, gp) - target_off;
             const Vec3 g = evaluate_torso_shell_grad(pos, gp);
             const float g2 = dot(g, g);
             if (g2 > 1e-8f) pos = pos - g * clamp_val(f / g2, -0.006f, 0.006f);
@@ -1264,11 +1287,13 @@ inline void append_bodysuit_shell_and_trim(
         out_nrm = normalize_safe(evaluate_torso_shell_grad(pos, gp), dir);
     };
 
+    const float pipe_top_off = std::fmax(-0.010f, shell_offset - top_cinch);
+    const float pipe_bot_off = std::fmax(-0.010f, shell_offset - leg_cinch);
     std::vector<Vec3> top_pts(kNPipe), top_nrms(kNPipe), bot_pts(kNPipe), bot_nrms(kNPipe);
     for (int i = 0; i < kNPipe; ++i) {
         const float theta = -kPi + (kTwoPi * static_cast<float>(i)) / static_cast<float>(kNPipe);
-        project_pipe_point(theta, eval_bodysuit_y_top(theta, recipe.cut), top_pts[i], top_nrms[i]);
-        project_pipe_point(theta, eval_bodysuit_y_bot(theta), bot_pts[i], bot_nrms[i]);
+        project_pipe_point(theta, eval_bodysuit_y_top(theta, recipe.cut), pipe_top_off, top_pts[i], top_nrms[i]);
+        project_pipe_point(theta, eval_bodysuit_y_bot(theta),             pipe_bot_off, bot_pts[i], bot_nrms[i]);
     }
     append_3d_piping_loop(m, top_pts, top_nrms, pipe_top_r, recipe.trim_color, 0.65f);
     append_3d_piping_loop(m, bot_pts, bot_nrms, pipe_bot_r, recipe.trim_color, 0.65f);

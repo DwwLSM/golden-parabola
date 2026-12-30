@@ -412,10 +412,15 @@ struct ShortsCurveParams {
     return 0.5f * (lo + hi);
 }
 
+inline constexpr float kMinimalShellOuterOff = 0.0046f;
+inline constexpr float kMinimalShellThick    = 0.0028f;
+inline constexpr float kMinimalShellInnerClr = kMinimalShellOuterOff - kMinimalShellThick; // +0.0018 m
+
 inline void append_minimal_base_coverage(
     MeshData& m, const MeshData& base_ref, const MeshData& compressed_ref,
     const bunny_sdf::CharacterGeomParams& gp,
-    const BandeauCurveParams& bcp, const ShortsCurveParams& scp)
+    const BandeauCurveParams& bcp, const ShortsCurveParams& scp,
+    float bandeau_ov = 0.0f, float shorts_ov = 0.0f)
 {
     // 1a. Tasteful Minimal Solid Matte-Black Strapless Bandeau (exact single-source curve!)
     auto bandeau_sdf = [&](Vec3 p) noexcept -> float {
@@ -426,7 +431,9 @@ inline void append_minimal_base_coverage(
         const float y_bot = bcp.y_bot_at(th);
         return std::fmax(p.y - y_top, y_bot - p.y);
     };
-    append_minimal_matte_shell(m, base_ref, compressed_ref, bcp.b_bot - 0.02f, bcp.b_top + 0.02f, 0.0046f, 0.0028f, bandeau_sdf);
+    const float b_inner = std::fmax(0.0005f, kMinimalShellInnerClr - std::fmax(0.0f, bandeau_ov));
+    append_minimal_matte_shell(m, base_ref, compressed_ref, bcp.b_bot - 0.02f, bcp.b_top + 0.02f,
+                               b_inner + kMinimalShellThick, kMinimalShellThick, bandeau_sdf);
 
     // 1b. Tasteful Minimal Solid Matte-Black High-Cut Shorts (seated cleanly inside the inguinal crease!)
     auto shorts_sdf = [&](Vec3 p) noexcept -> float {
@@ -437,7 +444,9 @@ inline void append_minimal_base_coverage(
         const float y_bot = scp.y_bot_at(th);
         return std::fmax(p.y - y_top, y_bot - p.y);
     };
-    append_minimal_matte_shell(m, base_ref, compressed_ref, 0.72f, 0.90f, 0.0046f, 0.0028f, shorts_sdf);
+    const float s_inner = std::fmax(0.0005f, kMinimalShellInnerClr - std::fmax(0.0f, shorts_ov));
+    append_minimal_matte_shell(m, base_ref, compressed_ref, 0.72f, 0.90f,
+                               s_inner + kMinimalShellThick, kMinimalShellThick, shorts_sdf);
 }
 
 [[nodiscard]] inline Vec3 sample_torso_pt_and_normal(
@@ -511,10 +520,10 @@ inline void populate_vespera_body_colliders(
         col.add_cord(key, std::move(pts), cord_r, false, std::move(nrms));
     };
 
-    // Exact curved sweetheart bandeau & inguinal shorts rims
-    col.add_rim("bandeau_top",    &BandeauCurveParams::eval_top_cb, &bcp);
-    col.add_rim("bandeau_bot",    &BandeauCurveParams::eval_bot_cb, &bcp);
-    col.add_rim("shorts_leg_rim", &ShortsCurveParams::eval_bot_cb,  &scp);
+    // Exact curved sweetheart bandeau & inguinal shorts rims with ACTUAL inner shell clearance (+0.0018 m!)
+    col.add_rim("bandeau_top",    &BandeauCurveParams::eval_top_cb, &bcp, kMinimalShellInnerClr);
+    col.add_rim("bandeau_bot",    &BandeauCurveParams::eval_bot_cb, &bcp, kMinimalShellInnerClr);
+    col.add_rim("shorts_leg_rim", &ShortsCurveParams::eval_bot_cb,  &scp, kMinimalShellInnerClr);
 
     // 1. Neck Choker Cord
     add_torso_ring_col("neck_cord", 1.386f, gd.neck, r_main * 0.96f, 28);
@@ -1395,13 +1404,16 @@ inline void append_head_horns_and_hair(
     const MeshData compressed_body = m;
 
     // Active-band-driven contact AO aligned strictly to exact curved bandeau/shorts rims & hip_cord (0.888f)
-    // (ZERO phantom AO when disabled, tightness <= 0, or on covered side of AboveOnly/BelowOnly!)
+    // Strictly gated on POSITIVE overlap > 0 (ZERO phantom AO when disabled, r_cloth_inner >= r_skin, or covered side!)
+    const float bandeau_top_ov = ctx.compression.query_band_overlap(dyn_bands, "bandeau_top",    kMinimalShellInnerClr);
+    const float bandeau_bot_ov = ctx.compression.query_band_overlap(dyn_bands, "bandeau_bot",    kMinimalShellInnerClr);
+    const float shorts_leg_ov  = ctx.compression.query_band_overlap(dyn_bands, "shorts_leg_rim", kMinimalShellInnerClr);
     if (!dyn_bands.empty() && ctx.compression.enabled) {
         skin_comp::ResolvedBandParams rb_top{}, rb_bot{}, rb_hip{}, rb_sleg{};
-        const bool on_top  = ctx.compression.find_resolved_band(dyn_bands, "bandeau_top",    rb_top);
-        const bool on_bot  = ctx.compression.find_resolved_band(dyn_bands, "bandeau_bot",    rb_bot);
-        const bool on_hip  = ctx.compression.find_resolved_band(dyn_bands, "hip_cord",       rb_hip);
-        const bool on_sleg = ctx.compression.find_resolved_band(dyn_bands, "shorts_leg_rim", rb_sleg);
+        const bool on_top  = ctx.compression.find_resolved_band(dyn_bands, "bandeau_top",    rb_top)  && (bandeau_top_ov > 1e-6f);
+        const bool on_bot  = ctx.compression.find_resolved_band(dyn_bands, "bandeau_bot",    rb_bot)  && (bandeau_bot_ov > 1e-6f);
+        const bool on_hip  = ctx.compression.find_resolved_band(dyn_bands, "hip_cord",       rb_hip)  && (gd.hip > 1e-6f);
+        const bool on_sleg = ctx.compression.find_resolved_band(dyn_bands, "shorts_leg_rim", rb_sleg) && (shorts_leg_ov > 1e-6f);
         auto side_dist = [](float s, skin_comp::SquishSide side) noexcept -> float {
             if (side == skin_comp::SquishSide::AboveOnly && s < 0.0f) return 1e6f;
             if (side == skin_comp::SquishSide::BelowOnly && s > 0.0f) return 1e6f;
@@ -1434,7 +1446,8 @@ inline void append_head_horns_and_hair(
     }
 
     // 2. Minimal Matte-Black Base Coverage, Crossing Cord Harness + Gold/Silver Hardware, Wings & Tail
-    append_minimal_base_coverage(m, base_body, compressed_body, gp, bcp, scp);
+    append_minimal_base_coverage(m, base_body, compressed_body, gp, bcp, scp,
+                                 std::fmax(bandeau_top_ov, bandeau_bot_ov), shorts_leg_ov);
     append_black_cord_harness_and_hardware(m, gp, cp, gd);
     const WingData wd = append_wings_and_tail(m, gp, cp);
 

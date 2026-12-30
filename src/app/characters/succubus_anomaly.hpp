@@ -341,7 +341,8 @@ inline void append_cutout_bodice_shell(
 // =============================================================================
 inline void append_succubus_bodice_and_cutouts(
     MeshData& m, const MeshData& base,
-    const bunny_sdf::CharacterGeomParams& gp, const SuccubusCustomParams& sp)
+    const bunny_sdf::CharacterGeomParams& gp, const SuccubusCustomParams& sp,
+    float waist_belt_ov = 0.0f, float side_strap_ov = 0.0f)
 {
     const float thick = clamp_val(sp.cloth_thickness, 0.0010f, 0.025f);
     const float off   = std::fmax(0.0046f, thick + 0.0014f);
@@ -457,6 +458,7 @@ inline void append_succubus_bodice_and_cutouts(
     }
 
     // --- 1c. Symmetrical Side-Waist Crossed X-Straps + Gold Clasp Rings ---
+    const float strap_off = off + 0.0018f - std::fmax(0.0f, side_strap_ov);
     for (float sgn : {-1.0f, 1.0f}) {
         const float th0 = sgn * 0.92f;
         const float th1 = sgn * 2.22f;
@@ -466,13 +468,13 @@ inline void append_succubus_bodice_and_cutouts(
                 const float t = static_cast<float>(i) / 12.0f;
                 const float th = lerp_f(th0, th1, t);
                 const float y = (diag == 0) ? lerp_f(1.098f, 0.992f, t) : lerp_f(0.992f, 1.098f, t);
-                pts.push_back(sample_torso_pt(th, y, off + 0.0018f, gp));
+                pts.push_back(sample_torso_pt(th, y, strap_off, gp));
             }
             const Vec4 scol = (diag == 0) ? kObsidian : kWine;
             append_tube(m, pts, std::vector<float>(pts.size(), 0.0034f), 6, scol, scol, {kChSatin, 0.80f});
         }
         // Central gold clasp ring at X intersection
-        const Vec3 mid = sample_torso_pt(sgn * 1.57f, 1.045f, off + 0.0038f, gp);
+        const Vec3 mid = sample_torso_pt(sgn * 1.57f, 1.045f, strap_off + 0.0020f, gp);
         const std::size_t sr = m.vertices.size();
         m.add_ellipsoid(mid, {0.0065f, 0.0075f, 0.0065f}, 5, 8, kGold);
         for (std::size_t i = sr; i < m.vertices.size(); ++i) m.vertices[i].uv = {kChMetal, 0.92f};
@@ -525,14 +527,15 @@ inline void append_succubus_bodice_and_cutouts(
 
     // --- 1f. Sculpted Gothic Corset Belt Band at Waist (y in [0.942, 0.988]) ---
     {
+        const float belt_off = off + 0.0040f - std::fmax(0.0f, waist_belt_ov);
         std::vector<Vec3> b_mid, b_top, b_bot;
         static constexpr int kBS = 48;
         for (int i = 0; i <= kBS; ++i) {
             const float th = kTwoPi * (static_cast<float>(i) / static_cast<float>(kBS));
             const float v_dip = -0.018f * std::fmax(0.0f, std::cos(th)); // Gothic V-dip at front!
-            b_mid.push_back(sample_torso_pt(th, 0.968f + v_dip, off + 0.0040f, gp));
-            b_top.push_back(sample_torso_pt(th, 0.986f + v_dip * 0.7f, off + 0.0046f, gp));
-            b_bot.push_back(sample_torso_pt(th, 0.950f + v_dip, off + 0.0046f, gp));
+            b_mid.push_back(sample_torso_pt(th, 0.968f + v_dip, belt_off, gp));
+            b_top.push_back(sample_torso_pt(th, 0.986f + v_dip * 0.7f, belt_off + 0.0006f, gp));
+            b_bot.push_back(sample_torso_pt(th, 0.950f + v_dip, belt_off + 0.0006f, gp));
         }
         append_tube(m, b_mid, std::vector<float>(b_mid.size(), 0.0125f), 8, kObsidianDeep, kObsidianDeep, {kChSatin, 0.74f}, false, false);
         append_tube(m, b_top, std::vector<float>(b_top.size(), 0.0024f), 6, kGold, kGold, {kChMetal, 0.92f}, false, false);
@@ -1497,19 +1500,36 @@ inline void append_final_sheer_tulle_and_membranes(
         }
     }
 
-    // 1b. Selective Per-Garment Skin Compression Pass (stocking cuffs, garter straps, corset & waist straps!)
-    //     Executed cleanly BEFORE garment placement so skin bulges softly over cuffs/rims while loose skirt/veil stay untouched!
+    // 1b. Selective Per-Garment Skin Compression Pass passing ACTUAL rendered inner shell clearances!
+    const float l_thick = clamp_val(sp.cloth_thickness, 0.0010f, 0.025f);
+    const float l_bodice_off = std::fmax(0.0046f, l_thick + 0.0014f);
+    const float l_bodice_clear = std::fmax(0.0010f, l_bodice_off - l_thick);
+    const float l_strap_clear  = std::fmax(0.0014f, l_bodice_off + 0.0018f - 0.0034f);
+    static constexpr float kCuffBaseClear   = 0.0012f;
+    static constexpr float kGarterBaseClear = 0.0036f;
+
     if (!ctx.compression_bands.empty() && ctx.compression.enabled) {
+        skin_comp::OverlapColliders lilith_col{};
+        lilith_col.set_band_clearance("stocking_cuff",    kCuffBaseClear);
+        lilith_col.set_band_clearance("garter_straps",    kGarterBaseClear);
+        lilith_col.set_band_clearance("corset_top",       l_bodice_clear);
+        lilith_col.set_band_clearance("corset_waist",     l_bodice_clear);
+        lilith_col.set_band_clearance("side_back_straps", l_strap_clear);
         (void)skin_comp::apply_skin_compression_to_range(
-            m, 0u, body_skin_end, ctx.compression_bands, ctx.compression, gp);
+            m, 0u, body_skin_end, ctx.compression_bands, ctx.compression, gp,
+            bunny_sdf::BunnyOutfitCut::StraightDrop, &lilith_col);
     }
 
-    // 1c. Active-band-driven Cloth-to-Skin Contact AO (zero phantom AO when disabled or tightness <= 0!)
+    // 1c. Active-band-driven Cloth-to-Skin Contact AO strictly gated on POSITIVE overlap > 0!
+    const float cuff_ov  = ctx.compression.query_band_overlap(ctx.compression_bands, "stocking_cuff",    kCuffBaseClear);
+    const float top_ov   = ctx.compression.query_band_overlap(ctx.compression_bands, "corset_top",       l_bodice_clear);
+    const float belt_ov  = ctx.compression.query_band_overlap(ctx.compression_bands, "corset_waist",     l_bodice_clear);
+    const float strap_ov = ctx.compression.query_band_overlap(ctx.compression_bands, "side_back_straps", l_strap_clear);
     if (!ctx.compression_bands.empty() && ctx.compression.enabled) {
         skin_comp::ResolvedBandParams rb_cuff{}, rb_belt{}, rb_top{};
-        const bool on_cuff = ctx.compression.find_resolved_band(ctx.compression_bands, "stocking_cuff", rb_cuff);
-        const bool on_belt = ctx.compression.find_resolved_band(ctx.compression_bands, "corset_waist",  rb_belt);
-        const bool on_top  = ctx.compression.find_resolved_band(ctx.compression_bands, "corset_top",    rb_top);
+        const bool on_cuff = ctx.compression.find_resolved_band(ctx.compression_bands, "stocking_cuff", rb_cuff) && (cuff_ov > 1e-6f);
+        const bool on_belt = ctx.compression.find_resolved_band(ctx.compression_bands, "corset_waist",  rb_belt) && (belt_ov > 1e-6f);
+        const bool on_top  = ctx.compression.find_resolved_band(ctx.compression_bands, "corset_top",    rb_top)  && (top_ov  > 1e-6f);
         auto side_dist = [](float s, skin_comp::SquishSide side) noexcept -> float {
             if (side == skin_comp::SquishSide::AboveOnly && s < 0.0f) return 1e6f;
             if (side == skin_comp::SquishSide::BelowOnly && s > 0.0f) return 1e6f;
@@ -1543,14 +1563,13 @@ inline void append_final_sheer_tulle_and_membranes(
 
     skin_comp::ResolvedBandParams rb_cuff_mesh{};
     const bool cuff_active = ctx.compression.find_resolved_band(ctx.compression_bands, "stocking_cuff", rb_cuff_mesh);
-    const float raw_cuff_inset = ctx.compression.query_band_groove_depth(ctx.compression_bands, "stocking_cuff");
     // For AboveOnly, covered leg skin below cuff_y stays smooth (disp=0) while the pinch sits right at the upper lip!
     const float cuff_inset = (cuff_active && rb_cuff_mesh.side == skin_comp::SquishSide::AboveOnly)
-        ? (raw_cuff_inset * 0.45f)
-        : raw_cuff_inset;
+        ? (cuff_ov * 0.55f)
+        : cuff_ov;
 
     // 2. Opaque Cutout Bodice, Halter Choker, Gold Spine Chain, Underskirt, Sculpted Stockings, Wing Skeletons & Tail
-    append_succubus_bodice_and_cutouts(m, base_body, gp, sp);
+    append_succubus_bodice_and_cutouts(m, base_body, gp, sp, belt_ov, strap_ov);
     append_underskirt_stockings_and_boots(m, gp, sp, cuff_inset);
     const WingFrameData wf = append_wings_skeleton_and_tail(m, gp, sp);
 

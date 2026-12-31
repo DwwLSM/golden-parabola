@@ -572,6 +572,12 @@ uniform float uCleavageLineWidth;
 uniform float uCleavageLineFeather;
 uniform float uCleavageLineYLo;
 uniform float uCleavageLineYHi;
+uniform float uArmpitLineEnabled;
+uniform float uArmpitLineDarkness;
+uniform float uArmpitLineOpacity;
+uniform float uArmpitLineWidth;
+uniform float uArmpitLineFeather;
+uniform vec2 uArmPoseRaise;
 uniform float uUpperChestNormalBlend;
 uniform float uBodyYScale;
 uniform float uSpineSwayX;
@@ -1073,6 +1079,64 @@ void main() {
                 vec3 line_ink = mix(bleed_ink, crease_ink, core_ratio);
 
                 skin_rgb = mix(skin_rgb, line_ink, line_w);
+            }
+        }
+
+        // Optional pose-driven anime armpit crease line (default off; anchored along torso-to-arm arm_mask band,
+        // dynamically responding per side to uArmPoseRaise.x (left -X) / uArmPoseRaise.y (right +X))
+        if (uArmpitLineEnabled > 0.5 && uArmpitLineOpacity > 0.0001) {
+            float side_raise = (lx < 0.0) ? uArmPoseRaise.x : uArmPoseRaise.y;
+            float r_pos = clamp(side_raise, 0.0, 1.0);
+            float r_tuck = clamp(-side_raise, 0.0, 0.25);
+
+            // Anterior axillary fold span: compact & curved when arm rests down, elongates & softens as arm raises
+            float ap_y_lo = mix(1.242, 1.262, r_pos);
+            float ap_y_hi = mix(1.324, 1.370, r_pos);
+            float ap_ty = clamp((y - ap_y_lo) / max(ap_y_hi - ap_y_lo, 0.02), 0.0, 1.0);
+            float curve_amp = mix(0.11, 0.02, r_pos) * (1.0 + r_tuck * 0.40);
+            float ap_iso = mix(0.32, 0.40, r_pos) + curve_amp * sin(ap_ty * 3.14159265);
+            // Map torso-to-arm transition band (~0.015 m across arm_mask 0..1) into physical meters for uniform fwidth AA
+            float ap_s_m = (arm_mask - ap_iso) * 0.015;
+            float ap_px_w = max(fwidth(ap_s_m), 0.00025);
+
+            float ap_y = safe_smoothstep(ap_y_lo, ap_y_lo + 0.020, y)
+                       * (1.0 - safe_smoothstep(ap_y_hi - 0.022, ap_y_hi, y));
+            float ap_z = smoothstep(-0.008, 0.020, lz) * (1.0 - smoothstep(0.068, 0.098, lz));
+            float ap_x = smoothstep(0.082, 0.112, abs(lx));
+            float ap_band = smoothstep(0.02, 0.12, arm_mask) * (1.0 - smoothstep(0.84, 0.96, arm_mask));
+            float ap_gate = ap_y * ap_z * ap_x * ap_band;
+
+            if (ap_gate > 0.0001) {
+                float pose_depth_mod = (1.0 + r_tuck * 0.55) * (1.0 - smoothstep(0.15, 0.92, r_pos) * 0.72);
+                float pose_w_mod = mix(0.95, 1.32, r_pos);
+                float ap_hw = max(uArmpitLineWidth, 0.0003) * pose_w_mod * (0.30 + 0.70 * ap_y);
+                float ap_fth = clamp(uArmpitLineFeather + 0.22 * r_pos, 0.0, 1.0);
+                float ap_dark = clamp(uArmpitLineDarkness, 0.0, 1.0);
+                float ap_opa = clamp(uArmpitLineOpacity * pose_depth_mod, 0.0, 1.0);
+                float ap_ax = abs(ap_s_m);
+                float ap_aa = ap_px_w * 0.85;
+
+                float ap_core_in = max(ap_hw * (1.0 - 0.85 * ap_fth) - ap_aa * 0.5, 0.0);
+                float ap_core_out = ap_hw * (1.0 + 1.35 * ap_fth) + ap_aa;
+                float ap_core_cov = 1.0 - smoothstep(ap_core_in, ap_core_out, ap_ax);
+
+                float ap_bleed_r = max(ap_hw * (1.15 + 3.60 * ap_fth), ap_px_w * 1.2);
+                float ap_ub = ap_ax / ap_bleed_r;
+                float ap_bleed_f = exp(-ap_ub * ap_ub * 1.15) * (1.0 - smoothstep(1.8, 2.8, ap_ub));
+                float ap_bleed_only = (1.0 - ap_core_cov) * ap_bleed_f * (ap_fth * 0.58);
+
+                float ap_total = clamp(ap_core_cov + ap_bleed_only, 0.0, 1.0);
+                float ap_subpx = clamp((ap_hw * (2.0 + 2.7 * ap_fth)) / max(ap_px_w, 1e-5), 0.25, 1.0);
+                float ap_w = clamp(ap_total * ap_subpx * ap_gate * ap_opa, 0.0, 1.0);
+
+                vec3 ap_light_ink = skin_rgb * vec3(0.80, 0.62, 0.60);
+                vec3 ap_deep_ink = min(skin_albedo * vec3(0.24, 0.12, 0.12), skin_rgb * vec3(0.32, 0.18, 0.18));
+                vec3 ap_crease_ink = mix(ap_light_ink, ap_deep_ink, ap_dark);
+                vec3 ap_bleed_ink = mix(ap_light_ink, ap_deep_ink, ap_dark * 0.65);
+                float ap_core_ratio = ap_core_cov / max(ap_total, 1e-5);
+                vec3 ap_ink = mix(ap_bleed_ink, ap_crease_ink, ap_core_ratio);
+
+                skin_rgb = mix(skin_rgb, ap_ink, ap_w);
             }
         }
 

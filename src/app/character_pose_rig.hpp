@@ -225,6 +225,24 @@ struct CharacterPoseParams {
     return p;
 }
 
+// Compute per-side signed arm abduction/raise metric in [-0.25, 1.0] for pose-driven armpit crease shading:
+//   x = Left (-X) arm, y = Right (+X) arm; 0 = neutral rest, < 0 = tucked closer to torso, 1.0 = raised >= 95 deg.
+[[nodiscard]] inline Vec2 compute_arm_pose_raise(const CharacterPoseParams& p) noexcept {
+    auto eval_side = [](float sh_pitch, float sh_roll, float ua_pitch, float ua_roll, bool is_right) noexcept -> float {
+        const float sgn = is_right ? 1.0f : -1.0f;
+        const float abduct_deg = sgn * (sh_roll * 0.85f + ua_roll);
+        const float pitch_lift_deg = std::fabs(sh_pitch * 0.70f + ua_pitch);
+        const float pos_lift = std::hypot(std::fmax(0.0f, abduct_deg), pitch_lift_deg * 0.75f);
+        const float neg_tuck = std::fmin(0.0f, abduct_deg);
+        const float eff_deg = (pos_lift > 1.0f) ? pos_lift : neg_tuck;
+        return clamp_val(eff_deg / 95.0f, -0.25f, 1.0f);
+    };
+    return {
+        eval_side(p.l_shoulder_pitch, p.l_shoulder_roll, p.l_upper_arm_pitch, p.l_upper_arm_roll, false),
+        eval_side(p.r_shoulder_pitch, p.r_shoulder_roll, p.r_upper_arm_pitch, p.r_upper_arm_roll, true)
+    };
+}
+
 inline void apply_pose_params_json(CharacterPoseParams& p, std::string_view json_str) noexcept {
     const auto j = nlohmann::json::parse(json_str.begin(), json_str.end(), nullptr, false);
     if (j.is_discarded() || !j.is_object()) return;

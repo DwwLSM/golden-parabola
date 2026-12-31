@@ -327,6 +327,11 @@ inline void apply_shader_params_json(StudioShaderControlState& st, std::string_v
     read_f("cleavage_line_feather", st.shader.cleavage_line_feather, 0.0f, 1.0f);
     read_f("cleavage_line_y_lo", st.shader.cleavage_line_y_lo, 1.040f, 1.320f);
     read_f("cleavage_line_y_hi", st.shader.cleavage_line_y_hi, 1.080f, 1.400f);
+    read_b("armpit_line_enabled", st.shader.armpit_line_enabled);
+    read_f("armpit_line_darkness", st.shader.armpit_line_darkness, 0.0f, 1.0f);
+    read_f("armpit_line_opacity", st.shader.armpit_line_opacity, 0.0f, 1.0f);
+    read_f("armpit_line_width", st.shader.armpit_line_width, 0.0005f, 0.0060f);
+    read_f("armpit_line_feather", st.shader.armpit_line_feather, 0.0f, 1.0f);
     read_f("upper_chest_normal_blend", st.shader.upper_chest_normal_blend, 0.0f, 0.60f);
     read_f("outline_width_mm", st.shader.outline_width_mm, 0.0f, 5.0f);
     read_b("outline_mask_front_chest", st.shader.outline_mask_front_chest);
@@ -719,10 +724,12 @@ public:
         u.char_shader = shader_ctrl_.shader;
 
         // Live 60 FPS Idle Animation Preview (fast CPU LBS, zero SDF rebake!)
+        CharacterPoseParams active_pose = pose_;
         if (pose_idle_anim_ && has_mesh_) {
-            const CharacterPoseParams anim_pose = evaluate_idle_pose_overlay(pose_, time_sec);
-            apply_pose_and_upload(&rhi, anim_pose);
+            active_pose = evaluate_idle_pose_overlay(pose_, time_sec);
+            apply_pose_and_upload(&rhi, active_pose);
         }
+        u.arm_pose_raise = compute_arm_pose_raise(active_pose);
 
         if (shader_ctrl_.light_preset == 1) {
             // Neutral Studio (clean white key + cool-neutral fill)
@@ -930,6 +937,11 @@ public:
                 {"cleavage_line_feather", s.cleavage_line_feather},
                 {"cleavage_line_y_lo", s.cleavage_line_y_lo},
                 {"cleavage_line_y_hi", s.cleavage_line_y_hi},
+                {"armpit_line_enabled", s.armpit_line_enabled},
+                {"armpit_line_darkness", s.armpit_line_darkness},
+                {"armpit_line_opacity", s.armpit_line_opacity},
+                {"armpit_line_width", s.armpit_line_width},
+                {"armpit_line_feather", s.armpit_line_feather},
                 {"upper_chest_normal_blend", s.upper_chest_normal_blend},
                 {"outline_width_mm", s.outline_width_mm},
                 {"outline_mask_front_chest", s.outline_mask_front_chest}

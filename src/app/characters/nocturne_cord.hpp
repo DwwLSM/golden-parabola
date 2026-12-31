@@ -460,7 +460,7 @@ inline void append_minimal_base_coverage(
                                b_inner + kMinimalShellThick, kMinimalShellThick, bandeau_sdf);
 
     // 1b. Tasteful Minimal Solid Matte-Black High-Cut Shorts (seated cleanly inside the inguinal crease,
-    //     with a closed central crotch gusset connecting front & back bottom edges smoothly underneath!)
+    //     closed underneath by a crisp 1 cm total-width connecting strip with zero bulky overhang!)
     const float y_bot_front = scp.y_bot_at(0.0f);
     const float y_bot_back  = scp.y_bot_at(kPi);
     auto shorts_sdf = [&](Vec3 p) noexcept -> float {
@@ -471,21 +471,114 @@ inline void append_minimal_base_coverage(
         const float th = std::atan2(lx, lz + 1e-6f);
         const float y_top = scp.y_top_at(th);
         const float y_bot = scp.y_bot_at(th);
-
-        // Smooth closed central crotch gusset between the inner thighs (prevents atan2(0,0) underside hole!)
-        const float fb_t = bunny_sdf::smoothstep_f(-0.045f, 0.055f, lz);
-        const float gusset_hw = lerp_f(0.022f, 0.032f, fb_t) * gp.body.hip_width_scale;
-        const float y_bridge  = lerp_f(y_bot_back, y_bot_front, fb_t) + 0.014f;
-        const float d_gx = std::fabs(lx) - gusset_hw;
-        const float d_gz = std::fabs(lz) - 0.115f;
-        const float d_gy = std::fmax(0.726f - p.y, p.y - y_bridge);
-        const float d_gusset = std::fmax(std::fmax(d_gx, d_gz), d_gy);
-        const float d_bot = bunny_sdf::smin_poly(y_bot - p.y, d_gusset, 0.008f);
-        return std::fmax(p.y - y_top, d_bot);
+        return std::fmax(p.y - y_top, y_bot - p.y);
     };
     const float s_inner = std::fmax(0.0005f, kMinimalShellInnerClr - std::fmax(0.0f, shorts_ov));
+    const float s_outer = s_inner + kMinimalShellThick;
     append_minimal_matte_shell(m, base_ref, compressed_ref, 0.66f, scp.top_y + 0.025f,
-                               s_inner + kMinimalShellThick, kMinimalShellThick, shorts_sdf);
+                               s_outer, kMinimalShellThick, shorts_sdf);
+
+    // Slim 1 cm total-width (half-width = 0.005 m) double-sided SDF-hugging connecting strip bridging
+    // front & back bottom edges smoothly underneath (tight 2.5 mm end flare, zero bulky blob or voxel gap!)
+    {
+        static constexpr int kSU = 14;
+        static constexpr int kSV = 4;
+        static constexpr float kStripHalfW = 0.0050f; // 1.0 cm total width
+        const float yf = y_bot_front + 0.008f;
+        const float yb = y_bot_back  + 0.008f;
+        const float rf = sample_torso_r(0.0f, yf, gp) + s_outer;
+        const float rb = sample_torso_r(kPi,  yb, gp) + s_outer;
+        const Vec3 pf{bunny_sdf::spine_x_for(yf, gp), yf, bunny_sdf::spine_z_for(yf, gp) + rf};
+        const Vec3 pb{bunny_sdf::spine_x_for(yb, gp), yb, bunny_sdf::spine_z_for(yb, gp) - rb};
+        const Vec3 pm{bunny_sdf::spine_x_for(0.736f, gp), 0.716f, bunny_sdf::spine_z_for(0.736f, gp)};
+
+        std::vector<Vec3> p_out(static_cast<std::size_t>((kSU + 1) * (kSV + 1)));
+        std::vector<Vec3> p_in (static_cast<std::size_t>((kSU + 1) * (kSV + 1)));
+        std::vector<Vec3> n_out(static_cast<std::size_t>((kSU + 1) * (kSV + 1)));
+        auto gidx = [](int iu, int iv) noexcept -> std::size_t {
+            return static_cast<std::size_t>(iu) * static_cast<std::size_t>(kSV + 1) + static_cast<std::size_t>(iv);
+        };
+
+        for (int iu = 0; iu <= kSU; ++iu) {
+            const float u = static_cast<float>(iu) / static_cast<float>(kSU);
+            const float omu = 1.0f - u;
+            const Vec3 pc = pf * (omu * omu) + pm * (2.0f * omu * u) + pb * (u * u);
+            // Tight crisp 2.5 mm blend strictly at the front/back hem attachment ends; pure 1 cm across underside
+            const float end_blend = 0.0025f * (std::exp(-std::pow(u / 0.14f, 2.0f))
+                                             + std::exp(-std::pow(omu / 0.14f, 2.0f)));
+            const float hw = kStripHalfW + end_blend;
+            // Tuck 0.4 mm inward right at the front/back overlap tips to prevent coplanar Z-fighting
+            const float tip_inset = 0.0004f * (1.0f - bunny_sdf::smoothstep_f(0.0f, 0.14f, u)
+                                                    * bunny_sdf::smoothstep_f(0.0f, 0.14f, omu));
+            const float off_o = s_outer - tip_inset;
+            const float off_i = std::fmax(0.0003f, s_inner - tip_inset);
+
+            for (int iv = 0; iv <= kSV; ++iv) {
+                const float v = -1.0f + 2.0f * (static_cast<float>(iv) / static_cast<float>(kSV));
+                Vec3 p = pc + Vec3{v * hw, 0.0f, 0.0f};
+                Vec3 n{0.0f, -1.0f, 0.0f};
+                for (int it = 0; it < 6; ++it) {
+                    const float d = bunny_sdf::evaluate_torso_shell_sdf(p, gp);
+                    n = normalize_safe(bunny_sdf::evaluate_torso_shell_grad(p, gp), n);
+                    p = p - n * clamp_val(d - off_o, -0.015f, 0.015f);
+                    if (std::fabs(d - off_o) < 0.0002f) break;
+                }
+                n = normalize_safe(bunny_sdf::evaluate_torso_shell_grad(p, gp), {0.0f, -1.0f, 0.0f});
+                p_out[gidx(iu, iv)] = p;
+                p_in [gidx(iu, iv)] = p - n * (off_o - off_i);
+                n_out[gidx(iu, iv)] = n;
+            }
+        }
+
+        const uint32_t obase = static_cast<uint32_t>(m.vertices.size());
+        for (std::size_t i = 0; i < p_out.size(); ++i) {
+            m.vertices.push_back({p_out[i], n_out[i], kMatteBlack, {kChCloth, 0.34f}});
+        }
+        const uint32_t ibase = static_cast<uint32_t>(m.vertices.size());
+        for (std::size_t i = 0; i < p_in.size(); ++i) {
+            m.vertices.push_back({p_in[i], n_out[i] * -1.0f, kCordDeep, {kChCloth, 0.16f}});
+        }
+        const uint32_t stride = static_cast<uint32_t>(kSV + 1);
+        for (int iu = 0; iu < kSU; ++iu) {
+            for (int iv = 0; iv < kSV; ++iv) {
+                const uint32_t ao = obase + static_cast<uint32_t>(iu) * stride + static_cast<uint32_t>(iv);
+                const uint32_t bo = ao + 1u, co = ao + stride, do_ = co + 1u;
+                m.indices.push_back(ao); m.indices.push_back(co); m.indices.push_back(do_);
+                m.indices.push_back(ao); m.indices.push_back(do_); m.indices.push_back(bo);
+
+                const uint32_t ai = ibase + static_cast<uint32_t>(iu) * stride + static_cast<uint32_t>(iv);
+                const uint32_t bi = ai + 1u, ci = ai + stride, di = ci + 1u;
+                m.indices.push_back(ai); m.indices.push_back(di); m.indices.push_back(ci);
+                m.indices.push_back(ai); m.indices.push_back(bi); m.indices.push_back(di);
+            }
+        }
+        // Crisp 2.8 mm physical side-rim walls along both edges of the 1 cm strip
+        auto emit_strip_edge = [&](int iv_edge, float sgn_x) {
+            for (int iu = 0; iu < kSU; ++iu) {
+                const Vec3& o0 = p_out[gidx(iu,     iv_edge)];
+                const Vec3& o1 = p_out[gidx(iu + 1, iv_edge)];
+                const Vec3& i0 = p_in [gidx(iu,     iv_edge)];
+                const Vec3& i1 = p_in [gidx(iu + 1, iv_edge)];
+                const Vec3 rn = normalize_safe(
+                    (sgn_x > 0.0f) ? cross(o1 - o0, i0 - o0) : cross(i0 - o0, o1 - o0),
+                    {sgn_x, 0.0f, 0.0f});
+                const uint32_t eb = static_cast<uint32_t>(m.vertices.size());
+                m.vertices.push_back({o0, rn, kCordBlack, {kChCloth, 0.30f}});
+                m.vertices.push_back({o1, rn, kCordBlack, {kChCloth, 0.30f}});
+                m.vertices.push_back({i1, rn, kCordBlack, {kChCloth, 0.30f}});
+                m.vertices.push_back({i0, rn, kCordBlack, {kChCloth, 0.30f}});
+                if (sgn_x > 0.0f) {
+                    m.indices.push_back(eb + 0u); m.indices.push_back(eb + 1u); m.indices.push_back(eb + 2u);
+                    m.indices.push_back(eb + 0u); m.indices.push_back(eb + 2u); m.indices.push_back(eb + 3u);
+                } else {
+                    m.indices.push_back(eb + 0u); m.indices.push_back(eb + 2u); m.indices.push_back(eb + 1u);
+                    m.indices.push_back(eb + 0u); m.indices.push_back(eb + 3u); m.indices.push_back(eb + 2u);
+                }
+            }
+        };
+        emit_strip_edge(0,   -1.0f);
+        emit_strip_edge(kSV,  1.0f);
+    }
 }
 
 [[nodiscard]] inline Vec3 sample_torso_pt_and_normal(

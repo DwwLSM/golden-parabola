@@ -75,6 +75,11 @@ struct CharacterShaderParams {
     float cleavage_line_feather{0.69f};
     float cleavage_line_y_lo{1.120f};
     float cleavage_line_y_hi{1.298f};
+    bool armpit_line_enabled{false};
+    float armpit_line_darkness{0.75f};
+    float armpit_line_opacity{0.35f};
+    float armpit_line_width{0.0014f};
+    float armpit_line_feather{0.55f};
     float upper_chest_normal_blend{0.00f};
     float outline_width_mm{1.6f};
     bool outline_mask_front_chest{true};
@@ -96,6 +101,7 @@ struct SceneUniforms {
     float body_y_scale{1.0f};    // Canonical-to-rigged vertical height scale for NPR shader masks (1.0 at baseline)
     float spine_sway_x{1.0f};    // Lateral contrapposto spine sway multiplier (1.0 = classic, 0.0 = straight)
     float spine_sway_z{1.0f};    // Sagittal S-curve spine sway multiplier (1.0 = classic, 0.0 = straight)
+    Vec2 arm_pose_raise{0.0f, 0.0f}; // Left/right upper-arm abduction/raise metric [-0.25..1.0] for pose-driven armpit crease
     float anomaly_level{0.0f};   // Progressive Urban Circuit anomaly escalation [0.0..1.0] (exact 0.0 on fresh start)
     float npr_2d_mix{0.0f};      // Probabilistic live 2D comic/uncanny blend [0.0..1.0] (decoupled from anomaly_level)
     float anomaly_zone_prox{0.0f}; // Proximity to hidden Seven Deadly Sins clue site / Exit 8 mist [0..1]

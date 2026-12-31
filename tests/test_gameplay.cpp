@@ -457,4 +457,41 @@ TEST_CASE("Gameplay: Probabilistic 2D anomaly (Option A + B) & expanded Urban Ci
         if (!nearby_walkable) ++clue_violations;
     }
     CHECK(clue_violations == 0u);
+
+    // Verify all 7 Seven Deadly Sins Ghost Girl haunting anchors are finite, inside district bounds,
+    // dormant at anomaly_level == 0.0, and manifest cleanly at peak anomaly_level == 0.90 & ForceAll!
+    std::size_t haunt_violations = 0u;
+    for (const auto& hs : gp::urban_layout::kSinHauntSpots) {
+        const gp::Vec3 p = hs.local_pos;
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+            ++haunt_violations;
+            continue;
+        }
+        if (p.x < gp::urban_layout::kDistrictMinX - 2.0f || p.x > gp::urban_layout::kDistrictMaxX + 2.0f ||
+            p.z < gp::urban_layout::kDistrictMinZ || p.z > gp::urban_layout::kDistrictMaxZ) {
+            ++haunt_violations;
+        }
+    }
+    CHECK(haunt_violations == 0u);
+
+    {
+        gp::GameSession sess;
+        sess.init(gp::make_default_config(), gp::SaveData{});
+        sess.select_theme("urban_circuit_v1");
+        CHECK(sess.snapshot().anomaly_level == doctest::Approx(0.0f));
+        CHECK(sess.snapshot().active_sin_ghost_count == 0u);
+        CHECK(!sess.snapshot().succubus_present);
+
+        sess.set_debug_anomaly_level(0.90f);
+        CHECK(sess.snapshot().active_sin_ghost_count == 7u);
+        CHECK(sess.snapshot().succubus_present);
+
+        sess.set_debug_haunt_override(gp::HauntOverrideMode::ForceNone);
+        CHECK(sess.snapshot().active_sin_ghost_count == 0u);
+        CHECK(!sess.snapshot().succubus_present);
+
+        sess.set_debug_haunt_override(gp::HauntOverrideMode::ForceAll);
+        CHECK(sess.snapshot().active_sin_ghost_count == 7u);
+        CHECK(sess.snapshot().succubus_present);
+    }
 }

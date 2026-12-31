@@ -38,6 +38,21 @@ enum class Npr2dOverrideMode : uint8_t {
     Force3D = 2
 };
 
+enum class HauntOverrideMode : uint8_t {
+    Auto = 0,
+    ForceAll = 1,
+    ForceNone = 2
+};
+
+[[nodiscard]] constexpr const char* haunt_override_id(HauntOverrideMode m) noexcept {
+    switch (m) {
+        case HauntOverrideMode::ForceAll:  return "all";
+        case HauntOverrideMode::ForceNone: return "none";
+        case HauntOverrideMode::Auto:
+        default:                           return "auto";
+    }
+}
+
 [[nodiscard]] constexpr const char* npr2d_override_id(Npr2dOverrideMode m) noexcept {
     switch (m) {
         case Npr2dOverrideMode::Force2D: return "force_2d";
@@ -458,6 +473,26 @@ inline constexpr std::array<SuccubusSpotSpec, 3> kSuccubusSpots = {{
     {{   1.60f, 4.80f,  20.00f}, kPi},       // South Avenue Pedestrian Overpass overlooking Entry Plaza
     {{ -99.50f, 0.00f,  70.00f}, kHalfPi},   // West Avenue Promenade beside Parabola Mart 24H
     {{   5.80f, 2.40f, 205.50f}, kPi}        // Exit 8 Overpass Ramp fog edge
+}};
+
+struct SinHauntSpotSpec {
+    UrbanSinKind sin{UrbanSinKind::Gluttony};
+    const char* character_id{""};
+    const char* encounter_banter_key{""};
+    Vec3 local_pos{};
+    float yaw{0.0f};
+};
+
+// Canonical 7 Seven Deadly Sins Ghost Girl Haunt Anchors across Expanded 210m x 195m Urban Circuit
+// (Indexed 0..6 matching UrbanSinKind: Gluttony, Greed, Pride, Wrath, Sloth, Envy, Lust)
+inline constexpr std::array<SinHauntSpotSpec, kUrbanClueCount> kSinHauntSpots = {{
+    {UrbanSinKind::Gluttony, "sin_gluttony_guru",  "banter.urban.ghost.gluttony", {-101.20f, 0.00f,  54.20f},  kHalfPi}, // Outside Parabola Mart 24H
+    {UrbanSinKind::Greed,    "sin_greed_aurea",    "banter.urban.ghost.greed",    { 101.20f, 0.00f, 123.50f}, -kHalfPi}, // Outside Arcade 88
+    {UrbanSinKind::Pride,    "sin_pride_narcissa", "banter.urban.ghost.pride",    {  -6.20f, 0.00f,  48.60f},  kHalfPi}, // Outside Drip & Drift Cafe
+    {UrbanSinKind::Wrath,    "sin_wrath_ignis",    "banter.urban.ghost.wrath",    {  79.80f, 0.00f, 129.60f},  kHalfPi}, // Outside Apex Drift Garage
+    {UrbanSinKind::Sloth,    "sin_sloth_mian",     "banter.urban.ghost.sloth",    { -99.80f, 0.00f, 145.00f},  kHalfPi}, // Beside Dead-End Escalator
+    {UrbanSinKind::Envy,     "sin_envy_cangtong",  "banter.urban.ghost.envy",     {  -6.20f, 0.00f, 128.40f},  kHalfPi}, // Outside Akiba Capsule & Figures
+    {UrbanSinKind::Lust,     "succubus_anomaly",   "banter.urban.ghost.lust",     {   1.60f, 4.80f,  20.00f},  kPi}      // South Overpass / Exit 8 edge
 }};
 
 [[nodiscard]] constexpr float sample_exit8_ramp_y(float lx, float lz) noexcept {

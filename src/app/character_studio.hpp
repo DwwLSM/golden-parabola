@@ -655,7 +655,9 @@ public:
         rhi::TextureHandle tex_nextgen_alt_face = {},
         rhi::TextureHandle tex_succubus_classic_face = {},
         rhi::TextureHandle tex_shiden_face = {},
-        rhi::TextureHandle tex_shiden_classic_face = {}) noexcept
+        rhi::TextureHandle tex_shiden_classic_face = {},
+        std::span<const rhi::TextureHandle> extra_ng_faces = {},
+        std::span<const rhi::TextureHandle> extra_classic_faces = {}) noexcept
     {
         if (vp_w <= 0) vp_w = 1;
         if (vp_h <= 0) vp_h = 1;
@@ -741,6 +743,15 @@ public:
                 rhi::TextureHandle ftex = tex_anime_face;
                 if (is_uncle) {
                     ftex = tex_uncle_face;
+                } else if (active_entry_->face_variant >= 5u) {
+                    const std::size_t slot = static_cast<std::size_t>(active_entry_->face_variant - 5u);
+                    if (slot < extra_ng_faces.size() && extra_ng_faces[slot].valid()) {
+                        ftex = (!use_ng && slot < extra_classic_faces.size() && extra_classic_faces[slot].valid())
+                            ? extra_classic_faces[slot]
+                            : extra_ng_faces[slot];
+                    } else if (tex_succubus_face.valid()) {
+                        ftex = tex_succubus_face;
+                    }
                 } else if (active_entry_->face_variant == 4u && tex_shiden_face.valid()) {
                     ftex = (!use_ng && tex_shiden_classic_face.valid()) ? tex_shiden_classic_face : tex_shiden_face;
                 } else if (active_entry_->face_variant == 3u && tex_succubus_face.valid()) {

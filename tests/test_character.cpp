@@ -620,3 +620,85 @@ TEST_CASE("Character: Shiden Empress Overhaul — 18 Live Params, Yoke Clearance
         ctrl.reset_custom_params(nullptr);
     }
 }
+
+TEST_CASE("Character: All 7 Seven Deadly Sins Ghost Girls — Mesh Validity, Bounds & Extreme Sliders") {
+    using namespace gp::app;
+
+    auto& ctrl = shared_studio();
+    const MeshData& base_mesh = ctrl.cached_base_body();
+    const bunny_sdf::CharacterGeomParams gp = make_succubus_default_geom();
+
+    constexpr std::array<const char*, 7> kSinIds = {{
+        "succubus_anomaly",
+        "sin_gluttony_guru",
+        "sin_greed_aurea",
+        "sin_pride_narcissa",
+        "sin_wrath_ignis",
+        "sin_sloth_mian",
+        "sin_envy_cangtong"
+    }};
+
+    CHECK(CharacterRegistry::count() >= 22u);
+
+    std::size_t total_bad = 0u;
+    for (const char* cid : kSinIds) {
+        const CharacterSpec* spec = CharacterRegistry::find(cid);
+        REQUIRE(spec != nullptr);
+        CHECK(spec->category == "UrbanAnomaly");
+        CHECK(spec->render_path == CharacterRenderPath::StylizedAnimeNPR);
+        CHECK(spec->custom_params.size() >= 5u);
+
+        // Default build audit + sane human/VFX bounding box
+        CharacterBuildContext ctx{};
+        ctx.geom = &gp;
+        ctx.cached_sdf_base = &base_mesh;
+        ctx.compression_bands = spec->compression_bands;
+        const MeshData md = CharacterRegistry::build_mesh(*spec, ctx);
+        REQUIRE(md.vertices.size() > 5000u);
+        REQUIRE((md.indices.size() % 3u) == 0u);
+        const auto a_def = audit_mesh(md);
+        total_bad += a_def.bad_pos + a_def.bad_norm + a_def.bad_idx;
+
+        float min_y = 1e6f, max_y = -1e6f, max_abs_x = 0.0f;
+        for (const auto& v : md.vertices) {
+            min_y = std::fmin(min_y, v.pos.y);
+            max_y = std::fmax(max_y, v.pos.y);
+            max_abs_x = std::fmax(max_abs_x, std::fabs(v.pos.x));
+        }
+        CHECK(min_y >= -0.04f);
+        CHECK(min_y <= 0.10f);
+        CHECK(max_y >= 1.65f);
+        CHECK(max_y <= 2.65f);
+        CHECK(max_abs_x >= 0.20f);
+        CHECK(max_abs_x <= 1.60f);
+
+        // Min & Max extreme slider resilience (zero NaNs / bad normals / bad indices!)
+        std::vector<CharacterCustomParamValue> min_vals, max_vals;
+        min_vals.reserve(spec->custom_params.size());
+        max_vals.reserve(spec->custom_params.size());
+        for (const auto& def : spec->custom_params) {
+            min_vals.push_back({def.key, def.min_val});
+            max_vals.push_back({def.key, def.max_val});
+        }
+        ctx.custom_params = min_vals;
+        const MeshData m_min = CharacterRegistry::build_mesh(*spec, ctx);
+        const auto a_min = audit_mesh(m_min);
+        total_bad += a_min.bad_pos + a_min.bad_norm + a_min.bad_idx;
+
+        ctx.custom_params = max_vals;
+        const MeshData m_max = CharacterRegistry::build_mesh(*spec, ctx);
+        const auto a_max = audit_mesh(m_max);
+        total_bad += a_max.bad_pos + a_max.bad_norm + a_max.bad_idx;
+        CHECK(m_min.vertices.size() > 3500u);
+        CHECK(m_max.vertices.size() > 3500u);
+    }
+    CHECK(total_bad == 0u);
+
+    // Quick verification that all 6 new face recipes generate finite 512x512 RGBA8 face textures
+    for (std::size_t gi = 0; gi < 6u; ++gi) {
+        const auto img = bunny_head::generate_anime_face_texture(sin_ghost_face_recipe(gi));
+        CHECK(img.width == 512u);
+        CHECK(img.height == 512u);
+        CHECK(img.pixels.size() == 512u * 512u * 4u);
+    }
+}

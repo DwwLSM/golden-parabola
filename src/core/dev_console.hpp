@@ -107,6 +107,7 @@ namespace detail {
             "Commands:\n"
             "  anomaly <0..1|auto>         Set live anomaly_level or restore Auto\n"
             "  npr2d <auto|force_2d|force_3d> Override probabilistic 2D render mode\n"
+            "  haunt <all|none|auto>       Override 7 Seven Deadly Sins ghost haunts\n"
             "  venue <office|school|nightclub|comic_con|urban|random>\n"
             "  clues <all|reset|next|add 0..6>  Manage 7 Seven Deadly Sins clues\n"
             "  dawn                        Launch Exit 8 Dawn Ascension finale\n"
@@ -135,7 +136,7 @@ namespace detail {
         const auto& sn = session.snapshot();
         char buf[320];
         std::snprintf(buf, sizeof(buf),
-                      "venue=%s | beat=%d | anomaly=%.2f (stage %d, %s) | npr2d=%.2f (%s, round=%s, slip=%s) | clues=%u/7 | exit8=%s | car=%s",
+                      "venue=%s | beat=%d | anomaly=%.2f (stage %d, %s) | npr2d=%.2f (%s, round=%s, slip=%s) | ghosts=%u/7 (%s) | clues=%u/7 | exit8=%s | car=%s",
                       session.current_theme().id.c_str(),
                       static_cast<int>(sn.beat),
                       sn.anomaly_level,
@@ -145,9 +146,40 @@ namespace detail {
                       npr2d_override_id(sn.npr_2d_override),
                       sn.npr_2d_round_active ? "2d" : "3d",
                       sn.npr_2d_slip_active ? "on" : "off",
+                      static_cast<unsigned>(sn.active_sin_ghost_count),
+                      haunt_override_id(sn.haunt_override),
                       static_cast<unsigned>(sn.urban_clues_found_count),
                       sn.exit8_unlocked ? "OPEN" : "sealed",
                       sn.in_vehicle ? "driving" : (sn.car_present ? "parked" : "none"));
+        res.ok = true;
+        res.output = buf;
+        return res;
+    }
+
+    if (cmd == "haunt" || cmd == "ghosts") {
+        if (toks.size() < 2u) {
+            res.ok = false;
+            res.output = "Usage: haunt <all|none|auto>";
+            return res;
+        }
+        const std::string arg = detail::to_lower_ascii(toks[1]);
+        HauntOverrideMode mode = HauntOverrideMode::Auto;
+        if (arg == "all" || arg == "on" || arg == "7") {
+            mode = HauntOverrideMode::ForceAll;
+        } else if (arg == "none" || arg == "off" || arg == "0") {
+            mode = HauntOverrideMode::ForceNone;
+        } else if (arg == "auto" || arg == "reset") {
+            mode = HauntOverrideMode::Auto;
+        } else {
+            res.ok = false;
+            res.output = "Invalid haunt mode '" + toks[1] + "'. Expected: all, none, or auto.";
+            return res;
+        }
+        session.set_debug_haunt_override(mode);
+        char buf[128];
+        std::snprintf(buf, sizeof(buf), "haunt override = %s (active ghosts=%u/7).",
+                      haunt_override_id(mode),
+                      static_cast<unsigned>(session.snapshot().active_sin_ghost_count));
         res.ok = true;
         res.output = buf;
         return res;

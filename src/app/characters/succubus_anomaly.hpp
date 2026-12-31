@@ -31,6 +31,7 @@
 
 #include "app/bunny_head_hair.hpp"
 #include "app/bunny_sdf_body.hpp"
+#include "app/characters/sin_ghost_common.hpp"
 #include "app/mesh_builder.hpp"
 #include "app/skin_compression.hpp"
 
@@ -52,9 +53,11 @@ struct SuccubusCustomParams {
     float tulle_alpha{0.62f};      // Sheer tulle & hem mist opacity [0.00 .. 1.00]
     float hair_length{1.00f};      // Flowing wing-cleared back hair scale [0.30 .. 2.60]
     float cloth_thickness{0.0038f};// Physical garment shell thickness (m) [0.001 .. 0.025]
+    float heart_vfx_scale{1.00f};  // Shattered glowing neon-pink crystalline hearts behind shoulders [0.00 .. 2.20]
+    float hover_height{0.045f};    // Barefoot ghostly hover elevation above ripple pool (m) [0.00 .. 0.12]
 };
 
-// Moonlit-pale porcelain face recipe with hypnotic crimson-to-gold eyes & knowing smile!
+// Moonlit-pale porcelain face recipe with glowing magenta-pink eyes & alluring eerie smile!
 [[nodiscard]] inline bunny_head::BunnyHeadRecipe face_recipe(
     bunny_head::AnimeFaceVariant variant = bunny_head::AnimeFaceVariant::NextGenAnime) noexcept
 {
@@ -64,14 +67,14 @@ struct SuccubusCustomParams {
     r.starlight_eyes = true;
     r.knowing_smile = true;
     r.skin_color  = {0.968f, 0.908f, 0.922f, 1.0f}; // Moonlit-pale otherworldly porcelain
-    r.hair_root   = {0.105f, 0.072f, 0.145f, 1.0f}; // Deep midnight obsidian-violet
-    r.hair_tip    = {0.420f, 0.065f, 0.165f, 1.0f}; // Dark wine-crimson tips
-    r.iris_top    = {0.340f, 0.035f, 0.130f};       // Deep hypnotic wine canopy
-    r.iris_mid    = {0.840f, 0.110f, 0.260f};       // Vivid alluring crimson
-    r.iris_glow   = {1.000f, 0.800f, 0.280f};       // Molten-gold lower crescent glow
+    r.hair_root   = {0.105f, 0.068f, 0.148f, 1.0f}; // Deep dark plum-black
+    r.hair_tip    = {0.440f, 0.072f, 0.220f, 1.0f}; // Crimson-violet inner undertones
+    r.iris_top    = {0.380f, 0.042f, 0.240f};       // Deep hypnotic plum-magenta canopy
+    r.iris_mid    = {0.920f, 0.140f, 0.500f};       // Vivid glowing magenta-pink
+    r.iris_glow   = {1.000f, 0.640f, 0.880f};       // Luminous rose-magenta crescent glow
     r.brow_color  = {0.180f, 0.110f, 0.210f};
-    r.blush_color = {0.920f, 0.440f, 0.560f};
-    r.lip_color   = {0.620f, 0.110f, 0.220f};       // Deep plum-rose lip tint
+    r.blush_color = {0.940f, 0.420f, 0.600f};
+    r.lip_color   = {0.660f, 0.110f, 0.280f};       // Deep plum-rose lip tint
     return r;
 }
 
@@ -114,10 +117,10 @@ inline constexpr float kChStocking = 7.00f;
     const float r_max = 0.28f * std::fmax(1.0f, std::fmax(gp.body.shoulder_width_scale, gp.body.hip_width_scale));
     float r_lo = 0.014f, r_hi = r_max;
     bool hit = false;
-    for (float r = r_max; r >= 0.014f; r -= 0.0025f) {
+    for (float r = r_max; r >= 0.014f; r -= 0.010f) {
         if (bunny_sdf::evaluate_torso_shell_sdf(c + dir * r, gp) <= 0.0f) {
             r_lo = r;
-            r_hi = std::fmin(r_max, r + 0.0025f);
+            r_hi = std::fmin(r_max, r + 0.010f);
             hit = true;
             break;
         }
@@ -400,12 +403,12 @@ inline void append_succubus_bodice_and_cutouts(
     };
 
     auto bodice_col = [&](Vec3 p, float d_edge) noexcept -> Vec4 {
-        // Crisp gold border along cutout rims + deep wine chevron accent across bust/corset!
+        // Crisp dark-lace / gold edge piping + layered crimson satin corset bodice paneling!
         if (d_edge > -0.0042f) return kGold;
         const float sx = bunny_sdf::spine_x_for(p.y, gp);
         const float ax = std::fabs(p.x - sx);
-        if (p.z > 0.01f && p.y > 1.095f && p.y < 1.250f && ax > 0.042f && ax < 0.088f) {
-            return kWine;
+        if (p.z > -0.005f && p.y > 0.968f && p.y < 1.265f && ax < 0.108f) {
+            return (ax < 0.032f && p.y < 1.145f) ? kObsidianDeep : kWine;
         }
         return kObsidian;
     };
@@ -453,6 +456,25 @@ inline void append_succubus_bodice_and_cutouts(
                 hpts.push_back(sample_torso_pt(th, y, off + 0.0022f, gp));
             }
             append_tube(m, hpts, std::vector<float>(hpts.size(), 0.0038f), 6, kObsidian, kObsidian, {kChSatin, 0.78f});
+        }
+        // Delicate off-shoulder black lace sleeve straps draping gracefully over upper arms!
+        for (float sgn : {-1.0f, 1.0f}) {
+            std::vector<Vec3> lace_strap;
+            for (int i = 0; i <= 10; ++i) {
+                const float t = static_cast<float>(i) / 10.0f;
+                const float y = lerp_f(1.242f, 1.218f, std::sin(t * kPi));
+                const float x = sgn * lerp_f(0.118f, 0.178f, std::sin(t * kPi * 0.5f));
+                const float z = lerp_f(0.056f, -0.056f, t);
+                Vec3 pt{bunny_sdf::spine_x_for(y, gp) + x, y, bunny_sdf::spine_z_for(y, gp) + z};
+                const float d = bunny_sdf::evaluate_body_sdf(pt, gp);
+                if (d < 0.006f) {
+                    const Vec3 g = normalize_safe(bunny_sdf::evaluate_body_grad(pt, gp), {sgn, 0.0f, z});
+                    pt = pt + g * (0.007f - d);
+                }
+                lace_strap.push_back(pt);
+            }
+            append_tube(m, lace_strap, std::vector<float>(lace_strap.size(), 0.0055f), 6,
+                        kObsidianDeep, kObsidianDeep, {kChSatin, 0.72f});
         }
         (void)sx; (void)sz;
     }
@@ -1118,11 +1140,12 @@ struct WingFrameData {
             m.indices.push_back(bi + 0u); m.indices.push_back(bi + 1u); m.indices.push_back(bi + 2u);
         };
         const Vec3 ring_h[6] = {h_base, h_lb, h_l, h_apex, h_r, h_rb};
+        const Vec4 neon_mag{1.00f, 0.24f, 0.68f, 1.0f};
         for (int k = 0; k < 6; ++k) {
             const Vec3& a = ring_h[k];
             const Vec3& b = ring_h[(k + 1) % 6];
-            push_facet(h_top, a, b, (k == 2 || k == 3) ? kWineBright : kRubyGem);
-            push_facet(h_bot, b, a, kWine);
+            push_facet(h_top, a, b, (k == 2 || k == 3) ? neon_mag : kRubyGem);
+            push_facet(h_bot, b, a, kWineBright);
         }
         // Tiny gold collar ring right behind heart spade
         const std::size_t stc = m.vertices.size();
@@ -1144,9 +1167,19 @@ inline void append_succubus_head_horns_and_hair(
     const float hz = bunny_sdf::spine_z_for(1.44f, gp);
     const Vec3 head_c{hx, 1.545f, hz + 0.008f};
 
-    // 5a. Next-Gen Sculpted Anime Head (hypnotic crimson-gold face + balanced jaw + ellipsoid normal blend)
+    // 5a. Next-Gen Sculpted Anime Head + Pointed Elven/Succubus Ears!
     const auto hr = face_recipe(face_variant);
     bunny_head::append_sculpted_anime_head(m, head_c, hr);
+    {
+        const std::size_t se0 = m.vertices.size();
+        for (float sgn : {-1.0f, 1.0f}) {
+            const Vec3 e0{hx + sgn * 0.088f, 1.542f, hz - 0.004f};
+            const Vec3 e1{hx + sgn * 0.126f, 1.552f, hz - 0.016f};
+            const Vec3 e2{hx + sgn * 0.156f, 1.570f, hz - 0.028f};
+            append_tube(m, {e0, e1, e2}, {0.0145f, 0.0095f, 0.0018f}, 8, kMoonSkin, {0.96f, 0.80f, 0.85f, 1.0f}, {1.0f, 0.95f});
+        }
+        (void)se0;
+    }
 
     // 5b. Sculpted Obsidian-Violet Hair Crown Cap
     {
@@ -1178,7 +1211,17 @@ inline void append_succubus_head_horns_and_hair(
                 const float base_r = lerp_f(0.0235f, 0.0022f, std::pow(u, 0.82f)) * clamp_val(std::sqrt(hsc), 0.55f, 2.2f);
                 hrads.push_back(base_r * ridge);
             }
-            append_tube(m, hpts, hrads, 10, kHornRoot, kHornTip, {0.0f, 0.82f});
+            append_tube(m, hpts, hrads, 10, kHornRoot, {0.78f, 0.18f, 0.58f, 1.0f}, {0.0f, 0.88f});
+            // Subtle crystalline violet-magenta inner glow vein along outer curve of horn
+            std::vector<Vec3> gpts;
+            std::vector<float> grads;
+            for (int i = 2; i <= kHSegs - 1; ++i) {
+                const float u = static_cast<float>(i) / static_cast<float>(kHSegs);
+                const Vec3 hp = hpts[static_cast<std::size_t>(i)];
+                gpts.push_back(hp + Vec3{sgn * 0.002f, 0.002f, 0.006f * (1.0f - 0.5f * u)});
+                grads.push_back(hrads[static_cast<std::size_t>(i)] * 0.32f);
+            }
+            append_tube(m, gpts, grads, 6, {0.68f, 0.16f, 0.88f, 1.0f}, {1.00f, 0.42f, 0.84f, 1.0f}, {0.0f, 0.96f});
 
             // Twin ornate gold horn cuffs near the base
             for (float tu : {0.14f, 0.24f}) {
@@ -1335,12 +1378,10 @@ inline void append_final_sheer_tulle_and_membranes(
         }
     }
 
-    if (alpha < 0.02f) return;
-
     // --- 6b. Open-Front High-Low Trailing Sheer Tulle Veil (`CHANNEL F2`) ---
     //     Open across front legs (|theta| < 0.74 rad), cascading smoothly from hips to a dramatic
     //     high-low trailing back veil AND cleanly parted around the S-curved tail root at theta = pi!
-    {
+    if (alpha >= 0.02f) {
         static constexpr int kVU = 22;
         static constexpr int kVV = 18;
         const float y_veil_top = 0.955f;
@@ -1443,6 +1484,47 @@ inline void append_final_sheer_tulle_and_membranes(
             }
         }
     }
+
+    // --- 6d. 4 Shattered Glowing Neon-Pink Crystalline Hearts Floating Behind Shoulders (`heart_vfx_scale`) ---
+    const float hvs = clamp_val(sp.heart_vfx_scale, 0.0f, 2.20f);
+    if (hvs > 0.03f) {
+        struct HeartVfx { Vec3 pos; float scale; float tilt; };
+        const HeartVfx hearts[4] = {
+            {{-0.31f, 1.44f, -0.18f}, 0.068f,  0.22f},
+            {{ 0.33f, 1.38f, -0.16f}, 0.060f, -0.26f},
+            {{-0.24f, 1.66f, -0.22f}, 0.048f, -0.18f},
+            {{ 0.26f, 1.62f, -0.24f}, 0.052f,  0.16f}
+        };
+        const Vec4 h_glow{1.00f, 0.24f, 0.72f, 0.86f};
+        const Vec4 h_core{1.00f, 0.68f, 0.92f, 0.92f};
+        for (const auto& hv : hearts) {
+            const float s = hv.scale * hvs;
+            const float ct = std::cos(hv.tilt), st = std::sin(hv.tilt);
+            auto rot = [&](Vec3 l) noexcept -> Vec3 {
+                return hv.pos + Vec3{l.x * ct - l.y * st, l.x * st + l.y * ct, l.z};
+            };
+            // Split crystal heart into 2 cleanly separated shattered halves + 2 drifting crystal shards!
+            const Vec3 gap_l{-0.12f * s,  0.04f * s, 0.0f};
+            const Vec3 gap_r{ 0.14f * s, -0.05f * s, 0.0f};
+            sin_ghost::append_diamond_shard(
+                m, rot(Vec3{-0.26f * s, 0.14f * s, 0.0f} + gap_l),
+                rot({-0.25f, 0.92f, 0.0f}) - hv.pos, rot({0.95f, 0.25f, 0.0f}) - hv.pos,
+                0.56f * s, 0.34f * s, 0.16f * s, h_core, h_glow, {kChTulle, 0.95f});
+            sin_ghost::append_diamond_shard(
+                m, rot(Vec3{ 0.26f * s, 0.10f * s, 0.0f} + gap_r),
+                rot({ 0.28f, 0.90f, 0.0f}) - hv.pos, rot({0.92f, -0.28f, 0.0f}) - hv.pos,
+                0.54f * s, 0.32f * s, 0.16f * s, h_core, h_glow, {kChTulle, 0.95f});
+            // Lower shattered apex crystal & drifting splinter
+            sin_ghost::append_diamond_shard(
+                m, rot({0.02f * s, -0.46f * s, 0.02f * s}),
+                {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f},
+                0.36f * s, 0.22f * s, 0.12f * s, h_glow, h_core, {kChTulle, 0.92f});
+            sin_ghost::append_diamond_shard(
+                m, rot({0.46f * s, -0.22f * s, -0.03f * s}),
+                {0.4f, 0.9f, 0.0f}, {0.9f, -0.4f, 0.0f},
+                0.18f * s, 0.09f * s, 0.07f * s, h_core, h_glow, {kChTulle, 0.88f});
+        }
+    }
 }
 
 } // namespace detail
@@ -1463,12 +1545,14 @@ inline void append_final_sheer_tulle_and_membranes(
     sp.horn_scale      = ctx.custom_param("horn_scale",      1.00f);
     sp.wing_scale      = ctx.custom_param("wing_scale",      1.00f);
     sp.wing_spread     = ctx.custom_param("wing_spread",     1.00f);
-    sp.tail_length     = ctx.custom_param("tail_length",     1.00f);
+    sp.tail_length     = ctx.custom_param("tail_scale",      ctx.custom_param("tail_length", 1.00f));
     sp.dress_length    = ctx.custom_param("dress_length",    0.360f);
     sp.dress_width     = ctx.custom_param("dress_width",     1.00f);
     sp.tulle_alpha     = ctx.custom_param("tulle_alpha",     0.62f);
     sp.hair_length     = ctx.custom_param("hair_length",     1.00f);
     sp.cloth_thickness = ctx.custom_param("cloth_thickness", 0.0038f);
+    sp.heart_vfx_scale = ctx.custom_param("heart_vfx_scale", 1.00f);
+    sp.hover_height    = ctx.custom_param("hover_height",    0.045f);
 
     // 1. Shared SDF base body -> strip legacy tray arms & apply moonlit-pale skin (disable bunny fishnet!)
     const MeshData base_body = ctx.cached_sdf_base
@@ -1585,10 +1669,15 @@ inline void append_final_sheer_tulle_and_membranes(
     // 3. Dedicated Rigged Curved-Spline Arms, Upper-Arm Bands, Diamond-Cutout Sleeves & Articulated 5-Finger Hands
     append_succubus_arms_sleeves_and_hands(m, gp);
 
-    // 4. Grounded Gothic Heeled Boots (y = 0.0 m)
-    append_succubus_boots(m, gp);
+    // 4. Barefoot Hovering Feet (default hover_height = 4.5 cm) OR Grounded Gothic Boots (when hover_height == 0)
+    const float hover_h = clamp_val(sp.hover_height, 0.0f, 0.12f);
+    if (hover_h > 0.005f) {
+        sin_ghost::append_bare_hover_feet(m, gp, kMoonSkin, kWineBright);
+    } else {
+        append_succubus_boots(m, gp);
+    }
 
-    // 5. Next-Gen Anime Head, Curved Demon Horns & Wing-Cleared Flowing Hair
+    // 5. Next-Gen Anime Head, Pointed Ears, Curved Demon Horns & Wing-Cleared Flowing Hair
     const std::size_t head_start = m.vertices.size();
     const bunny_head::AnimeFaceVariant fv = (ctx.face_variant_override == 0)
         ? bunny_head::AnimeFaceVariant::ClassicAnime
@@ -1599,14 +1688,18 @@ inline void append_final_sheer_tulle_and_membranes(
         bunny_sdf::apply_head_rig_to_range(m, head_start, m.vertices.size(), head_c_canon, rig);
     }
 
-    // 6. Append `CHANNEL F2` Sheer Pass STRICTLY LAST (matches linglong_azure.hpp proven 360-deg draw order!)
-    if (!sheer_pass.vertices.empty()) {
-        const uint32_t voff = static_cast<uint32_t>(m.vertices.size());
-        m.vertices.insert(m.vertices.end(), sheer_pass.vertices.begin(), sheer_pass.vertices.end());
-        for (uint32_t idx : sheer_pass.indices) {
-            m.indices.push_back(voff + idx);
-        }
+    // Apply weightless ghostly hover lift to body + sheer pass, then emit floor ripple pool at y = 0.008..0.05 m!
+    if (hover_h > 0.004f) {
+        sin_ghost::apply_hover_lift(m, hover_h);
+        sin_ghost::apply_hover_lift(sheer_pass, hover_h);
+        sin_ghost::append_hover_mist_pool(
+            sheer_pass, hover_h,
+            {0.96f, 0.28f, 0.72f, 0.62f},
+            {0.34f, 0.08f, 0.36f, 0.44f}, 1.05f);
     }
+
+    // 6. Append `CHANNEL F2` Sheer Pass STRICTLY LAST (matches linglong_azure.hpp proven 360-deg draw order!)
+    sin_ghost::append_mesh_last(m, sheer_pass);
 
     if (!gp.body.is_default()) {
         bunny_sdf::apply_height_scale(m, gp.body.height_scale);

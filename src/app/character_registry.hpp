@@ -171,6 +171,12 @@ struct CharacterSpec {
 #include "app/characters/succubus_anomaly.hpp"
 #include "app/characters/nocturne_cord.hpp"
 #include "app/characters/shiden_empress.hpp"
+#include "app/characters/sin_gluttony_guru.hpp"
+#include "app/characters/sin_greed_aurea.hpp"
+#include "app/characters/sin_pride_narcissa.hpp"
+#include "app/characters/sin_wrath_ignis.hpp"
+#include "app/characters/sin_sloth_mian.hpp"
+#include "app/characters/sin_envy_cangtong.hpp"
 
 namespace gp::app {
 
@@ -224,16 +230,66 @@ inline constexpr std::array<CharacterParamDef, 15> kKurenaiCustomParams = {{
     {"fan_scale",          "Folding Fan Scale",  "Hair & Fan Prop",   0.00f,   15.00f,  0.10f,   1.00f,   "x", CharacterParamKind::Float},
 }};
 
-inline constexpr std::array<CharacterParamDef, 9> kSuccubusCustomParams = {{
+inline constexpr std::array<CharacterParamDef, 11> kSuccubusCustomParams = {{
     {"horn_scale",      "Curved Horn Scale", "Supernatural Anatomy", 0.00f,   4.00f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
     {"wing_scale",      "Bat Wing Scale",    "Supernatural Anatomy", 0.00f,   4.00f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
     {"wing_spread",     "Wing Fold / Spread","Supernatural Anatomy", 0.00f,   2.20f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
-    {"tail_length",     "Heart Tail Length", "Supernatural Anatomy", 0.00f,   3.50f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
+    {"tail_scale",      "Succubus Tail Scale","Supernatural Anatomy",0.00f,   3.50f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
     {"dress_length",    "Slit Skirt Length", "Cutout Dress & Veil",  0.100f,  1.150f,  0.010f,  0.360f,  "m", CharacterParamKind::Float},
     {"dress_width",     "Veil & Skirt Flare","Cutout Dress & Veil",  0.40f,   2.40f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
     {"tulle_alpha",     "Sheer Tulle Alpha", "Cutout Dress & Veil",  0.00f,   1.00f,   0.02f,   0.62f,   "",  CharacterParamKind::Float},
     {"cloth_thickness", "Cloth Thickness",   "Cutout Dress & Veil",  0.0010f, 0.0250f, 0.0002f, 0.0038f, "m", CharacterParamKind::Float},
     {"hair_length",     "Flowing Hair Length","Hair",                0.30f,   2.60f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
+    {"heart_vfx_scale", "Shattered Hearts",  "Ghostly VFX & Hover",  0.00f,   2.20f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
+    {"hover_height",    "Hover Elevation",   "Ghostly VFX & Hover",  0.000f,  0.120f,  0.005f,  0.045f,  "m", CharacterParamKind::Float},
+}};
+
+inline constexpr std::array<CharacterParamDef, 5> kGluttonyCustomParams = {{
+    {"raincoat_alpha",         "Vinyl Raincoat Alpha", "Convenience Ghost Outfit", 0.00f,  1.00f, 0.02f, 0.48f, "",  CharacterParamKind::Float},
+    {"syrup_hair_glow",        "Syrup Hair Glow",      "Hair & Fizz VFX",          0.00f,  2.00f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"prop_scale",             "Ramen & Soda Props",   "Signature Props",          0.00f,  1.80f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"pulltab_necklace_scale", "Pull-Tab Choker",      "Signature Props",          0.00f,  1.80f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"skirt_length",           "Pleated Skirt Length", "Convenience Ghost Outfit", 0.160f, 0.550f,0.010f,0.290f,"m", CharacterParamKind::Float},
+}};
+
+inline constexpr std::array<CharacterParamDef, 5> kGreedCustomParams = {{
+    {"mask_scale",       "Cracked Gilded Mask", "Aristocrat Accessories", 0.00f, 1.60f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"coin_halo_scale",  "Golden Coin Halo",    "Ghostly VFX",            0.00f, 2.20f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"shard_hem_spread", "Shattering Hem",      "Cheongsam & Shards",     0.00f, 2.00f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"sleeve_alpha",     "Smoke Sleeve Alpha",  "Cheongsam & Shards",     0.00f, 1.00f, 0.02f, 0.58f, "",  CharacterParamKind::Float},
+    {"nail_guard_scale", "Golden Nail Guards",  "Aristocrat Accessories", 0.00f, 1.80f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+}};
+
+inline constexpr std::array<CharacterParamDef, 5> kPrideCustomParams = {{
+    {"mirror_scale", "Shattered Baroque Mirror", "Ghostly VFX & Hover", 0.00f,  2.00f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"crack_glow",   "Cyan Porcelain Cracks",    "Ghostly VFX & Hover", 0.00f,  2.00f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"cloak_flare",  "Peacock Cloak Flare",      "Royal Gown & Cloak",  0.50f,  1.80f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"collar_scale", "High Upturned Collar",     "Royal Gown & Cloak",  0.00f,  1.60f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"hover_height", "Hover Elevation",          "Ghostly VFX & Hover", 0.000f, 0.120f, 0.005f, 0.045f, "m", CharacterParamKind::Float},
+}};
+
+inline constexpr std::array<CharacterParamDef, 5> kWrathCustomParams = {{
+    {"flame_intensity",   "Flame Arcs & Embers",   "Biker Flame VFX",  0.00f, 2.00f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"shard_orbit_scale", "Tail-Light Shards",     "Biker Flame VFX",  0.00f, 2.00f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"eyepatch_glow",     "STOP Eyepatch Glow",    "Head & Hair",      0.00f, 2.00f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"ponytail_length",   "Flaming Ponytail",      "Head & Hair",      0.50f, 1.80f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"jacket_drape",      "Half-Off Biker Jacket", "Biker Gear",       0.00f, 1.50f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+}};
+
+inline constexpr std::array<CharacterParamDef, 5> kSlothCustomParams = {{
+    {"clock_halo_scale",  "04:44 Clock Halo",   "Ghostly VFX & Hover", 0.00f,  2.20f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"cardigan_length",   "Cardigan Coat Hem",  "Sleepwear Outfit",    0.60f,  1.80f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"sleep_dress_alpha", "Sleep-Dress Alpha",  "Sleepwear Outfit",    0.20f,  1.00f,  0.02f,  0.66f,  "",  CharacterParamKind::Float},
+    {"feather_density",   "Pillow Feathers",    "Ghostly VFX & Hover", 0.00f,  2.00f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"hover_height",      "Hover Elevation",    "Ghostly VFX & Hover", 0.000f, 0.140f, 0.005f, 0.055f, "m", CharacterParamKind::Float},
+}};
+
+inline constexpr std::array<CharacterParamDef, 5> kEnvyCustomParams = {{
+    {"marionette_scale",     "Jade Marionette Rig", "Marionette VFX",     0.00f, 2.00f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"skirt_flare",          "Lolita Skirt Flare",  "Gothic Lolita Dress",0.60f, 1.80f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"stocking_alpha",       "Stocking Opacity",    "Gothic Lolita Dress",0.00f, 1.00f, 0.02f, 0.72f, "",  CharacterParamKind::Float},
+    {"bjd_joint_visibility", "BJD Doll Joint Seams","Doll Anatomy",       0.00f, 1.50f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
+    {"emerald_glow",         "Emerald Glow & Mist", "Marionette VFX",     0.00f, 2.00f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
 }};
 
 inline constexpr std::array<CharacterParamDef, 12> kNocturneCordCustomParams = {{
@@ -343,6 +399,53 @@ inline constexpr std::array<skin_comp::CompressionBandDef, 3> kShidenCompression
      0.968f, -1.0f, 0.014f, 0.022f, 0.0032f, 0.40f, 0.32f, 0.085f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both, 0.0012f},
 }};
 
+inline constexpr std::array<skin_comp::CompressionBandDef, 1> kGluttonyCompressionBands = {{
+    {"sock_cuffs", "Knee-High Sock Cuffs", skin_comp::BandRegion::BothLegsY,
+     0.465f, 0.375f, 0.010f, 0.022f, 0.0036f, 0.42f, 0.30f, 0.085f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::AboveOnly, 0.0020f},
+}};
+
+inline constexpr std::array<skin_comp::CompressionBandDef, 2> kGreedCompressionBands = {{
+    {"collar_rim", "Cheongsam Collar Rim", skin_comp::BandRegion::TorsoY,
+     1.380f, -1.0f, 0.012f, 0.020f, 0.0032f, 0.34f, 0.34f, 0.080f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both, 0.0045f},
+    {"waist_fit",  "Cheongsam Waist Fit",  skin_comp::BandRegion::TorsoY,
+     1.020f, -1.0f, 0.024f, 0.028f, 0.0038f, 0.40f, 0.40f, 0.085f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both, 0.0042f},
+}};
+
+inline constexpr std::array<skin_comp::CompressionBandDef, 1> kPrideCompressionBands = {{
+    {"gown_bodice_rim", "Gown Bodice Rim", skin_comp::BandRegion::TorsoY,
+     1.245f, -1.0f, 0.012f, 0.024f, 0.0032f, 0.42f, 0.28f, 0.080f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::AboveOnly, 0.0045f},
+}};
+
+inline constexpr std::array<skin_comp::CompressionBandDef, 2> kWrathCompressionBands = {{
+    {"tank_rim",   "Tank Top Lower Rim", skin_comp::BandRegion::TorsoY,
+     1.068f, -1.0f, 0.010f, 0.022f, 0.0032f, 0.32f, 0.38f, 0.080f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::BelowOnly, 0.0042f},
+    {"belt_waist", "Biker Pants Waist",  skin_comp::BandRegion::TorsoY,
+     0.960f, -1.0f, 0.014f, 0.026f, 0.0038f, 0.42f, 0.36f, 0.085f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::AboveOnly, 0.0045f},
+}};
+
+inline constexpr std::array<skin_comp::CompressionBandDef, 2> kEnvyCompressionBands = {{
+    {"stocking_cuff", "Thigh-High Stocking Cuffs", skin_comp::BandRegion::BothLegsY,
+     0.620f, 0.620f, 0.010f, 0.024f, 0.0042f, 0.44f, 0.32f, 0.090f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::AboveOnly, 0.0020f},
+    {"corset_waist",  "Lolita Corset Waist",       skin_comp::BandRegion::TorsoY,
+     0.965f, -1.0f,  0.020f, 0.028f, 0.0042f, 0.42f, 0.42f, 0.090f, 0.0f, kPi + 1.0f, false, true, 1.0f, skin_comp::SquishSide::Both, 0.0042f},
+}};
+
+// Unified face recipe lookup for all extra Seven Deadly Sins ghost face variants (5..10)!
+[[nodiscard]] inline bunny_head::BunnyHeadRecipe sin_ghost_face_recipe(
+    std::size_t sin_slot,
+    bunny_head::AnimeFaceVariant variant = bunny_head::AnimeFaceVariant::NextGenAnime) noexcept
+{
+    switch (sin_slot) {
+        case 0u: return sin_gluttony::face_recipe(variant); // face_variant == 5 (Gluttony / Guru)
+        case 1u: return sin_greed::face_recipe(variant);    // face_variant == 6 (Greed / Aurea)
+        case 2u: return sin_pride::face_recipe(variant);    // face_variant == 7 (Pride / Narcissa)
+        case 3u: return sin_wrath::face_recipe(variant);    // face_variant == 8 (Wrath / Ignis)
+        case 4u: return sin_sloth::face_recipe(variant);    // face_variant == 9 (Sloth / Mian)
+        case 5u: return sin_envy::face_recipe(variant);     // face_variant == 10 (Envy / Cangtong)
+        default: return succubus::face_recipe(variant);     // face_variant == 3 (Lust / Lilith)
+    }
+}
+
 [[nodiscard]] constexpr bunny_sdf::CharacterGeomParams make_kurenai_default_geom() noexcept {
     bunny_sdf::CharacterGeomParams g{};
     g.body.spine_sway_x = 0.0f;
@@ -418,7 +521,7 @@ namespace detail {
 // Central Data-Driven Character Registry Table
 // (Append upcoming Comic-Con Cosers, School NPCs, or GlbAsset characters here!)
 // =============================================================================
-inline constexpr std::array<CharacterSpec, 16> kCharacterRegistry = {{
+inline constexpr std::array<CharacterSpec, 22> kCharacterRegistry = {{
     {
         "anime_straight_drop",
         "Anime Bunny — StraightDrop",
@@ -726,6 +829,132 @@ inline constexpr std::array<CharacterSpec, 16> kCharacterRegistry = {{
         kShidenCustomParams,
         1,
         kShidenCompressionBands
+    },
+    {
+        "sin_gluttony_guru",
+        "Guru — Gluttony (Sugar-Frost)",
+        "UrbanAnomaly",
+        "urban_circuit",
+        "24H Convenience Ghost · Melting Syrup Twin-Tails · Clear Neon Raincoat · Ramen & Soda",
+        CharacterMeshSource::Procedural,
+        "",
+        16,
+        true,
+        true,
+        false,
+        CharacterRenderPath::StylizedAnimeNPR,
+        make_succubus_default_geom(),
+        rhi::CharacterShaderParams{},
+        &sin_gluttony::build_sin_gluttony_guru,
+        5,
+        kGluttonyCustomParams,
+        1,
+        kGluttonyCompressionBands
+    },
+    {
+        "sin_greed_aurea",
+        "Aurea — Greed (Mammon)",
+        "UrbanAnomaly",
+        "urban_circuit",
+        "Arcade Coin-Plaza Ghost · Cracked Gilded Half-Mask · Gold Cheongsam · Shattering Shard Hem",
+        CharacterMeshSource::Procedural,
+        "",
+        17,
+        true,
+        true,
+        false,
+        CharacterRenderPath::StylizedAnimeNPR,
+        make_succubus_default_geom(),
+        rhi::CharacterShaderParams{},
+        &sin_greed::build_sin_greed_aurea,
+        6,
+        kGreedCustomParams,
+        1,
+        kGreedCompressionBands
+    },
+    {
+        "sin_pride_narcissa",
+        "Narcissa — Pride (Mirror Maiden)",
+        "UrbanAnomaly",
+        "urban_circuit",
+        "Cafe Mirror Ghost · Hovering White Gown · Peacock Cloak · Cyan Cracks & Shattered Baroque Mirror",
+        CharacterMeshSource::Procedural,
+        "",
+        18,
+        true,
+        true,
+        false,
+        CharacterRenderPath::StylizedAnimeNPR,
+        make_succubus_default_geom(),
+        rhi::CharacterShaderParams{},
+        &sin_pride::build_sin_pride_narcissa,
+        7,
+        kPrideCustomParams,
+        1,
+        kPrideCompressionBands
+    },
+    {
+        "sin_wrath_ignis",
+        "Ignis — Wrath (Crimson Brake)",
+        "UrbanAnomaly",
+        "urban_circuit",
+        "Drift-Garage Biker Ghost · Flaming Ponytail · STOP Eyepatch · Floating Burning Sleeve & Shards",
+        CharacterMeshSource::Procedural,
+        "",
+        19,
+        true,
+        true,
+        false,
+        CharacterRenderPath::StylizedAnimeNPR,
+        make_succubus_default_geom(),
+        rhi::CharacterShaderParams{},
+        &sin_wrath::build_sin_wrath_ignis,
+        8,
+        kWrathCustomParams,
+        1,
+        kWrathCompressionBands
+    },
+    {
+        "sin_sloth_mian",
+        "Mian — Sloth (Slumber 04:44)",
+        "UrbanAnomaly",
+        "urban_circuit",
+        "Dead-End Escalator Ghost · Barefoot Hovering · Floor-Dragging Cardigan · 04:44 Halo & Feathers",
+        CharacterMeshSource::Procedural,
+        "",
+        20,
+        true,
+        true,
+        false,
+        CharacterRenderPath::StylizedAnimeNPR,
+        make_succubus_default_geom(),
+        rhi::CharacterShaderParams{},
+        &sin_sloth::build_sin_sloth_mian,
+        9,
+        kSlothCustomParams,
+        1,
+        {}
+    },
+    {
+        "sin_envy_cangtong",
+        "Cangtong — Envy (Jade Doll)",
+        "UrbanAnomaly",
+        "urban_circuit",
+        "Collectibles BJD Ghost · Emerald Gothic Lolita · Doll Joint Seams & Jade Marionette Crossbars",
+        CharacterMeshSource::Procedural,
+        "",
+        21,
+        true,
+        true,
+        false,
+        CharacterRenderPath::StylizedAnimeNPR,
+        make_succubus_default_geom(),
+        rhi::CharacterShaderParams{},
+        &sin_envy::build_sin_envy_cangtong,
+        10,
+        kEnvyCustomParams,
+        1,
+        kEnvyCompressionBands
     }
 }};
 
@@ -758,6 +987,12 @@ struct CharacterRegistry {
         if (id_or_alias == "Lilith" || id_or_alias == "Succubus" || id_or_alias == "13") return &kCharacterRegistry[13];
         if (id_or_alias == "Vespera" || id_or_alias == "NocturneCord" || id_or_alias == "14") return &kCharacterRegistry[14];
         if (id_or_alias == "Shiden" || id_or_alias == "ShidenEmpress" || id_or_alias == "15") return &kCharacterRegistry[15];
+        if (id_or_alias == "Guru" || id_or_alias == "Gluttony" || id_or_alias == "16") return &kCharacterRegistry[16];
+        if (id_or_alias == "Aurea" || id_or_alias == "Mammon" || id_or_alias == "Greed" || id_or_alias == "17") return &kCharacterRegistry[17];
+        if (id_or_alias == "Narcissa" || id_or_alias == "Pride" || id_or_alias == "18") return &kCharacterRegistry[18];
+        if (id_or_alias == "Ignis" || id_or_alias == "Wrath" || id_or_alias == "19") return &kCharacterRegistry[19];
+        if (id_or_alias == "Mian" || id_or_alias == "Sloth" || id_or_alias == "20") return &kCharacterRegistry[20];
+        if (id_or_alias == "Cangtong" || id_or_alias == "Envy" || id_or_alias == "21") return &kCharacterRegistry[21];
         return nullptr;
     }
 

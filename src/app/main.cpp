@@ -99,6 +99,8 @@ struct AppState {
     gp::rhi::TextureHandle tex_succubus_classic_face{};
     gp::rhi::TextureHandle tex_shiden_face{};
     gp::rhi::TextureHandle tex_shiden_classic_face{};
+    std::array<gp::rhi::TextureHandle, 6> tex_sin_ghost_faces{};         // face_variant 5..10 (Gluttony..Envy)
+    std::array<gp::rhi::TextureHandle, 6> tex_sin_ghost_classic_faces{}; // ClassicAnime A/B faces for Studio
     gp::rhi::TextureHandle tex_nextgen_face{};
     gp::rhi::TextureHandle tex_nextgen_alt_face{};
     gp::rhi::TextureHandle tex_school_atlas{};
@@ -137,6 +139,7 @@ struct AppState {
     gp::rhi::MeshHandle mesh_car_wheel{};
     gp::rhi::MeshHandle mesh_dawn_overpass{};
     gp::rhi::MeshHandle mesh_succubus_guide{};
+    std::array<gp::rhi::MeshHandle, gp::kUrbanClueCount> mesh_sin_ghosts{}; // 0..5 new sin ghosts, 6 = Lilith
     bool urban_built{false};
     uint64_t cached_urban_seed{0ULL};
     uint32_t last_drift_emit_seq{0u};
@@ -534,6 +537,35 @@ void ensure_succubus_guide_assets(AppState& app) {
             const auto md = gp::app::CharacterRegistry::build_mesh(*spec, ctx);
             if (!md.indices.empty()) {
                 app.mesh_succubus_guide = app.rhi.create_static_mesh(md.vertices, md.indices);
+                app.mesh_sin_ghosts[static_cast<std::size_t>(gp::UrbanSinKind::Lust)] = app.mesh_succubus_guide;
+            }
+        }
+    }
+    // Lazily generate the 6 remaining Seven Deadly Sins Ghost Girl face textures & meshes (reusing 1 SDF bake!)
+    bool need_any_ghost = false;
+    for (std::size_t gi = 0; gi < 6u; ++gi) {
+        if (!app.tex_sin_ghost_faces[gi].valid()) {
+            const auto img = gp::app::bunny_head::generate_anime_face_texture(
+                gp::app::sin_ghost_face_recipe(gi));
+            app.tex_sin_ghost_faces[gi] = app.rhi.create_texture_rgba8(img.width, img.height, img.pixels.data(), true);
+        }
+        if (!app.mesh_sin_ghosts[gi].valid()) need_any_ghost = true;
+    }
+    if (need_any_ghost) {
+        const auto default_gp = gp::app::make_succubus_default_geom();
+        const auto shared_sdf = gp::app::bunny_sdf::bake_body_surface_nets(nullptr, default_gp);
+        for (std::size_t gi = 0; gi < 6u; ++gi) {
+            if (app.mesh_sin_ghosts[gi].valid()) continue;
+            const char* cid = gp::urban_layout::kSinHauntSpots[gi].character_id;
+            if (const auto* spec = gp::app::CharacterRegistry::find(cid)) {
+                gp::app::CharacterBuildContext ctx{};
+                ctx.geom = &default_gp;
+                ctx.cached_sdf_base = &shared_sdf;
+                ctx.compression_bands = spec->compression_bands;
+                const auto md = gp::app::CharacterRegistry::build_mesh(*spec, ctx);
+                if (!md.indices.empty()) {
+                    app.mesh_sin_ghosts[gi] = app.rhi.create_static_mesh(md.vertices, md.indices);
+                }
             }
         }
     }
@@ -1796,7 +1828,10 @@ void render_scene(AppState& app, int w, int h, float dt) {
                     u.spine_sway_x = spec->default_geom.body.spine_sway_x;
                     u.spine_sway_z = spec->default_geom.body.spine_sway_z;
                     gp::rhi::TextureHandle ftex = app.tex_bunny_face;
-                    if (spec->face_variant == 4u && app.tex_shiden_face.valid()) ftex = app.tex_shiden_face;
+                    if (spec->face_variant >= 5u && static_cast<std::size_t>(spec->face_variant - 5u) < app.tex_sin_ghost_faces.size() &&
+                        app.tex_sin_ghost_faces[static_cast<std::size_t>(spec->face_variant - 5u)].valid()) {
+                        ftex = app.tex_sin_ghost_faces[static_cast<std::size_t>(spec->face_variant - 5u)];
+                    } else if (spec->face_variant == 4u && app.tex_shiden_face.valid()) ftex = app.tex_shiden_face;
                     else if (spec->face_variant == 3u && app.tex_succubus_face.valid()) ftex = app.tex_succubus_face;
                     else if (spec->face_variant == 1u && app.tex_studio_alt_face.valid()) ftex = app.tex_studio_alt_face;
                     else if (spec->face_variant == 2u && app.tex_studio_face2.valid()) ftex = app.tex_studio_face2;
@@ -1876,16 +1911,37 @@ void render_scene(AppState& app, int w, int h, float dt) {
                                               {0.0f, 1.0f, 0.0f}, gp::HitZone::SilentSide, smoke_c);
                 }
             }
-            // 5. Stage 2+ Lilith (Succubus Urban Anomaly) Sightline Cameo!
-            if (sn.succubus_present && app.mesh_succubus_guide.valid()) {
-                const bool shov = (sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::SuccubusGuide);
-                const float sway = sn.succubus_talking ? 0.0f : (0.025f * std::sin(app.time_sec * 1.7f));
-                u.model = gp::Mat4::translate(sn.succubus_pos) * gp::Mat4::rotate_y(sn.succubus_yaw + sway);
+            // 5. Progressive & Probabilistic Seven Deadly Sins Ghost Girls Manifestation!
+            for (std::size_t gi = 0; gi < gp::kUrbanClueCount; ++gi) {
+                if (!sn.sin_ghost_present[gi] || !app.mesh_sin_ghosts[gi].valid()) continue;
+                const gp::Vec3 gp_pos = sn.sin_ghost_pos[gi];
+                const gp::app::mega_venues::Aabb3 gbox{
+                    {gp_pos.x - 0.85f, gp_pos.y - 0.10f, gp_pos.z - 0.85f},
+                    {gp_pos.x + 0.85f, gp_pos.y + 2.35f, gp_pos.z + 0.85f}};
+                if (!frustum.intersects_aabb(gbox, 0.8f)) continue;
+                const bool is_lust = (gi == static_cast<std::size_t>(gp::UrbanSinKind::Lust));
+                const bool shov = (is_lust && sn.beat == gp::GameBeat::Lobby && sn.hovered_target == gp::LobbyTarget::SuccubusGuide);
+                const float sway = (is_lust && sn.succubus_talking)
+                    ? 0.0f
+                    : (0.025f * std::sin(app.time_sec * 1.7f + static_cast<float>(gi) * 1.1f));
+                const bool hovering_sin = (gi == static_cast<std::size_t>(gp::UrbanSinKind::Lust) ||
+                                           gi == static_cast<std::size_t>(gp::UrbanSinKind::Pride) ||
+                                           gi == static_cast<std::size_t>(gp::UrbanSinKind::Sloth));
+                const float bob = hovering_sin ? (0.014f * std::sin(app.time_sec * 2.1f + static_cast<float>(gi))) : 0.0f;
+                u.model = gp::Mat4::translate({gp_pos.x, gp_pos.y + bob, gp_pos.z}) *
+                          gp::Mat4::rotate_y(sn.sin_ghost_yaw[gi] + sway);
                 u.glossiness = 0.56f;
+                u.spine_sway_x = 0.0f;
+                u.spine_sway_z = 0.0f;
                 u.highlight_boost = shov ? (pulse_hl * 0.55f) : 0.0f;
-                app.rhi.draw_bunny_mesh(app.mesh_succubus_guide, app.tex_succubus_face, app.tex_bunny_face_sdf, u, true);
+                const gp::rhi::TextureHandle ftex = is_lust
+                    ? app.tex_succubus_face
+                    : (app.tex_sin_ghost_faces[gi].valid() ? app.tex_sin_ghost_faces[gi] : app.tex_succubus_face);
+                app.rhi.draw_bunny_mesh(app.mesh_sin_ghosts[gi], ftex, app.tex_bunny_face_sdf, u, true);
                 u.highlight_boost = 0.0f;
             }
+            u.spine_sway_x = 1.0f;
+            u.spine_sway_z = 1.0f;
             u.model = door_frame_mat;
         } else {
             app.rhi.draw_scene_mesh(app.mesh_exterior_venue, u);
@@ -2770,7 +2826,8 @@ void tick_one_frame(void* arg) {
             app.rhi, app.tex_bunny_face, app.tex_bunny_face_sdf, app.tex_uncle_face,
             w, h, app.time_sec, app.tex_studio_alt_face, app.tex_studio_face2,
             app.tex_succubus_face, app.tex_nextgen_face, app.tex_nextgen_alt_face,
-            app.tex_succubus_classic_face, app.tex_shiden_face, app.tex_shiden_classic_face);
+            app.tex_succubus_classic_face, app.tex_shiden_face, app.tex_shiden_classic_face,
+            app.tex_sin_ghost_faces, app.tex_sin_ghost_classic_faces);
         SDL_GL_SwapWindow(app.window);
 #if defined(__EMSCRIPTEN__)
         if (!app.running) emscripten_cancel_main_loop();
@@ -4037,6 +4094,17 @@ int main(int argc, char* argv[]) {
                 gp::app::shiden_empress::face_recipe(gp::app::bunny_head::AnimeFaceVariant::ClassicAnime));
             app.tex_shiden_classic_face = app.rhi.create_texture_rgba8(
                 sh_cl_img.width, sh_cl_img.height, sh_cl_img.pixels.data(), true);
+            // Next-Gen & Classic A/B face textures for all 6 new Seven Deadly Sins Ghost Girls (face_variant 5..10)!
+            for (std::size_t gi = 0; gi < 6u; ++gi) {
+                const auto ng_img = gp::app::bunny_head::generate_anime_face_texture(
+                    gp::app::sin_ghost_face_recipe(gi, gp::app::bunny_head::AnimeFaceVariant::NextGenAnime));
+                app.tex_sin_ghost_faces[gi] = app.rhi.create_texture_rgba8(
+                    ng_img.width, ng_img.height, ng_img.pixels.data(), true);
+                const auto cl_img = gp::app::bunny_head::generate_anime_face_texture(
+                    gp::app::sin_ghost_face_recipe(gi, gp::app::bunny_head::AnimeFaceVariant::ClassicAnime));
+                app.tex_sin_ghost_classic_faces[gi] = app.rhi.create_texture_rgba8(
+                    cl_img.width, cl_img.height, cl_img.pixels.data(), true);
+            }
             // Next-Gen A/B face textures for porcelain-blue & warm-amber characters!
             gp::app::bunny_head::BunnyHeadRecipe ng_blue{};
             ng_blue.face_variant = gp::app::bunny_head::AnimeFaceVariant::NextGenAnime;

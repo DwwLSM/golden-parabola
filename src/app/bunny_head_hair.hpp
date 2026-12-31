@@ -66,6 +66,12 @@ struct BunnyHeadRecipe {
     bool starlight_eyes{false};
     bool knowing_smile{false};
     bool right_eye_mole{false}; // Tiny beauty mark mole under character's right eye (viewer's left!)
+    bool concentric_iris{false};  // Hypnotic concentric ring iris (Gluttony / Guru)
+    bool fang_open_smile{false};  // Playful fang-tipped open smile (Gluttony / Guru)
+    bool drowsy_half_lids{false}; // Half-closed drowsy eyes & parted sleepy lips (Sloth / Mian)
+    bool fierce_grin{false};      // Fierce street-racer grin (Wrath / Ignis)
+    bool porcelain_cracks{false}; // Faint glowing cyan porcelain crack lines on cheek (Pride / Narcissa)
+    bool cat_eyes{false};         // Luminous vertical-slit cat eyes (Envy / Cangtong)
     Vec4 skin_color{0.975f, 0.855f, 0.780f, 1.0f};
     Vec4 hair_root{0.92f, 0.94f, 0.99f, 1.0f};
     Vec4 hair_tip{0.79f, 0.83f, 0.92f, 1.0f};
@@ -179,6 +185,22 @@ struct NextGenEyeSpec {
             col = mix3(col, {0.145f, 0.082f, 0.140f}, mm * 0.94f);
         }
 
+        // --- A3. Optional Glowing Cyan Porcelain Hairline Cracks on Cheek (Pride / Narcissa) ---
+        if (recipe.porcelain_cracks && sx > 0.08f && sx < 0.34f && v > 0.24f && v < 0.44f) {
+            const float c1_y = 0.365f - 0.55f * (sx - 0.14f) + 0.012f * std::sin((sx - 0.14f) * 42.0f);
+            const float c2_y = 0.320f + 0.38f * (sx - 0.21f) - 0.008f * std::cos((sx - 0.21f) * 55.0f);
+            const float env1 = sstep(0.11f, 0.15f, sx) * (1.0f - sstep(0.29f, 0.33f, sx));
+            const float env2 = sstep(0.18f, 0.21f, sx) * (1.0f - sstep(0.30f, 0.33f, sx));
+            const float d1 = std::fabs(v - c1_y);
+            const float d2 = std::fabs(v - c2_y);
+            const float glow1 = (1.0f - sstep(0.001f, 0.014f, d1)) * env1;
+            const float glow2 = (1.0f - sstep(0.001f, 0.011f, d2)) * env2;
+            const float line1 = (1.0f - sstep(0.0010f, 0.0032f, d1)) * env1;
+            const float line2 = (1.0f - sstep(0.0009f, 0.0028f, d2)) * env2;
+            col = mix3(col, {0.32f, 0.92f, 1.00f}, clamp_val((glow1 + glow2) * 0.42f, 0.0f, 0.60f));
+            col = mix3(col, {0.72f, 0.99f, 1.00f}, clamp_val(line1 + line2, 0.0f, 0.95f));
+        }
+
         // --- B. Refined Genshin-Proportioned Almond Anime Eyes + Larger Jewel Iris + Aegyo-Sal ---
         {
             const float ec_x = NextGenEyeSpec::kCenterX;
@@ -188,8 +210,19 @@ struct NextGenEyeSpec {
 
             if (std::fabs(ex) < 0.150f && std::fabs(ey) < 0.150f) {
                 const float xn = clamp_val(ex / NextGenEyeSpec::kHalfW, -1.28f, 1.28f);
-                const float arch_top = NextGenEyeSpec::arch_top(xn);
+                const float raw_arch_top = NextGenEyeSpec::arch_top(xn);
+                const float arch_top = recipe.drowsy_half_lids
+                    ? (raw_arch_top * 0.42f - 0.010f)
+                    : raw_arch_top;
                 const float arch_bot = NextGenEyeSpec::arch_bot(xn);
+
+                // Subtle tired under-eye shadows for Sloth (Mian)
+                if (recipe.drowsy_half_lids && std::fabs(xn) < 1.05f) {
+                    const float tired_y = arch_bot - 0.022f;
+                    const float td = std::fabs(ey - tired_y);
+                    const float tm = (1.0f - sstep(0.003f, 0.026f, td)) * (1.0f - sstep(0.68f, 1.02f, std::fabs(xn)));
+                    col = mix3(col, {0.56f, 0.56f, 0.68f}, tm * 0.38f);
+                }
 
                 // Soft warm eyelid gradient + refined double-eyelid crease
                 if (std::fabs(xn) < 1.12f) {
@@ -244,13 +277,22 @@ struct NextGenEyeSpec {
                         const float fibers = 0.5f + 0.5f * std::sin(ang * 24.0f + ir * 4.0f);
                         iris_rgb = mix3(iris_rgb, recipe.iris_glow, fibers * 0.16f * (1.0f - sstep(0.82f, 0.95f, ir)));
 
+                        // Hypnotic concentric amber rings for Gluttony (Guru)
+                        if (recipe.concentric_iris) {
+                            const float rings = 0.5f + 0.5f * std::sin(ir * kTwoPi * 3.0f);
+                            const float ring_band = sstep(0.68f, 0.92f, rings) * (1.0f - sstep(0.84f, 0.96f, ir));
+                            iris_rgb = mix3(iris_rgb, recipe.iris_glow, ring_band * 0.68f);
+                        }
+
                         // Crisp deep limbal rim
                         const float limbal = sstep(0.75f, 0.92f, ir);
                         iris_rgb = mix3(iris_rgb, limbal_col, limbal * 0.90f);
 
-                        // Deep hypnotic vertical-oval pupil with subtle luminous core rim
-                        const float px_n = (ex + 0.003f) / 0.023f;
-                        const float py_n = (ey - 0.002f) / 0.032f;
+                        // Deep hypnotic vertical-oval pupil (or sharp cat-slit pupil for Envy!)
+                        const float px_div = recipe.cat_eyes ? 0.0115f : 0.023f;
+                        const float py_div = recipe.cat_eyes ? 0.044f  : 0.032f;
+                        const float px_n = (ex + 0.003f) / px_div;
+                        const float py_n = (ey - 0.002f) / py_div;
                         const float pr = std::sqrt(px_n * px_n + py_n * py_n);
                         const float pupil_halo = (1.0f - sstep(0.82f, 1.40f, pr)) * sstep(0.65f, 0.96f, pr);
                         iris_rgb = mix3(iris_rgb, recipe.iris_glow, pupil_halo * 0.42f);
@@ -337,36 +379,86 @@ struct NextGenEyeSpec {
             col = mix3(col, {1.0f, 0.98f, 0.98f}, nh * 0.54f);
         }
 
-        // --- E. Soft Curved Lips (Cupid's Bow, Gloss Highlight & Optional Knowing Uncanny Smile!) ---
+        // --- E. Soft Curved Lips (Cupid's Bow, Gloss Highlight & Sin-Specific Expressions!) ---
         {
-            const float m_span = recipe.knowing_smile ? 0.064f : 0.058f;
-            const float mx = sx / m_span;
-            if (std::fabs(mx) < 1.24f) {
-                const float smile_curve = recipe.knowing_smile ? 0.020f : 0.014f;
-                const float asym_smirk  = recipe.knowing_smile ? (0.0032f * mx) : 0.0f;
-                const float mouth_y = 0.214f + smile_curve * (mx * mx) - 0.0035f * (1.0f - mx * mx) + asym_smirk;
+            if (recipe.fang_open_smile) {
+                // Playful wide open smile with cute tiny upper fang (Gluttony / Guru)
+                const float mx = sx / 0.072f;
+                const float my = (v - 0.208f) / 0.032f;
+                if (std::fabs(mx) < 1.18f && std::fabs(my) < 1.45f) {
+                    const float top_edge = 0.014f + 0.010f * mx * mx;
+                    const float bot_edge = -0.028f * std::fmax(0.0f, 1.0f - mx * mx * 0.92f);
+                    const float dy_m = v - 0.208f;
+                    const float in_mouth = (1.0f - sstep(0.92f, 1.04f, std::fabs(mx)))
+                                         * (1.0f - sstep(top_edge - 0.003f, top_edge + 0.003f, dy_m))
+                                         * sstep(bot_edge - 0.003f, bot_edge + 0.003f, dy_m);
+                    Vec3 inside_col = mix3({0.58f, 0.14f, 0.24f}, {0.92f, 0.42f, 0.50f}, sstep(-0.026f, -0.005f, dy_m));
+                    // Cute bright upper tooth & tiny pointed right fang
+                    const float teeth_m = sstep(top_edge - 0.010f, top_edge - 0.003f, dy_m);
+                    const float fang_x = (sx - 0.024f) / 0.0085f;
+                    const float fang_y = (dy_m - (top_edge - 0.014f)) / 0.013f;
+                    const float fang_m = (1.0f - sstep(0.35f, 1.0f, std::fabs(fang_x) + std::fmax(0.0f, -fang_y))) * sstep(-0.3f, 0.8f, fang_y);
+                    inside_col = mix3(inside_col, {0.99f, 0.98f, 0.97f}, clamp_val(teeth_m * 0.88f + fang_m * 0.96f, 0.0f, 1.0f));
+                    col = mix3(col, inside_col, in_mouth * 0.96f);
+                    // Crisp lip outline
+                    const float rim = (1.0f - sstep(0.002f, 0.0055f, std::fabs(dy_m - top_edge))) * (1.0f - sstep(0.88f, 1.08f, std::fabs(mx)));
+                    col = mix3(col, recipe.lip_color, rim * 0.92f);
+                }
+            } else if (recipe.fierce_grin) {
+                // Fierce wide toothy street-racer grin (Wrath / Ignis)
+                const float mx = sx / 0.084f;
+                const float dy_m = v - (0.210f + 0.022f * mx * mx + 0.005f * mx);
+                if (std::fabs(mx) < 1.15f && std::fabs(dy_m) < 0.036f) {
+                    const float h_open = 0.015f * std::fmax(0.0f, 1.0f - mx * mx * 0.88f);
+                    const float in_g = (1.0f - sstep(0.92f, 1.05f, std::fabs(mx)))
+                                     * (1.0f - sstep(h_open - 0.003f, h_open + 0.003f, std::fabs(dy_m)));
+                    const float tooth_line = 1.0f - sstep(0.0012f, 0.0032f, std::fabs(dy_m));
+                    const Vec3 grin_col = mix3({0.98f, 0.96f, 0.95f}, {0.35f, 0.06f, 0.10f}, tooth_line * 0.80f);
+                    col = mix3(col, grin_col, in_g * 0.95f);
+                    const float border = (1.0f - sstep(0.002f, 0.0055f, std::fabs(std::fabs(dy_m) - h_open))) * (1.0f - sstep(0.90f, 1.08f, std::fabs(mx)));
+                    col = mix3(col, recipe.lip_color, border * 0.94f);
+                }
+            } else if (recipe.drowsy_half_lids) {
+                // Softly parted sleepy lips (Sloth / Mian)
+                const float mx = sx / 0.038f;
+                const float my = (v - 0.212f) / 0.015f;
+                const float mr = std::sqrt(mx * mx + my * my);
+                if (mr < 1.45f) {
+                    const float soft_lip = 1.0f - sstep(0.45f, 1.32f, mr);
+                    const float part_in  = 1.0f - sstep(0.32f, 0.72f, mr);
+                    col = mix3(col, lip_blush, soft_lip * 0.62f);
+                    col = mix3(col, {0.42f, 0.18f, 0.26f}, part_in * 0.86f);
+                }
+            } else {
+                const float m_span = recipe.knowing_smile ? 0.064f : 0.058f;
+                const float mx = sx / m_span;
+                if (std::fabs(mx) < 1.24f) {
+                    const float smile_curve = recipe.knowing_smile ? 0.020f : 0.014f;
+                    const float asym_smirk  = recipe.knowing_smile ? (0.0032f * mx) : 0.0f;
+                    const float mouth_y = 0.214f + smile_curve * (mx * mx) - 0.0035f * (1.0f - mx * mx) + asym_smirk;
 
-                // Soft tinted upper cupid's-bow lip + fuller lower lip with glossy highlight
-                const float bow_dip = -0.0032f * std::exp(-(mx * mx) / 0.14f);
-                const float up_d = std::sqrt(std::pow(sx / (m_span * 0.78f), 2.0f) +
-                                             std::pow((v - (mouth_y + 0.008f + bow_dip)) / 0.012f, 2.0f));
-                const float lo_d = std::sqrt(std::pow(sx / (m_span * 0.72f), 2.0f) +
-                                             std::pow((v - (mouth_y - 0.011f)) / 0.016f, 2.0f));
-                const float up_lip = 1.0f - sstep(0.35f, 1.05f, up_d);
-                const float lo_lip = 1.0f - sstep(0.28f, 1.05f, lo_d);
-                col = mix3(col, lip_blush, clamp_val(up_lip * 0.44f + lo_lip * 0.68f, 0.0f, 0.85f));
+                    // Soft tinted upper cupid's-bow lip + fuller lower lip with glossy highlight
+                    const float bow_dip = -0.0032f * std::exp(-(mx * mx) / 0.14f);
+                    const float up_d = std::sqrt(std::pow(sx / (m_span * 0.78f), 2.0f) +
+                                                 std::pow((v - (mouth_y + 0.008f + bow_dip)) / 0.012f, 2.0f));
+                    const float lo_d = std::sqrt(std::pow(sx / (m_span * 0.72f), 2.0f) +
+                                                 std::pow((v - (mouth_y - 0.011f)) / 0.016f, 2.0f));
+                    const float up_lip = 1.0f - sstep(0.35f, 1.05f, up_d);
+                    const float lo_lip = 1.0f - sstep(0.28f, 1.05f, lo_d);
+                    col = mix3(col, lip_blush, clamp_val(up_lip * 0.44f + lo_lip * 0.68f, 0.0f, 0.85f));
 
-                // Subtle pinpoint lower-lip gloss sheen
-                const float gloss_d = std::sqrt(std::pow((sx + 0.008f) / 0.015f, 2.0f) +
-                                                std::pow((v - (mouth_y - 0.011f)) / 0.0065f, 2.0f));
-                col = mix3(col, {1.0f, 0.96f, 0.97f}, (1.0f - sstep(0.35f, 1.0f, gloss_d)) * 0.46f);
+                    // Subtle pinpoint lower-lip gloss sheen
+                    const float gloss_d = std::sqrt(std::pow((sx + 0.008f) / 0.015f, 2.0f) +
+                                                    std::pow((v - (mouth_y - 0.011f)) / 0.0065f, 2.0f));
+                    col = mix3(col, {1.0f, 0.96f, 0.97f}, (1.0f - sstep(0.35f, 1.0f, gloss_d)) * 0.46f);
 
-                // Crisp central parting line + softly lifted smile corners
-                const float md = std::fabs(v - mouth_y);
-                const float m_len = 1.0f - sstep(0.78f, 1.08f, std::fabs(mx));
-                const float m_thick = lerp_f(0.0085f, 0.0040f, std::fabs(mx));
-                const float m_line = (1.0f - sstep(m_thick - 0.0020f, m_thick + 0.0024f, md)) * m_len;
-                col = mix3(col, recipe.lip_color, m_line * 0.95f);
+                    // Crisp central parting line + softly lifted smile corners
+                    const float md = std::fabs(v - mouth_y);
+                    const float m_len = 1.0f - sstep(0.78f, 1.08f, std::fabs(mx));
+                    const float m_thick = lerp_f(0.0085f, 0.0040f, std::fabs(mx));
+                    const float m_line = (1.0f - sstep(m_thick - 0.0020f, m_thick + 0.0024f, md)) * m_len;
+                    col = mix3(col, recipe.lip_color, m_line * 0.95f);
+                }
             }
         }
 

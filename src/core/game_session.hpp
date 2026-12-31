@@ -423,6 +423,14 @@ struct SessionSnapshot {
     bool succubus_reply_active{false};
     float succubus_reply_timer{0.0f};
 
+    // Seven Deadly Sins Ghost Girls Urban Circuit Haunting State (indexed 0..6 = UrbanSinKind)
+    std::array<bool, kUrbanClueCount> sin_ghost_present{};
+    std::array<Vec3, kUrbanClueCount> sin_ghost_pos{};
+    std::array<float, kUrbanClueCount> sin_ghost_yaw{};
+    std::array<bool, kUrbanClueCount> sin_ghost_greeted{};
+    uint8_t active_sin_ghost_count{0};
+    HauntOverrideMode haunt_override{HauntOverrideMode::Auto};
+
     float dawn_mix{0.0f};            // [0..1] 1.0 during GameBeat::DawnAscension
     float dawn_elapsed_sec{0.0f};
     bool dawn_parabola_active{false};
@@ -1255,6 +1263,16 @@ public:
         return npr2d_override_;
     }
 
+    void set_debug_haunt_override(HauntOverrideMode mode) noexcept {
+        haunt_override_ = mode;
+        snap_.haunt_override = mode;
+        refresh_sin_haunts();
+    }
+
+    [[nodiscard]] HauntOverrideMode debug_haunt_override() const noexcept {
+        return haunt_override_;
+    }
+
     void reset_urban_clues() noexcept {
         save_.discovered_urban_clue_ids.clear();
         refresh_anomaly_state();
@@ -1976,8 +1994,12 @@ private:
             snap_.ceiling_urinal_flash = std::fmax(0.0f, snap_.ceiling_urinal_flash - dt * 0.85f);
         }
         // Step Probabilistic 2D-ization (Option A baseline + Option B reality-slip episodes)
+        const bool prev_slip = npr2d_.slip_active;
         npr2d_.step(dt, snap_.anomaly_level, snap_.anomaly_zone_prox, snap_.dawn_mix, npr2d_override_);
         sync_npr2d_snapshot();
+        if (prev_slip != npr2d_.slip_active && snap_.exterior_venue_kind == ExteriorVenueKind::UrbanCircuit) {
+            refresh_sin_haunts();
+        }
         if (snap_.lobby_door_jam_wiggle > 0.0f) {
             snap_.lobby_door_jam_wiggle = std::fmax(0.0f, snap_.lobby_door_jam_wiggle - dt * 2.2f);
         }
@@ -2887,7 +2909,7 @@ private:
             advance_hold_it_tension(dt, 0.036f * expo_pace, cues);
         }
 
-        // Update Succubus urban guide reply/facing timers & anomaly proximity
+        // Update Succubus urban guide reply/facing timers & 7 Seven Deadly Sins Ghost Girl encounters!
         if (snap_.succubus_present) {
             if (snap_.succubus_reply_active) {
                 snap_.succubus_reply_timer = std::fmax(0.0f, snap_.succubus_reply_timer - dt);
@@ -2899,9 +2921,55 @@ private:
                 const Vec3 to_p = snap_.player_pos - snap_.succubus_pos;
                 if (length_sq({to_p.x, 0.0f, to_p.z}) > 1e-4f) {
                     snap_.succubus_yaw = std::atan2(to_p.x, to_p.z);
+                    snap_.sin_ghost_yaw[static_cast<std::size_t>(UrbanSinKind::Lust)] = snap_.succubus_yaw;
                 }
             } else {
                 snap_.succubus_talking = false;
+            }
+        }
+        if (snap_.exterior_venue_kind == ExteriorVenueKind::UrbanCircuit && snap_.active_sin_ghost_count > 0u) {
+            const float trigger_r = snap_.in_vehicle ? 7.2f : 4.8f;
+            const float trigger_r2 = trigger_r * trigger_r;
+            for (std::size_t gi = 0; gi < kUrbanClueCount; ++gi) {
+                if (!snap_.sin_ghost_present[gi]) continue;
+                const Vec3 dp = snap_.player_pos - snap_.sin_ghost_pos[gi];
+                const float d2 = dp.x * dp.x + dp.z * dp.z;
+                if (d2 < 81.0f && d2 > 1e-4f && std::fabs(dp.y) < 6.0f) {
+                    // Subtle uncanny tracking: nearby ghost girls smoothly turn to watch the player!
+                    const float target_yaw = std::atan2(dp.x, dp.z);
+                    float diff = target_yaw - snap_.sin_ghost_yaw[gi];
+                    while (diff >  kPi) diff -= kTwoPi;
+                    while (diff < -kPi) diff += kTwoPi;
+                    snap_.sin_ghost_yaw[gi] += diff * clamp_val(dt * 3.5f, 0.0f, 1.0f);
+                    if (gi == static_cast<std::size_t>(UrbanSinKind::Lust)) {
+                        snap_.succubus_yaw = snap_.sin_ghost_yaw[gi];
+                    }
+                }
+                if (!snap_.sin_ghost_greeted[gi] && d2 <= trigger_r2 && std::fabs(dp.y) < 5.5f) {
+                    snap_.sin_ghost_greeted[gi] = true;
+                    const auto& haunt = urban_layout::kSinHauntSpots[gi];
+                    emit_banter(haunt.encounter_banter_key, true);
+                    // Subtle sin-themed atmospheric feedback (once per ghost per round)
+                    switch (haunt.sin) {
+                        case UrbanSinKind::Gluttony:
+                            if (snap_.ext_wild_drinks_count > 0u && !snap_.post_aim_phase) {
+                                snap_.hold_it_tension = std::fmin(0.95f, snap_.hold_it_tension + 0.035f);
+                            }
+                            cues.bunny_girl_chime = true;
+                            break;
+                        case UrbanSinKind::Sloth:
+                            snap_.hold_it_pause_remaining = std::fmax(snap_.hold_it_pause_remaining, 2.5f);
+                            cues.bunny_girl_chime = true;
+                            break;
+                        case UrbanSinKind::Wrath:
+                            snap_.screen_shake = std::fmax(snap_.screen_shake, 0.14f);
+                            cues.bunny_girl_chime = true;
+                            break;
+                        default:
+                            cues.bunny_girl_chime = true;
+                            break;
+                    }
+                }
             }
         }
 
@@ -4555,6 +4623,96 @@ private:
         snap_.npr_2d_override = npr2d_override_;
     }
 
+    void refresh_sin_haunts(bool reset_greetings = false) noexcept {
+        snap_.haunt_override = haunt_override_;
+        if (reset_greetings) {
+            snap_.sin_ghost_greeted.fill(false);
+        }
+        snap_.sin_ghost_present.fill(false);
+        snap_.active_sin_ghost_count = 0u;
+        snap_.succubus_present = false;
+
+        if (snap_.beat == GameBeat::DawnAscension ||
+            snap_.dawn_mix >= 0.05f ||
+            snap_.exterior_venue_kind != ExteriorVenueKind::UrbanCircuit ||
+            haunt_override_ == HauntOverrideMode::ForceNone) {
+            return;
+        }
+
+        const auto& fp = round_.floor_plan;
+        // Resolve canonical world positions for all 7 Seven Deadly Sins Ghost Girls
+        for (std::size_t i = 0; i < kUrbanClueCount; ++i) {
+            Vec3 loc = urban_layout::kSinHauntSpots[i].local_pos;
+            float yaw = urban_layout::kSinHauntSpots[i].yaw;
+            if (i == static_cast<std::size_t>(UrbanSinKind::Lust)) {
+                const std::size_t spot_idx = snap_.exit8_unlocked
+                    ? 2u
+                    : static_cast<std::size_t>((round_.round_index > 0u ? (round_.round_index - 1u) : 0u) %
+                                               urban_layout::kSuccubusSpots.size());
+                loc = urban_layout::kSuccubusSpots[spot_idx].local_pos;
+                yaw = urban_layout::kSuccubusSpots[spot_idx].yaw;
+            }
+            snap_.sin_ghost_pos[i] = fp.door_pose.to_world(loc);
+            if (!snap_.sin_ghost_greeted[i]) {
+                snap_.sin_ghost_yaw[i] = fp.door_pose.yaw + yaw;
+            }
+        }
+
+        if (haunt_override_ == HauntOverrideMode::ForceAll) {
+            snap_.sin_ghost_present.fill(true);
+            snap_.active_sin_ghost_count = static_cast<uint8_t>(kUrbanClueCount);
+        } else {
+            // Pure comedy baseline: zero ghost girls spawn below anomaly_level 0.25!
+            if (snap_.anomaly_level < 0.25f) return;
+
+            const bool slip_2d_boost = (npr2d_.slip_active && !npr2d_.slip_is_3d_flicker);
+            const bool round_2d_boost = npr2d_.round_2d_active;
+            int target_count = 0;
+            if (snap_.anomaly_level >= 0.80f) {
+                target_count = static_cast<int>(kUrbanClueCount); // All 7 haunting simultaneously at peak!
+            } else if (snap_.anomaly_level >= 0.60f) {
+                target_count = 4 + (round_2d_boost ? 1 : 0) + (slip_2d_boost ? 2 : 0);
+            } else if (snap_.anomaly_level >= 0.45f) {
+                target_count = 2 + (round_2d_boost ? 1 : 0) + (slip_2d_boost ? 1 : 0);
+            } else if (snap_.anomaly_level >= 0.35f) {
+                target_count = 1 + (round_2d_boost ? 1 : 0) + (slip_2d_boost ? 1 : 0);
+            } else if (slip_2d_boost) {
+                target_count = 1;
+            }
+            target_count = clamp_val(target_count, 0, static_cast<int>(kUrbanClueCount));
+            if (target_count <= 0) return;
+
+            // Deterministic round-seeded shuffle of the 7 sins (prioritizing Lust once anomaly_level >= 0.45!)
+            std::array<std::size_t, kUrbanClueCount> order = {0u, 1u, 2u, 3u, 4u, 5u, 6u};
+            Pcg32 hrng(splitmix64(round_.seed ^ (static_cast<uint64_t>(round_.round_index) * 0x517CC1B727220A95ULL) ^ 0x777514ULL),
+                       0x605717ULL);
+            for (std::size_t i = kUrbanClueCount - 1u; i > 0u; --i) {
+                const std::size_t j = static_cast<std::size_t>(hrng.next_u32() % static_cast<uint32_t>(i + 1u));
+                std::swap(order[i], order[j]);
+            }
+            if (snap_.anomaly_level >= 0.45f) {
+                for (std::size_t i = 0; i < kUrbanClueCount; ++i) {
+                    if (order[i] == static_cast<std::size_t>(UrbanSinKind::Lust)) {
+                        std::swap(order[0], order[i]);
+                        break;
+                    }
+                }
+            }
+            for (int k = 0; k < target_count; ++k) {
+                snap_.sin_ghost_present[order[static_cast<std::size_t>(k)]] = true;
+            }
+            snap_.active_sin_ghost_count = static_cast<uint8_t>(target_count);
+        }
+
+        // Sync legacy Lust (Lilith) interaction hooks 1:1 with sin slot 6
+        constexpr std::size_t kLustIdx = static_cast<std::size_t>(UrbanSinKind::Lust);
+        snap_.succubus_present = snap_.sin_ghost_present[kLustIdx];
+        if (snap_.succubus_present) {
+            snap_.succubus_pos = snap_.sin_ghost_pos[kLustIdx];
+            snap_.succubus_yaw = snap_.sin_ghost_yaw[kLustIdx];
+        }
+    }
+
     void refresh_anomaly_state(bool roll_round_2d = false) noexcept {
         const float nat = compute_natural_anomaly_level(save_);
         snap_.anomaly_level = (debug_anomaly_override_ >= 0.0f) ? debug_anomaly_override_ : nat;
@@ -4569,19 +4727,7 @@ private:
         sync_npr2d_snapshot();
         if (snap_.beat != GameBeat::DawnAscension) {
             snap_.dawn_mix = 0.0f;
-            if (snap_.exterior_venue_kind == ExteriorVenueKind::UrbanCircuit && snap_.anomaly_level >= 0.45f) {
-                const auto& fp = round_.floor_plan;
-                const std::size_t spot_idx = snap_.exit8_unlocked
-                    ? 2u
-                    : static_cast<std::size_t>((round_.round_index > 0u ? (round_.round_index - 1u) : 0u) %
-                                               urban_layout::kSuccubusSpots.size());
-                const auto& spot = urban_layout::kSuccubusSpots[spot_idx];
-                snap_.succubus_present = true;
-                snap_.succubus_pos = fp.door_pose.to_world(spot.local_pos);
-                snap_.succubus_yaw = fp.door_pose.yaw + spot.yaw;
-            } else {
-                snap_.succubus_present = false;
-            }
+            refresh_sin_haunts(roll_round_2d);
         }
     }
 
@@ -4862,6 +5008,7 @@ private:
     float debug_anomaly_override_{-1.0f};
     Probabilistic2dController npr2d_{};
     Npr2dOverrideMode npr2d_override_{Npr2dOverrideMode::Auto};
+    HauntOverrideMode haunt_override_{HauntOverrideMode::Auto};
     float succubus_talking_timer_{0.0f};
     float radio_timer_{0.0f};
     bool school_npc_replied_this_round_{false};

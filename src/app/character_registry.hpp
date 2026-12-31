@@ -278,7 +278,7 @@ inline constexpr std::array<CharacterParamDef, 5> kWrathCustomParams = {{
 
 inline constexpr std::array<CharacterParamDef, 14> kSlothCustomParams = {{
     {"collar_width",      "Collar Width",       "White Sleep Dress",       0.00f,  1.00f,  0.02f,  0.55f,  "",  CharacterParamKind::Float},
-    {"collar_depth",      "Collar Scoop Depth", "White Sleep Dress",       0.00f,  1.00f,  0.02f,  0.45f,  "",  CharacterParamKind::Float},
+    {"collar_depth",      "Collar Scoop Depth", "White Sleep Dress",       0.00f,  1.00f,  0.02f,  0.64f,  "",  CharacterParamKind::Float},
     {"shoulder_slip",     "Off-Shoulder Slip",  "White Sleep Dress",      -1.00f,  1.00f,  0.02f,  0.00f,  "",  CharacterParamKind::Float},
     {"dress_looseness",   "Dress Looseness",    "White Sleep Dress",       0.00f,  1.00f,  0.02f,  0.60f,  "",  CharacterParamKind::Float},
     {"dress_length",      "Dress Length",       "White Sleep Dress",       0.42f,  1.15f,  0.01f,  0.78f,  "m", CharacterParamKind::Float},

@@ -710,15 +710,17 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
     REQUIRE(sloth != nullptr);
     CHECK(sloth->custom_params.size() == 14u);
 
-    // 1. Verify all 14 intuitive Sloth live controls exist in Studio schema JSON (including Bool cardigan_visible)
+    // 1. Verify all 14 intuitive Sloth live controls exist in Studio schema JSON (including Bool cardigan_visible & collar_depth = 0.64)
     {
         const auto schema = CharacterRegistry::custom_schema_json(*sloth);
         std::set<std::string> keys;
         std::string card_vis_kind;
+        float collar_depth_default = -1.0f;
         for (const auto& item : schema) {
             const std::string k = item["key"].get<std::string>();
             keys.insert(k);
             if (k == "cardigan_visible") card_vis_kind = item["kind"].get<std::string>();
+            if (k == "collar_depth") collar_depth_default = item["default_val"].get<float>();
         }
         const std::array<const char*, 14> kExpected = {{
             "collar_width", "collar_depth", "shoulder_slip",
@@ -732,6 +734,8 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
         }
         CHECK(missing == 0u);
         CHECK(card_vis_kind == "bool");
+        CHECK(collar_depth_default == doctest::Approx(0.64f));
+        CHECK(sin_sloth::SlothCustomParams{}.collar_depth == doctest::Approx(0.64f));
     }
 
     const bunny_sdf::CharacterGeomParams gp = sloth->default_geom;
@@ -751,7 +755,7 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
         const auto st_a = sin_sloth::detail::solve_sloth_sleep_dress_cloth(gp, arms, cp, sim_a, topo_a, col_a, true);
         const auto st_b = sin_sloth::detail::solve_sloth_sleep_dress_cloth(gp, arms, cp, sim_b, topo_b, col_b, true);
 
-        REQUIRE(st_a.particle_count > 650u);
+        REQUIRE(st_a.particle_count > 500u);
         REQUIRE(sim_a.pos.size() == sim_b.pos.size());
         CHECK(st_a.min_sdf_after_solve >= 0.0045f);
         CHECK(st_b.min_sdf_after_solve == st_a.min_sdf_after_solve);
@@ -777,11 +781,13 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
         CHECK(bad_verts == 0u);
 
         // Layer 2 outer cardigan strictly clears Layer 1 solved inner sleep dress & body SDF with finite normals!
-        const auto dress_env = sin_sloth::detail::DressLayerEnvelope::build(sim_a, topo_a, gp, arms, true);
+        const auto dress_env = sin_sloth::detail::DressLayerEnvelope::build(sim_a, topo_a, gp, true);
         const auto cm = sin_sloth::detail::build_layered_cardigan_mesh(gp, arms, col_a, dress_env, cp);
         REQUIRE(cm.pos.size() > 800u);
         float min_layer_clearance = 1e6f;
         float min_card_body_sdf   = 1e6f;
+        float min_shoulder_mid_sdf = 1e6f;
+        float max_collar_y        = -1e6f;
         std::size_t card_bad = 0u;
         for (std::size_t i = 0; i < cm.pos.size(); ++i) {
             const gp::Vec3 p = cm.pos[i];
@@ -802,9 +808,52 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
                 min_layer_clearance = std::fmin(min_layer_clearance, (r_xy - 0.0024f) - r_dr);
             }
         }
+        // Check low-profile shawl neckline height & shoulder-cap quad centroids (zero shoulder skin dots!)
+        for (int iu = 0; iu <= sin_sloth::detail::CardiganMesh::kCU; ++iu) {
+            max_collar_y = std::fmax(max_collar_y, cm.pos[cm.bvid(iu, 0)].y);
+        }
+        for (int iv = 0; iv < sin_sloth::detail::CardiganMesh::kArmV0; ++iv) {
+            for (int iu = 0; iu < sin_sloth::detail::CardiganMesh::kCU; ++iu) {
+                const gp::Vec3 mid = (cm.pos[cm.bvid(iu, iv)] + cm.pos[cm.bvid(iu + 1, iv)] +
+                                      cm.pos[cm.bvid(iu, iv + 1)] + cm.pos[cm.bvid(iu + 1, iv + 1)]) * 0.25f;
+                min_shoulder_mid_sdf = std::fmin(min_shoulder_mid_sdf, col_a.eval_sdf(mid));
+            }
+        }
+        // Smooth sleeve-radius invariant across consecutive cardigan sleeve rings (zero mushroom cap bulge!)
+        float min_sleeve_r = 1e6f, max_sleeve_r = 0.0f;
+        float max_ring_jump_all = 0.0f, max_ring_jump_tube = 0.0f;
+        for (int side = 0; side < 2; ++side) {
+            std::array<float, sin_sloth::detail::CardiganMesh::kSleeveRings + 1> ring_r{};
+            for (int r = 0; r <= sin_sloth::detail::CardiganMesh::kSleeveRings; ++r) {
+                gp::Vec3 c{0.0f, 0.0f, 0.0f};
+                for (int s = 0; s < sin_sloth::detail::CardiganMesh::kArmPerim; ++s) {
+                    c = c + cm.pos[cm.sleeve_vid[side][r][s]];
+                }
+                c = c * (1.0f / static_cast<float>(sin_sloth::detail::CardiganMesh::kArmPerim));
+                float mean_r = 0.0f;
+                for (int s = 0; s < sin_sloth::detail::CardiganMesh::kArmPerim; ++s) {
+                    mean_r += gp::length(cm.pos[cm.sleeve_vid[side][r][s]] - c);
+                }
+                mean_r /= static_cast<float>(sin_sloth::detail::CardiganMesh::kArmPerim);
+                ring_r[r] = mean_r;
+                min_sleeve_r = std::fmin(min_sleeve_r, mean_r);
+                max_sleeve_r = std::fmax(max_sleeve_r, mean_r);
+            }
+            for (int r = 0; r < sin_sloth::detail::CardiganMesh::kSleeveRings; ++r) {
+                const float dr = std::fabs(ring_r[r + 1] - ring_r[r]);
+                max_ring_jump_all = std::fmax(max_ring_jump_all, dr);
+                if (r >= 1) max_ring_jump_tube = std::fmax(max_ring_jump_tube, dr);
+            }
+        }
         CHECK(card_bad == 0u);
         CHECK(min_card_body_sdf >= 0.008f);
+        CHECK(min_shoulder_mid_sdf >= 0.006f);
+        CHECK(max_collar_y <= 1.372f);
         CHECK(min_layer_clearance >= 0.006f);
+        CHECK(min_sleeve_r >= 0.042f);
+        CHECK(max_sleeve_r <= 0.105f);
+        CHECK(max_ring_jump_all <= 0.022f);
+        CHECK(max_ring_jump_tube <= 0.015f);
     }
 
     // 3. Independent neckline responsiveness (`collar_width` widens horizontally; `collar_depth` deepens front scoop)
@@ -874,7 +923,7 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
             }
         }
 
-        const auto env = sin_sloth::detail::DressLayerEnvelope::build(sim, topo, gp, arms, true);
+        const auto env = sin_sloth::detail::DressLayerEnvelope::build(sim, topo, gp, true);
         const auto cm  = sin_sloth::detail::build_layered_cardigan_mesh(gp, arms, col, env, cp);
         for (std::size_t i = 0; i < cm.pos.size(); ++i) {
             const gp::Vec3 p = cm.pos[i];

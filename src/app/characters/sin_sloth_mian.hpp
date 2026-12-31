@@ -16,9 +16,9 @@
 namespace gp::app::sin_sloth {
 
 struct SlothCustomParams {
-    // Layer 1 — Inner Slouchy White Round-Neck Sleep Dress (`cloth_drape.hpp`)
+    // Layer 1 — Inner Slouchy Sleeveless White Round-Neck Sleep Dress (`cloth_drape.hpp`)
     float collar_width{0.55f};      // Narrow crew -> wide slouchy/off-shoulder round neck [0.00 .. 1.00]
-    float collar_depth{0.45f};      // High round neckline -> deep relaxed low scoop       [0.00 .. 1.00]
+    float collar_depth{0.64f};      // High round neckline -> deep relaxed low scoop       [0.00 .. 1.00]
     float shoulder_slip{0.00f};     // Lazy off-one-shoulder tilt (left or right)          [-1.00 .. 1.00]
     float dress_looseness{0.60f};   // Soft relaxed hang -> ultra-baggy loungewear         [0.00 .. 1.00]
     float dress_length{0.78f};      // Sleep dress drop length from shoulder (m)           [0.42 .. 1.15]
@@ -101,10 +101,10 @@ inline constexpr Vec4 kHairTip{0.275f, 0.335f, 0.455f, 1.0f};
 }
 
 // =============================================================================
-// Layer 1 Topology: Slouchy White Round-Neck Sleep Dress (XPBD Gravity Draped)
-//   Continuous torso + relaxed short dropped-shoulder cap sleeves so the dress
-//   reads as cozy solo sleepwear when the cardigan is off, and tucks cleanly
-//   inside the cardigan's oversized sleeves when the cardigan is on!
+// Layer 1 Topology: Sleeveless Slouchy White Round-Neck Sleep Dress (XPBD)
+//   Continuous torso with clean sleeveless armhole cutouts finished with a
+//   soft rolled cotton binding framing the upper arm/underarm (zero sleeves,
+//   zero arm twisting/clipping).
 // =============================================================================
 struct SleepDressTopology {
     static constexpr int kU = 32;              // Circumferential columns (8=left, 16=front, 24=right, 0=back)
@@ -112,19 +112,18 @@ struct SleepDressTopology {
     static constexpr int kLeftU  = kU / 4;     // 8  (-pi/2)
     static constexpr int kFrontU = kU / 2;     // 16 (0)
     static constexpr int kRightU = (3 * kU) / 4; // 24 (+pi/2)
-    static constexpr int kArmV0 = 2;           // Armhole top row (dropped shoulder)
+    static constexpr int kArmV0 = 1;           // Armhole top row (outer shoulder strap edge)
     static constexpr int kArmV1 = 5;           // Armhole bottom row (relaxed underarm)
     static constexpr int kArmLeftU0  = kLeftU - 2;  // [6..10]
     static constexpr int kArmLeftU1  = kLeftU + 2;
     static constexpr int kArmRightU0 = kRightU - 2; // [22..26]
     static constexpr int kArmRightU1 = kRightU + 2;
-    static constexpr int kArmPerim = 14;       // 2*(4+3) rectangular armhole loop perimeter
-    static constexpr int kSleeveRings = 5;     // Relaxed short sleep-dress sleeves ending above elbow
+    static constexpr int kArmPerim = 16;       // 2*((u1-u0) + (v1-v0)) = 2*(4+4) sleeveless armhole perimeter
 
     static constexpr uint32_t kInvalid = 0xFFFFFFFFu;
 
     std::array<uint32_t, static_cast<std::size_t>((kV + 1) * kU)> torso_vid{};
-    std::array<std::array<std::array<uint32_t, kArmPerim>, kSleeveRings + 1>, 2> sleeve_vid{};
+    std::array<std::array<uint32_t, kArmPerim>, 2> armhole_vid{};
     std::vector<float> fold_phase{};
     std::vector<uint8_t> is_trim{};
 
@@ -140,6 +139,15 @@ struct SleepDressTopology {
         const bool in_l = (iu >= kArmLeftU0  && iu < kArmLeftU1);
         const bool in_r = (iu >= kArmRightU0 && iu < kArmRightU1);
         return in_v && (in_l || in_r);
+    }
+
+    [[nodiscard]] static constexpr bool is_armhole_perim_vert(int iu, int iv) noexcept {
+        if (iv < kArmV0 || iv > kArmV1) return false;
+        const bool on_l_box = (iu >= kArmLeftU0 && iu <= kArmLeftU1) &&
+            (iv == kArmV0 || iv == kArmV1 || iu == kArmLeftU0 || iu == kArmLeftU1);
+        const bool on_r_box = (iu >= kArmRightU0 && iu <= kArmRightU1) &&
+            (iv == kArmV0 || iv == kArmV1 || iu == kArmRightU0 || iu == kArmRightU1);
+        return on_l_box || on_r_box;
     }
 
     [[nodiscard]] uint32_t& tvid(int iu, int iv) noexcept {
@@ -213,17 +221,18 @@ inline cloth_drape::ClothSolveStats solve_sloth_sleep_dress_cloth(
     collider = build_sloth_cloth_collider(gp, arms);
 
     sim = cloth_drape::ClothMeshSim{};
-    sim.reserve(850u, 4400u, 1500u);
+    sim.reserve(640u, 3600u, 1200u);
     topo.torso_vid.fill(SleepDressTopology::kInvalid);
     topo.fold_phase.clear();
     topo.is_trim.clear();
-    topo.fold_phase.reserve(850u);
-    topo.is_trim.reserve(850u);
+    topo.fold_phase.reserve(640u);
+    topo.is_trim.reserve(640u);
 
     const float sx_neck = bunny_sdf::spine_x_for(1.36f, gp);
     const float sw = gp.body.shoulder_width_scale;
     const float y_hem_target = clamp_val(1.345f - dlen, 0.120f, 0.960f);
-    const float y_armpit_ref = std::fmin(1.152f, lerp_f(1.310f, y_hem_target, 0.44f));
+    // True anatomical relaxed underarm line (~1.168 m) so sleeveless armholes stay cleanly around upper arm/underarm!
+    const float y_armpit_ref = std::fmax(y_hem_target + 0.12f, 1.168f);
 
     // Precompute bust/hip envelope ONCE per column so cloth hangs freely (ZERO waist vacuum-sucking!)
     std::array<float, SleepDressTopology::kU> col_theta{};
@@ -321,11 +330,13 @@ inline cloth_drape::ClothSolveStats solve_sloth_sleep_dress_cloth(
             const uint32_t vid = sim.add_particle(p, 1.0f, is_collar_v);
             topo.tvid(iu, iv) = vid;
             topo.fold_phase.push_back(static_cast<float>(iu) / static_cast<float>(SleepDressTopology::kU));
-            topo.is_trim.push_back((iv == 0 || iv == SleepDressTopology::kV) ? 1u : 0u);
+            const bool is_edge_trim = (iv == 0 || iv == SleepDressTopology::kV ||
+                                       SleepDressTopology::is_armhole_perim_vert(iu, iv));
+            topo.is_trim.push_back(is_edge_trim ? 1u : 0u);
         }
     }
 
-    // 2. Graft soft short dropped-shoulder cap sleeves (tuck cleanly inside outer cardigan sleeves!)
+    // 2. Record clean sleeveless armhole perimeter loops (NO short sleeves!)
     for (int side = 0; side < 2; ++side) {
         const int u0 = (side == 0) ? SleepDressTopology::kArmLeftU0  : SleepDressTopology::kArmRightU0;
         const int u1 = (side == 0) ? SleepDressTopology::kArmLeftU1  : SleepDressTopology::kArmRightU1;
@@ -333,62 +344,17 @@ inline cloth_drape::ClothSolveStats solve_sloth_sleep_dress_cloth(
         const int v1 = SleepDressTopology::kArmV1;
 
         int idx = 0;
-        for (int iu = u0; iu < u1; ++iu) topo.sleeve_vid[side][0][idx++] = topo.tvid(iu, v0);
-        for (int iv = v0; iv < v1; ++iv) topo.sleeve_vid[side][0][idx++] = topo.tvid(u1, iv);
-        for (int iu = u1; iu > u0; --iu) topo.sleeve_vid[side][0][idx++] = topo.tvid(iu, v1);
-        for (int iv = v1; iv > v0; --iv) topo.sleeve_vid[side][0][idx++] = topo.tvid(u0, iv);
-
-        const auto& ch = arms[side];
-        Vec3 c0{0.0f, 0.0f, 0.0f};
-        for (int s = 0; s < SleepDressTopology::kArmPerim; ++s) {
-            c0 = c0 + sim.pos[topo.sleeve_vid[side][0][s]];
-        }
-        c0 = c0 * (1.0f / static_cast<float>(SleepDressTopology::kArmPerim));
-
-        const Vec3 t0 = normalize_safe(ch.centers[3] - c0, {side == 0 ? -0.45f : 0.45f, -0.89f, 0.0f});
-        const Vec3 fu0 = normalize_safe(ch.fu[2] - t0 * dot(ch.fu[2], t0), ch.fu[2]);
-        const Vec3 fv0 = normalize_safe(cross(t0, fu0), ch.fv[2]);
-
-        std::array<float, SleepDressTopology::kArmPerim> seg_ang{};
-        for (int s = 0; s < SleepDressTopology::kArmPerim; ++s) {
-            Vec3 rel = sim.pos[topo.sleeve_vid[side][0][s]] - c0;
-            rel = rel - t0 * dot(rel, t0);
-            seg_ang[s] = std::atan2(dot(rel, fv0), dot(rel, fu0));
-        }
-
-        for (int r = 1; r <= SleepDressTopology::kSleeveRings; ++r) {
-            const float rt = static_cast<float>(r) / static_cast<float>(SleepDressTopology::kSleeveRings);
-            // Short relaxed sleepwear sleeve reaching upper-mid arm (~13 cm down from shoulder)
-            const float u_arm = lerp_f(0.11f, 0.40f, rt);
-            const float rf = u_arm * static_cast<float>(ArmChain::kRings);
-            const int r_lo = std::min(ArmChain::kRings - 1, static_cast<int>(std::floor(rf)));
-            const float frac = rf - static_cast<float>(r_lo);
-            const Vec3 center = lerp_v3(ch.centers[r_lo], ch.centers[r_lo + 1], frac);
-            const float arm_r = lerp_f(ch.rads[r_lo], ch.rads[r_lo + 1], frac);
-            const Vec3 fu     = normalize_safe(lerp_v3(ch.fu[r_lo], ch.fu[r_lo + 1], frac), ch.fu[r_lo]);
-            const Vec3 fv     = normalize_safe(lerp_v3(ch.fv[r_lo], ch.fv[r_lo + 1], frac), ch.fv[r_lo]);
-
-            // Soft relaxed short sleeve: airy enough to drape nicely solo, compact enough for cardigan sleeves!
-            const float sr = arm_r + lerp_f(0.015f, 0.022f, rt) * (0.76f + 0.30f * dloose);
-
-            for (int s = 0; s < SleepDressTopology::kArmPerim; ++s) {
-                const float ang = seg_ang[s];
-                const Vec3 nrm = normalize_safe(fu * std::cos(ang) + fv * std::sin(ang), fu);
-                const Vec3 p = center + nrm * sr;
-
-                const uint32_t vid = sim.add_particle(p, 1.0f, false);
-                topo.sleeve_vid[side][r][s] = vid;
-                topo.fold_phase.push_back(static_cast<float>(s) / static_cast<float>(SleepDressTopology::kArmPerim));
-                topo.is_trim.push_back((r == SleepDressTopology::kSleeveRings) ? 1u : 0u);
-            }
-        }
+        for (int iu = u0; iu < u1; ++iu) topo.armhole_vid[side][idx++] = topo.tvid(iu, v0);
+        for (int iv = v0; iv < v1; ++iv) topo.armhole_vid[side][idx++] = topo.tvid(u1, iv);
+        for (int iu = u1; iu > u0; --iu) topo.armhole_vid[side][idx++] = topo.tvid(iu, v1);
+        for (int iv = v1; iv > v0; --iv) topo.armhole_vid[side][idx++] = topo.tvid(u0, iv);
     }
 
     // 3. Emit triangles & XPBD stretch / shear / soft cotton bending constraints
     static constexpr float kCompWarp   = 1.4e-5f;
     static constexpr float kCompWeft   = 5.5e-5f;
     static constexpr float kCompCollar = 9.0e-6f;
-    static constexpr float kCompHem    = 2.6e-5f;
+    static constexpr float kCompHem    = 2.4e-5f;
     static constexpr float kCompShear  = 2.6e-4f;
     static constexpr float kCompBend   = 2.0e-3f; // Softer lightweight cotton drape than heavy knit!
 
@@ -442,33 +408,19 @@ inline cloth_drape::ClothSolveStats solve_sloth_sleep_dress_cloth(
             }
         }
     }
+    // Gentle perimeter binding & curvature-smoothing constraints around each sleeveless armhole cutout
     for (int side = 0; side < 2; ++side) {
-        for (int r = 0; r < SleepDressTopology::kSleeveRings; ++r) {
-            for (int s = 0; s < SleepDressTopology::kArmPerim; ++s) {
-                const int sn = (s + 1) % SleepDressTopology::kArmPerim;
-                const uint32_t a = topo.sleeve_vid[side][r][s];
-                const uint32_t b = topo.sleeve_vid[side][r][sn];
-                const uint32_t c = topo.sleeve_vid[side][r + 1][s];
-                const uint32_t d = topo.sleeve_vid[side][r + 1][sn];
-
-                sim.add_tri(a, c, d);
-                sim.add_tri(a, d, b);
-
-                sim.add_constraint(a, c, kCompWarp * 1.2f, 1.0f);
-                sim.add_constraint(a, d, kCompShear, 1.0f);
-                sim.add_constraint(b, c, kCompShear, 1.0f);
+        for (int s = 0; s < SleepDressTopology::kArmPerim; ++s) {
+            const int sn = (s + 1) % SleepDressTopology::kArmPerim;
+            const int s2 = (s + 2) % SleepDressTopology::kArmPerim;
+            const uint32_t a = topo.armhole_vid[side][s];
+            const uint32_t b = topo.armhole_vid[side][sn];
+            const uint32_t c = topo.armhole_vid[side][s2];
+            if (a != SleepDressTopology::kInvalid && b != SleepDressTopology::kInvalid) {
+                sim.add_constraint(a, b, kCompHem, 0.985f);
             }
-        }
-        for (int r = 1; r <= SleepDressTopology::kSleeveRings; ++r) {
-            const float comp = (r == SleepDressTopology::kSleeveRings) ? kCompHem : kCompWeft;
-            for (int s = 0; s < SleepDressTopology::kArmPerim; ++s) {
-                const int sn = (s + 1) % SleepDressTopology::kArmPerim;
-                const int s2 = (s + 2) % SleepDressTopology::kArmPerim;
-                sim.add_constraint(topo.sleeve_vid[side][r][s], topo.sleeve_vid[side][r][sn], comp, 1.0f);
-                sim.add_constraint(topo.sleeve_vid[side][r][s], topo.sleeve_vid[side][r][s2], kCompBend, 1.0f);
-                if (r + 2 <= SleepDressTopology::kSleeveRings) {
-                    sim.add_constraint(topo.sleeve_vid[side][r][s], topo.sleeve_vid[side][r + 2][s], kCompBend, 1.0f);
-                }
+            if (a != SleepDressTopology::kInvalid && c != SleepDressTopology::kInvalid) {
+                sim.add_constraint(a, c, kCompBend * 0.75f, 1.0f);
             }
         }
     }
@@ -491,19 +443,16 @@ inline cloth_drape::ClothSolveStats solve_sloth_sleep_dress_cloth(
 
 // =============================================================================
 // Solved Inner-Dress Spatial Envelope (Guarantees Zero Inter-Cloth Clipping!)
-//   Captures the exact solved outer surface of Layer 1 (torso + collar + short
-//   sleeves) so Layer 2 (outer cardigan) wraps cleanly outside it across ALL
-//   slider combinations!
+//   Captures the exact solved outer torso surface of Layer 1 (sleeveless dress)
+//   so Layer 2 (outer cardigan) wraps cleanly outside it across ALL sliders!
 // =============================================================================
 struct DressLayerEnvelope {
     static constexpr int kY = 32;
     static constexpr int kA = 36;
-    static constexpr int kArmBins = 16;
     static constexpr float kYMin = 0.08f;
     static constexpr float kYMax = 1.44f;
 
     std::array<float, kY * kA> torso_r{};
-    std::array<std::array<float, kArmBins>, 2> arm_r{};
     float min_dress_y{1.44f};
     float max_dress_y{0.08f};
     bool has_dress{false};
@@ -522,12 +471,10 @@ struct DressLayerEnvelope {
         const cloth_drape::ClothMeshSim& sim,
         const SleepDressTopology& topo,
         const bunny_sdf::CharacterGeomParams& gp,
-        const std::array<ArmChain, 2>& arms,
         bool dress_visible)
     {
         DressLayerEnvelope env{};
         env.torso_r.fill(0.0f);
-        for (int s = 0; s < 2; ++s) env.arm_r[s].fill(0.0f);
         env.has_dress = dress_visible;
         if (!dress_visible) return env;
 
@@ -557,7 +504,7 @@ struct DressLayerEnvelope {
             }
         };
 
-        // 1. Splat all solved torso + collar particles (+outer thickness & rolled collar trim pad)
+        // Splat all solved sleeveless torso + collar particles (+outer thickness & rolled collar trim pad)
         for (int iv = 0; iv <= SleepDressTopology::kV; ++iv) {
             const float pad = (iv == 0) ? 0.0052f : 0.0028f;
             for (int iu = 0; iu < SleepDressTopology::kU; ++iu) {
@@ -578,27 +525,6 @@ struct DressLayerEnvelope {
                        (iu >= SleepDressTopology::kArmRightU0 && iu < SleepDressTopology::kArmRightU1))))
                 {
                     splat_torso(lerp_v3(sim.pos[vid], sim.pos[vrt], 0.5f), pad);
-                }
-            }
-        }
-
-        // 2. Capture exact radial extent of Layer 1's short sleeves along each arm chain
-        for (int side = 0; side < 2; ++side) {
-            const auto& ch = arms[side];
-            for (int r = 0; r <= SleepDressTopology::kSleeveRings; ++r) {
-                const float u_arm = lerp_f(0.06f, 0.42f, static_cast<float>(r) / static_cast<float>(SleepDressTopology::kSleeveRings));
-                const float rf = u_arm * static_cast<float>(ArmChain::kRings);
-                const int r_lo = std::min(ArmChain::kRings - 1, static_cast<int>(std::floor(rf)));
-                const Vec3 ac = lerp_v3(ch.centers[r_lo], ch.centers[r_lo + 1], rf - static_cast<float>(r_lo));
-                float max_sr = 0.0f;
-                for (int s = 0; s < SleepDressTopology::kArmPerim; ++s) {
-                    const Vec3 p = sim.pos[topo.sleeve_vid[side][r][s]];
-                    max_sr = std::fmax(max_sr, length(p - ac) + 0.0035f);
-                }
-                const int bin = clamp_val(static_cast<int>(std::floor(u_arm * static_cast<float>(kArmBins))), 0, kArmBins - 1);
-                for (int db = -1; db <= 1; ++db) {
-                    const int b = clamp_val(bin + db, 0, kArmBins - 1);
-                    env.arm_r[side][b] = std::fmax(env.arm_r[side][b], max_sr);
                 }
             }
         }
@@ -625,12 +551,6 @@ struct DressLayerEnvelope {
         const float r_max   = std::fmax(std::fmax(r00, r10), std::fmax(r01, r11));
         // Blend strongly toward local max so cardigan clears peaks smoothly with zero sharp facets
         return lerp_f(r_bilin, r_max, 0.65f);
-    }
-
-    [[nodiscard]] float sample_arm_outer_r(int side, float u_arm) const noexcept {
-        if (!has_dress || u_arm > 0.50f) return 0.0f;
-        const int bin = clamp_val(static_cast<int>(std::floor(clamp_val(u_arm, 0.0f, 0.999f) * static_cast<float>(kArmBins))), 0, kArmBins - 1);
-        return arm_r[side][bin];
     }
 };
 
@@ -694,7 +614,7 @@ inline void emit_physics_draped_sleep_dress(
         }
     }
 
-    // Slender rolled cotton neckline & short-sleeve bindings
+    // Slender rolled cotton neckline & sleeveless armhole bindings
     auto emit_binding_loop = [&](const std::vector<Vec3>& loop, float rad) {
         if (loop.size() < 4u) return;
         std::vector<Vec3> closed = loop;
@@ -712,12 +632,13 @@ inline void emit_physics_draped_sleep_dress(
         emit_binding_loop(collar_loop, 0.0038f);
     }
     for (int side = 0; side < 2; ++side) {
-        std::vector<Vec3> cuff_loop;
-        cuff_loop.reserve(SleepDressTopology::kArmPerim);
+        std::vector<Vec3> armhole_loop;
+        armhole_loop.reserve(SleepDressTopology::kArmPerim);
         for (int s = 0; s < SleepDressTopology::kArmPerim; ++s) {
-            cuff_loop.push_back(sim.pos[topo.sleeve_vid[side][SleepDressTopology::kSleeveRings][s]]);
+            const uint32_t vid = topo.armhole_vid[side][s];
+            armhole_loop.push_back(sim.pos[vid] + sim.normals[vid] * 0.0006f);
         }
-        emit_binding_loop(cuff_loop, 0.0032f);
+        emit_binding_loop(armhole_loop, 0.0028f);
     }
 
     // Delicate scalloped white lace bottom hem attached smoothly along solved dress bottom ring!
@@ -820,9 +741,9 @@ inline void emit_physics_draped_sleep_dress(
 // =============================================================================
 struct CardiganMesh {
     static constexpr int kCU = 36;        // Columns: 0=right placket .. 9=R-arm .. 18=back .. 27=L-arm .. 36=left placket
-    static constexpr int kCV = 20;        // Vertical rows: 0=closed shawl collar/shoulder .. kCV=trailing hem
-    static constexpr int kArmV0 = 2;      // Dropped shoulder armhole top
-    static constexpr int kArmV1 = 5;      // Oversized armhole bottom
+    static constexpr int kCV = 21;        // Vertical rows: 0=low-profile shawl collar .. kCV=trailing hem
+    static constexpr int kArmV0 = 3;      // Dropped shoulder armhole top (3 smooth rows arch over deltoid dome!)
+    static constexpr int kArmV1 = 6;      // Oversized armhole bottom
     static constexpr int kRightArmU0 = 7; // [7..11] centered on +pi/2 (right arm)
     static constexpr int kRightArmU1 = 11;
     static constexpr int kLeftArmU0  = 25;// [25..29] centered on 3*pi/2 (left arm)
@@ -981,16 +902,18 @@ struct CardiganMesh {
             const float back_w = 0.5f * (1.0f - ct); // 0=front, 1=back
             const float side_w = std::fabs(st);
 
-            // Top closed shawl-collar / shoulder curve (ZERO shoulder-strap holes!):
-            // Hugs high at back neck (~1.384 m), drapes smoothly over collarbones & trapezius (~1.356 m),
-            // and opens naturally down the chest plackets!
-            const float y_collar = lerp_f(1.348f, 1.384f, back_w) - 0.022f * side_w * (1.0f - 0.35f * back_w);
-            const float y_arm_bot = 1.132f;
+            // Soft, relaxed, low-profile shawl collar & dropped-shoulder drape (closer to original `96a30e6` robe):
+            //   back nape ~1.354 m, shoulder crest ~1.348 m, front shawl start ~1.326 m (ZERO stiff stand-up funnel!)
+            const float y_collar = lerp_f(1.326f, 1.354f, back_w) + 0.008f * side_w * (1.0f - 0.25f * back_w);
+            const float y_arm_bot = 1.138f;
             const float drop = lerp_f(front_drop, back_drop, back_w);
-            const float y_hem = std::fmax(0.018f, 1.345f - drop);
+            const float y_hem = std::fmax(0.018f, 1.342f - drop);
 
+            // Convex quarter-arc over the deltoid shoulder cap (`iv = 0..kArmV0`):
+            //   stays high while sweeping outward over the shoulder dome so ZERO shoulder skin spots poke through!
+            const float y_yoke_t = lerp_f(v_yoke, v_yoke * v_yoke, 0.62f * side_w);
             const float y = (iv <= CardiganMesh::kArmV1)
-                ? lerp_f(y_collar, y_arm_bot, v_yoke)
+                ? lerp_f(y_collar, y_arm_bot, y_yoke_t)
                 : lerp_f(y_arm_bot, y_hem, v_body);
 
             const float sx = bunny_sdf::spine_x_for(y, gp);
@@ -1002,17 +925,20 @@ struct CardiganMesh {
             const float r_cur  = sample_torso_r(th, y, gp);
             const float r_env  = std::fmax(r_bust, r_hip);
 
-            // Smooth shawl-collar neck radius at iv == 0 blending rapidly into oversized shoulder/torso drape
+            // Smooth low-profile shawl collar radius sweeping rapidly outward over the convex deltoid dome
             const float r_collar_base = std::fmax(
-                sample_torso_r(th, y_collar, gp) + 0.016f,
-                lerp_f(0.088f, 0.148f * sw, side_w));
+                sample_torso_r(th, y_collar, gp) + 0.018f,
+                lerp_f(0.088f, 0.136f * sw, side_w));
             const float oversize = 0.036f
                 + 0.092f * std::pow(v_body, 1.18f) * (0.72f + 0.48f * back_w)
                 + 0.028f * side_w * (1.0f - 0.35f * v_body);
-            const float r_drape = std::fmax(r_env + oversize, r_cur + 0.030f);
+            const float r_drape = std::fmax(r_env + oversize, r_cur + 0.032f);
 
-            const float yoke_ease = bunny_sdf::smoothstep_f(0.0f, 1.0f, v_yoke);
-            float r = lerp_f(r_collar_base, r_drape, yoke_ease);
+            const float r_yoke_t = lerp_f(
+                bunny_sdf::smoothstep_f(0.0f, 1.0f, v_yoke),
+                std::pow(v_yoke, 0.50f),
+                0.78f * side_w);
+            float r = lerp_f(r_collar_base, r_drape, r_yoke_t);
 
             // Subtle organic heavy-knit hem wave
             r += 0.0065f * std::sin(th * 5.0f + 0.8f) * v_body;
@@ -1031,8 +957,17 @@ struct CardiganMesh {
                 sz + ct * r + trail_z
             };
 
-            // Final alternating clearance pass: strictly outside BOTH Layer 1 sleep dress AND body collider!
-            for (int it = 0; it < 3; ++it) {
+            // Final alternating clearance pass: strictly outside BOTH body collider AND Layer 1 sleep dress!
+            // Extra generous 17 mm shoulder-cap clearance (`iv <= kArmV0`) guarantees zero deltoid poke-through!
+            // Ordering `collider` BEFORE `dress_env` ensures the final radial push strictly increases clearance
+            // from BOTH the body torso and the inner white sleep dress across all extreme slider combos.
+            const float body_clr = (iv <= CardiganMesh::kArmV0) ? 0.0170f : 0.0125f;
+            for (int it = 0; it < 4; ++it) {
+                Vec3 push{}, cn{};
+                bool cu = false;
+                if (collider.resolve_collision_push(p, body_clr, push, cn, cu)) {
+                    p = p + push;
+                }
                 const float sx_p = bunny_sdf::spine_x_for(p.y, gp);
                 const float sz_p = bunny_sdf::spine_z_for(p.y, gp);
                 const float dx_p = p.x - sx_p;
@@ -1046,11 +981,6 @@ struct CardiganMesh {
                         p.z += (dz_p / r_xy) * push_r;
                     }
                 }
-                Vec3 push{}, cn{};
-                bool cu = false;
-                if (collider.resolve_collision_push(p, 0.0125f, push, cn, cu)) {
-                    p = p + push;
-                }
             }
 
             const bool is_trim = (iu <= 1 || iu >= CardiganMesh::kCU - 1 || iv == 0 || iv == CardiganMesh::kCV);
@@ -1059,7 +989,7 @@ struct CardiganMesh {
         }
     }
 
-    // 2. Graft seamless continuous oversized drooping knit sleeves onto BOTH fixed armholes!
+    // 2. Graft seamless, continuously tapered oversized drooping knit sleeves onto BOTH fixed armholes!
     //    side 0 = Left arm (`kLeftArmU0..U1`, `arms[0]`), side 1 = Right arm (`kRightArmU0..U1`, `arms[1]`)
     for (int side = 0; side < 2; ++side) {
         const int u0 = (side == 0) ? CardiganMesh::kLeftArmU0  : CardiganMesh::kRightArmU0;
@@ -1080,9 +1010,19 @@ struct CardiganMesh {
         }
         c0 = c0 * (1.0f / static_cast<float>(CardiganMesh::kArmPerim));
 
-        const Vec3 t0 = normalize_safe(ch.centers[3] - c0, {side == 0 ? -0.45f : 0.45f, -0.89f, 0.0f});
-        const Vec3 fu0 = normalize_safe(ch.fu[2] - t0 * dot(ch.fu[2], t0), ch.fu[2]);
-        const Vec3 fv0 = normalize_safe(cross(t0, fu0), ch.fv[2]);
+        // Measure actual armhole ring radius so r = 1..kSleeveRings transitions smoothly with ZERO bulge or pinch!
+        float r0_mean = 0.0f;
+        for (int s = 0; s < CardiganMesh::kArmPerim; ++s) {
+            r0_mean += length(cm.pos[cm.sleeve_vid[side][0][s]] - c0);
+        }
+        r0_mean = clamp_val(r0_mean / static_cast<float>(CardiganMesh::kArmPerim), 0.056f, 0.078f);
+
+        static constexpr float kStartU = 0.24f;
+        const int r1_idx = std::min(ArmChain::kRings - 1, static_cast<int>(std::floor(kStartU * static_cast<float>(ArmChain::kRings))));
+        const Vec3 t0 = normalize_safe(ch.centers[std::min(ArmChain::kRings, r1_idx + 2)] - c0,
+                                       {side == 0 ? -0.30f : 0.30f, -0.95f, 0.0f});
+        const Vec3 fu0 = normalize_safe(ch.fu[r1_idx] - t0 * dot(ch.fu[r1_idx], t0), ch.fu[r1_idx]);
+        const Vec3 fv0 = normalize_safe(cross(t0, fu0), ch.fv[r1_idx]);
 
         std::array<float, CardiganMesh::kArmPerim> seg_ang{};
         for (int s = 0; s < CardiganMesh::kArmPerim; ++s) {
@@ -1098,7 +1038,7 @@ struct CardiganMesh {
 
         for (int r = 1; r <= CardiganMesh::kSleeveRings; ++r) {
             const float rt = static_cast<float>(r) / static_cast<float>(CardiganMesh::kSleeveRings);
-            const float u_total = lerp_f(0.11f, 1.25f, rt);
+            const float u_total = lerp_f(kStartU, 1.25f, static_cast<float>(r - 1) / static_cast<float>(CardiganMesh::kSleeveRings - 1));
             Vec3 center{};
             Vec3 fu{}, fv{};
             float arm_r = 0.020f;
@@ -1118,26 +1058,27 @@ struct CardiganMesh {
                 fv     = ch.fv[ArmChain::kRings];
             }
 
-            // Generous chunky drooping sleeve profile; strictly clears Layer 1's short sleeves!
-            const float baggy_add = lerp_f(0.042f, 0.056f, std::sin(rt * kPi * 0.82f));
-            const float cuff_taper = (r >= CardiganMesh::kSleeveRings - 1) ? 0.90f : 1.0f;
-            float sr = (arm_r + baggy_add) * cuff_taper;
-            const float dress_arm_r = dress_env.sample_arm_outer_r(side, u_total);
-            if (dress_arm_r > 0.0f) {
-                sr = std::fmax(sr, dress_arm_r + kInterLayerGap);
-            }
-            sr = std::fmax(sr, arm_r + 0.022f);
+            // Smooth, continuously tapered oversized chunky-knit tube (ZERO mushroom bulge or mid-arm drop!)
+            const float target_tube_r = arm_r + lerp_f(0.038f, 0.049f, std::sin(rt * kPi * 0.78f));
+            const float shoulder_blend = bunny_sdf::smoothstep_f(0.0f, 0.28f, rt);
+            const float cuff_taper = lerp_f(1.00f, 0.90f, bunny_sdf::smoothstep_f(0.78f, 1.00f, rt));
+            const float sr = std::fmax(lerp_f(r0_mean, target_tube_r, shoulder_blend) * cuff_taper, arm_r + 0.024f);
 
             // Slight natural gravity sag on underside of drooping forearm sleeve
-            const Vec3 sag{0.0f, -0.008f * std::sin(rt * kPi), 0.0f};
+            const Vec3 sag{0.0f, -0.009f * std::sin(rt * kPi), 0.0f};
 
             for (int s = 0; s < CardiganMesh::kArmPerim; ++s) {
                 const float ang = seg_ang[s];
                 const Vec3 nrm = normalize_safe(fu * std::cos(ang) + fv * std::sin(ang), fu);
                 Vec3 p = center + sag + nrm * sr;
 
-                // Ensure ALL sleeve rings (including drooping cuffs!) stay strictly clear of BOTH dress & body!
+                // Ensure ALL sleeve rings (including drooping cuffs!) stay strictly clear of BOTH body & dress!
                 for (int it = 0; it < 3; ++it) {
+                    Vec3 push{}, cn{};
+                    bool cu = false;
+                    if (collider.resolve_collision_push(p, 0.0115f, push, cn, cu)) {
+                        p = p + push;
+                    }
                     const float sx_s = bunny_sdf::spine_x_for(p.y, gp);
                     const float sz_s = bunny_sdf::spine_z_for(p.y, gp);
                     const float dx_s = p.x - sx_s;
@@ -1151,11 +1092,6 @@ struct CardiganMesh {
                             p.x += (dx_s / r_xy) * push_r;
                             p.z += (dz_s / r_xy) * push_r;
                         }
-                    }
-                    Vec3 push{}, cn{};
-                    bool cu = false;
-                    if (collider.resolve_collision_push(p, 0.0115f, push, cn, cu)) {
-                        p = p + push;
                     }
                 }
 
@@ -1194,7 +1130,7 @@ struct CardiganMesh {
         }
     }
 
-    // 4. Gentle 2-pass shoulder/armhole fairing + final strict inter-layer clearance enforcement
+    // 4. Gentle 2-pass shoulder/armhole fairing + final strict inter-layer & convex shoulder clearance enforcement
     {
         const std::size_t n = cm.pos.size();
         std::vector<Vec3> acc(n);
@@ -1213,9 +1149,17 @@ struct CardiganMesh {
             for (std::size_t i = 0; i < n; ++i) {
                 if (cnt[i] == 0u || cm.tag[i] != 0u) continue; // Keep crisp collar/placket/hem/cuff borders!
                 const Vec3 avg = acc[i] * (1.0f / static_cast<float>(cnt[i]));
-                Vec3 p = lerp_v3(cm.pos[i], avg, 0.24f);
-                // Re-enforce strict clearance outside Layer 1 sleep dress AND body collider!
-                for (int it = 0; it < 2; ++it) {
+                // Lighter smoothing on upper shoulder dome (`y >= 1.25`) so convex shoulder clearance stays plump!
+                const float smooth_w = (cm.pos[i].y >= 1.25f) ? 0.12f : 0.24f;
+                Vec3 p = lerp_v3(cm.pos[i], avg, smooth_w);
+                const float body_clr = (p.y >= 1.24f) ? 0.0170f : 0.0115f;
+                // Re-enforce strict clearance outside BOTH body collider AND Layer 1 sleep dress!
+                for (int it = 0; it < 3; ++it) {
+                    Vec3 push{}, cn{};
+                    bool cu = false;
+                    if (collider.resolve_collision_push(p, body_clr, push, cn, cu)) {
+                        p = p + push;
+                    }
                     const float sx = bunny_sdf::spine_x_for(p.y, gp);
                     const float sz = bunny_sdf::spine_z_for(p.y, gp);
                     const float dx = p.x - sx, dz = p.z - sz;
@@ -1228,11 +1172,6 @@ struct CardiganMesh {
                             p.x += (dx / r_xy) * push_r;
                             p.z += (dz / r_xy) * push_r;
                         }
-                    }
-                    Vec3 push{}, cn{};
-                    bool cu = false;
-                    if (collider.resolve_collision_push(p, 0.0115f, push, cn, cu)) {
-                        p = p + push;
                     }
                 }
                 cm.pos[i] = p;
@@ -1333,7 +1272,7 @@ inline void emit_layered_outer_cardigan(
             const uint32_t vid = cm.bvid(CardiganMesh::kCU, iv);
             border.push_back(cm.pos[vid] + cm.normals[vid] * 0.0014f);
         }
-        emit_open_rib(border, 0.0080f);
+        emit_open_rib(border, 0.0068f);
     }
     // Bottom trailing hem rib band
     {
@@ -1601,7 +1540,7 @@ inline void append_head_hair_clock_and_feathers(
 
     SlothCustomParams cp{};
     cp.collar_width      = ctx.custom_param("collar_width",      0.55f);
-    cp.collar_depth      = ctx.custom_param("collar_depth",      0.45f);
+    cp.collar_depth      = ctx.custom_param("collar_depth",      0.64f);
     cp.shoulder_slip     = ctx.custom_param("shoulder_slip",     0.00f);
     cp.dress_looseness   = ctx.custom_param("dress_looseness",   0.60f);
     cp.dress_length      = ctx.custom_param("dress_length",      0.78f);
@@ -1639,7 +1578,7 @@ inline void append_head_hair_clock_and_feathers(
 
     // Build exact outer radial envelope of Layer 1 so Layer 2 clears it with zero inter-cloth clipping!
     const DressLayerEnvelope dress_env =
-        DressLayerEnvelope::build(dress_sim, dress_topo, gp, arms, dress_visible);
+        DressLayerEnvelope::build(dress_sim, dress_topo, gp, dress_visible);
 
     MeshData sheer{};
 

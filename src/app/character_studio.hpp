@@ -369,6 +369,13 @@ public:
         if (std::fabs(geom_.body.spine_sway_z - prev->default_geom.body.spine_sway_z) < 1e-4f) {
             geom_.body.spine_sway_z = next.default_geom.body.spine_sway_z;
         }
+        // Adopt the new character's default cleavage upper range if the user had not manually diverged from prev's default
+        if (std::fabs(shader_ctrl_.shader.cleavage_y_hi0 - prev->default_shader.cleavage_y_hi0) < 1e-4f) {
+            shader_ctrl_.shader.cleavage_y_hi0 = next.default_shader.cleavage_y_hi0;
+        }
+        if (std::fabs(shader_ctrl_.shader.cleavage_y_hi1 - prev->default_shader.cleavage_y_hi1) < 1e-4f) {
+            shader_ctrl_.shader.cleavage_y_hi1 = next.default_shader.cleavage_y_hi1;
+        }
         sync_active_custom_values();
         sync_active_compression_values();
         // Preserve current camera angle, pose & lighting when switching characters!
@@ -888,6 +895,10 @@ public:
             {"custom", build_active_custom_values_json()},
             {"compression_schema", CharacterRegistry::compression_schema_json(*active_entry_)},
             {"compression", build_active_compression_values_json()},
+            {"shader_defaults", {
+                {"cleavage_y_hi0", active_entry_->default_shader.cleavage_y_hi0},
+                {"cleavage_y_hi1", active_entry_->default_shader.cleavage_y_hi1}
+            }},
             {"shader", {
                 {"skin_cel_lo", s.skin_cel_lo},
                 {"skin_cel_hi", s.skin_cel_hi},

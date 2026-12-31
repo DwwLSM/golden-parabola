@@ -746,12 +746,12 @@
       cleavage_x_inner: 0.0030,
       cleavage_x_outer: 0.015,
       cleavage_ao_strength: 0.42,
-      cleavage_line_enabled: false,
-      cleavage_line_darkness: 0.62,
-      cleavage_line_opacity: 0.85,
-      cleavage_line_width: 0.0018,
-      cleavage_line_feather: 0.25,
-      upper_chest_normal_blend: 0.32,
+      cleavage_line_enabled: true,
+      cleavage_line_darkness: 0.94,
+      cleavage_line_opacity: 0.34,
+      cleavage_line_width: 0.0012,
+      cleavage_line_feather: 0.69,
+      upper_chest_normal_blend: 0.00,
       outline_width_mm: 1.6,
       outline_mask_front_chest: true,
       light_azimuth_deg: 45.0,
@@ -902,6 +902,7 @@
       geom: { ...GEOM_DEFAULTS },
       geomDefaults: { ...GEOM_DEFAULTS },
       shader: { ...SHADER_DEFAULTS },
+      shaderDefaults: { ...SHADER_DEFAULTS },
       pose: { ...POSE_DEFAULTS },
       pose_preset: 0,
       pose_idle_anim: false,
@@ -973,7 +974,7 @@
           || (Math.abs(Number(c.bulge_span_scale ?? 1.0) - Number(d.bulge_span_scale ?? 1.0)) > 1e-4);
       }
       const cur = state[domain][key];
-      const def = (domain === 'geom' ? state.geomDefaults : SHADER_DEFAULTS)[key];
+      const def = (domain === 'geom' ? state.geomDefaults : state.shaderDefaults)[key];
       if (typeof def === 'boolean') return Boolean(cur) !== def;
       return Math.abs(Number(cur) - Number(def)) > 1e-5;
     }
@@ -1029,7 +1030,7 @@
         showToast(`Reset compression.${key} to default`);
         return;
       }
-      const def = (domain === 'geom' ? state.geomDefaults : SHADER_DEFAULTS)[key];
+      const def = (domain === 'geom' ? state.geomDefaults : state.shaderDefaults)[key];
       state[domain][key] = def;
       syncInputsFromState();
       if (domain === 'geom') pushGeomParamsImmediate();
@@ -1053,7 +1054,7 @@
           if (ref && ref.row) {
             ref.row.classList.toggle('modified', mod);
             if (ref.diffBtn) {
-              const defVal = (item.domain === 'geom' ? state.geomDefaults : SHADER_DEFAULTS)[item.key];
+              const defVal = (item.domain === 'geom' ? state.geomDefaults : state.shaderDefaults)[item.key];
               const curVal = state[item.domain][item.key];
               const defTxt = formatDisplayVal(item, defVal);
               const curTxt = formatDisplayVal(item, curVal);
@@ -2204,6 +2205,28 @@
             if (k in st.geom) state.geom[k] = typeof GEOM_DEFAULTS[k] === 'boolean' ? Boolean(st.geom[k]) : Number(st.geom[k]);
           }
         }
+        state.shaderDefaults = { ...SHADER_DEFAULTS };
+        if (st.shader_defaults) {
+          for (const k of Object.keys(SHADER_DEFAULTS)) {
+            if (k in st.shader_defaults) {
+              state.shaderDefaults[k] = typeof SHADER_DEFAULTS[k] === 'boolean'
+                ? Boolean(st.shader_defaults[k])
+                : Number(st.shader_defaults[k]);
+            }
+          }
+        } else if (id === 'sin_sloth_mian') {
+          state.shaderDefaults.cleavage_y_hi0 = 1.284;
+          state.shaderDefaults.cleavage_y_hi1 = 1.334;
+        }
+        if (st.shader) {
+          for (const k of Object.keys(SHADER_DEFAULTS)) {
+            if (k in st.shader) {
+              state.shader[k] = typeof SHADER_DEFAULTS[k] === 'boolean'
+                ? Boolean(st.shader[k])
+                : Number(st.shader[k]);
+            }
+          }
+        }
         rebuildCustomParamsDom(st.custom_schema || [], st.custom || {});
         rebuildCompressionPanelDom(st.compression_schema || [], st.compression || {});
         syncInputsFromState();
@@ -2233,7 +2256,7 @@
       for (const key of Object.keys(SHADER_DEFAULTS)) {
         if (['debug_view', 'idle_breathing', 'show_stage'].includes(key)) continue;
         if (isParamModified('shader', key)) {
-          modLines.push(`//   shader.${key} = ${fmt('shader', key, state.shader[key])};  // default: ${fmt('shader', key, SHADER_DEFAULTS[key])}`);
+          modLines.push(`//   shader.${key} = ${fmt('shader', key, state.shader[key])};  // default: ${fmt('shader', key, state.shaderDefaults[key])}`);
         }
       }
 
@@ -2496,7 +2519,7 @@
     });
     document.getElementById('btn-reset').addEventListener('click', () => {
       state.geom = { ...state.geomDefaults };
-      state.shader = { ...SHADER_DEFAULTS };
+      state.shader = { ...state.shaderDefaults };
       state.pose = { ...POSE_DEFAULTS };
       state.pose_preset = 0;
       state.pose_idle_anim = false;
@@ -2690,7 +2713,7 @@
       }
       for (const k of Object.keys(SHADER_DEFAULTS)) {
         if (isParamModified('shader', k)) {
-          diff[k] = { domain: 'shader', default: SHADER_DEFAULTS[k], current: state.shader[k] };
+          diff[k] = { domain: 'shader', default: state.shaderDefaults[k], current: state.shader[k] };
         }
       }
       for (const def of state.customSchema) {
@@ -2804,8 +2827,8 @@
       listCharacters: () => state.roster.map((e) => ({ ...e })),
       getRoster: () => state.roster.map((e) => ({ ...e })),
       getDefaults: () => ({
-        geom: { ...GEOM_DEFAULTS },
-        shader: { ...SHADER_DEFAULTS },
+        geom: { ...state.geomDefaults },
+        shader: { ...state.shaderDefaults },
         custom: { ...state.customDefaults },
       }),
       getParams: () => ({

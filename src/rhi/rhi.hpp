@@ -68,12 +68,12 @@ struct CharacterShaderParams {
     float cleavage_x_inner{0.0030f};
     float cleavage_x_outer{0.015f};
     float cleavage_ao_strength{0.42f};
-    bool cleavage_line_enabled{false};
-    float cleavage_line_darkness{0.62f};
-    float cleavage_line_opacity{0.85f};
-    float cleavage_line_width{0.0018f};
-    float cleavage_line_feather{0.25f};
-    float upper_chest_normal_blend{0.32f};
+    bool cleavage_line_enabled{true};
+    float cleavage_line_darkness{0.94f};
+    float cleavage_line_opacity{0.34f};
+    float cleavage_line_width{0.0012f};
+    float cleavage_line_feather{0.69f};
+    float upper_chest_normal_blend{0.00f};
     float outline_width_mm{1.6f};
     bool outline_mask_front_chest{true};
 };

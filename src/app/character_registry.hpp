@@ -469,6 +469,13 @@ inline constexpr std::array<skin_comp::CompressionBandDef, 2> kEnvyCompressionBa
     return g;
 }
 
+[[nodiscard]] constexpr rhi::CharacterShaderParams make_sloth_default_shader() noexcept {
+    rhi::CharacterShaderParams s{};
+    s.cleavage_y_hi0 = 1.284f;
+    s.cleavage_y_hi1 = 1.334f;
+    return s;
+}
+
 // =============================================================================
 // Built-in Character Mesh Builders (All emit identical flat POD `MeshData`)
 // =============================================================================
@@ -937,7 +944,7 @@ inline constexpr std::array<CharacterSpec, 22> kCharacterRegistry = {{
         false,
         CharacterRenderPath::StylizedAnimeNPR,
         make_succubus_default_geom(),
-        rhi::CharacterShaderParams{},
+        make_sloth_default_shader(),
         &sin_sloth::build_sin_sloth_mian,
         9,
         kSlothCustomParams,

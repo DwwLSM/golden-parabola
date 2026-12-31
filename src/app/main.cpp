@@ -1827,6 +1827,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
                     u.glossiness = 0.52f;
                     u.spine_sway_x = spec->default_geom.body.spine_sway_x;
                     u.spine_sway_z = spec->default_geom.body.spine_sway_z;
+                    u.char_shader = spec->default_shader;
                     gp::rhi::TextureHandle ftex = app.tex_bunny_face;
                     if (spec->face_variant >= 5u && static_cast<std::size_t>(spec->face_variant - 5u) < app.tex_sin_ghost_faces.size() &&
                         app.tex_sin_ghost_faces[static_cast<std::size_t>(spec->face_variant - 5u)].valid()) {
@@ -1843,6 +1844,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
             }
             u.spine_sway_x = 1.0f;
             u.spine_sway_z = 1.0f;
+            u.char_shader = gp::rhi::CharacterShaderParams{};
             u.model = door_frame_mat;
             u.highlight_boost = 0.0f;
         } else if (ev.kind == gp::ExteriorVenueKind::UrbanCircuit) {
@@ -1933,6 +1935,12 @@ void render_scene(AppState& app, int w, int h, float dt) {
                 u.glossiness = 0.56f;
                 u.spine_sway_x = 0.0f;
                 u.spine_sway_z = 0.0f;
+                const gp::app::CharacterSpec* sin_spec = is_lust
+                    ? gp::app::CharacterRegistry::find("succubus_anomaly")
+                    : (gi < gp::urban_layout::kSinHauntSpots.size()
+                        ? gp::app::CharacterRegistry::find(gp::urban_layout::kSinHauntSpots[gi].character_id)
+                        : nullptr);
+                u.char_shader = sin_spec ? sin_spec->default_shader : gp::rhi::CharacterShaderParams{};
                 u.highlight_boost = shov ? (pulse_hl * 0.55f) : 0.0f;
                 const gp::rhi::TextureHandle ftex = is_lust
                     ? app.tex_succubus_face
@@ -1942,6 +1950,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
             }
             u.spine_sway_x = 1.0f;
             u.spine_sway_z = 1.0f;
+            u.char_shader = gp::rhi::CharacterShaderParams{};
             u.model = door_frame_mat;
         } else {
             app.rhi.draw_scene_mesh(app.mesh_exterior_venue, u);

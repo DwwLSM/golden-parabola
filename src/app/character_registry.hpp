@@ -251,14 +251,25 @@ inline constexpr std::array<CharacterParamDef, 12> kNocturneCordCustomParams = {
     {"hair_length",       "Flowing Hair Length",  "Hair",                 0.30f,   2.60f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
 }};
 
-inline constexpr std::array<CharacterParamDef, 7> kShidenCustomParams = {{
-    {"braid_length",    "Braided Ponytail",     "Hair & Halo VFX",      0.30f,  2.40f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
-    {"halo_scale",      "Violet Electro Halo",  "Hair & Halo VFX",      0.00f,  2.40f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
-    {"tulle_alpha",     "Sheer Yoke & Sleeve",  "Kimono & Armor",       0.00f,  1.00f,  0.02f,  0.58f,  "",  CharacterParamKind::Float},
-    {"pauldron_scale",  "Left Pauldron Scale",  "Kimono & Armor",       0.00f,  2.20f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
-    {"skirt_length",    "Kimono Skirt Length",  "Kimono & Armor",       0.140f, 0.850f, 0.010f, 0.330f, "m", CharacterParamKind::Float},
-    {"skirt_width",     "Kimono Skirt Flare",   "Kimono & Armor",       0.50f,  2.20f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
-    {"tassel_scale",    "Gold & Red Tassels",   "Ornaments",            0.00f,  2.50f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+inline constexpr std::array<CharacterParamDef, 18> kShidenCustomParams = {{
+    {"tulle_alpha",         "Sheer Shoulder Yoke",    "Kimono & Armor",    0.00f,  1.00f,  0.02f,  0.58f,  "",  CharacterParamKind::Float},
+    {"keyhole_openness",    "Chest Keyhole Reveal",   "Kimono & Armor",    0.00f,  1.60f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"collar_height",       "Mandarin Collar Height", "Kimono & Armor",    0.00f,  1.50f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"sleeve_flare",        "Right Sleeve Flare",     "Kimono & Armor",    0.40f,  2.00f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"sleeve_sheer_alpha",  "Left Sheer Sleeve",      "Kimono & Armor",    0.00f,  1.00f,  0.02f,  0.58f,  "",  CharacterParamKind::Float},
+    {"pauldron_scale",      "Left Pauldron Scale",    "Kimono & Armor",    0.00f,  2.20f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"skirt_length",        "Kimono Skirt Length",    "Kimono & Armor",    0.140f, 0.850f, 0.010f, 0.330f, "m", CharacterParamKind::Float},
+    {"skirt_width",         "Kimono Skirt Flare",     "Kimono & Armor",    0.50f,  2.20f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"braid_length",        "Braided Ponytail",       "Hair & Halo VFX",   0.30f,  2.40f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"braid_thickness",     "Braid Thickness",        "Hair & Halo VFX",   0.50f,  1.80f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"braid_side_sweep",    "Braid Side Sweep",       "Hair & Halo VFX",  -1.00f,  1.00f,  0.05f,  0.00f,  "",  CharacterParamKind::Float},
+    {"kanzashi_scale",      "Fan-Crescent Kanzashi",  "Hair & Halo VFX",   0.00f,  2.00f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"halo_scale",          "Violet Electro Halo",    "Hair & Halo VFX",   0.00f,  2.40f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"halo_jaggedness",     "Halo Lightning Crackle", "Hair & Halo VFX",   0.00f,  2.00f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"obi_bow_scale",       "Back Obi Bow & Sashes",  "Accessories & Fit", 0.00f,  2.00f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"obi_medallion_scale", "Front Obi Medallion",    "Accessories & Fit", 0.00f,  2.00f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"tassel_scale",        "Gold & Red Tassels",     "Accessories & Fit", 0.00f,  2.50f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
+    {"stocking_alpha",      "Sheer Stocking Opacity", "Accessories & Fit", 0.00f,  1.00f,  0.02f,  0.78f,  "",  CharacterParamKind::Float},
 }};
 
 // =============================================================================

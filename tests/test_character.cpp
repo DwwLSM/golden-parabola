@@ -462,3 +462,161 @@ TEST_CASE("Character: Hip-Thigh Anatomical Contour & Semantic Body-Part Bounds")
     CHECK(skin_comp::detail::is_semantic_arm_skin(v_arm, bounds));
     CHECK(!skin_comp::detail::is_semantic_arm_skin(v_leg, bounds));
 }
+
+TEST_CASE("Character: Shiden Empress Overhaul — 18 Live Params, Yoke Clearance, Braid Depth & Extremes") {
+    using namespace gp::app;
+
+    const CharacterSpec* sh_spec = CharacterRegistry::find("shiden_empress");
+    REQUIRE(sh_spec != nullptr);
+    CHECK(sh_spec->custom_params.size() == 18u);
+
+    // 1. Verify all 18 expected parameters exist in schema JSON with valid bounds
+    {
+        const auto schema = CharacterRegistry::custom_schema_json(*sh_spec);
+        std::set<std::string> keys;
+        for (const auto& item : schema) keys.insert(item["key"].get<std::string>());
+        const std::array<const char*, 18> kExpected = {{
+            "braid_length", "halo_scale", "tulle_alpha", "pauldron_scale",
+            "skirt_length", "skirt_width", "tassel_scale",
+            "keyhole_openness", "collar_height", "sleeve_flare", "sleeve_sheer_alpha",
+            "obi_bow_scale", "obi_medallion_scale", "kanzashi_scale",
+            "braid_thickness", "braid_side_sweep", "halo_jaggedness", "stocking_alpha"
+        }};
+        std::size_t missing = 0u;
+        for (const char* k : kExpected) {
+            if (!keys.contains(k)) ++missing;
+        }
+        CHECK(missing == 0u);
+    }
+
+    auto& ctrl = shared_studio();
+    const MeshData& base_mesh = ctrl.cached_base_body();
+    bunny_sdf::CharacterGeomParams gp = sh_spec->default_geom;
+
+    // 2. Default Shiden mesh: valid positions/normals/indices & sensible bounding box
+    {
+        CharacterBuildContext ctx{};
+        ctx.geom = &gp;
+        ctx.cached_sdf_base = &base_mesh;
+        ctx.compression_bands = sh_spec->compression_bands;
+        const MeshData md = CharacterRegistry::build_mesh(*sh_spec, ctx);
+        REQUIRE(md.vertices.size() > 8000u);
+        REQUIRE((md.indices.size() % 3u) == 0u);
+        const auto audit = audit_mesh(md);
+        CHECK(audit.bad_pos == 0u);
+        CHECK(audit.bad_norm == 0u);
+        CHECK(audit.bad_idx == 0u);
+
+        float min_y = 1e6f, max_y = -1e6f, max_abs_x = 0.0f;
+        for (const auto& v : md.vertices) {
+            min_y = std::fmin(min_y, v.pos.y);
+            max_y = std::fmax(max_y, v.pos.y);
+            max_abs_x = std::fmax(max_abs_x, std::fabs(v.pos.x));
+        }
+        CHECK(min_y >= -0.02f);
+        CHECK(min_y <= 0.03f);
+        CHECK(max_y >= 1.78f);
+        CHECK(max_y <= 2.30f);
+        CHECK(max_abs_x >= 0.30f);
+        CHECK(max_abs_x <= 1.20f);
+    }
+
+    // 3. Sheer shoulder-cap yokes maintain STRICT positive outward clearance over evaluate_body_sdf!
+    {
+        shiden_empress::ShidenCustomParams sp{};
+        sp.halo_scale = 0.0f; // Isolate sheer shoulder yoke pass cleanly
+        MeshData yoke_only{};
+        shiden_empress::detail::append_sheer_yoke_and_violet_halo(yoke_only, gp, sp);
+        REQUIRE(yoke_only.vertices.size() > 200u);
+        float min_sd = 1e6f;
+        for (const auto& v : yoke_only.vertices) {
+            min_sd = std::fmin(min_sd, bunny_sdf::evaluate_body_sdf(v.pos, gp));
+        }
+        CHECK(min_sd > 0.0035f);
+    }
+
+    // 4. Interwoven back braid clears the back obi bow & trailing violet ribbon plane cleanly
+    {
+        shiden_empress::ShidenCustomParams sp{};
+        sp.obi_bow_scale = 1.40f;
+        sp.braid_thickness = 1.20f;
+        MeshData obi_m{};
+        shiden_empress::detail::BackClearanceEnvelope back_env{};
+        shiden_empress::detail::append_collar_bodice_and_obi(obi_m, gp, sp, 0.0f, 0.0f, back_env);
+
+        MeshData braid_m{};
+        const bunny_sdf::BodyRigFrame rig = bunny_sdf::BodyRigFrame::from(gp.body);
+        shiden_empress::detail::append_interwoven_back_braid(braid_m, gp, rig, sp, back_env);
+        REQUIRE(braid_m.vertices.size() > 500u);
+
+        float max_braid_front_z_in_obi_zone = -1e6f;
+        std::size_t obi_zone_verts = 0u;
+        for (const auto& v : braid_m.vertices) {
+            if (v.uv.x > 1.5f && v.uv.x <= 2.5f && v.pos.y >= 0.86f && v.pos.y <= 1.06f) {
+                ++obi_zone_verts;
+                max_braid_front_z_in_obi_zone = std::fmax(max_braid_front_z_in_obi_zone, v.pos.z);
+            }
+        }
+        REQUIRE(obi_zone_verts > 20u);
+        // Frontmost surface of the braid in the obi bow band sits strictly behind the obi bow back plane!
+        const float obi_bow_back_plane = back_env.obi_back_z - (0.022f + 0.032f * sp.obi_bow_scale);
+        CHECK(max_braid_front_z_in_obi_zone < obi_bow_back_plane);
+    }
+
+    // 5. Extreme-value stress checks (all min/0.0 bounds AND all max bounds -> zero NaNs/bad norms/bad indices)
+    {
+        std::vector<CharacterCustomParamValue> min_vals, max_vals;
+        min_vals.reserve(sh_spec->custom_params.size());
+        max_vals.reserve(sh_spec->custom_params.size());
+        for (const auto& def : sh_spec->custom_params) {
+            min_vals.push_back({def.key, def.min_val});
+            max_vals.push_back({def.key, def.max_val});
+        }
+        CharacterBuildContext ctx_min{};
+        ctx_min.geom = &gp;
+        ctx_min.cached_sdf_base = &base_mesh;
+        ctx_min.compression_bands = sh_spec->compression_bands;
+        ctx_min.custom_params = min_vals;
+        const MeshData m_min = CharacterRegistry::build_mesh(*sh_spec, ctx_min);
+        const auto a_min = audit_mesh(m_min);
+        CHECK(m_min.vertices.size() > 4000u);
+        CHECK(a_min.bad_pos == 0u);
+        CHECK(a_min.bad_norm == 0u);
+        CHECK(a_min.bad_idx == 0u);
+
+        CharacterBuildContext ctx_max = ctx_min;
+        ctx_max.custom_params = max_vals;
+        const MeshData m_max = CharacterRegistry::build_mesh(*sh_spec, ctx_max);
+        const auto a_max = audit_mesh(m_max);
+        CHECK(m_max.vertices.size() > m_min.vertices.size());
+        CHECK(a_max.bad_pos == 0u);
+        CHECK(a_max.bad_norm == 0u);
+        CHECK(a_max.bad_idx == 0u);
+    }
+
+    // 6. Studio JSON live round-trip on newly exposed Shiden parameters (reuses cached SDF base!)
+    {
+        ctrl.select_character("shiden_empress", nullptr);
+        ctrl.set_custom_params_json(
+            R"({"keyhole_openness":1.35,"collar_height":0.0,"sleeve_flare":1.65,"sleeve_sheer_alpha":0.0,"obi_bow_scale":1.45,"obi_medallion_scale":1.25,"kanzashi_scale":1.30,"braid_thickness":1.40,"braid_side_sweep":-0.75,"halo_jaggedness":1.75,"stocking_alpha":0.0})",
+            nullptr);
+        const auto st = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
+        REQUIRE(!st.is_discarded());
+        CHECK(st["custom"]["keyhole_openness"].get<float>() == doctest::Approx(1.35f));
+        CHECK(st["custom"]["collar_height"].get<float>() == doctest::Approx(0.0f));
+        CHECK(st["custom"]["sleeve_flare"].get<float>() == doctest::Approx(1.65f));
+        CHECK(st["custom"]["sleeve_sheer_alpha"].get<float>() == doctest::Approx(0.0f));
+        CHECK(st["custom"]["obi_bow_scale"].get<float>() == doctest::Approx(1.45f));
+        CHECK(st["custom"]["obi_medallion_scale"].get<float>() == doctest::Approx(1.25f));
+        CHECK(st["custom"]["kanzashi_scale"].get<float>() == doctest::Approx(1.30f));
+        CHECK(st["custom"]["braid_thickness"].get<float>() == doctest::Approx(1.40f));
+        CHECK(st["custom"]["braid_side_sweep"].get<float>() == doctest::Approx(-0.75f));
+        CHECK(st["custom"]["halo_jaggedness"].get<float>() == doctest::Approx(1.75f));
+        CHECK(st["custom"]["stocking_alpha"].get<float>() == doctest::Approx(0.0f));
+        const auto studio_audit = audit_mesh(ctrl.posed_mesh());
+        CHECK(studio_audit.bad_pos == 0u);
+        CHECK(studio_audit.bad_norm == 0u);
+        CHECK(studio_audit.bad_idx == 0u);
+        ctrl.reset_custom_params(nullptr);
+    }
+}

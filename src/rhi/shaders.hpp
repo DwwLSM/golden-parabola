@@ -671,16 +671,19 @@ void main() {
         //   Camera-facing surfaces blend smoothly toward warm underlying skin,
         //   while grazing silhouette edges thicken to deep rich opaque nylon!
         // =====================================================================
-        float denier = clamp(vUv.y, 0.25, 0.96);
+        float denier = clamp(vUv.y, 0.0, 1.0);
         float wrap_s = clamp(dot(N, L1) * 0.44 + 0.56, 0.0, 1.0);
         float s_cel = safe_smoothstep(uSkinCelLo, uSkinCelHi, wrap_s);
         vec3 skin_under = mix(vec3(0.96, 0.88, 0.87) * vec3(0.94, 0.78, 0.77), vec3(0.96, 0.88, 0.87), mix(0.35, 1.0, s_cel));
         vec3 skin_lit_s = skin_under * clamp(uAmbientColor * 0.74 + uLightColor * (mix(uSkinCelDark, 1.0, s_cel) * 0.56)
                                            + vec3(0.22, 0.19, 0.19) * (ndl3 * 0.24), vec3(0.58), vec3(1.02));
 
-        // View-angle Fresnel opacity: sheer warm glow straight-on -> deep rich opaque nylon at rims!
+        // View-angle Fresnel opacity: exact baseline at denier=0.68 (0.95 edge / 0.34 center),
+        // smoothly scaling down to ultra-sheer near 0.0 and up to opaque tights at 1.0!
         float fresnel_show = pow(ndv, 0.82);
-        float nylon_opacity = clamp(mix(0.95, 0.34 * (denier / 0.68), fresnel_show), 0.26, 0.96);
+        float edge_op = 0.95 * smoothstep(0.0, 0.68, denier) + 0.04 * smoothstep(0.68, 1.0, denier);
+        float center_op = 0.34 * clamp(denier / 0.68, 0.0, 1.0) + 0.64 * smoothstep(0.68, 1.0, denier);
+        float nylon_opacity = clamp(mix(edge_op, center_op, fresnel_show), 0.0, 0.99);
 
         // Subtle anti-aliased micro-knit nylon sheen
         float knit_fade = clamp(1.0 - fwidth(vLocalPos.y) * 120.0, 0.0, 1.0);
@@ -836,16 +839,19 @@ void main() {
         vec3 hair_sh = mix(vColor.rgb * h_sh_tint, vColor.rgb, mix(0.24, 1.00, hair_cel));
 
         // Graphic Segmented "Angel Ring" Horizontal Cel Hair Highlight wrapping head crown!
+        // Soften high-frequency zigzag modulation on rear head hemisphere so back hair reads silky.
         float head_ang = atan(vLocalPos.x, vLocalPos.z + 1e-5);
-        float ring_wave = 0.0085 * sin(head_ang * 18.0 + strand_t * 3.5)
-                        + 0.0045 * cos(head_ang * 36.0 - strand_t * 6.0);
+        float front_crown_w = smoothstep(-0.07, 0.03, vLocalPos.z);
+        float ring_wave = (0.0085 * sin(head_ang * 18.0 + strand_t * 3.5)
+                        + 0.0045 * cos(head_ang * 36.0 - strand_t * 6.0)) * mix(0.28, 1.0, front_crown_w);
         float view_shift = clamp(V.y, -0.45, 0.45) * 0.032;
         float ring_y1 = (y_canon - 1.588) + view_shift - ring_wave;
         float ring_y2 = (y_canon - 1.540) + view_shift * 0.8 - ring_wave * 0.7;
         float shard_gap = smoothstep(-0.35, 0.20, sin(head_ang * 24.0 + 0.6));
         float crown_mask = smoothstep(1.42, 1.51, y_canon) * (1.0 - smoothstep(1.66, 1.71, y_canon));
-        float angel_primary = (1.0 - smoothstep(0.007, 0.014, abs(ring_y1))) * (0.45 + 0.55 * shard_gap) * crown_mask;
-        float angel_secondary = (1.0 - smoothstep(0.004, 0.009, abs(ring_y2))) * (0.35 + 0.65 * (1.0 - shard_gap)) * crown_mask * 0.55;
+        float back_band_atten = mix(0.42, 1.00, front_crown_w);
+        float angel_primary = (1.0 - smoothstep(0.007, 0.014, abs(ring_y1))) * (0.45 + 0.55 * shard_gap) * crown_mask * back_band_atten;
+        float angel_secondary = (1.0 - smoothstep(0.004, 0.009, abs(ring_y2))) * (0.35 + 0.65 * (1.0 - shard_gap)) * crown_mask * 0.55 * back_band_atten;
         // Also carry a silky cel band along long flowing ponytails/locks (y < 1.45)
         float tail_halo = (1.0 - smoothstep(0.06, 0.13, abs(strand_t - 0.34))) * (1.0 - crown_mask) * 0.42;
 

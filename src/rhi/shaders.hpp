@@ -567,7 +567,9 @@ uniform float uCleavageXOuter;
 uniform float uCleavageAoStrength;
 uniform float uCleavageLineEnabled;
 uniform float uCleavageLineDarkness;
+uniform float uCleavageLineOpacity;
 uniform float uCleavageLineWidth;
+uniform float uCleavageLineFeather;
 uniform float uUpperChestNormalBlend;
 uniform float uBodyYScale;
 uniform float uSpineSwayX;
@@ -1026,17 +1028,42 @@ void main() {
                       * micro_shadow_mul;
 
         // Optional extra thin dark anime cleavage crease line (default off; blended after skin_light so frontal light never washes it out)
-        if (uCleavageLineEnabled > 0.5 && uCleavageLineDarkness > 0.0001) {
+        if (uCleavageLineEnabled > 0.5 && uCleavageLineOpacity > 0.0001) {
             float px_w = max(fwidth(lx), 0.00025);
             float line_gate = valley_y * valley_z * (1.0 - arm_excl);
             if (line_gate > 0.0001) {
                 float line_hw = max(uCleavageLineWidth, 0.0003) * (0.28 + 0.72 * valley_y);
+                float feather = clamp(uCleavageLineFeather, 0.0, 1.0);
+                float dark_t = clamp(uCleavageLineDarkness, 0.0, 1.0);
+                float opa_t = clamp(uCleavageLineOpacity, 0.0, 1.0);
+                float ax_line = abs(lx);
                 float aa = px_w * 0.85;
-                float line_cov = 1.0 - smoothstep(max(line_hw - aa * 0.5, 0.0), line_hw + aa, abs(lx));
-                float subpx_atten = clamp((line_hw * 2.0) / max(px_w, 1e-5), 0.25, 1.0);
-                float line_w = clamp(line_cov * subpx_atten * line_gate * clamp(uCleavageLineDarkness, 0.0, 1.0), 0.0, 1.0);
-                vec3 crease_ink = skin_albedo * vec3(0.32, 0.17, 0.17);
-                skin_rgb = mix(skin_rgb, crease_ink, line_w);
+
+                // Core crease line: exact sharp fwidth-AA anime line at feather = 0, softening smoothly as feather rises
+                float core_in = max(line_hw * (1.0 - 0.85 * feather) - aa * 0.5, 0.0);
+                float core_out = line_hw * (1.0 + 1.35 * feather) + aa;
+                float core_cov = 1.0 - smoothstep(core_in, core_out, ax_line);
+
+                // Outward soft ink-bleed / feathered falloff around the core crease (zero at feather = 0)
+                float bleed_r = max(line_hw * (1.15 + 3.60 * feather), px_w * 1.2);
+                float u_bleed = ax_line / bleed_r;
+                float bleed_falloff = exp(-u_bleed * u_bleed * 1.15) * (1.0 - smoothstep(1.8, 2.8, u_bleed));
+                float bleed_only = (1.0 - core_cov) * bleed_falloff * (feather * 0.58);
+
+                float total_cov = clamp(core_cov + bleed_only, 0.0, 1.0);
+                float subpx_atten = clamp((line_hw * (2.0 + 2.7 * feather)) / max(px_w, 1e-5), 0.25, 1.0);
+                float line_w = clamp(total_cov * subpx_atten * line_gate * opa_t, 0.0, 1.0);
+
+                // Darkness controls pigment depth (soft warm skin-shadow at 0.0 -> deep warm ink at 1.0);
+                // outer feathered ink bleed stays subtly warmer/softer than the core crease
+                vec3 light_ink = skin_rgb * vec3(0.80, 0.62, 0.60);
+                vec3 deep_ink = min(skin_albedo * vec3(0.24, 0.12, 0.12), skin_rgb * vec3(0.32, 0.18, 0.18));
+                vec3 crease_ink = mix(light_ink, deep_ink, dark_t);
+                vec3 bleed_ink = mix(light_ink, deep_ink, dark_t * 0.65);
+                float core_ratio = core_cov / max(total_cov, 1e-5);
+                vec3 line_ink = mix(bleed_ink, crease_ink, core_ratio);
+
+                skin_rgb = mix(skin_rgb, line_ink, line_w);
             }
         }
 

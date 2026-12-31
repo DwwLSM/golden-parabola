@@ -39,12 +39,12 @@ namespace gp::app::nocturne_cord {
 
 struct NocturneCordCustomParams {
     float cord_thickness{1.00f};     // Black harness cord radius multiplier [0.40 .. 2.60]
-    float bandeau_top_y{1.232f};     // Strapless bandeau top edge Y [1.060 .. 1.340]
-    float bandeau_bot_y{1.148f};     // Strapless bandeau bottom edge Y [0.980 .. 1.260]
+    float bandeau_top_y{1.210f};     // Strapless bandeau top edge Y [1.060 .. 1.340]
+    float bandeau_bot_y{1.150f};     // Strapless bandeau bottom edge Y [0.980 .. 1.260]
     float shorts_top_y{0.862f};      // High-cut shorts waistline Y [0.810 .. 0.920]
     float shorts_front_cut{0.006f};  // Front leg-opening offset vs inguinal crease [-0.035 .. 0.045]
-    float shorts_front_arch{0.000f}; // Front diagonal inward-arch scoop curvature [-0.030 .. 0.040]
-    float shorts_back_cut{0.000f};   // Back leg-opening height/coverage offset [-0.045 .. 0.050]
+    float shorts_front_arch{0.026f}; // Front diagonal inward-arch scoop curvature [-0.030 .. 0.040]
+    float shorts_back_cut{0.023f};   // Back leg-opening height/coverage offset [-0.045 .. 0.050]
     float horn_scale{1.00f};         // Curved obsidian horn scale [0.00 .. 4.00]
     float wing_scale{1.00f};         // Foldable bat-wing scale [0.00 .. 4.00]
     float wing_spread{1.00f};        // Wing fold/unfurl spread [0.00 .. 2.20]
@@ -459,14 +459,29 @@ inline void append_minimal_base_coverage(
     append_minimal_matte_shell(m, base_ref, compressed_ref, bcp.b_bot - 0.02f, bcp.b_top + 0.02f,
                                b_inner + kMinimalShellThick, kMinimalShellThick, bandeau_sdf);
 
-    // 1b. Tasteful Minimal Solid Matte-Black High-Cut Shorts (seated cleanly inside the inguinal crease!)
+    // 1b. Tasteful Minimal Solid Matte-Black High-Cut Shorts (seated cleanly inside the inguinal crease,
+    //     with a closed central crotch gusset connecting front & back bottom edges smoothly underneath!)
+    const float y_bot_front = scp.y_bot_at(0.0f);
+    const float y_bot_back  = scp.y_bot_at(kPi);
     auto shorts_sdf = [&](Vec3 p) noexcept -> float {
         const float sx = bunny_sdf::spine_x_for(p.y, gp);
         const float sz = bunny_sdf::spine_z_for(p.y, gp);
-        const float th = std::atan2(p.x - sx, (p.z - sz) + 1e-6f);
+        const float lx = p.x - sx;
+        const float lz = p.z - sz;
+        const float th = std::atan2(lx, lz + 1e-6f);
         const float y_top = scp.y_top_at(th);
         const float y_bot = scp.y_bot_at(th);
-        return std::fmax(p.y - y_top, y_bot - p.y);
+
+        // Smooth closed central crotch gusset between the inner thighs (prevents atan2(0,0) underside hole!)
+        const float fb_t = bunny_sdf::smoothstep_f(-0.045f, 0.055f, lz);
+        const float gusset_hw = lerp_f(0.022f, 0.032f, fb_t) * gp.body.hip_width_scale;
+        const float y_bridge  = lerp_f(y_bot_back, y_bot_front, fb_t) + 0.014f;
+        const float d_gx = std::fabs(lx) - gusset_hw;
+        const float d_gz = std::fabs(lz) - 0.115f;
+        const float d_gy = std::fmax(0.726f - p.y, p.y - y_bridge);
+        const float d_gusset = std::fmax(std::fmax(d_gx, d_gz), d_gy);
+        const float d_bot = bunny_sdf::smin_poly(y_bot - p.y, d_gusset, 0.008f);
+        return std::fmax(p.y - y_top, d_bot);
     };
     const float s_inner = std::fmax(0.0005f, kMinimalShellInnerClr - std::fmax(0.0f, shorts_ov));
     append_minimal_matte_shell(m, base_ref, compressed_ref, 0.66f, scp.top_y + 0.025f,
@@ -490,6 +505,55 @@ inline void append_minimal_base_coverage(
     // When cinched (groove_d > 0), cord tube's inner wall sits at exact -groove_d inside uncompressed
     // skin so overlap = r_skin - r_cloth_inner == groove_d 1:1 with the rendered cord mesh!
     return (groove_d > 1e-6f) ? (cord_r - groove_d) : (cord_r * 0.90f);
+}
+
+// Shared 3D SDF-projected over-the-collarbone halter cord: connects front chest O-ring (0, 1.288)
+// smoothly over the collarbone & trapezius crest directly into the back neck clasp (pi, 1.386)
+// with zero mid-air floating ends, zero arm clipping, and 1:1 collider/mesh parity!
+inline void build_upper_halter_cord_points(
+    float sgn, float groove_d, float cord_r, const bunny_sdf::CharacterGeomParams& gp,
+    int segs, std::vector<Vec3>& out_pts, std::vector<Vec3>& out_nrms)
+{
+    out_pts.clear();
+    out_nrms.clear();
+    out_pts.reserve(static_cast<std::size_t>(segs + 1));
+    out_nrms.reserve(static_cast<std::size_t>(segs + 1));
+
+    const float off = cord_surface_offset(cord_r, groove_d);
+    const float sw = gp.body.shoulder_width_scale;
+    const float sx_u = bunny_sdf::spine_x_for(1.36f, gp);
+    const float sz_u = bunny_sdf::spine_z_for(1.36f, gp);
+
+    Vec3 n0{}, n3{};
+    const Vec3 p0 = sample_torso_pt_and_normal(0.0f,      1.288f, off, gp, n0);
+    const Vec3 p3 = sample_torso_pt_and_normal(sgn * kPi, 1.386f, off, gp, n3);
+    const Vec3 p1{sx_u + sgn * (0.064f * sw), 1.345f, sz_u + 0.062f};
+    const Vec3 p2{sx_u + sgn * (0.072f * sw), 1.384f, sz_u + 0.004f};
+
+    for (int s = 0; s <= segs; ++s) {
+        const float t = static_cast<float>(s) / static_cast<float>(segs);
+        const float omt = 1.0f - t;
+        Vec3 p = p0 * (omt * omt * omt)
+               + p1 * (3.0f * omt * omt * t)
+               + p2 * (3.0f * omt * t * t)
+               + p3 * (t * t * t);
+        Vec3 n = normalize_safe(lerp_v3(n0, n3, t), {sgn * 0.5f, 0.5f, 0.0f});
+        if (s == 0) {
+            p = p0; n = n0;
+        } else if (s == segs) {
+            p = p3; n = n3;
+        } else {
+            for (int it = 0; it < 6; ++it) {
+                const float d = bunny_sdf::evaluate_torso_shell_sdf(p, gp);
+                n = normalize_safe(bunny_sdf::evaluate_torso_shell_grad(p, gp), n);
+                p = p - n * clamp_val(d - off, -0.025f, 0.025f);
+                if (std::fabs(d - off) < 0.0002f) break;
+            }
+            n = normalize_safe(bunny_sdf::evaluate_torso_shell_grad(p, gp), n);
+        }
+        out_pts.push_back(p);
+        out_nrms.push_back(n);
+    }
 }
 
 struct CordGrooveDepths {
@@ -552,10 +616,12 @@ inline void populate_vespera_body_colliders(
     // 1. Neck Choker Cord
     add_torso_ring_col("neck_cord", 1.386f, gd.neck, r_main * 0.96f, 28);
 
-    // 2. Upper-Chest Crossing Cords (exact rendered rays + exact groove depths!)
+    // 2. Upper-Chest Crossing Cords (exact rendered rays + continuous over-collarbone halter!)
     add_torso_curve_col("upper_chest_cord", 0.0f, 1.376f, 0.0f, 1.296f, gd.upper_chest * 0.35f, r_sub, 8);
     for (float sgn : {-1.0f, 1.0f}) {
-        add_torso_curve_col("upper_chest_cord", 0.0f, 1.288f, sgn * 1.15f, 1.288f + 0.055f * 1.15f, gd.upper_chest, r_sub, 16);
+        std::vector<Vec3> hpts, hnrms;
+        build_upper_halter_cord_points(sgn, gd.upper_chest, r_sub, gp, 24, hpts, hnrms);
+        col.add_cord("upper_chest_cord", std::move(hpts), r_sub, false, std::move(hnrms));
         add_torso_curve_col("upper_chest_cord", 0.0f, 1.288f, sgn * 1.45f, 1.288f - 0.055f * 1.45f, gd.upper_chest, r_sub, 18);
         add_torso_curve_col("upper_chest_cord", sgn * 1.45f, 1.288f - 0.055f * 1.45f, sgn * kPi, 1.215f, gd.upper_chest * 0.75f, r_sub, 16);
     }
@@ -660,8 +726,10 @@ inline void append_black_cord_harness_and_hardware(
                            0.0135f * lerp_f(1.0f, ct, 0.35f), 0.0028f * lerp_f(1.0f, ct, 0.35f), kGold);
     }
     for (float sgn : {-1.0f, 1.0f}) {
-        // Upper branch: center chest O-ring -> over upper chest/collarbone -> upper side -> upper back ring
-        emit_torso_curve(0.0f, 1.288f, sgn * 1.15f, 1.288f + 0.055f * 1.15f, gd.upper_chest, r_sub, 20);
+        // Upper branch: center chest O-ring -> over collarbone/trapezius crest -> back neck clasp (pi, 1.386)
+        std::vector<Vec3> hpts, hnrms;
+        build_upper_halter_cord_points(sgn, gd.upper_chest, r_sub, gp, 28, hpts, hnrms);
+        append_tube(m, hpts, std::vector<float>(hpts.size(), r_sub), 7, kCordBlack, kCordBlack, uv_cord);
         // Lower branch: center chest O-ring -> diagonally down around bust perimeter -> side rib
         emit_torso_curve(0.0f, 1.288f, sgn * 1.45f, 1.288f - 0.055f * 1.45f, gd.upper_chest, r_sub, 22);
         // Back crossing cord continuing cleanly around bare upper back below wing roots!
@@ -1406,17 +1474,20 @@ inline void append_head_horns_and_hair(
     if (!ctx.geom) {
         gp.body.spine_sway_x = 0.0f;
         gp.body.spine_sway_z = 0.0f;
+        gp.lobe_rx = 0.085f;
+        gp.lobe_ry = 0.083f;
+        gp.lobe_rz = 0.102f;
     }
     const bunny_sdf::BodyRigFrame rig = bunny_sdf::BodyRigFrame::from(gp.body);
 
     NocturneCordCustomParams cp{};
     cp.cord_thickness    = ctx.custom_param("cord_thickness",    1.00f);
-    cp.bandeau_top_y     = ctx.custom_param("bandeau_top_y",     1.232f);
-    cp.bandeau_bot_y     = ctx.custom_param("bandeau_bot_y",     1.148f);
+    cp.bandeau_top_y     = ctx.custom_param("bandeau_top_y",     1.210f);
+    cp.bandeau_bot_y     = ctx.custom_param("bandeau_bot_y",     1.150f);
     cp.shorts_top_y      = ctx.custom_param("shorts_top_y",      0.862f);
     cp.shorts_front_cut  = ctx.custom_param("shorts_front_cut",  0.006f);
-    cp.shorts_front_arch = ctx.custom_param("shorts_front_arch", 0.000f);
-    cp.shorts_back_cut   = ctx.custom_param("shorts_back_cut",   0.000f);
+    cp.shorts_front_arch = ctx.custom_param("shorts_front_arch", 0.026f);
+    cp.shorts_back_cut   = ctx.custom_param("shorts_back_cut",   0.023f);
     cp.horn_scale        = ctx.custom_param("horn_scale",        1.00f);
     cp.wing_scale        = ctx.custom_param("wing_scale",        1.00f);
     cp.wing_spread       = ctx.custom_param("wing_spread",       1.00f);

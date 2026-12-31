@@ -325,6 +325,8 @@ inline void apply_shader_params_json(StudioShaderControlState& st, std::string_v
     read_f("cleavage_line_opacity", st.shader.cleavage_line_opacity, 0.0f, 1.0f);
     read_f("cleavage_line_width", st.shader.cleavage_line_width, 0.0005f, 0.0060f);
     read_f("cleavage_line_feather", st.shader.cleavage_line_feather, 0.0f, 1.0f);
+    read_f("cleavage_line_y_lo", st.shader.cleavage_line_y_lo, 1.040f, 1.320f);
+    read_f("cleavage_line_y_hi", st.shader.cleavage_line_y_hi, 1.080f, 1.400f);
     read_f("upper_chest_normal_blend", st.shader.upper_chest_normal_blend, 0.0f, 0.60f);
     read_f("outline_width_mm", st.shader.outline_width_mm, 0.0f, 5.0f);
     read_b("outline_mask_front_chest", st.shader.outline_mask_front_chest);
@@ -362,20 +364,21 @@ public:
         if (active_entry_->id == next.id && has_mesh_) return;
         const auto* prev = active_entry_;
         active_entry_ = &next;
-        // Adopt the new character's default spine sway if the user had not manually diverged from prev's default
-        if (std::fabs(geom_.body.spine_sway_x - prev->default_geom.body.spine_sway_x) < 1e-4f) {
-            geom_.body.spine_sway_x = next.default_geom.body.spine_sway_x;
-        }
-        if (std::fabs(geom_.body.spine_sway_z - prev->default_geom.body.spine_sway_z) < 1e-4f) {
-            geom_.body.spine_sway_z = next.default_geom.body.spine_sway_z;
-        }
-        // Adopt the new character's default cleavage upper range if the user had not manually diverged from prev's default
-        if (std::fabs(shader_ctrl_.shader.cleavage_y_hi0 - prev->default_shader.cleavage_y_hi0) < 1e-4f) {
-            shader_ctrl_.shader.cleavage_y_hi0 = next.default_shader.cleavage_y_hi0;
-        }
-        if (std::fabs(shader_ctrl_.shader.cleavage_y_hi1 - prev->default_shader.cleavage_y_hi1) < 1e-4f) {
-            shader_ctrl_.shader.cleavage_y_hi1 = next.default_shader.cleavage_y_hi1;
-        }
+        // Adopt the new character's default geom overrides if the user had not manually diverged from prev's default
+        auto adopt_f = [](float& cur, float prev_def, float next_def) noexcept {
+            if (std::fabs(cur - prev_def) < 1e-4f) cur = next_def;
+        };
+        adopt_f(geom_.body.spine_sway_x, prev->default_geom.body.spine_sway_x, next.default_geom.body.spine_sway_x);
+        adopt_f(geom_.body.spine_sway_z, prev->default_geom.body.spine_sway_z, next.default_geom.body.spine_sway_z);
+        adopt_f(geom_.lobe_rx,           prev->default_geom.lobe_rx,           next.default_geom.lobe_rx);
+        adopt_f(geom_.lobe_ry,           prev->default_geom.lobe_ry,           next.default_geom.lobe_ry);
+        adopt_f(geom_.lobe_rz,           prev->default_geom.lobe_rz,           next.default_geom.lobe_rz);
+        // Adopt the new character's default shader overrides if the user had not manually diverged from prev's default
+        adopt_f(shader_ctrl_.shader.cleavage_y_hi0,        prev->default_shader.cleavage_y_hi0,        next.default_shader.cleavage_y_hi0);
+        adopt_f(shader_ctrl_.shader.cleavage_y_hi1,        prev->default_shader.cleavage_y_hi1,        next.default_shader.cleavage_y_hi1);
+        adopt_f(shader_ctrl_.shader.cleavage_line_opacity, prev->default_shader.cleavage_line_opacity, next.default_shader.cleavage_line_opacity);
+        adopt_f(shader_ctrl_.shader.cleavage_line_y_lo,    prev->default_shader.cleavage_line_y_lo,    next.default_shader.cleavage_line_y_lo);
+        adopt_f(shader_ctrl_.shader.cleavage_line_y_hi,    prev->default_shader.cleavage_line_y_hi,    next.default_shader.cleavage_line_y_hi);
         sync_active_custom_values();
         sync_active_compression_values();
         // Preserve current camera angle, pose & lighting when switching characters!
@@ -895,9 +898,19 @@ public:
             {"custom", build_active_custom_values_json()},
             {"compression_schema", CharacterRegistry::compression_schema_json(*active_entry_)},
             {"compression", build_active_compression_values_json()},
+            {"geom_defaults", {
+                {"spine_sway_x", active_entry_->default_geom.body.spine_sway_x},
+                {"spine_sway_z", active_entry_->default_geom.body.spine_sway_z},
+                {"lobe_rx", active_entry_->default_geom.lobe_rx},
+                {"lobe_ry", active_entry_->default_geom.lobe_ry},
+                {"lobe_rz", active_entry_->default_geom.lobe_rz}
+            }},
             {"shader_defaults", {
                 {"cleavage_y_hi0", active_entry_->default_shader.cleavage_y_hi0},
-                {"cleavage_y_hi1", active_entry_->default_shader.cleavage_y_hi1}
+                {"cleavage_y_hi1", active_entry_->default_shader.cleavage_y_hi1},
+                {"cleavage_line_opacity", active_entry_->default_shader.cleavage_line_opacity},
+                {"cleavage_line_y_lo", active_entry_->default_shader.cleavage_line_y_lo},
+                {"cleavage_line_y_hi", active_entry_->default_shader.cleavage_line_y_hi}
             }},
             {"shader", {
                 {"skin_cel_lo", s.skin_cel_lo},
@@ -915,6 +928,8 @@ public:
                 {"cleavage_line_opacity", s.cleavage_line_opacity},
                 {"cleavage_line_width", s.cleavage_line_width},
                 {"cleavage_line_feather", s.cleavage_line_feather},
+                {"cleavage_line_y_lo", s.cleavage_line_y_lo},
+                {"cleavage_line_y_hi", s.cleavage_line_y_hi},
                 {"upper_chest_normal_blend", s.upper_chest_normal_blend},
                 {"outline_width_mm", s.outline_width_mm},
                 {"outline_mask_front_chest", s.outline_mask_front_chest}

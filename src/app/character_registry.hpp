@@ -212,7 +212,7 @@ inline constexpr std::array<CharacterParamDef, 8> kMimiCustomParams = {{
     {"cat_ear_scale",   "Cat Ear Size",      "Accessories",         0.00f,   5.00f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
 }};
 
-inline constexpr std::array<CharacterParamDef, 15> kKurenaiCustomParams = {{
+inline constexpr std::array<CharacterParamDef, 18> kKurenaiCustomParams = {{
     {"front_bodice_width", "Front Bodice Width", "Kimono Top & Cut",  0.35f,   1.65f,   0.02f,   0.73f,   "x", CharacterParamKind::Float},
     {"back_bodice_width",  "Back Bodice Width",  "Kimono Top & Cut",  0.35f,   1.65f,   0.02f,   1.00f,   "x", CharacterParamKind::Float},
     {"collar_depth",       "Collar V-Depth",     "Kimono Top & Cut",  0.010f,  0.350f,  0.004f,  0.300f,  "m", CharacterParamKind::Float},
@@ -226,6 +226,9 @@ inline constexpr std::array<CharacterParamDef, 15> kKurenaiCustomParams = {{
     {"skirt_flare",        "Skirt Flare",        "Skirt & Obi",      -0.080f,  0.450f,  0.005f,  0.000f,  "m", CharacterParamKind::Float},
     {"obi_height",         "Obi Sash Height",    "Skirt & Obi",       0.030f,  0.380f,  0.004f,  0.112f,  "m", CharacterParamKind::Float},
     {"back_bow_scale",     "Back Bow Scale",     "Skirt & Obi",       0.00f,   4.50f,   0.05f,   1.05f,   "x", CharacterParamKind::Float},
+    {"shorts_top_y",       "Shorts Top Y",       "Undershorts",       0.810f,  0.945f,  0.002f,  0.862f,  "m", CharacterParamKind::Float},
+    {"shorts_front_arch",  "Shorts Front Arch",  "Undershorts",      -0.030f,  0.040f,  0.002f,  0.026f,  "m", CharacterParamKind::Float},
+    {"shorts_back_cut",    "Shorts Back Cut",    "Undershorts",      -0.045f,  0.050f,  0.002f,  0.023f,  "m", CharacterParamKind::Float},
     {"ponytail_length",    "Ponytail Length",    "Hair & Fan Prop",   0.20f,   3.50f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
     {"fan_scale",          "Folding Fan Scale",  "Hair & Fan Prop",   0.00f,   15.00f,  0.10f,   1.00f,   "x", CharacterParamKind::Float},
 }};
@@ -303,12 +306,12 @@ inline constexpr std::array<CharacterParamDef, 5> kEnvyCustomParams = {{
 
 inline constexpr std::array<CharacterParamDef, 12> kNocturneCordCustomParams = {{
     {"cord_thickness",    "Black Cord Thickness", "Cord Harness",         0.40f,   2.60f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
-    {"bandeau_top_y",     "Bandeau Top Y",        "Minimal Coverage",     1.060f,  1.340f, 0.002f, 1.232f, "m", CharacterParamKind::Float},
-    {"bandeau_bot_y",     "Bandeau Bottom Y",     "Minimal Coverage",     0.980f,  1.260f, 0.002f, 1.148f, "m", CharacterParamKind::Float},
+    {"bandeau_top_y",     "Bandeau Top Y",        "Minimal Coverage",     1.060f,  1.340f, 0.002f, 1.210f, "m", CharacterParamKind::Float},
+    {"bandeau_bot_y",     "Bandeau Bottom Y",     "Minimal Coverage",     0.980f,  1.260f, 0.002f, 1.150f, "m", CharacterParamKind::Float},
     {"shorts_top_y",      "Shorts Top Y",         "Minimal Coverage",     0.810f,  0.920f, 0.002f, 0.862f, "m", CharacterParamKind::Float},
     {"shorts_front_cut",  "Shorts Front Cut",     "Minimal Coverage",    -0.035f,  0.045f, 0.002f, 0.006f, "m", CharacterParamKind::Float},
-    {"shorts_front_arch", "Shorts Front Arch",    "Minimal Coverage",    -0.030f,  0.040f, 0.002f, 0.000f, "m", CharacterParamKind::Float},
-    {"shorts_back_cut",   "Shorts Back Cut",      "Minimal Coverage",    -0.045f,  0.050f, 0.002f, 0.000f, "m", CharacterParamKind::Float},
+    {"shorts_front_arch", "Shorts Front Arch",    "Minimal Coverage",    -0.030f,  0.040f, 0.002f, 0.026f, "m", CharacterParamKind::Float},
+    {"shorts_back_cut",   "Shorts Back Cut",      "Minimal Coverage",    -0.045f,  0.050f, 0.002f, 0.023f, "m", CharacterParamKind::Float},
     {"horn_scale",        "Obsidian Horn Scale",  "Supernatural Anatomy", 0.00f,   4.00f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
     {"wing_scale",        "Bat Wing Scale",       "Supernatural Anatomy", 0.00f,   4.00f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
     {"wing_spread",       "Wing Fold / Spread",   "Supernatural Anatomy", 0.00f,   2.20f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
@@ -473,6 +476,21 @@ inline constexpr std::array<skin_comp::CompressionBandDef, 2> kEnvyCompressionBa
     rhi::CharacterShaderParams s{};
     s.cleavage_y_hi0 = 1.284f;
     s.cleavage_y_hi1 = 1.334f;
+    s.cleavage_line_y_hi = 1.334f;
+    return s;
+}
+
+[[nodiscard]] constexpr bunny_sdf::CharacterGeomParams make_vespera_default_geom() noexcept {
+    bunny_sdf::CharacterGeomParams g = make_succubus_default_geom();
+    g.lobe_rx = 0.085f;
+    g.lobe_ry = 0.083f;
+    g.lobe_rz = 0.102f;
+    return g;
+}
+
+[[nodiscard]] constexpr rhi::CharacterShaderParams make_vespera_default_shader() noexcept {
+    rhi::CharacterShaderParams s{};
+    s.cleavage_line_opacity = 0.39f;
     return s;
 }
 
@@ -817,8 +835,8 @@ inline constexpr std::array<CharacterSpec, 22> kCharacterRegistry = {{
         true,
         false,
         CharacterRenderPath::StylizedAnimeNPR,
-        make_succubus_default_geom(),
-        rhi::CharacterShaderParams{},
+        make_vespera_default_geom(),
+        make_vespera_default_shader(),
         &nocturne_cord::build_nocturne_cord,
         3,
         kNocturneCordCustomParams,

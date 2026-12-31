@@ -570,6 +570,8 @@ uniform float uCleavageLineDarkness;
 uniform float uCleavageLineOpacity;
 uniform float uCleavageLineWidth;
 uniform float uCleavageLineFeather;
+uniform float uCleavageLineYLo;
+uniform float uCleavageLineYHi;
 uniform float uUpperChestNormalBlend;
 uniform float uBodyYScale;
 uniform float uSpineSwayX;
@@ -1027,12 +1029,19 @@ void main() {
                       + vec3(1.00, 0.84, 0.82) * (pow(1.0 - ndv, 3.1) * (0.062 + 0.036 * ndl2_s) * groove_rim_atten * occ_rim_atten))
                       * micro_shadow_mul;
 
-        // Optional extra thin dark anime cleavage crease line (default off; blended after skin_light so frontal light never washes it out)
+        // Optional extra thin dark anime cleavage crease line (independent Y-range; blended after skin_light so frontal light never washes it out)
         if (uCleavageLineEnabled > 0.5 && uCleavageLineOpacity > 0.0001) {
             float px_w = max(fwidth(lx), 0.00025);
-            float line_gate = valley_y * valley_z * (1.0 - arm_excl);
+            float cl_lo = uCleavageLineYLo;
+            float cl_hi = max(uCleavageLineYHi, cl_lo + 0.010);
+            float cl_span = cl_hi - cl_lo;
+            float fade_lo = min(0.035, cl_span * 0.35);
+            float fade_hi = min(0.040, cl_span * 0.35);
+            float line_y = safe_smoothstep(cl_lo, cl_lo + fade_lo, y)
+                         * (1.0 - safe_smoothstep(cl_hi - fade_hi, cl_hi, y));
+            float line_gate = line_y * valley_z * (1.0 - arm_excl);
             if (line_gate > 0.0001) {
-                float line_hw = max(uCleavageLineWidth, 0.0003) * (0.28 + 0.72 * valley_y);
+                float line_hw = max(uCleavageLineWidth, 0.0003) * (0.28 + 0.72 * line_y);
                 float feather = clamp(uCleavageLineFeather, 0.0, 1.0);
                 float dark_t = clamp(uCleavageLineDarkness, 0.0, 1.0);
                 float opa_t = clamp(uCleavageLineOpacity, 0.0, 1.0);

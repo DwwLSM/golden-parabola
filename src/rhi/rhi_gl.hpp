@@ -284,6 +284,8 @@ public:
         u_bunny_cl_line_opa_ = get_loc(prog_bunny_, "uCleavageLineOpacity");
         u_bunny_cl_line_w_ = get_loc(prog_bunny_, "uCleavageLineWidth");
         u_bunny_cl_line_fth_ = get_loc(prog_bunny_, "uCleavageLineFeather");
+        u_bunny_cl_line_ylo_ = get_loc(prog_bunny_, "uCleavageLineYLo");
+        u_bunny_cl_line_yhi_ = get_loc(prog_bunny_, "uCleavageLineYHi");
         u_bunny_uc_nblend_ = get_loc(prog_bunny_, "uUpperChestNormalBlend");
         u_bunny_body_yscale_ = get_loc(prog_bunny_, "uBodyYScale");
         u_bunny_spine_sway_x_ = get_loc(prog_bunny_, "uSpineSwayX");
@@ -807,6 +809,8 @@ public:
         gl_uni_1f(u_bunny_cl_line_opa_, u.char_shader.cleavage_line_opacity);
         gl_uni_1f(u_bunny_cl_line_w_, u.char_shader.cleavage_line_width);
         gl_uni_1f(u_bunny_cl_line_fth_, u.char_shader.cleavage_line_feather);
+        gl_uni_1f(u_bunny_cl_line_ylo_, u.char_shader.cleavage_line_y_lo);
+        gl_uni_1f(u_bunny_cl_line_yhi_, u.char_shader.cleavage_line_y_hi);
         gl_uni_1f(u_bunny_uc_nblend_, u.char_shader.upper_chest_normal_blend);
         gl_uni_1f(u_bunny_body_yscale_, u.body_y_scale);
         gl_uni_1f(u_bunny_spine_sway_x_, u.spine_sway_x);
@@ -1374,6 +1378,7 @@ private:
     GLint u_bunny_cl_xin_{-1}, u_bunny_cl_xout_{-1}, u_bunny_cl_ao_{-1};
     GLint u_bunny_cl_line_en_{-1}, u_bunny_cl_line_dark_{-1}, u_bunny_cl_line_opa_{-1};
     GLint u_bunny_cl_line_w_{-1}, u_bunny_cl_line_fth_{-1};
+    GLint u_bunny_cl_line_ylo_{-1}, u_bunny_cl_line_yhi_{-1};
     GLint u_bunny_uc_nblend_{-1}, u_bunny_body_yscale_{-1};
     GLint u_bunny_spine_sway_x_{-1}, u_bunny_spine_sway_z_{-1};
     GLint u_bdep_vp_{-1}, u_bdep_model_{-1}, u_bdep_time_{-1};

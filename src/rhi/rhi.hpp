@@ -73,6 +73,8 @@ struct CharacterShaderParams {
     float cleavage_line_opacity{0.34f};
     float cleavage_line_width{0.0012f};
     float cleavage_line_feather{0.69f};
+    float cleavage_line_y_lo{1.120f};
+    float cleavage_line_y_hi{1.298f};
     float upper_chest_normal_blend{0.00f};
     float outline_width_mm{1.6f};
     bool outline_mask_front_chest{true};

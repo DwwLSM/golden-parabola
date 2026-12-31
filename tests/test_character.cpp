@@ -283,15 +283,15 @@ TEST_CASE("Character: Overlap-Driven Skin Compression Invariants (Zero Outside S
             CHECK(scp_front.y_bot_at(gp::kPi) == doctest::Approx(scp.y_bot_at(gp::kPi)));
 
             nocturne_cord::NocturneCordCustomParams cp_arch = vcp;
-            cp_arch.shorts_front_arch = 0.025f;
+            cp_arch.shorts_front_arch = vcp.shorts_front_arch - 0.025f;
             const auto scp_arch = nocturne_cord::detail::ShortsCurveParams::from(&base_geom, cp_arch);
             CHECK(scp_arch.y_bot_at(0.0f) == doctest::Approx(scp.y_bot_at(0.0f)));
-            CHECK(scp_arch.y_bot_at(0.65f) == doctest::Approx(scp.y_bot_at(0.65f) + 0.025f));
+            CHECK(scp_arch.y_bot_at(0.65f) == doctest::Approx(scp.y_bot_at(0.65f) - 0.025f));
             CHECK(scp_arch.y_bot_at(1.55f) == doctest::Approx(scp.y_bot_at(1.55f)));
             CHECK(scp_arch.y_bot_at(gp::kPi) == doctest::Approx(scp.y_bot_at(gp::kPi)));
 
             nocturne_cord::NocturneCordCustomParams cp_back = vcp;
-            cp_back.shorts_back_cut = -0.030f;
+            cp_back.shorts_back_cut = vcp.shorts_back_cut - 0.030f;
             const auto scp_back = nocturne_cord::detail::ShortsCurveParams::from(&base_geom, cp_back);
             CHECK(scp_back.y_bot_at(0.0f) == doctest::Approx(scp.y_bot_at(0.0f)));
             CHECK(scp_back.y_bot_at(gp::kPi) == doctest::Approx(scp.y_bot_at(gp::kPi) - 0.030f));

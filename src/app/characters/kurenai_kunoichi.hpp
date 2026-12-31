@@ -55,6 +55,9 @@ struct KurenaiCustomParams {
     float skirt_flare{0.000f};        // Skirt bottom width expansion (m, 0 = straight vertical) [-0.08 .. 0.45]
     float obi_height{0.112f};         // Wide obi waist sash vertical height (m) [0.030 .. 0.380]
     float back_bow_scale{1.05f};      // Sculpted 3D back ribbon bow scale [0.00 .. 4.50]
+    float shorts_top_y{0.862f};       // Undershorts waistline Y (m) [0.810 .. 0.945]
+    float shorts_front_arch{0.026f};  // Undershorts front diagonal arch scoop (m) [-0.030 .. 0.040]
+    float shorts_back_cut{0.023f};    // Undershorts back leg-cut height (m) [-0.045 .. 0.050]
     float ponytail_length{1.00f};     // High flowing ponytail length multiplier [0.20 .. 3.50]
     float fan_scale{1.00f};           // Right-hand folding fan scale (0 hides; ~14 => ~3m giant fan!) [0.00 .. 15.0]
 };
@@ -332,12 +335,30 @@ inline void append_piping_loop(
 //    Tucked safely below obi bottom and strictly inside skirt radial clearance!
 // =============================================================================
 inline void append_kunoichi_undershorts(
-    MeshData& m, const bunny_sdf::CharacterGeomParams& gp, float obi_y_bot)
+    MeshData& m, const bunny_sdf::CharacterGeomParams& gp, const KurenaiCustomParams& kp)
 {
     static constexpr int kSegs = 64;
     static constexpr int kRings = 10;
     static constexpr float kOff = 0.0018f; // Snug skin-hugging inner layer strictly under skirt (>= 0.015m)
-    const float y_top_rim = clamp_val(obi_y_bot - 0.008f, 0.870f, 0.935f);
+    const float top_y_base = clamp_val(kp.shorts_top_y,      0.810f, 0.945f);
+    const float front_arch = clamp_val(kp.shorts_front_arch, -0.030f, 0.040f);
+    const float back_cut   = clamp_val(kp.shorts_back_cut,   -0.045f, 0.050f);
+
+    auto eval_y_top = [&](float th) noexcept -> float {
+        const float abs_th = std::fabs(th);
+        const float side_w = std::sin(clamp_val(abs_th, 0.0f, kPi));
+        return top_y_base + 0.004f * side_w;
+    };
+    auto eval_y_leg = [&](float th) noexcept -> float {
+        const float y_ing = bunny_sdf::eval_inguinal_crease_y(th, gp);
+        const float abs_th = std::fabs(th);
+        const float back_w = bunny_sdf::smoothstep_f(1.35f, 2.05f, abs_th);
+        const float front_arc = 1.0f - back_w;
+        const float arch_w = bunny_sdf::smoothstep_f(0.0f, 0.65f, abs_th)
+                           * (1.0f - bunny_sdf::smoothstep_f(0.65f, 1.55f, abs_th));
+        const float y_cut = y_ing + 0.006f * front_arc + front_arch * arch_w + back_cut * back_w;
+        return clamp_val(y_cut, 0.720f, eval_y_top(th) - 0.014f);
+    };
 
     std::vector<Vec3> P(static_cast<std::size_t>((kRings + 1) * (kSegs + 1)));
     std::vector<Vec3> N(static_cast<std::size_t>((kRings + 1) * (kSegs + 1)));
@@ -347,7 +368,8 @@ inline void append_kunoichi_undershorts(
 
     for (int s = 0; s <= kSegs; ++s) {
         const float th = -kPi + kTwoPi * (static_cast<float>(s) / static_cast<float>(kSegs));
-        const float y_leg = clamp_val(bunny_sdf::eval_bodysuit_y_bot(th) - 0.012f, 0.732f, y_top_rim - 0.025f);
+        const float y_top_rim = eval_y_top(th);
+        const float y_leg = eval_y_leg(th);
         const float st = std::sin(th), ct = std::cos(th);
         for (int r = 0; r <= kRings; ++r) {
             const float v = static_cast<float>(r) / static_cast<float>(kRings);
@@ -374,12 +396,45 @@ inline void append_kunoichi_undershorts(
         }
     }
 
-    // Smooth pelvic gusset underneath
-    const std::size_t sg = m.vertices.size();
-    const float gx = bunny_sdf::spine_x_for(0.75f, gp);
-    const float gz = bunny_sdf::spine_z_for(0.75f, gp);
-    m.add_ellipsoid({gx, 0.742f, gz}, {0.044f * gp.body.hip_width_scale, 0.024f, 0.066f}, 6, 10, kUnderCloth);
-    for (std::size_t i = sg; i < m.vertices.size(); ++i) m.vertices[i].uv = {kChSatin, 0.36f};
+    // Sleek fitted underside crotch gusset strip bridging front bottom edge smoothly to back bottom edge
+    static constexpr int kGU = 10;
+    static constexpr int kGV = 8;
+    const float yf = eval_y_leg(0.0f) + 0.008f;
+    const float yb = eval_y_leg(kPi)  + 0.008f;
+    const float rf = sample_torso_r(0.0f, yf, gp) + kOff;
+    const float rb = sample_torso_r(kPi,  yb, gp) + kOff;
+    const Vec3 pf{bunny_sdf::spine_x_for(yf, gp), yf, bunny_sdf::spine_z_for(yf, gp) + rf};
+    const Vec3 pb{bunny_sdf::spine_x_for(yb, gp), yb, bunny_sdf::spine_z_for(yb, gp) - rb};
+    const Vec3 pm{bunny_sdf::spine_x_for(0.736f, gp), 0.716f, bunny_sdf::spine_z_for(0.736f, gp)};
+    const uint32_t gbase = static_cast<uint32_t>(m.vertices.size());
+    const uint32_t gstride = static_cast<uint32_t>(kGV + 1);
+    for (int iu = 0; iu <= kGU; ++iu) {
+        const float u = static_cast<float>(iu) / static_cast<float>(kGU);
+        const float omu = 1.0f - u;
+        const Vec3 pc = pf * (omu * omu) + pm * (2.0f * omu * u) + pb * (u * u);
+        const float hw = (lerp_f(0.032f, 0.022f, u) - 0.004f * std::sin(u * kPi)) * gp.body.hip_width_scale;
+        for (int iv = 0; iv <= kGV; ++iv) {
+            const float v = -1.0f + 2.0f * (static_cast<float>(iv) / static_cast<float>(kGV));
+            Vec3 p = pc + Vec3{v * hw, 0.0f, 0.0f};
+            Vec3 n{0.0f, -1.0f, 0.0f};
+            for (int it = 0; it < 5; ++it) {
+                const float d = bunny_sdf::evaluate_torso_shell_sdf(p, gp);
+                n = normalize_safe(bunny_sdf::evaluate_torso_shell_grad(p, gp), n);
+                p = p - n * clamp_val(d - kOff, -0.015f, 0.015f);
+                if (std::fabs(d - kOff) < 0.0002f) break;
+            }
+            n = normalize_safe(bunny_sdf::evaluate_torso_shell_grad(p, gp), {0.0f, -1.0f, 0.0f});
+            m.vertices.push_back({p, n, kUnderCloth, {kChSatin, 0.36f}});
+        }
+    }
+    for (int iu = 0; iu < kGU; ++iu) {
+        for (int iv = 0; iv < kGV; ++iv) {
+            const uint32_t a = gbase + static_cast<uint32_t>(iu) * gstride + static_cast<uint32_t>(iv);
+            const uint32_t b = a + 1u, c = a + gstride, d = c + 1u;
+            m.indices.push_back(a); m.indices.push_back(c); m.indices.push_back(d);
+            m.indices.push_back(a); m.indices.push_back(d); m.indices.push_back(b);
+        }
+    }
 }
 
 // =============================================================================
@@ -1454,6 +1509,9 @@ inline void append_kunoichi_head_and_hair(
     kp.skirt_flare        = ctx.custom_param("skirt_flare",        0.000f);
     kp.obi_height         = ctx.custom_param("obi_height",         0.112f);
     kp.back_bow_scale     = ctx.custom_param("back_bow_scale",     1.05f);
+    kp.shorts_top_y       = ctx.custom_param("shorts_top_y",       0.862f);
+    kp.shorts_front_arch  = ctx.custom_param("shorts_front_arch",  0.026f);
+    kp.shorts_back_cut    = ctx.custom_param("shorts_back_cut",    0.023f);
     kp.ponytail_length    = ctx.custom_param("ponytail_length",    1.00f);
     kp.fan_scale          = ctx.custom_param("fan_scale",          1.00f);
 
@@ -1530,7 +1588,7 @@ inline void append_kunoichi_head_and_hair(
         }
     }
 
-    append_kunoichi_undershorts(m, gp, obi_y_bot);
+    append_kunoichi_undershorts(m, gp, kp);
     append_kimono_bodice_and_collar(m, gp, kp, obi_yc, obi_y_top);
     const float obi_cinch = (obi_ov > 1e-6f) ? ctx.compression.query_band_groove_depth(ctx.compression_bands, "obi_waist") : 0.0f;
     const ObiAnchors obi_anc = append_obi_and_skirt_panels(m, gp, kp, obi_cinch);

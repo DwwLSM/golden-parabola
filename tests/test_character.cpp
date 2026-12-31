@@ -798,14 +798,18 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
                 ++card_bad;
             }
             min_card_body_sdf = std::fmin(min_card_body_sdf, col_a.eval_sdf(p));
-            const float sx = bunny_sdf::spine_x_for(p.y, gp);
-            const float sz = bunny_sdf::spine_z_for(p.y, gp);
-            const float dx = p.x - sx, dz = p.z - sz;
-            const float r_xy = std::sqrt(dx * dx + dz * dz);
-            const float r_dr = dress_env.sample_torso_outer_r(std::atan2(dx, dz), p.y);
-            if (r_dr > 0.0f) {
-                // Account for cardigan inner lining (-0.0024 m) vs dress outer envelope
-                min_layer_clearance = std::fmin(min_layer_clearance, (r_xy - 0.0024f) - r_dr);
+            // Torso/bodice vertices strictly clear Layer 1's dress envelope; hanging sleeves (`i >= body_vert_count`)
+            // are arm-centric tubes governed by the arm/body capsule collider so they are never crushed flat!
+            if (i < cm.body_vert_count) {
+                const float sx = bunny_sdf::spine_x_for(p.y, gp);
+                const float sz = bunny_sdf::spine_z_for(p.y, gp);
+                const float dx = p.x - sx, dz = p.z - sz;
+                const float r_xy = std::sqrt(dx * dx + dz * dz);
+                const float r_dr = dress_env.sample_torso_outer_r(std::atan2(dx, dz), p.y);
+                if (r_dr > 0.0f) {
+                    // Account for cardigan inner lining (-0.0024 m) vs dress outer envelope
+                    min_layer_clearance = std::fmin(min_layer_clearance, (r_xy - 0.0024f) - r_dr);
+                }
             }
         }
         // Check low-profile shawl neckline height & shoulder-cap quad centroids (zero shoulder skin dots!)
@@ -819,10 +823,22 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
                 min_shoulder_mid_sdf = std::fmin(min_shoulder_mid_sdf, col_a.eval_sdf(mid));
             }
         }
-        // Smooth sleeve-radius invariant across consecutive cardigan sleeve rings (zero mushroom cap bulge!)
+        // Smooth sleeve-radius + strict outward-winding & non-degenerate area invariants on BOTH sleeves!
         float min_sleeve_r = 1e6f, max_sleeve_r = 0.0f;
         float max_ring_jump_all = 0.0f, max_ring_jump_tube = 0.0f;
+        float min_sleeve_tri_area = 1e6f;
+        float min_sleeve_face_out_dot_seam = 1e6f;
+        float min_sleeve_face_out_dot_tube = 1e6f;
+        float min_sleeve_vert_out_dot      = 1e6f;
+        // Walk emitted sleeve triangles directly from `cm.tri_indices` (tail `2 * kSleeveRings * kArmPerim * 2` tris)
+        constexpr std::size_t kSleeveTriCount =
+            2u * static_cast<std::size_t>(sin_sloth::detail::CardiganMesh::kSleeveRings) *
+            static_cast<std::size_t>(sin_sloth::detail::CardiganMesh::kArmPerim) * 2u;
+        REQUIRE(cm.tri_indices.size() >= kSleeveTriCount * 3u);
+        const std::size_t sleeve_tri_base = cm.tri_indices.size() - kSleeveTriCount * 3u;
+        std::size_t tri_cursor = sleeve_tri_base;
         for (int side = 0; side < 2; ++side) {
+            std::array<gp::Vec3, sin_sloth::detail::CardiganMesh::kSleeveRings + 1> ring_c{};
             std::array<float, sin_sloth::detail::CardiganMesh::kSleeveRings + 1> ring_r{};
             for (int r = 0; r <= sin_sloth::detail::CardiganMesh::kSleeveRings; ++r) {
                 gp::Vec3 c{0.0f, 0.0f, 0.0f};
@@ -830,6 +846,7 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
                     c = c + cm.pos[cm.sleeve_vid[side][r][s]];
                 }
                 c = c * (1.0f / static_cast<float>(sin_sloth::detail::CardiganMesh::kArmPerim));
+                ring_c[r] = c;
                 float mean_r = 0.0f;
                 for (int s = 0; s < sin_sloth::detail::CardiganMesh::kArmPerim; ++s) {
                     mean_r += gp::length(cm.pos[cm.sleeve_vid[side][r][s]] - c);
@@ -843,6 +860,38 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
                 const float dr = std::fabs(ring_r[r + 1] - ring_r[r]);
                 max_ring_jump_all = std::fmax(max_ring_jump_all, dr);
                 if (r >= 1) max_ring_jump_tube = std::fmax(max_ring_jump_tube, dr);
+
+                const gp::Vec3 axis = gp::normalize_safe(ring_c[r + 1] - ring_c[r], {0.0f, -1.0f, 0.0f});
+                const gp::Vec3 mid_c = (ring_c[r] + ring_c[r + 1]) * 0.5f;
+                for (int s = 0; s < sin_sloth::detail::CardiganMesh::kArmPerim; ++s) {
+                    for (int ti = 0; ti < 2; ++ti) {
+                        const gp::Vec3 p0 = cm.pos[cm.tri_indices[tri_cursor + 0u]];
+                        const gp::Vec3 p1 = cm.pos[cm.tri_indices[tri_cursor + 1u]];
+                        const gp::Vec3 p2 = cm.pos[cm.tri_indices[tri_cursor + 2u]];
+                        tri_cursor += 3u;
+                        const gp::Vec3 t_mid = (p0 + p1 + p2) * (1.0f / 3.0f);
+                        gp::Vec3 rad = t_mid - mid_c;
+                        rad = gp::normalize_safe(rad - axis * gp::dot(rad, axis), rad);
+                        const gp::Vec3 fn_raw = gp::cross(p1 - p0, p2 - p0);
+                        const float area2 = gp::length(fn_raw);
+                        min_sleeve_tri_area = std::fmin(min_sleeve_tri_area, 0.5f * area2);
+                        const gp::Vec3 fn = (area2 > 1e-8f) ? (fn_raw * (1.0f / area2)) : gp::Vec3{0.0f, 0.0f, 0.0f};
+                        const float od = gp::dot(fn, rad);
+                        if (r == 0) min_sleeve_face_out_dot_seam = std::fmin(min_sleeve_face_out_dot_seam, od);
+                        else        min_sleeve_face_out_dot_tube = std::fmin(min_sleeve_face_out_dot_tube, od);
+                    }
+                }
+            }
+            for (int r = 1; r <= sin_sloth::detail::CardiganMesh::kSleeveRings; ++r) {
+                const gp::Vec3 axis = gp::normalize_safe(
+                    ring_c[std::min(sin_sloth::detail::CardiganMesh::kSleeveRings, r + 1)] - ring_c[r - 1],
+                    {0.0f, -1.0f, 0.0f});
+                for (int s = 0; s < sin_sloth::detail::CardiganMesh::kArmPerim; ++s) {
+                    const uint32_t vid = cm.sleeve_vid[side][r][s];
+                    gp::Vec3 rad = cm.pos[vid] - ring_c[r];
+                    rad = gp::normalize_safe(rad - axis * gp::dot(rad, axis), rad);
+                    min_sleeve_vert_out_dot = std::fmin(min_sleeve_vert_out_dot, gp::dot(cm.normals[vid], rad));
+                }
             }
         }
         CHECK(card_bad == 0u);
@@ -854,6 +903,10 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
         CHECK(max_sleeve_r <= 0.105f);
         CHECK(max_ring_jump_all <= 0.022f);
         CHECK(max_ring_jump_tube <= 0.015f);
+        CHECK(min_sleeve_tri_area >= 5.0e-5f);
+        CHECK(min_sleeve_face_out_dot_seam >= 0.25f);
+        CHECK(min_sleeve_face_out_dot_tube >= 0.65f);
+        CHECK(min_sleeve_vert_out_dot >= 0.70f);
     }
 
     // 3. Independent neckline responsiveness (`collar_width` widens horizontally; `collar_depth` deepens front scoop)
@@ -933,13 +986,15 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
             {
                 ++extreme_bad;
             }
-            const float sx = bunny_sdf::spine_x_for(p.y, gp);
-            const float sz = bunny_sdf::spine_z_for(p.y, gp);
-            const float dx = p.x - sx, dz = p.z - sz;
-            const float r_xy = std::sqrt(dx * dx + dz * dz);
-            const float r_dr = env.sample_torso_outer_r(std::atan2(dx, dz), p.y);
-            if (r_dr > 0.0f) {
-                worst_layer_clr = std::fmin(worst_layer_clr, (r_xy - 0.0024f) - r_dr);
+            if (i < cm.body_vert_count) {
+                const float sx = bunny_sdf::spine_x_for(p.y, gp);
+                const float sz = bunny_sdf::spine_z_for(p.y, gp);
+                const float dx = p.x - sx, dz = p.z - sz;
+                const float r_xy = std::sqrt(dx * dx + dz * dz);
+                const float r_dr = env.sample_torso_outer_r(std::atan2(dx, dz), p.y);
+                if (r_dr > 0.0f) {
+                    worst_layer_clr = std::fmin(worst_layer_clr, (r_xy - 0.0024f) - r_dr);
+                }
             }
         }
     }

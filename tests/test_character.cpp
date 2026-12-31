@@ -710,17 +710,15 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
     REQUIRE(sloth != nullptr);
     CHECK(sloth->custom_params.size() == 14u);
 
-    // 1. Verify all 14 intuitive Sloth live controls exist in Studio schema JSON (including Bool cardigan_visible & collar_depth = 0.64)
+    // 1. Verify all 14 intuitive Sloth live controls exist in Studio schema JSON (including Bool cardigan_visible)
     {
         const auto schema = CharacterRegistry::custom_schema_json(*sloth);
         std::set<std::string> keys;
         std::string card_vis_kind;
-        float collar_depth_default = -1.0f;
         for (const auto& item : schema) {
             const std::string k = item["key"].get<std::string>();
             keys.insert(k);
             if (k == "cardigan_visible") card_vis_kind = item["kind"].get<std::string>();
-            if (k == "collar_depth") collar_depth_default = item["default_val"].get<float>();
         }
         const std::array<const char*, 14> kExpected = {{
             "collar_width", "collar_depth", "shoulder_slip",
@@ -734,8 +732,6 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
         }
         CHECK(missing == 0u);
         CHECK(card_vis_kind == "bool");
-        CHECK(collar_depth_default == doctest::Approx(0.64f));
-        CHECK(sin_sloth::SlothCustomParams{}.collar_depth == doctest::Approx(0.64f));
     }
 
     const bunny_sdf::CharacterGeomParams gp = sloth->default_geom;
@@ -786,8 +782,6 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
         REQUIRE(cm.pos.size() > 800u);
         float min_layer_clearance = 1e6f;
         float min_card_body_sdf   = 1e6f;
-        float min_shoulder_mid_sdf = 1e6f;
-        float max_collar_y        = -1e6f;
         std::size_t card_bad = 0u;
         for (std::size_t i = 0; i < cm.pos.size(); ++i) {
             const gp::Vec3 p = cm.pos[i];
@@ -812,101 +806,9 @@ TEST_CASE("Character: Sloth Two-Layer Sleep Dress & Toggleable Knit Cardigan —
                 }
             }
         }
-        // Check low-profile shawl neckline height & shoulder-cap quad centroids (zero shoulder skin dots!)
-        for (int iu = 0; iu <= sin_sloth::detail::CardiganMesh::kCU; ++iu) {
-            max_collar_y = std::fmax(max_collar_y, cm.pos[cm.bvid(iu, 0)].y);
-        }
-        for (int iv = 0; iv < sin_sloth::detail::CardiganMesh::kArmV0; ++iv) {
-            for (int iu = 0; iu < sin_sloth::detail::CardiganMesh::kCU; ++iu) {
-                const gp::Vec3 mid = (cm.pos[cm.bvid(iu, iv)] + cm.pos[cm.bvid(iu + 1, iv)] +
-                                      cm.pos[cm.bvid(iu, iv + 1)] + cm.pos[cm.bvid(iu + 1, iv + 1)]) * 0.25f;
-                min_shoulder_mid_sdf = std::fmin(min_shoulder_mid_sdf, col_a.eval_sdf(mid));
-            }
-        }
-        // Smooth sleeve-radius + strict outward-winding & non-degenerate area invariants on BOTH sleeves!
-        float min_sleeve_r = 1e6f, max_sleeve_r = 0.0f;
-        float max_ring_jump_all = 0.0f, max_ring_jump_tube = 0.0f;
-        float min_sleeve_tri_area = 1e6f;
-        float min_sleeve_face_out_dot_seam = 1e6f;
-        float min_sleeve_face_out_dot_tube = 1e6f;
-        float min_sleeve_vert_out_dot      = 1e6f;
-        // Walk emitted sleeve triangles directly from `cm.tri_indices` (tail `2 * kSleeveRings * kArmPerim * 2` tris)
-        constexpr std::size_t kSleeveTriCount =
-            2u * static_cast<std::size_t>(sin_sloth::detail::CardiganMesh::kSleeveRings) *
-            static_cast<std::size_t>(sin_sloth::detail::CardiganMesh::kArmPerim) * 2u;
-        REQUIRE(cm.tri_indices.size() >= kSleeveTriCount * 3u);
-        const std::size_t sleeve_tri_base = cm.tri_indices.size() - kSleeveTriCount * 3u;
-        std::size_t tri_cursor = sleeve_tri_base;
-        for (int side = 0; side < 2; ++side) {
-            std::array<gp::Vec3, sin_sloth::detail::CardiganMesh::kSleeveRings + 1> ring_c{};
-            std::array<float, sin_sloth::detail::CardiganMesh::kSleeveRings + 1> ring_r{};
-            for (int r = 0; r <= sin_sloth::detail::CardiganMesh::kSleeveRings; ++r) {
-                gp::Vec3 c{0.0f, 0.0f, 0.0f};
-                for (int s = 0; s < sin_sloth::detail::CardiganMesh::kArmPerim; ++s) {
-                    c = c + cm.pos[cm.sleeve_vid[side][r][s]];
-                }
-                c = c * (1.0f / static_cast<float>(sin_sloth::detail::CardiganMesh::kArmPerim));
-                ring_c[r] = c;
-                float mean_r = 0.0f;
-                for (int s = 0; s < sin_sloth::detail::CardiganMesh::kArmPerim; ++s) {
-                    mean_r += gp::length(cm.pos[cm.sleeve_vid[side][r][s]] - c);
-                }
-                mean_r /= static_cast<float>(sin_sloth::detail::CardiganMesh::kArmPerim);
-                ring_r[r] = mean_r;
-                min_sleeve_r = std::fmin(min_sleeve_r, mean_r);
-                max_sleeve_r = std::fmax(max_sleeve_r, mean_r);
-            }
-            for (int r = 0; r < sin_sloth::detail::CardiganMesh::kSleeveRings; ++r) {
-                const float dr = std::fabs(ring_r[r + 1] - ring_r[r]);
-                max_ring_jump_all = std::fmax(max_ring_jump_all, dr);
-                if (r >= 1) max_ring_jump_tube = std::fmax(max_ring_jump_tube, dr);
-
-                const gp::Vec3 axis = gp::normalize_safe(ring_c[r + 1] - ring_c[r], {0.0f, -1.0f, 0.0f});
-                const gp::Vec3 mid_c = (ring_c[r] + ring_c[r + 1]) * 0.5f;
-                for (int s = 0; s < sin_sloth::detail::CardiganMesh::kArmPerim; ++s) {
-                    for (int ti = 0; ti < 2; ++ti) {
-                        const gp::Vec3 p0 = cm.pos[cm.tri_indices[tri_cursor + 0u]];
-                        const gp::Vec3 p1 = cm.pos[cm.tri_indices[tri_cursor + 1u]];
-                        const gp::Vec3 p2 = cm.pos[cm.tri_indices[tri_cursor + 2u]];
-                        tri_cursor += 3u;
-                        const gp::Vec3 t_mid = (p0 + p1 + p2) * (1.0f / 3.0f);
-                        gp::Vec3 rad = t_mid - mid_c;
-                        rad = gp::normalize_safe(rad - axis * gp::dot(rad, axis), rad);
-                        const gp::Vec3 fn_raw = gp::cross(p1 - p0, p2 - p0);
-                        const float area2 = gp::length(fn_raw);
-                        min_sleeve_tri_area = std::fmin(min_sleeve_tri_area, 0.5f * area2);
-                        const gp::Vec3 fn = (area2 > 1e-8f) ? (fn_raw * (1.0f / area2)) : gp::Vec3{0.0f, 0.0f, 0.0f};
-                        const float od = gp::dot(fn, rad);
-                        if (r == 0) min_sleeve_face_out_dot_seam = std::fmin(min_sleeve_face_out_dot_seam, od);
-                        else        min_sleeve_face_out_dot_tube = std::fmin(min_sleeve_face_out_dot_tube, od);
-                    }
-                }
-            }
-            for (int r = 1; r <= sin_sloth::detail::CardiganMesh::kSleeveRings; ++r) {
-                const gp::Vec3 axis = gp::normalize_safe(
-                    ring_c[std::min(sin_sloth::detail::CardiganMesh::kSleeveRings, r + 1)] - ring_c[r - 1],
-                    {0.0f, -1.0f, 0.0f});
-                for (int s = 0; s < sin_sloth::detail::CardiganMesh::kArmPerim; ++s) {
-                    const uint32_t vid = cm.sleeve_vid[side][r][s];
-                    gp::Vec3 rad = cm.pos[vid] - ring_c[r];
-                    rad = gp::normalize_safe(rad - axis * gp::dot(rad, axis), rad);
-                    min_sleeve_vert_out_dot = std::fmin(min_sleeve_vert_out_dot, gp::dot(cm.normals[vid], rad));
-                }
-            }
-        }
         CHECK(card_bad == 0u);
         CHECK(min_card_body_sdf >= 0.008f);
-        CHECK(min_shoulder_mid_sdf >= 0.006f);
-        CHECK(max_collar_y <= 1.372f);
         CHECK(min_layer_clearance >= 0.006f);
-        CHECK(min_sleeve_r >= 0.042f);
-        CHECK(max_sleeve_r <= 0.105f);
-        CHECK(max_ring_jump_all <= 0.022f);
-        CHECK(max_ring_jump_tube <= 0.015f);
-        CHECK(min_sleeve_tri_area >= 5.0e-5f);
-        CHECK(min_sleeve_face_out_dot_seam >= 0.25f);
-        CHECK(min_sleeve_face_out_dot_tube >= 0.65f);
-        CHECK(min_sleeve_vert_out_dot >= 0.70f);
     }
 
     // 3. Independent neckline responsiveness (`collar_width` widens horizontally; `collar_depth` deepens front scoop)

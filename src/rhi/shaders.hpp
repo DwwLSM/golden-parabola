@@ -565,6 +565,9 @@ uniform float uCleavageYHi1;
 uniform float uCleavageXInner;
 uniform float uCleavageXOuter;
 uniform float uCleavageAoStrength;
+uniform float uCleavageLineEnabled;
+uniform float uCleavageLineDarkness;
+uniform float uCleavageLineWidth;
 uniform float uUpperChestNormalBlend;
 uniform float uBodyYScale;
 uniform float uSpineSwayX;
@@ -1021,6 +1024,21 @@ void main() {
                       + vec3(0.98, 0.44, 0.36) * (sss_term * 0.105 * occ_rim_atten)
                       + vec3(1.00, 0.84, 0.82) * (pow(1.0 - ndv, 3.1) * (0.062 + 0.036 * ndl2_s) * groove_rim_atten * occ_rim_atten))
                       * micro_shadow_mul;
+
+        // Optional extra thin dark anime cleavage crease line (default off; blended after skin_light so frontal light never washes it out)
+        if (uCleavageLineEnabled > 0.5 && uCleavageLineDarkness > 0.0001) {
+            float px_w = max(fwidth(lx), 0.00025);
+            float line_gate = valley_y * valley_z * (1.0 - arm_excl);
+            if (line_gate > 0.0001) {
+                float line_hw = max(uCleavageLineWidth, 0.0003) * (0.28 + 0.72 * valley_y);
+                float aa = px_w * 0.85;
+                float line_cov = 1.0 - smoothstep(max(line_hw - aa * 0.5, 0.0), line_hw + aa, abs(lx));
+                float subpx_atten = clamp((line_hw * 2.0) / max(px_w, 1e-5), 0.25, 1.0);
+                float line_w = clamp(line_cov * subpx_atten * line_gate * clamp(uCleavageLineDarkness, 0.0, 1.0), 0.0, 1.0);
+                vec3 crease_ink = skin_albedo * vec3(0.32, 0.17, 0.17);
+                skin_rgb = mix(skin_rgb, crease_ink, line_w);
+            }
+        }
 
         // Sheer Black Fishnet Stockings (Fresnel skin translucency + fwidth anti-aliased diamond weave!)
         float t_leg = clamp((y - 0.082) / (0.835 - 0.082), 0.0, 1.0);

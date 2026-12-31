@@ -279,6 +279,9 @@ public:
         u_bunny_cl_xin_ = get_loc(prog_bunny_, "uCleavageXInner");
         u_bunny_cl_xout_ = get_loc(prog_bunny_, "uCleavageXOuter");
         u_bunny_cl_ao_ = get_loc(prog_bunny_, "uCleavageAoStrength");
+        u_bunny_cl_line_en_ = get_loc(prog_bunny_, "uCleavageLineEnabled");
+        u_bunny_cl_line_dark_ = get_loc(prog_bunny_, "uCleavageLineDarkness");
+        u_bunny_cl_line_w_ = get_loc(prog_bunny_, "uCleavageLineWidth");
         u_bunny_uc_nblend_ = get_loc(prog_bunny_, "uUpperChestNormalBlend");
         u_bunny_body_yscale_ = get_loc(prog_bunny_, "uBodyYScale");
         u_bunny_spine_sway_x_ = get_loc(prog_bunny_, "uSpineSwayX");
@@ -797,6 +800,9 @@ public:
         gl_uni_1f(u_bunny_cl_xin_, u.char_shader.cleavage_x_inner);
         gl_uni_1f(u_bunny_cl_xout_, u.char_shader.cleavage_x_outer);
         gl_uni_1f(u_bunny_cl_ao_, u.char_shader.cleavage_ao_strength);
+        gl_uni_1f(u_bunny_cl_line_en_, u.char_shader.cleavage_line_enabled ? 1.0f : 0.0f);
+        gl_uni_1f(u_bunny_cl_line_dark_, u.char_shader.cleavage_line_darkness);
+        gl_uni_1f(u_bunny_cl_line_w_, u.char_shader.cleavage_line_width);
         gl_uni_1f(u_bunny_uc_nblend_, u.char_shader.upper_chest_normal_blend);
         gl_uni_1f(u_bunny_body_yscale_, u.body_y_scale);
         gl_uni_1f(u_bunny_spine_sway_x_, u.spine_sway_x);
@@ -1361,7 +1367,9 @@ private:
     GLint u_bunny_face_tex_{-1}, u_bunny_face_sdf_tex_{-1}, u_bunny_cdepth_tex_{-1}, u_bunny_has_cdepth_{-1}, u_bunny_dbg_{-1};
     GLint u_bunny_cel_lo_{-1}, u_bunny_cel_hi_{-1}, u_bunny_cel_dark_{-1};
     GLint u_bunny_cl_ylo0_{-1}, u_bunny_cl_ylo1_{-1}, u_bunny_cl_yhi0_{-1}, u_bunny_cl_yhi1_{-1};
-    GLint u_bunny_cl_xin_{-1}, u_bunny_cl_xout_{-1}, u_bunny_cl_ao_{-1}, u_bunny_uc_nblend_{-1}, u_bunny_body_yscale_{-1};
+    GLint u_bunny_cl_xin_{-1}, u_bunny_cl_xout_{-1}, u_bunny_cl_ao_{-1};
+    GLint u_bunny_cl_line_en_{-1}, u_bunny_cl_line_dark_{-1}, u_bunny_cl_line_w_{-1};
+    GLint u_bunny_uc_nblend_{-1}, u_bunny_body_yscale_{-1};
     GLint u_bunny_spine_sway_x_{-1}, u_bunny_spine_sway_z_{-1};
     GLint u_bdep_vp_{-1}, u_bdep_model_{-1}, u_bdep_time_{-1};
     GLint u_bout_vp_{-1}, u_bout_model_{-1}, u_bout_cam_{-1}, u_bout_time_{-1}, u_bout_llvl_{-1}, u_bout_hl_{-1};

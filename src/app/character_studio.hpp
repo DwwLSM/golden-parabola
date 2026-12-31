@@ -320,6 +320,9 @@ inline void apply_shader_params_json(StudioShaderControlState& st, std::string_v
     read_f("cleavage_x_inner", st.shader.cleavage_x_inner, 0.000f, 0.040f);
     read_f("cleavage_x_outer", st.shader.cleavage_x_outer, 0.002f, 0.070f);
     read_f("cleavage_ao_strength", st.shader.cleavage_ao_strength, 0.0f, 1.0f);
+    read_b("cleavage_line_enabled", st.shader.cleavage_line_enabled);
+    read_f("cleavage_line_darkness", st.shader.cleavage_line_darkness, 0.0f, 1.0f);
+    read_f("cleavage_line_width", st.shader.cleavage_line_width, 0.0005f, 0.0060f);
     read_f("upper_chest_normal_blend", st.shader.upper_chest_normal_blend, 0.0f, 0.60f);
     read_f("outline_width_mm", st.shader.outline_width_mm, 0.0f, 5.0f);
     read_b("outline_mask_front_chest", st.shader.outline_mask_front_chest);
@@ -894,6 +897,9 @@ public:
                 {"cleavage_x_inner", s.cleavage_x_inner},
                 {"cleavage_x_outer", s.cleavage_x_outer},
                 {"cleavage_ao_strength", s.cleavage_ao_strength},
+                {"cleavage_line_enabled", s.cleavage_line_enabled},
+                {"cleavage_line_darkness", s.cleavage_line_darkness},
+                {"cleavage_line_width", s.cleavage_line_width},
                 {"upper_chest_normal_blend", s.upper_chest_normal_blend},
                 {"outline_width_mm", s.outline_width_mm},
                 {"outline_mask_front_chest", s.outline_mask_front_chest}

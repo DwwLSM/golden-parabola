@@ -119,9 +119,19 @@ TEST_CASE("Core: Dev Console command parser & safety bounds") {
     CHECK(!gp::execute_dev_command(sess, "   ").ok);
 
     // Anomaly override, upper clamp, malformed arg rejection & auto reset
+    CHECK(sess.snapshot().anomaly_level == doctest::Approx(0.0f));
+    CHECK(sess.snapshot().npr_2d_mix == doctest::Approx(0.0f));
+
     CHECK(gp::execute_dev_command(sess, "anomaly 0.70").ok);
     CHECK(sess.is_debug_anomaly_overridden());
     CHECK(sess.snapshot().anomaly_level == doctest::Approx(0.70f));
+
+    CHECK(gp::execute_dev_command(sess, "npr2d force_2d").ok);
+    CHECK(sess.snapshot().npr_2d_mix == doctest::Approx(1.0f));
+    CHECK(gp::execute_dev_command(sess, "npr2d force_3d").ok);
+    CHECK(sess.snapshot().npr_2d_mix == doctest::Approx(0.0f));
+    CHECK(!gp::execute_dev_command(sess, "npr2d invalid_mode").ok);
+    CHECK(gp::execute_dev_command(sess, "npr2d auto").ok);
 
     CHECK(gp::execute_dev_command(sess, "anomaly 2.5").ok);
     CHECK(sess.snapshot().anomaly_level == doctest::Approx(1.0f));
@@ -130,6 +140,7 @@ TEST_CASE("Core: Dev Console command parser & safety bounds") {
     CHECK(gp::execute_dev_command(sess, "anomaly auto").ok);
     CHECK(!sess.is_debug_anomaly_overridden());
     CHECK(sess.snapshot().anomaly_level == doctest::Approx(0.0f));
+    CHECK(sess.snapshot().npr_2d_mix == doctest::Approx(0.0f));
 
     // Venue switching, invalid venue rejection & vehicle toggle
     CHECK(gp::execute_dev_command(sess, "venue urban").ok);

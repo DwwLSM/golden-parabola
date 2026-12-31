@@ -407,6 +407,10 @@ struct SessionSnapshot {
     uint32_t car_drift_emit_seq{0};
 
     float anomaly_level{0.0f};       // [0.0..1.0] (exact 0.0 on fresh start!)
+    float npr_2d_mix{0.0f};          // [0.0..1.0] live probabilistic 2D comic/uncanny blend (Option A + B)
+    bool npr_2d_round_active{false}; // True if Option A rolled 2D-Active for current round
+    bool npr_2d_slip_active{false};  // True during an Option B reality-slip / flicker episode
+    Npr2dOverrideMode npr_2d_override{Npr2dOverrideMode::Auto};
     float anomaly_zone_prox{0.0f};   // [0.0..1.0] proximity to clue site / Exit 8 mist
     int anomaly_stage{0};            // 0=Normal, 1=Subtle, 2=3D->2D Uncanny, 3=Peak/Exit 8
     uint8_t urban_clues_found_count{0};
@@ -941,7 +945,8 @@ public:
             apply_wild_drink_effects(
                 p.add_duration_scale, p.add_score_mult, p.add_recoil_scatter,
                 p.add_oscillation_amp, p.rhythm_combo_mult, p.hold_it_bump,
-                p.has_tint_override, p.stream_tint, p.is_gamble, p.banter_key, out_cues);
+                p.has_tint_override, p.stream_tint, p.is_gamble, p.banter_key, out_cues,
+                p.queue_wild_split);
         } else if (p.category == ExteriorPickupCategory::HoldItRelief) {
             ++snap_.ext_hold_items_count;
             if (snap_.hold_it_stage == HoldItStage::Climbing) {
@@ -1228,6 +1233,26 @@ public:
 
     [[nodiscard]] bool is_debug_anomaly_overridden() const noexcept {
         return debug_anomaly_override_ >= 0.0f;
+    }
+
+    void set_debug_npr_2d_override(Npr2dOverrideMode mode) noexcept {
+        npr2d_override_ = mode;
+        snap_.npr_2d_override = mode;
+        if (mode == Npr2dOverrideMode::Force2D) {
+            npr2d_.current_mix = 1.0f;
+            npr2d_.target_mix = 1.0f;
+        } else if (mode == Npr2dOverrideMode::Force3D) {
+            npr2d_.current_mix = 0.0f;
+            npr2d_.target_mix = 0.0f;
+            npr2d_.slip_active = false;
+        } else {
+            npr2d_.reset_for_round(round_.seed, round_.round_index, snap_.anomaly_level, mode);
+        }
+        sync_npr2d_snapshot();
+    }
+
+    [[nodiscard]] Npr2dOverrideMode debug_npr_2d_override() const noexcept {
+        return npr2d_override_;
     }
 
     void reset_urban_clues() noexcept {
@@ -1950,6 +1975,9 @@ private:
         if (snap_.ceiling_urinal_flash > 0.0f) {
             snap_.ceiling_urinal_flash = std::fmax(0.0f, snap_.ceiling_urinal_flash - dt * 0.85f);
         }
+        // Step Probabilistic 2D-ization (Option A baseline + Option B reality-slip episodes)
+        npr2d_.step(dt, snap_.anomaly_level, snap_.anomaly_zone_prox, snap_.dawn_mix, npr2d_override_);
+        sync_npr2d_snapshot();
         if (snap_.lobby_door_jam_wiggle > 0.0f) {
             snap_.lobby_door_jam_wiggle = std::fmax(0.0f, snap_.lobby_door_jam_wiggle - dt * 2.2f);
         }
@@ -4520,12 +4548,25 @@ private:
         }
     }
 
-    void refresh_anomaly_state() noexcept {
+    void sync_npr2d_snapshot() noexcept {
+        snap_.npr_2d_mix = (snap_.dawn_mix >= 0.05f) ? 0.0f : clamp_val(npr2d_.current_mix, 0.0f, 1.0f);
+        snap_.npr_2d_round_active = npr2d_.round_2d_active;
+        snap_.npr_2d_slip_active = npr2d_.slip_active;
+        snap_.npr_2d_override = npr2d_override_;
+    }
+
+    void refresh_anomaly_state(bool roll_round_2d = false) noexcept {
         const float nat = compute_natural_anomaly_level(save_);
         snap_.anomaly_level = (debug_anomaly_override_ >= 0.0f) ? debug_anomaly_override_ : nat;
         snap_.anomaly_stage = anomaly_stage_from_level(snap_.anomaly_level);
         snap_.urban_clues_found_count = static_cast<uint8_t>(std::min<std::size_t>(save_.discovered_urban_clue_ids.size(), kUrbanClueCount));
         snap_.exit8_unlocked = (snap_.urban_clues_found_count >= kUrbanClueCount);
+        if (roll_round_2d) {
+            npr2d_.reset_for_round(round_.seed, round_.round_index, snap_.anomaly_level, npr2d_override_);
+        } else {
+            npr2d_.on_anomaly_level_changed(round_.seed, round_.round_index, snap_.anomaly_level, npr2d_override_);
+        }
+        sync_npr2d_snapshot();
         if (snap_.beat != GameBeat::DawnAscension) {
             snap_.dawn_mix = 0.0f;
             if (snap_.exterior_venue_kind == ExteriorVenueKind::UrbanCircuit && snap_.anomaly_level >= 0.45f) {
@@ -4652,7 +4693,7 @@ private:
             car_.present = false;
         }
         sync_vehicle_snapshot();
-        refresh_anomaly_state();
+        refresh_anomaly_state(true);
     }
 
     void apply_wild_drink_effects(
@@ -4666,7 +4707,8 @@ private:
         Vec4 tint,
         bool is_gamble,
         const char* banter_key,
-        AudioCueEvents* out_cues) noexcept
+        AudioCueEvents* out_cues,
+        bool force_wild_split = false) noexcept
     {
         ++snap_.ext_wild_drinks_count;
         const char* final_banter = banter_key;
@@ -4684,9 +4726,12 @@ private:
         } else {
             snap_.ext_duration_bonus = clamp_val(snap_.ext_duration_bonus + add_dur, 0.0f, 1.20f);
             snap_.ext_score_mult_bonus = clamp_val(snap_.ext_score_mult_bonus + add_score, 0.0f, 1.15f);
+            if (force_wild_split) {
+                snap_.ext_wild_split_queued = true;
+            }
         }
-        snap_.ext_recoil_scatter_bonus = clamp_val(snap_.ext_recoil_scatter_bonus + add_recoil, 0.0f, 0.025f);
-        snap_.ext_oscillation_bonus = clamp_val(snap_.ext_oscillation_bonus + add_osc, 0.0f, 0.06f);
+        snap_.ext_recoil_scatter_bonus = clamp_val(snap_.ext_recoil_scatter_bonus + add_recoil, -0.015f, 0.025f);
+        snap_.ext_oscillation_bonus = clamp_val(snap_.ext_oscillation_bonus + add_osc, -0.030f, 0.06f);
         if (rhythm_mult > 1.0f) {
             snap_.ext_rhythm_combo_mult = clamp_val(snap_.ext_rhythm_combo_mult * rhythm_mult, 1.0f, 1.65f);
         }
@@ -4815,6 +4860,8 @@ private:
     bool pending_ascension_cue_{false};
     ArcadeRaceCar car_{};
     float debug_anomaly_override_{-1.0f};
+    Probabilistic2dController npr2d_{};
+    Npr2dOverrideMode npr2d_override_{Npr2dOverrideMode::Auto};
     float succubus_talking_timer_{0.0f};
     float radio_timer_{0.0f};
     bool school_npc_replied_this_round_{false};

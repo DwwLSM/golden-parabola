@@ -1357,25 +1357,33 @@ private:
             act.dev_console_close_clicked = true;
         }
 
-        // 1. Live anomaly_level slider + quick buttons
+        // 1. Live anomaly_level slider + quick buttons + 2D override mode
         float cy = py + 50.0f;
-        char abuf[96];
-        std::snprintf(abuf, sizeof(abuf), "anomaly_level: %.2f (Stage %d, %s)",
+        char abuf[128];
+        std::snprintf(abuf, sizeof(abuf), "anomaly: %.2f (S%d, %s) | 2D mix: %.2f (%s)",
                       sn.anomaly_level, sn.anomaly_stage,
-                      session.is_debug_anomaly_overridden() ? "Manual" : "Auto");
+                      session.is_debug_anomaly_overridden() ? "Manual" : "Auto",
+                      sn.npr_2d_mix, npr2d_override_id(sn.npr_2d_override));
         float an_out = sn.anomaly_level;
-        if (draw_slider(px + 18.0f, cy, pw - 36.0f, 40.0f, abuf, sn.anomaly_level, 0.0f, 1.0f, ptr, an_out)) {
+        if (draw_slider(px + 18.0f, cy, pw - 36.0f, 38.0f, abuf, sn.anomaly_level, 0.0f, 1.0f, ptr, an_out)) {
             char cbuf[48];
             std::snprintf(cbuf, sizeof(cbuf), "anomaly %.2f", an_out);
             act.dev_console_cmd = cbuf;
         }
-        cy += 48.0f;
-        const char* kAnomLabels[5] = {"0.0", "0.35", "0.65", "1.0", "Auto"};
-        const char* kAnomCmds[5]   = {"anomaly 0.0", "anomaly 0.35", "anomaly 0.65", "anomaly 1.0", "anomaly auto"};
-        const float aw = (pw - 36.0f - 24.0f) / 5.0f;
-        for (int i = 0; i < 5; ++i) {
-            if (draw_button(px + 18.0f + i * (aw + 6.0f), cy, aw, 28.0f, kAnomLabels[i], ptr,
-                            (i == 4 && !session.is_debug_anomaly_overridden()))) {
+        cy += 44.0f;
+        const char* kAnomLabels[8] = {"0.0", "0.35", "0.65", "1.0", "Auto", "2D:Auto", "Force2D", "Force3D"};
+        const char* kAnomCmds[8]   = {
+            "anomaly 0.0", "anomaly 0.35", "anomaly 0.65", "anomaly 1.0", "anomaly auto",
+            "npr2d auto", "npr2d force_2d", "npr2d force_3d"
+        };
+        const float aw = (pw - 36.0f - 42.0f) / 8.0f;
+        for (int i = 0; i < 8; ++i) {
+            const bool active =
+                (i == 4 && !session.is_debug_anomaly_overridden()) ||
+                (i == 5 && sn.npr_2d_override == Npr2dOverrideMode::Auto) ||
+                (i == 6 && sn.npr_2d_override == Npr2dOverrideMode::Force2D) ||
+                (i == 7 && sn.npr_2d_override == Npr2dOverrideMode::Force3D);
+            if (draw_button(px + 18.0f + i * (aw + 6.0f), cy, aw, 26.0f, kAnomLabels[i], ptr, active)) {
                 act.dev_console_cmd = kAnomCmds[i];
             }
         }

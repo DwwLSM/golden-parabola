@@ -66,6 +66,7 @@ uniform float uGlossiness;
 uniform float uHighlightBoost;
 uniform int uDebugView;
 uniform float uAnomalyLevel;
+uniform float uNpr2dMix;
 uniform float uDawnMix;
 
 out vec4 FragColor;
@@ -109,9 +110,9 @@ void main() {
     vec3 dark_tint = vColor.rgb * (uEmergencyGreen * 0.26 + vec3(0.04, 0.06, 0.05));
     vec3 final_rgb = mix(dark_tint, lit, clamp(uLightLevel, 0.0, 1.0));
 
-    // Stage 2+ Progressive 3D-to-2D Semi-Uncanny Escalation (ZERO effect when uAnomalyLevel < 0.01!)
-    if (uAnomalyLevel >= 0.40 && uDawnMix < 0.05) {
-        float npr_t = smoothstep(0.42, 0.78, uAnomalyLevel);
+    // Probabilistic 3D-to-2D Semi-Uncanny Escalation (driven by uNpr2dMix, ZERO effect when < 0.02!)
+    if (uNpr2dMix >= 0.02 && uDawnMix < 0.05) {
+        float npr_t = clamp(uNpr2dMix, 0.0, 1.0);
         // Flatten into crisp 2-band graphic-novel cel + cool cyan-violet shadows!
         float cel2 = smoothstep(0.32, 0.38, ndl);
         vec3 shadow_col = vColor.rgb * vec3(0.42, 0.54, 0.82) * 0.68;
@@ -1442,6 +1443,7 @@ uniform float uNightMix;
 uniform float uLightLevel;
 uniform float uTime;
 uniform float uAnomalyLevel;
+uniform float uNpr2dMix;
 uniform vec3 uCamFwd;
 
 out vec4 FragColor;
@@ -1642,9 +1644,9 @@ void main() {
                    + uLightColor * glass_spec;
 
     vec3 final_rgb = mix(glass_rgb, uSkyColor * 0.95, aerial);
-    if (uAnomalyLevel >= 0.45) {
-        // Stage 2+ 3D-to-2D cool cyan-violet architectural shift on skyline
-        float st = smoothstep(0.45, 0.85, uAnomalyLevel);
+    if (uNpr2dMix >= 0.02) {
+        // Probabilistic 3D-to-2D cool cyan-violet architectural shift on skyline
+        float st = clamp(uNpr2dMix, 0.0, 1.0);
         final_rgb = mix(final_rgb, final_rgb * vec3(0.84, 0.90, 1.14) + vec3(0.02, 0.04, 0.09), st * 0.62);
     }
     FragColor = vec4(final_rgb * clamp(uLightLevel, 0.25, 1.0), 1.0);
@@ -1687,7 +1689,8 @@ float post_luma(vec3 c) {
 }
 
 void main() {
-    float eff = clamp(smoothstep(0.42, 0.88, uAnomalyLevel) + uZoneProx * 0.32, 0.0, 1.0) * (1.0 - clamp(uDawnMix, 0.0, 1.0));
+    // uAnomalyLevel receives live probabilistic npr_2d_mix [0..1] (bypassed at FBO level when < 0.02)
+    float eff = clamp(uAnomalyLevel + uZoneProx * 0.24 * smoothstep(0.02, 0.25, uAnomalyLevel), 0.0, 1.0) * (1.0 - clamp(uDawnMix, 0.0, 1.0));
     vec2 from_c = vUv - vec2(0.5);
     float rad = length(from_c);
 

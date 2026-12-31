@@ -30,6 +30,212 @@
 namespace gp {
 
 inline constexpr std::size_t kUrbanClueCount = 7u;
+inline constexpr std::size_t kUrbanShopCount = 8u;
+
+enum class Npr2dOverrideMode : uint8_t {
+    Auto = 0,
+    Force2D = 1,
+    Force3D = 2
+};
+
+[[nodiscard]] constexpr const char* npr2d_override_id(Npr2dOverrideMode m) noexcept {
+    switch (m) {
+        case Npr2dOverrideMode::Force2D: return "force_2d";
+        case Npr2dOverrideMode::Force3D: return "force_3d";
+        case Npr2dOverrideMode::Auto:
+        default:                         return "auto";
+    }
+}
+
+// =============================================================================
+// Probabilistic 2D-ization Controller (Option A Per-Round Roll + Option B
+//   Intermittent In-Round Reality-Slip Episodes)
+//   - Decouples macro progression `anomaly_level` from live 2D blend `npr_2d_mix`.
+//   - At anomaly_level < 0.20 (including fresh 0.0): exact 0% chance & mix = 0.0.
+//   - Option A caps round-level 2D activation at 80% even at anomaly_level = 1.0.
+//   - Option B triggers smooth fade-in (~0.45s) / hold (3.5..8.0s) / fade-out
+//     (~0.65s) episodes (and occasional 3D reality flickers on 2D-active rounds).
+// =============================================================================
+[[nodiscard]] constexpr float compute_round_2d_probability(float anomaly_level) noexcept {
+    if (anomaly_level < 0.20f) return 0.0f;
+    if (anomaly_level < 0.25f) {
+        const float t = (anomaly_level - 0.20f) / 0.05f;
+        return 0.12f * t;
+    }
+    if (anomaly_level < 0.50f) {
+        const float t = (anomaly_level - 0.25f) / 0.25f;
+        return 0.12f + (0.35f - 0.12f) * t;
+    }
+    if (anomaly_level < 0.80f) {
+        const float t = (anomaly_level - 0.50f) / 0.30f;
+        return 0.35f + (0.65f - 0.35f) * t;
+    }
+    const float t = clamp_val((anomaly_level - 0.80f) / 0.20f, 0.0f, 1.0f);
+    return clamp_val(0.65f + (0.80f - 0.65f) * t, 0.0f, 0.80f);
+}
+
+struct Probabilistic2dController {
+    Pcg32 rng{0x2D514F7BULL, 0xA0B1C2D3ULL};
+    bool round_2d_active{false};
+    float round_base_mix{0.0f};
+    float current_mix{0.0f};
+    float target_mix{0.0f};
+    bool slip_active{false};
+    bool slip_is_3d_flicker{false};
+    float slip_timer{0.0f};
+    float check_timer{5.5f};
+    float peak_mix{0.0f};
+    float last_anomaly_level{0.0f};
+
+    void reset_for_round(uint64_t seed, uint32_t round_index, float anomaly_level,
+                         Npr2dOverrideMode override_mode = Npr2dOverrideMode::Auto) noexcept {
+        rng.reseed(splitmix64(seed ^ (static_cast<uint64_t>(round_index) * 0x9E3779B97F4A7C15ULL) ^ 0x2D2DA001ULL),
+                   0x51C0FFEEULL);
+        slip_active = false;
+        slip_is_3d_flicker = false;
+        slip_timer = 0.0f;
+        peak_mix = 0.0f;
+        last_anomaly_level = anomaly_level;
+
+        if (anomaly_level < 0.20f) {
+            round_2d_active = false;
+            round_base_mix = 0.0f;
+            check_timer = 6.0f;
+        } else {
+            const float prob = compute_round_2d_probability(anomaly_level);
+            round_2d_active = rng.next_bool(prob);
+            const float lvl_t = clamp_val((anomaly_level - 0.20f) / 0.80f, 0.0f, 1.0f);
+            round_base_mix = round_2d_active ? lerp_f(0.46f, 0.78f, lvl_t) : 0.0f;
+            check_timer = rng.next_range_f(4.8f, 7.6f);
+        }
+
+        if (override_mode == Npr2dOverrideMode::Force2D) {
+            target_mix = 1.0f;
+            current_mix = 1.0f;
+        } else if (override_mode == Npr2dOverrideMode::Force3D) {
+            target_mix = 0.0f;
+            current_mix = 0.0f;
+        } else {
+            target_mix = round_base_mix;
+            current_mix = round_base_mix;
+        }
+    }
+
+    void on_anomaly_level_changed(uint64_t seed, uint32_t round_index, float new_level,
+                                  Npr2dOverrideMode override_mode) noexcept {
+        if (new_level < 0.20f) {
+            round_2d_active = false;
+            round_base_mix = 0.0f;
+            slip_active = false;
+            slip_is_3d_flicker = false;
+            slip_timer = 0.0f;
+            if (override_mode == Npr2dOverrideMode::Auto) {
+                target_mix = 0.0f;
+                current_mix = 0.0f;
+            }
+            last_anomaly_level = new_level;
+            return;
+        }
+        // If crossing upward from dormant (<0.20) to active (>=0.20), evaluate Option A cleanly!
+        if (last_anomaly_level < 0.20f) {
+            const uint64_t lvl_tag = static_cast<uint64_t>(std::lround(new_level * 100.0f)) * 0x2545F4914F6CDD1DULL;
+            reset_for_round(seed ^ lvl_tag, round_index, new_level, override_mode);
+            return;
+        }
+        const float lvl_t = clamp_val((new_level - 0.20f) / 0.80f, 0.0f, 1.0f);
+        round_base_mix = round_2d_active ? lerp_f(0.46f, 0.78f, lvl_t) : 0.0f;
+        last_anomaly_level = new_level;
+        if (override_mode == Npr2dOverrideMode::Force2D) {
+            target_mix = 1.0f;
+            current_mix = 1.0f;
+        } else if (override_mode == Npr2dOverrideMode::Force3D) {
+            target_mix = 0.0f;
+            current_mix = 0.0f;
+        } else if (!slip_active) {
+            target_mix = round_base_mix;
+        }
+    }
+
+    void step(float dt, float anomaly_level, float zone_prox, float dawn_mix,
+              Npr2dOverrideMode override_mode) noexcept {
+        if (dawn_mix >= 0.05f) {
+            slip_active = false;
+            target_mix = 0.0f;
+            current_mix = 0.0f;
+            return;
+        }
+        if (override_mode == Npr2dOverrideMode::Force3D) {
+            slip_active = false;
+            target_mix = 0.0f;
+            current_mix = 0.0f;
+            return;
+        }
+        if (override_mode == Npr2dOverrideMode::Force2D) {
+            target_mix = 1.0f;
+            current_mix = 1.0f;
+            return;
+        }
+        if (anomaly_level < 0.20f) {
+            round_2d_active = false;
+            round_base_mix = 0.0f;
+            slip_active = false;
+            target_mix = 0.0f;
+            current_mix = 0.0f;
+            return;
+        }
+
+        const float lvl_t = clamp_val((anomaly_level - 0.20f) / 0.80f, 0.0f, 1.0f);
+        round_base_mix = round_2d_active ? lerp_f(0.46f, 0.78f, lvl_t) : 0.0f;
+
+        if (slip_active) {
+            slip_timer -= dt;
+            if (slip_timer <= 0.0f) {
+                slip_active = false;
+                slip_is_3d_flicker = false;
+                const float an_b = clamp_val((anomaly_level - 0.25f) / 0.75f, 0.0f, 1.0f);
+                check_timer = lerp_f(8.0f, 4.8f, an_b) * rng.next_range_f(0.84f, 1.16f);
+            }
+        } else if (anomaly_level >= 0.25f) {
+            check_timer -= dt;
+            if (check_timer <= 0.0f) {
+                const float an_b = clamp_val((anomaly_level - 0.25f) / 0.75f, 0.0f, 1.0f);
+                check_timer = lerp_f(8.0f, 4.8f, an_b) * rng.next_range_f(0.85f, 1.15f);
+                const float trigger_prob = clamp_val(lerp_f(0.14f, 0.56f, an_b) + zone_prox * 0.26f, 0.0f, 0.78f);
+                if (rng.next_bool(trigger_prob)) {
+                    slip_active = true;
+                    if (round_2d_active) {
+                        // On 2D-Active rounds: alternate between brief 3D reality flickers & peak comic surges!
+                        slip_is_3d_flicker = rng.next_bool(0.45f);
+                        if (slip_is_3d_flicker) {
+                            slip_timer = rng.next_range_f(2.4f, 4.5f);
+                            peak_mix = 0.0f;
+                        } else {
+                            slip_timer = rng.next_range_f(3.5f, 6.5f);
+                            peak_mix = clamp_val(round_base_mix + 0.24f + zone_prox * 0.12f, 0.72f, 1.0f);
+                        }
+                    } else {
+                        // On Normal 3D rounds: intermittent 3.5..8.0s 2D reality slip!
+                        slip_is_3d_flicker = false;
+                        slip_timer = rng.next_range_f(3.5f, 8.0f);
+                        peak_mix = clamp_val(lerp_f(0.56f, 0.94f, an_b) + zone_prox * 0.14f, 0.50f, 1.0f);
+                    }
+                }
+            }
+        }
+
+        target_mix = slip_active ? (slip_is_3d_flicker ? 0.0f : peak_mix) : round_base_mix;
+
+        // Smooth fade-in (~0.45s) and fade-out (~0.65s) so shifts feel dreamlike, never snapping harshly
+        if (target_mix > current_mix) {
+            current_mix = std::fmin(target_mix, current_mix + dt / 0.45f);
+        } else if (target_mix < current_mix) {
+            current_mix = std::fmax(target_mix, current_mix - dt / 0.65f);
+        }
+        if (target_mix <= 0.001f && current_mix < 0.002f) {
+            current_mix = 0.0f;
+        }
+    }
+};
 
 enum class UrbanSinKind : uint8_t {
     Gluttony = 0,
@@ -53,7 +259,7 @@ struct UrbanClueSpec {
     float inspect_radius{3.4f};
 };
 
-// Canonical 7 Seven Deadly Sins Hidden Environmental Clues across Urban Circuit
+// Canonical 7 Seven Deadly Sins Hidden Environmental Clues across Expanded 210m x 195m Urban Circuit
 inline constexpr std::array<UrbanClueSpec, kUrbanClueCount> kUrbanClues = {{
     {
         UrbanSinKind::Gluttony,
@@ -63,8 +269,8 @@ inline constexpr std::array<UrbanClueSpec, kUrbanClueCount> kUrbanClues = {{
         "urban.clue.gluttony.inscription",
         "banter.urban.clue.gluttony",
         "hover.urban.clue.gluttony",
-        {-3.40f, 0.90f, 34.80f},
-        3.6f
+        {-6.80f, 0.90f, 62.00f},
+        3.8f
     },
     {
         UrbanSinKind::Greed,
@@ -74,8 +280,8 @@ inline constexpr std::array<UrbanClueSpec, kUrbanClueCount> kUrbanClues = {{
         "urban.clue.greed.inscription",
         "banter.urban.clue.greed",
         "hover.urban.clue.greed",
-        {17.80f, 0.70f, 50.50f},
-        4.0f
+        {38.00f, 0.70f, 97.50f},
+        4.2f
     },
     {
         UrbanSinKind::Pride,
@@ -85,8 +291,8 @@ inline constexpr std::array<UrbanClueSpec, kUrbanClueCount> kUrbanClues = {{
         "urban.clue.pride.inscription",
         "banter.urban.clue.pride",
         "hover.urban.clue.pride",
-        {-17.80f, 1.25f, 50.50f},
-        3.8f
+        {-38.00f, 1.25f, 97.50f},
+        4.0f
     },
     {
         UrbanSinKind::Wrath,
@@ -96,7 +302,7 @@ inline constexpr std::array<UrbanClueSpec, kUrbanClueCount> kUrbanClues = {{
         "urban.clue.wrath.inscription",
         "banter.urban.clue.wrath",
         "hover.urban.clue.wrath",
-        {46.80f, 1.80f, 23.80f},
+        {101.40f, 1.80f, 44.00f},
         4.4f
     },
     {
@@ -107,8 +313,8 @@ inline constexpr std::array<UrbanClueSpec, kUrbanClueCount> kUrbanClues = {{
         "urban.clue.sloth.inscription",
         "banter.urban.clue.sloth",
         "hover.urban.clue.sloth",
-        {-47.60f, 1.15f, 64.00f},
-        4.2f
+        {-101.80f, 1.15f, 146.00f},
+        4.4f
     },
     {
         UrbanSinKind::Envy,
@@ -118,8 +324,8 @@ inline constexpr std::array<UrbanClueSpec, kUrbanClueCount> kUrbanClues = {{
         "urban.clue.envy.inscription",
         "banter.urban.clue.envy",
         "hover.urban.clue.envy",
-        {47.20f, 1.25f, 66.00f},
-        4.0f
+        {101.40f, 1.25f, 142.00f},
+        4.2f
     },
     {
         UrbanSinKind::Lust,
@@ -129,19 +335,104 @@ inline constexpr std::array<UrbanClueSpec, kUrbanClueCount> kUrbanClues = {{
         "urban.clue.lust.inscription",
         "banter.urban.clue.lust",
         "hover.urban.clue.lust",
-        {-12.00f, 5.40f, 15.50f},
-        3.8f
+        {-2.40f, 5.80f, 20.00f},
+        4.0f
     }
 }};
 
-// Key Urban Circuit Landmarks & Sightlines (in door_pose local coordinates)
+// Key Urban Circuit Landmarks, 8 Enterable Ground-Floor Shops & Sightlines (door_pose local coords)
 namespace urban_layout {
-inline constexpr Vec3 kCornerRestroomPos{27.60f, 0.0f, 73.80f};
-inline constexpr Vec3 kExit8RampStart{0.0f, 0.0f, 92.50f};
-inline constexpr Vec3 kExit8RampEnd{0.0f, 4.20f, 114.00f};
-inline constexpr float kExit8TriggerZ = 103.50f;
-inline constexpr Vec3 kCarSpawnPos{4.40f, 0.0f, 12.20f};
+inline constexpr Vec3 kCornerRestroomPos{44.00f, 0.0f, 189.00f};
+inline constexpr Vec3 kExit8RampStart{0.0f, 0.0f, 192.00f};
+inline constexpr Vec3 kExit8RampEnd{0.0f, 5.20f, 224.00f};
+inline constexpr float kExit8TriggerZ = 207.00f;
+inline constexpr Vec3 kCarSpawnPos{6.50f, 0.0f, 15.50f};
 inline constexpr float kCarSpawnYaw = kHalfPi; // Faces +X down South Avenue!
+
+// Expanded 210m x 195m District Bounds
+inline constexpr float kDistrictMinX = -104.0f;
+inline constexpr float kDistrictMaxX =  104.0f;
+inline constexpr float kDistrictMinZ =    7.0f;
+inline constexpr float kDistrictMaxZ =  193.0f;
+
+// 8 Seamlessly Enterable Ground-Floor Shops (Single Source of Truth for Walk Zones, Portals, 3D & Tests)
+struct UrbanShopSpec {
+    const char* id{""};
+    const char* name_key{""};
+    float min_x{0.0f};
+    float max_x{0.0f};
+    float min_z{0.0f};
+    float max_z{0.0f};
+    float ceil_y{4.4f};
+    // Wide snag-free open doorway portal bridging street sidewalk & shop interior
+    float portal_min_x{0.0f};
+    float portal_max_x{0.0f};
+    float portal_min_z{0.0f};
+    float portal_max_z{0.0f};
+    // Street-facing doorway side: 0=+X, 1=-X, 2=-Z, 3=+Z
+    uint8_t open_side{0};
+    Vec3 street_probe{};   // Guaranteed walkable sidewalk point right outside doorway
+    Vec3 interior_probe{}; // Guaranteed walkable floor point inside shop
+};
+
+inline constexpr std::array<UrbanShopSpec, kUrbanShopCount> kUrbanShops = {{
+    // 0: PARABOLA MART 24H — West Avenue outer podium (faces +X)
+    {
+        "parabola_mart", "shop.parabola_mart.name",
+        -115.0f, -104.0f, 46.0f, 58.0f, 4.4f,
+        -105.0f, -103.0f, 50.0f, 54.0f, 0u,
+        {-101.5f, 0.0f, 52.0f}, {-107.0f, 0.0f, 52.0f}
+    },
+    // 1: NEON NOODLE LAB — West Avenue outer podium (faces +X)
+    {
+        "neon_noodle_lab", "shop.neon_noodle_lab.name",
+        -114.0f, -104.0f, 114.0f, 126.0f, 4.2f,
+        -105.0f, -103.0f, 118.1f, 121.9f, 0u,
+        {-101.5f, 0.0f, 120.0f}, {-107.5f, 0.0f, 120.0f}
+    },
+    // 2: ARCADE 88 — East Boulevard outer podium (faces -X)
+    {
+        "arcade_88", "shop.arcade_88.name",
+        104.0f, 116.0f, 114.0f, 128.0f, 4.6f,
+        103.0f, 105.0f, 118.9f, 123.1f, 1u,
+        {101.5f, 0.0f, 121.0f}, {107.5f, 0.0f, 121.0f}
+    },
+    // 3: DRIP & DRIFT CAFE — SW Inner Block podium (faces +X onto Central N-S Promenade)
+    {
+        "drip_drift_cafe", "shop.drip_drift_cafe.name",
+        -21.0f, -9.0f, 40.0f, 52.0f, 4.5f,
+        -10.0f, -8.0f, 44.1f, 47.9f, 0u,
+        {-6.5f, 0.0f, 46.0f}, {-15.0f, 0.0f, 46.0f}
+    },
+    // 4: RELIEF PHARMACY — SE Inner Block podium (faces -X onto Central N-S Promenade)
+    {
+        "relief_pharmacy", "shop.relief_pharmacy.name",
+        9.0f, 21.0f, 40.0f, 52.0f, 4.4f,
+        8.0f, 10.0f, 44.1f, 47.9f, 1u,
+        {6.5f, 0.0f, 46.0f}, {15.5f, 0.0f, 46.0f}
+    },
+    // 5: APEX DRIFT GARAGE — NE Inner Block podium (faces +X onto East Inner Sidewalk, wide 5.6m shutter bay!)
+    {
+        "apex_drift_garage", "shop.apex_drift_garage.name",
+        64.0f, 77.0f, 120.0f, 134.0f, 4.8f,
+        76.0f, 78.0f, 124.2f, 129.8f, 0u,
+        {79.5f, 0.0f, 127.0f}, {70.5f, 0.0f, 127.0f}
+    },
+    // 6: AKIBA CAPSULE & FIGURES — NW Inner Block podium (faces +X onto Central N-S Promenade)
+    {
+        "akiba_capsule", "shop.akiba_capsule.name",
+        -21.0f, -9.0f, 120.0f, 132.0f, 4.5f,
+        -10.0f, -8.0f, 124.0f, 128.0f, 0u,
+        {-6.5f, 0.0f, 126.0f}, {-12.5f, 0.0f, 126.0f}
+    },
+    // 7: EXIT 8 BOOKS & VINYL — North Avenue outer podium (faces -Z onto North Promenade near Exit 8!)
+    {
+        "exit8_books", "shop.exit8_books.name",
+        -26.0f, -14.0f, 193.0f, 203.0f, 4.4f,
+        -21.9f, -18.1f, 192.0f, 194.0f, 2u,
+        {-20.0f, 0.0f, 190.5f}, {-20.0f, 0.0f, 197.5f}
+    }
+}};
 
 struct SpeedBumpSpec {
     float cx{0.0f};
@@ -151,10 +442,10 @@ struct SpeedBumpSpec {
 };
 
 inline constexpr std::array<SpeedBumpSpec, 4> kSpeedBumps = {{
-    {-16.0f, 15.5f, 0.65f, 6.2f},  // South Avenue West
-    { 39.0f, 50.5f, 6.2f,  0.65f}, // East Boulevard Mid
-    { 16.0f, 85.5f, 0.65f, 6.2f},  // North Crosstown East
-    {-39.0f, 50.5f, 6.2f,  0.65f}  // West Promenade Mid
+    {-44.0f,  20.0f, 0.70f, 7.6f},  // South Avenue West
+    { 90.0f,  97.5f, 7.6f,  0.70f}, // East Boulevard Mid
+    { 44.0f, 175.0f, 0.70f, 7.6f},  // North Avenue East
+    {-90.0f,  97.5f, 7.6f,  0.70f}  // West Avenue Mid
 }};
 
 struct SuccubusSpotSpec {
@@ -164,15 +455,15 @@ struct SuccubusSpotSpec {
 
 // Stage 2+ Lilith Urban Anomaly sightline perches
 inline constexpr std::array<SuccubusSpotSpec, 3> kSuccubusSpots = {{
-    {{  0.00f, 4.40f,  15.50f}, kPi},       // Pedestrian Overpass overlooking South Avenue
-    {{-46.20f, 0.00f,  36.00f}, kHalfPi},   // 24H Convenience Store corner
-    {{  5.20f, 2.05f, 102.20f}, kPi}        // Exit 8 Overpass Ramp fog edge
+    {{   1.60f, 4.80f,  20.00f}, kPi},       // South Avenue Pedestrian Overpass overlooking Entry Plaza
+    {{ -99.50f, 0.00f,  70.00f}, kHalfPi},   // West Avenue Promenade beside Parabola Mart 24H
+    {{   5.80f, 2.40f, 205.50f}, kPi}        // Exit 8 Overpass Ramp fog edge
 }};
 
 [[nodiscard]] constexpr float sample_exit8_ramp_y(float lx, float lz) noexcept {
-    if (lz <= 92.5f || lx < -8.0f || lx > 8.0f) return 0.0f;
-    const float t = clamp_val((lz - 92.5f) / (114.0f - 92.5f), 0.0f, 1.0f);
-    return t * 4.20f;
+    if (lz <= kExit8RampStart.z || lx < -8.5f || lx > 8.5f) return 0.0f;
+    const float t = clamp_val((lz - kExit8RampStart.z) / (kExit8RampEnd.z - kExit8RampStart.z), 0.0f, 1.0f);
+    return t * kExit8RampEnd.y;
 }
 } // namespace urban_layout
 
@@ -210,8 +501,8 @@ inline constexpr std::array<SuccubusSpotSpec, 3> kSuccubusSpots = {{
         if (p > best) best = p;
     }
     // Exit 8 mist ramp proximity
-    if (door_local_pos.z > 82.0f && std::fabs(door_local_pos.x) < 16.0f) {
-        const float ep = clamp_val((door_local_pos.z - 82.0f) / 22.0f, 0.0f, 1.0f);
+    if (door_local_pos.z > 176.0f && std::fabs(door_local_pos.x) < 22.0f) {
+        const float ep = clamp_val((door_local_pos.z - 176.0f) / 30.0f, 0.0f, 1.0f);
         if (ep > best) best = ep;
     }
     return best * clamp_val((anomaly_level - 0.20f) / 0.55f, 0.0f, 1.0f);
@@ -265,27 +556,27 @@ struct ArcadeRaceCar {
         barrier_cooldown = 0.0f;
     }
 
-    // `R` quick unstuck / upright reset onto nearest clear dual-lane avenue centerline!
+    // `R` quick unstuck / upright reset onto nearest clear 4-lane avenue centerline!
     void reset_upright() noexcept {
         const float x = local_pos.x;
         const float z = local_pos.z;
-        // Pick nearest of the 4 avenue centerlines (South z=15.5, North z=85.5, East x=39, West x=-39)
-        const float d_south = std::fabs(z - 15.5f);
-        const float d_north = std::fabs(z - 85.5f);
-        const float d_east  = std::fabs(x - 39.0f);
-        const float d_west  = std::fabs(x + 39.0f);
+        // Pick nearest of the 4 expanded avenue centerlines (South z=20, North z=175, East x=90, West x=-90)
+        const float d_south = std::fabs(z - 20.0f);
+        const float d_north = std::fabs(z - 175.0f);
+        const float d_east  = std::fabs(x - 90.0f);
+        const float d_west  = std::fabs(x + 90.0f);
         const float m = std::fmin(std::fmin(d_south, d_north), std::fmin(d_east, d_west));
         if (m == d_south) {
-            local_pos = {clamp_val(x, -40.0f, 40.0f), 0.0f, 15.5f};
+            local_pos = {clamp_val(x, -90.0f, 90.0f), 0.0f, 20.0f};
             yaw = kHalfPi;
         } else if (m == d_north) {
-            local_pos = {clamp_val(x, -40.0f, 40.0f), 0.0f, 85.5f};
+            local_pos = {clamp_val(x, -90.0f, 90.0f), 0.0f, 175.0f};
             yaw = -kHalfPi;
         } else if (m == d_east) {
-            local_pos = {39.0f, 0.0f, clamp_val(z, 15.5f, 85.5f)};
+            local_pos = {90.0f, 0.0f, clamp_val(z, 20.0f, 175.0f)};
             yaw = 0.0f;
         } else {
-            local_pos = {-39.0f, 0.0f, clamp_val(z, 15.5f, 85.5f)};
+            local_pos = {-90.0f, 0.0f, clamp_val(z, 20.0f, 175.0f)};
             yaw = kPi;
         }
         speed = 0.0f;
@@ -306,28 +597,31 @@ struct ArcadeRaceCar {
     }
 
     [[nodiscard]] Vec3 driver_door_local_pos() const noexcept {
-        // Left-side driver door offset 1.45 m clear of chassis
+        // Left-side driver door offset 1.75 m clear of chassis
         const Vec3 left = right_dir() * -1.0f;
-        Vec3 p = local_pos + left * 1.65f;
-        p.x = clamp_val(p.x, -46.8f, 46.8f);
-        p.z = clamp_val(p.z, 2.2f, 108.0f);
-        // Never spawn driver inside the solid inner central city block!
-        if (p.x > -29.0f && p.x < 29.0f && p.z > 25.2f && p.z < 75.8f) {
-            p = local_pos + right_dir() * 1.65f;
+        Vec3 p = local_pos + left * 1.75f;
+        p.x = clamp_val(p.x, -102.5f, 102.5f);
+        p.z = clamp_val(p.z, 2.5f, 218.0f);
+        // Never spawn driver inside the 4 solid inner city block podiums!
+        const bool in_inner_block =
+            (p.z > 32.2f && p.z < 162.8f && (p.z < 89.2f || p.z > 105.8f)) &&
+            (std::fabs(p.x) > 8.2f && std::fabs(p.x) < 77.8f);
+        if (in_inner_block) {
+            p = local_pos + right_dir() * 1.75f;
         }
         p.y = urban_layout::sample_exit8_ramp_y(p.x, p.z);
         return p;
     }
 
     [[nodiscard]] bool is_drivable_point(float x, float z) const noexcept {
-        // Exit 8 elevated ramp corridor
-        if (z >= 91.5f && z <= 113.5f && std::fabs(x) <= 6.2f) return true;
-        // Entry plaza curb apron (let player pull up right beside the corner restroom!)
-        if (z >= 5.2f && z <= 10.0f && std::fabs(x) <= 9.5f) return true;
-        // Outer perimeter bounds of the 4-avenue city circuit
-        if (x < -44.6f || x > 44.6f || z < 8.8f || z > 91.6f) return false;
-        // Solid central city block (cars stay on avenues; alleys are pedestrian-only!)
-        if (x > -31.0f && x < 31.0f && z > 23.6f && z < 77.4f) return false;
+        // Exit 8 elevated ramp corridor (aligned with visible concrete jersey barriers at x = +-8.0)
+        if (z >= 190.5f && z <= 223.0f && std::fabs(x) <= 6.8f) return true;
+        // Entry plaza curb apron (let player pull up right beside the restroom plaza!)
+        if (z >= 7.6f && z <= 13.5f && std::fabs(x) <= 15.5f) return true;
+        // Outer physical curb bounds of the expanded 4-avenue city circuit (sidewalk curbs at +-98, 12, 183)
+        if (x < -96.8f || x > 96.8f || z < 13.2f || z > 181.8f) return false;
+        // Solid central city district (cars stay on 4-lane avenues; cross promenades & shops are pedestrian-only!)
+        if (x > -80.8f && x < 80.8f && z > 29.2f && z < 165.8f) return false;
         return true;
     }
 

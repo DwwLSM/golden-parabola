@@ -90,6 +90,7 @@ struct SceneUniforms {
     float spine_sway_x{1.0f};    // Lateral contrapposto spine sway multiplier (1.0 = classic, 0.0 = straight)
     float spine_sway_z{1.0f};    // Sagittal S-curve spine sway multiplier (1.0 = classic, 0.0 = straight)
     float anomaly_level{0.0f};   // Progressive Urban Circuit anomaly escalation [0.0..1.0] (exact 0.0 on fresh start)
+    float npr_2d_mix{0.0f};      // Probabilistic live 2D comic/uncanny blend [0.0..1.0] (decoupled from anomaly_level)
     float anomaly_zone_prox{0.0f}; // Proximity to hidden Seven Deadly Sins clue site / Exit 8 mist [0..1]
     float dawn_mix{0.0f};        // Golden sunrise blend during Dawn Ascension finale [0..1]
     Vec3 cam_fwd{0.0f, 0.0f, -1.0f}; // Camera world forward vector for look-back window blackout anomaly

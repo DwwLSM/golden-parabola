@@ -106,6 +106,7 @@ namespace detail {
         res.output =
             "Commands:\n"
             "  anomaly <0..1|auto>         Set live anomaly_level or restore Auto\n"
+            "  npr2d <auto|force_2d|force_3d> Override probabilistic 2D render mode\n"
             "  venue <office|school|nightclub|comic_con|urban|random>\n"
             "  clues <all|reset|next|add 0..6>  Manage 7 Seven Deadly Sins clues\n"
             "  dawn                        Launch Exit 8 Dawn Ascension finale\n"
@@ -132,17 +133,49 @@ namespace detail {
 
     if (cmd == "status") {
         const auto& sn = session.snapshot();
-        char buf[256];
+        char buf[320];
         std::snprintf(buf, sizeof(buf),
-                      "venue=%s | beat=%d | anomaly=%.2f (stage %d, %s) | clues=%u/7 | exit8=%s | car=%s",
+                      "venue=%s | beat=%d | anomaly=%.2f (stage %d, %s) | npr2d=%.2f (%s, round=%s, slip=%s) | clues=%u/7 | exit8=%s | car=%s",
                       session.current_theme().id.c_str(),
                       static_cast<int>(sn.beat),
                       sn.anomaly_level,
                       sn.anomaly_stage,
                       session.is_debug_anomaly_overridden() ? "manual" : "auto",
+                      sn.npr_2d_mix,
+                      npr2d_override_id(sn.npr_2d_override),
+                      sn.npr_2d_round_active ? "2d" : "3d",
+                      sn.npr_2d_slip_active ? "on" : "off",
                       static_cast<unsigned>(sn.urban_clues_found_count),
                       sn.exit8_unlocked ? "OPEN" : "sealed",
                       sn.in_vehicle ? "driving" : (sn.car_present ? "parked" : "none"));
+        res.ok = true;
+        res.output = buf;
+        return res;
+    }
+
+    if (cmd == "npr2d" || cmd == "2d") {
+        if (toks.size() < 2u) {
+            res.ok = false;
+            res.output = "Usage: npr2d <auto|force_2d|force_3d>";
+            return res;
+        }
+        const std::string arg = detail::to_lower_ascii(toks[1]);
+        Npr2dOverrideMode mode = Npr2dOverrideMode::Auto;
+        if (arg == "auto" || arg == "prob") {
+            mode = Npr2dOverrideMode::Auto;
+        } else if (arg == "force_2d" || arg == "2d" || arg == "on") {
+            mode = Npr2dOverrideMode::Force2D;
+        } else if (arg == "force_3d" || arg == "3d" || arg == "off") {
+            mode = Npr2dOverrideMode::Force3D;
+        } else {
+            res.ok = false;
+            res.output = "Invalid npr2d mode '" + toks[1] + "'. Expected: auto, force_2d, or force_3d.";
+            return res;
+        }
+        session.set_debug_npr_2d_override(mode);
+        char buf[128];
+        std::snprintf(buf, sizeof(buf), "npr2d override = %s (live npr_2d_mix=%.2f).",
+                      npr2d_override_id(mode), session.snapshot().npr_2d_mix);
         res.ok = true;
         res.output = buf;
         return res;

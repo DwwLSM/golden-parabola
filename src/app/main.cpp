@@ -1483,7 +1483,9 @@ void render_scene(AppState& app, int w, int h, float dt) {
         ? gp::Vec4{0.03f, 0.05f, 0.04f, 1.0f}
         : gp::Vec4{theme.bg_clear_rgb, 1.0f};
     if (rnd.exterior_venue.kind == gp::ExteriorVenueKind::UrbanCircuit && !sn.sound_light_dark) {
-        const float an_t = gp::clamp_val((sn.anomaly_level - 0.35f) / 0.55f, 0.0f, 1.0f);
+        const float an_t = gp::clamp_val(
+            gp::clamp_val((sn.anomaly_level - 0.25f) / 0.75f, 0.0f, 1.0f) * 0.30f + sn.npr_2d_mix * 0.70f,
+            0.0f, 1.0f);
         bg_col = {
             gp::lerp_f(0.52f, 0.12f, an_t),
             gp::lerp_f(0.72f, 0.14f, an_t),
@@ -1491,8 +1493,8 @@ void render_scene(AppState& app, int w, int h, float dt) {
             1.0f
         };
     }
-    // Conditional Stage 2+ Offscreen FBO Post-Pass: ZERO cost when anomaly_level < 0.45!
-    const bool use_post_fbo = (sn.anomaly_level >= 0.45f && sn.dawn_mix < 0.05f);
+    // Conditional Offscreen FBO Post-Pass: ZERO cost when live npr_2d_mix < 0.02 or in Dawn Ascension!
+    const bool use_post_fbo = (sn.npr_2d_mix >= 0.02f && sn.dawn_mix < 0.05f);
     if (use_post_fbo) {
         (void)app.rhi.begin_scene_post_target(w, h, bg_col);
     } else {
@@ -1605,7 +1607,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
     const gp::Vec3 cam_up = gp::normalize_safe(gp::cross(cam_right, cam_fwd), {0.0f, 1.0f, 0.0f});
 
     const float aspect = static_cast<float>(w) / static_cast<float>(h > 0 ? h : 1);
-    const gp::Mat4 proj = gp::Mat4::perspective(app.fov_deg_smooth * gp::kDegToRad, aspect, 0.07f, 380.0f);
+    const gp::Mat4 proj = gp::Mat4::perspective(app.fov_deg_smooth * gp::kDegToRad, aspect, 0.08f, 620.0f);
     const gp::Mat4 view = gp::Mat4::look_at(app.cam_eye_smooth, app.cam_target_smooth, {0.0f, 1.0f, 0.0f});
 
     gp::rhi::SceneUniforms u{};
@@ -1618,6 +1620,7 @@ void render_scene(AppState& app, int w, int h, float dt) {
     u.light_level = sn.light_level;
     u.time_sec = app.time_sec;
     u.anomaly_level = sn.anomaly_level;
+    u.npr_2d_mix = sn.npr_2d_mix;
     u.anomaly_zone_prox = sn.anomaly_zone_prox;
     u.dawn_mix = sn.dawn_mix;
     u.cam_fwd = cam_fwd;
@@ -1671,8 +1674,10 @@ void render_scene(AppState& app, int w, int h, float dt) {
             u.light_level = 1.0f;
             u.glossiness = 0.28f;
         } else if (ev.kind == gp::ExteriorVenueKind::UrbanCircuit) {
-            // NTE-inspired crisp late-afternoon modern city daylight -> cool eerie cyan-violet dusk at Stage 2+!
-            const float an_t = gp::clamp_val((sn.anomaly_level - 0.35f) / 0.55f, 0.0f, 1.0f);
+            // NTE-inspired crisp late-afternoon modern city daylight -> cool eerie cyan-violet dusk during 2D slips!
+            const float an_t = gp::clamp_val(
+                gp::clamp_val((sn.anomaly_level - 0.25f) / 0.75f, 0.0f, 1.0f) * 0.30f + sn.npr_2d_mix * 0.70f,
+                0.0f, 1.0f);
             app.mega_sky_color = {
                 gp::lerp_f(0.52f, 0.14f, an_t),
                 gp::lerp_f(0.72f, 0.18f, an_t),
@@ -2682,9 +2687,9 @@ void render_scene(AppState& app, int w, int h, float dt) {
         app.rhi.draw_particle_mesh(app.mesh_particles, u);
     }
 
-    // Resolve Stage 2+ conditional FBO post-processing pass strictly BEFORE 2D HUD & UI typography!
+    // Resolve probabilistic conditional FBO post-processing pass strictly BEFORE 2D HUD & UI typography!
     if (use_post_fbo) {
-        app.rhi.present_scene_post_pass(w, h, sn.anomaly_level, sn.anomaly_zone_prox, app.time_sec, sn.dawn_mix);
+        app.rhi.present_scene_post_pass(w, h, sn.npr_2d_mix, sn.anomaly_zone_prox, app.time_sec, sn.dawn_mix);
     }
 
     // 6. Minimalist 2D Geometric HUD (DPI-scaled Reticle, dB Arc, Gauges, Golden Flash, 9:16 Safe-Frame)
@@ -3282,6 +3287,8 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_exec_dev_command(const char* cmd) {
         {"open_character_studio", res.open_character_studio},
         {"theme_changed", res.theme_changed},
         {"anomaly_level", g_app->session.snapshot().anomaly_level},
+        {"npr_2d_mix", g_app->session.snapshot().npr_2d_mix},
+        {"npr_2d_override", static_cast<int>(g_app->session.snapshot().npr_2d_override)},
         {"anomaly_stage", g_app->session.snapshot().anomaly_stage},
         {"anomaly_override", g_app->session.is_debug_anomaly_overridden()},
         {"urban_clues_found", g_app->session.snapshot().urban_clues_found_count},
@@ -3747,6 +3754,10 @@ EMSCRIPTEN_KEEPALIVE const char* gp_web_get_hud_json() {
         {"car_radio_static", sn.car_radio_static},
         {"car_radio_text", car_radio_text},
         {"anomaly_level", sn.anomaly_level},
+        {"npr_2d_mix", sn.npr_2d_mix},
+        {"npr_2d_round_active", sn.npr_2d_round_active},
+        {"npr_2d_slip_active", sn.npr_2d_slip_active},
+        {"npr_2d_override", static_cast<int>(sn.npr_2d_override)},
         {"anomaly_stage", sn.anomaly_stage},
         {"anomaly_override", g_app->session.is_debug_anomaly_overridden()},
         {"urban_clues_found", sn.urban_clues_found_count},

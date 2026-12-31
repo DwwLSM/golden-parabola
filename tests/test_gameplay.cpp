@@ -311,3 +311,150 @@ TEST_CASE("Gameplay: 9-topology floor plan & doorway exterior walkability bounds
         CHECK(cifp.is_point_walkable( 2.75f, 0.0f));
     }
 }
+
+TEST_CASE("Gameplay: Probabilistic 2D anomaly (Option A + B) & expanded Urban Circuit shops") {
+    // 1. Fresh baseline exact 0.0 & monotonic sub-100% Option A round roll across Monte Carlo sample
+    {
+        gp::Probabilistic2dController p0{};
+        p0.reset_for_round(88421ULL, 1u, 0.0f);
+        CHECK(!p0.round_2d_active);
+        CHECK(p0.current_mix == doctest::Approx(0.0f));
+        for (int i = 0; i < 600; ++i) {
+            p0.step(0.1f, 0.0f, 1.0f, 0.0f, gp::Npr2dOverrideMode::Auto);
+        }
+        CHECK(p0.current_mix == doctest::Approx(0.0f));
+
+        int active_05 = 0;
+        int active_10 = 0;
+        constexpr int kSamples = 200;
+        for (int s = 0; s < kSamples; ++s) {
+            gp::Probabilistic2dController c5{}, c10{};
+            c5.reset_for_round(10000ULL + static_cast<uint64_t>(s) * 997ULL, static_cast<uint32_t>(s + 1), 0.50f);
+            c10.reset_for_round(10000ULL + static_cast<uint64_t>(s) * 997ULL, static_cast<uint32_t>(s + 1), 1.00f);
+            if (c5.round_2d_active) ++active_05;
+            if (c10.round_2d_active) ++active_10;
+        }
+        CHECK(active_05 > 35);
+        CHECK(active_05 < 110);
+        CHECK(active_10 > active_05);
+        CHECK(active_10 < kSamples); // Strictly below 100% (max 80% cap leaves normal 3D rounds!)
+
+        // 2. Option B intermittent slip triggers and recovers cleanly back to 3D on a Normal-3D round
+        gp::Probabilistic2dController ep{};
+        uint64_t normal_seed = 1ULL;
+        for (uint64_t s = 1ULL; s < 100ULL; ++s) {
+            ep.reset_for_round(s * 7919ULL, 1u, 0.70f);
+            if (!ep.round_2d_active) {
+                normal_seed = s * 7919ULL;
+                break;
+            }
+        }
+        ep.reset_for_round(normal_seed, 1u, 0.70f);
+        REQUIRE(!ep.round_2d_active);
+        bool saw_2d_slip = false;
+        bool recovered_to_3d = false;
+        for (int step = 0; step < 1200; ++step) {
+            ep.step(0.1f, 0.70f, 0.35f, 0.0f, gp::Npr2dOverrideMode::Auto);
+            if (ep.current_mix >= 0.45f) saw_2d_slip = true;
+            if (saw_2d_slip && ep.current_mix <= 0.005f) {
+                recovered_to_3d = true;
+                break;
+            }
+        }
+        CHECK(saw_2d_slip);
+        CHECK(recovered_to_3d);
+
+        // Dawn Ascension always clears npr_2d_mix immediately
+        ep.step(0.1f, 1.0f, 1.0f, 1.0f, gp::Npr2dOverrideMode::Force2D);
+        CHECK(ep.current_mix == doctest::Approx(0.0f));
+    }
+
+    // 3. Expanded Urban Circuit bounds, 8 enterable shops, street-to-interior reachability, pickups & clues
+    const gp::ExteriorVenueSpec ev = gp::build_exterior_venue_spec("urban_circuit_v1");
+    CHECK(ev.kind == gp::ExteriorVenueKind::UrbanCircuit);
+    CHECK(ev.pickup_count == 16u);
+    CHECK(ev.ceiling_y >= 150.0f);
+
+    // Car spawn & Exit 8 ramp valid; car strictly excluded from all 8 shop interiors!
+    gp::ArcadeRaceCar car{};
+    car.reset_to_spawn();
+    CHECK(car.is_drivable_point(car.local_pos.x, car.local_pos.z));
+    CHECK(car.is_drivable_point(0.0f, gp::urban_layout::kExit8TriggerZ));
+    CHECK(gp::urban_layout::sample_exit8_ramp_y(0.0f, gp::urban_layout::kExit8RampEnd.z) ==
+          doctest::Approx(gp::urban_layout::kExit8RampEnd.y));
+
+    // Verify all 8 enterable shops are cleanly walkable from street through portal into interior
+    std::size_t shop_violations = 0u;
+    for (const auto& sh : gp::urban_layout::kUrbanShops) {
+        if (!ev.is_local_walkable(sh.street_probe.x, sh.street_probe.z)) ++shop_violations;
+        if (!ev.is_local_walkable(sh.interior_probe.x, sh.interior_probe.z)) ++shop_violations;
+        if (car.is_drivable_point(sh.interior_probe.x, sh.interior_probe.z)) ++shop_violations;
+        // Walk linearly in small steps from street_probe to interior_probe via doorway portal (zero collision trap!)
+        for (int s = 0; s <= 16; ++s) {
+            const float t = static_cast<float>(s) / 16.0f;
+            const float wx = gp::lerp_f(sh.street_probe.x, sh.interior_probe.x, t);
+            const float wz = gp::lerp_f(sh.street_probe.z, sh.interior_probe.z, t);
+            if (!ev.is_local_walkable(wx, wz)) {
+                ++shop_violations;
+                break;
+            }
+        }
+    }
+    CHECK(shop_violations == 0u);
+
+    // Verify every shop pickup lies inside a shop zone AND within <= 2.2m of a walkable interior standing point
+    std::size_t pickup_violations = 0u;
+    for (uint8_t pi = 0u; pi < ev.pickup_count; ++pi) {
+        const auto& pk = ev.pickups[pi];
+        bool in_shop = false;
+        for (const auto& sh : gp::urban_layout::kUrbanShops) {
+            if (pk.local_pos.x >= sh.min_x && pk.local_pos.x <= sh.max_x &&
+                pk.local_pos.z >= sh.min_z && pk.local_pos.z <= sh.max_z) {
+                in_shop = true;
+                break;
+            }
+        }
+        bool reachable = false;
+        for (int dx = -4; dx <= 4 && !reachable; ++dx) {
+            for (int dz = -4; dz <= 4 && !reachable; ++dz) {
+                const float sx = pk.local_pos.x + static_cast<float>(dx) * 0.45f;
+                const float sz = pk.local_pos.z + static_cast<float>(dz) * 0.45f;
+                const float dist = std::hypot(sx - pk.local_pos.x, sz - pk.local_pos.z);
+                if (dist <= 2.2f && ev.is_local_walkable(sx, sz)) {
+                    reachable = true;
+                }
+            }
+        }
+        if (!in_shop || !reachable) ++pickup_violations;
+    }
+    CHECK(pickup_violations == 0u);
+
+    // Verify all 7 Urban Clues are finite, inside expanded district bounds & inspectable from walkable floor
+    std::size_t clue_violations = 0u;
+    for (const auto& cl : gp::kUrbanClues) {
+        const gp::Vec3 p = cl.local_pos;
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+            ++clue_violations;
+            continue;
+        }
+        if (p.x < gp::urban_layout::kDistrictMinX - 2.0f || p.x > gp::urban_layout::kDistrictMaxX + 2.0f ||
+            p.z < gp::urban_layout::kDistrictMinZ || p.z > gp::urban_layout::kDistrictMaxZ) {
+            ++clue_violations;
+            continue;
+        }
+        bool nearby_walkable = false;
+        const float floor_guess = (p.y > 3.5f) ? 4.80f : 0.0f;
+        for (int dx = -4; dx <= 4 && !nearby_walkable; ++dx) {
+            for (int dz = -4; dz <= 4 && !nearby_walkable; ++dz) {
+                const float sx = p.x + static_cast<float>(dx) * 0.65f;
+                const float sz = p.z + static_cast<float>(dz) * 0.65f;
+                float out_y = 0.0f;
+                if (ev.query_local_floor_y(sx, sz, floor_guess, out_y)) {
+                    nearby_walkable = true;
+                }
+            }
+        }
+        if (!nearby_walkable) ++clue_violations;
+    }
+    CHECK(clue_violations == 0u);
+}

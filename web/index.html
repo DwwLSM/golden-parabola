@@ -478,6 +478,11 @@
       <button type="button" class="dc-chip" onclick="execDevCmd('anomaly 1.0')">1.0</button>
       <button id="btn-dc-anom-auto" type="button" class="dc-chip active" onclick="execDevCmd('anomaly auto')">Reset to Auto</button>
     </div>
+    <div class="dc-btn-row" style="margin-top:4px;">
+      <button id="btn-dc-2d-auto" type="button" class="dc-chip active" onclick="execDevCmd('npr2d auto')">2D: Auto</button>
+      <button id="btn-dc-2d-force" type="button" class="dc-chip" onclick="execDevCmd('npr2d force_2d')">Force 2D</button>
+      <button id="btn-dc-3d-force" type="button" class="dc-chip" onclick="execDevCmd('npr2d force_3d')">Force 3D</button>
+    </div>
 
     <div class="dc-sec-label"><span>VENUE / THEME &amp; VEHICLE</span><span id="dc-venue-cur" style="color:#52e5f5;"></span></div>
     <div class="dc-btn-row">
@@ -2007,14 +2012,22 @@
           // Live In-Game Dev Console Readout Sync (when open)
           if (devConsoleOpen) {
             const al = Number(data.anomaly_level || 0);
+            const npr2d = Number(data.npr_2d_mix || 0);
             const stg = Number(data.anomaly_stage || 0);
             const isManual = Boolean(data.anomaly_override);
+            const nprMode = Number(data.npr_2d_override || 0);
             const sl = document.getElementById('dc-anom-slider');
             if (sl && document.activeElement !== sl) sl.value = al.toFixed(2);
             const ro = document.getElementById('dc-anom-readout');
-            if (ro) ro.textContent = `${al.toFixed(2)} (Stage ${stg} · ${isManual ? 'Manual' : 'Auto'})`;
+            if (ro) ro.textContent = `${al.toFixed(2)} (S${stg} · ${isManual ? 'Manual' : 'Auto'} · 2D ${Math.round(npr2d * 100)}%)`;
             const autoBtn = document.getElementById('btn-dc-anom-auto');
             if (autoBtn) autoBtn.classList.toggle('active', !isManual);
+            const b2a = document.getElementById('btn-dc-2d-auto');
+            const b2f = document.getElementById('btn-dc-2d-force');
+            const b3f = document.getElementById('btn-dc-3d-force');
+            if (b2a) b2a.classList.toggle('active', nprMode === 0);
+            if (b2f) b2f.classList.toggle('active', nprMode === 1);
+            if (b3f) b3f.classList.toggle('active', nprMode === 2);
             const vCur = document.getElementById('dc-venue-cur');
             if (vCur) vCur.textContent = data.theme_id || '';
             document.querySelectorAll('.dc-venue-btn').forEach(b => {

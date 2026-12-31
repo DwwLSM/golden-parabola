@@ -226,6 +226,7 @@ public:
         u_scene_hl_ = get_loc(prog_scene_, "uHighlightBoost");
         u_scene_dbg_ = get_loc(prog_scene_, "uDebugView");
         u_scene_anom_ = get_loc(prog_scene_, "uAnomalyLevel");
+        u_scene_npr2d_ = get_loc(prog_scene_, "uNpr2dMix");
         u_scene_dawn_ = get_loc(prog_scene_, "uDawnMix");
 
         u_fluid_vp_ = get_loc(prog_fluid_, "uViewProj");
@@ -325,6 +326,7 @@ public:
         u_im_time_ = get_loc(prog_interior_map_, "uTime");
         u_im_atlas_ = get_loc(prog_interior_map_, "uAtlasTex");
         u_im_anom_ = get_loc(prog_interior_map_, "uAnomalyLevel");
+        u_im_npr2d_ = get_loc(prog_interior_map_, "uNpr2dMix");
         u_im_cam_fwd_ = get_loc(prog_interior_map_, "uCamFwd");
 
         u_post_tex_ = get_loc(prog_post_, "uSceneTex");
@@ -603,6 +605,7 @@ public:
         gl_uni_1f(u_scene_hl_, u.highlight_boost);
         gl_uni_1i(u_scene_dbg_, u.debug_view);
         gl_uni_1f(u_scene_anom_, u.anomaly_level);
+        gl_uni_1f(u_scene_npr2d_, u.npr_2d_mix);
         gl_uni_1f(u_scene_dawn_, u.dawn_mix);
 
         if (u.debug_view == 3) {
@@ -962,6 +965,7 @@ public:
         gl_uni_1f(u_im_llvl_, u.light_level);
         gl_uni_1f(u_im_time_, u.time_sec);
         gl_uni_1f(u_im_anom_, u.anomaly_level);
+        gl_uni_1f(u_im_npr2d_, u.npr_2d_mix);
         gl_uni_3f(u_im_cam_fwd_, u.cam_fwd.x, u.cam_fwd.y, u.cam_fwd.z);
 
         if (atlas_tex.valid() && atlas_tex.id <= textures_.size()) {
@@ -1346,7 +1350,7 @@ private:
 
     GLint u_scene_vp_{-1}, u_scene_model_{-1}, u_scene_ldir_{-1}, u_scene_lcol_{-1};
     GLint u_scene_amb_{-1}, u_scene_emg_{-1}, u_scene_llvl_{-1}, u_scene_gloss_{-1}, u_scene_hl_{-1}, u_scene_dbg_{-1};
-    GLint u_scene_anom_{-1}, u_scene_dawn_{-1};
+    GLint u_scene_anom_{-1}, u_scene_npr2d_{-1}, u_scene_dawn_{-1};
     GLint u_fluid_vp_{-1}, u_fluid_model_{-1}, u_fluid_cam_{-1}, u_fluid_ldir_{-1};
     GLint u_fluid_tint_{-1}, u_fluid_time_{-1}, u_fluid_llvl_{-1}, u_fluid_bt_{-1}, u_fluid_style_{-1};
     GLint u_part_vp_{-1}, u_part_model_{-1}, u_part_llvl_{-1};
@@ -1364,7 +1368,7 @@ private:
     GLint u_bout_width_{-1}, u_bout_mask_fc_{-1};
     GLint u_wire_vp_{-1}, u_wire_model_{-1}, u_wire_time_{-1}, u_wire_anim_{-1}, u_wire_col_{-1};
     GLint u_tex3d_vp_{-1}, u_tex3d_model_{-1}, u_tex3d_ldir_{-1}, u_tex3d_lcol_{-1}, u_tex3d_amb_{-1}, u_tex3d_llvl_{-1}, u_tex3d_hl_{-1}, u_tex3d_tex_{-1}, u_tex3d_anom_{-1}, u_tex3d_time_{-1};
-    GLint u_im_vp_{-1}, u_im_model_{-1}, u_im_cam_{-1}, u_im_ldir_{-1}, u_im_lcol_{-1}, u_im_amb_{-1}, u_im_sky_{-1}, u_im_night_{-1}, u_im_llvl_{-1}, u_im_time_{-1}, u_im_atlas_{-1}, u_im_anom_{-1}, u_im_cam_fwd_{-1};
+    GLint u_im_vp_{-1}, u_im_model_{-1}, u_im_cam_{-1}, u_im_ldir_{-1}, u_im_lcol_{-1}, u_im_amb_{-1}, u_im_sky_{-1}, u_im_night_{-1}, u_im_llvl_{-1}, u_im_time_{-1}, u_im_atlas_{-1}, u_im_anom_{-1}, u_im_npr2d_{-1}, u_im_cam_fwd_{-1};
     GLint u_post_tex_{-1}, u_post_texel_{-1}, u_post_anom_{-1}, u_post_prox_{-1}, u_post_time_{-1}, u_post_dawn_{-1};
     GLint u_hud_vp_{-1}, u_tex2d_vp_{-1}, u_tex2d_tex_{-1};
 

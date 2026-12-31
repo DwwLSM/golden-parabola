@@ -702,3 +702,160 @@ TEST_CASE("Character: All 7 Seven Deadly Sins Ghost Girls — Mesh Validity, Bou
         CHECK(img.pixels.size() == 512u * 512u * 4u);
     }
 }
+
+TEST_CASE("Character: Sloth XPBD Pullover Equilibrium — Determinism, Zero SDF Penetration & Extreme Sliders") {
+    using namespace gp::app;
+
+    const CharacterSpec* sloth = CharacterRegistry::find("sin_sloth_mian");
+    REQUIRE(sloth != nullptr);
+    CHECK(sloth->custom_params.size() == 10u);
+
+    // 1. Verify all 10 Sloth live sliders exist in Studio schema JSON
+    {
+        const auto schema = CharacterRegistry::custom_schema_json(*sloth);
+        std::set<std::string> keys;
+        for (const auto& item : schema) keys.insert(item["key"].get<std::string>());
+        const std::array<const char*, 10> kExpected = {{
+            "collar_ellipse_rx", "collar_ellipse_ry", "collar_asymmetry",
+            "slouch_looseness", "sweater_length", "gravity_drape",
+            "clock_halo_scale", "sleep_dress_alpha", "feather_density", "hover_height"
+        }};
+        std::size_t missing = 0u;
+        for (const char* k : kExpected) {
+            if (!keys.contains(k)) ++missing;
+        }
+        CHECK(missing == 0u);
+    }
+
+    const bunny_sdf::CharacterGeomParams gp = sloth->default_geom;
+    const sin_ghost::ArmSpec aspec = sin_sloth::detail::make_sloth_arm_spec();
+    const std::array<sin_ghost::ArmChain, 2> arms = {{
+        sin_ghost::build_arm_chain(0, aspec, gp),
+        sin_ghost::build_arm_chain(1, aspec, gp)
+    }};
+
+    // 2. Deterministic bit-exact XPBD equilibrium + zero body/arm/leg SDF penetration on default pullover
+    {
+        sin_sloth::SlothCustomParams cp{};
+        cloth_drape::ClothMeshSim sim_a{}, sim_b{};
+        sin_sloth::detail::PulloverTopology topo_a{}, topo_b{};
+        cloth_drape::CharacterClothCollider col_a{}, col_b{};
+
+        const auto st_a = sin_sloth::detail::solve_sloth_pullover_cloth(gp, arms, cp, sim_a, topo_a, col_a, true);
+        const auto st_b = sin_sloth::detail::solve_sloth_pullover_cloth(gp, arms, cp, sim_b, topo_b, col_b, true);
+
+        REQUIRE(st_a.particle_count > 800u);
+        REQUIRE(sim_a.pos.size() == sim_b.pos.size());
+        CHECK(st_a.min_sdf_after_solve >= 0.0050f);
+        CHECK(st_b.min_sdf_after_solve == st_a.min_sdf_after_solve);
+        CHECK(st_a.max_displacement > 0.005f); // Gravity genuinely settles fabric!
+
+        std::size_t det_mismatches = 0u;
+        std::size_t bad_verts = 0u;
+        for (std::size_t i = 0; i < sim_a.pos.size(); ++i) {
+            if (sim_a.pos[i].x != sim_b.pos[i].x ||
+                sim_a.pos[i].y != sim_b.pos[i].y ||
+                sim_a.pos[i].z != sim_b.pos[i].z)
+            {
+                ++det_mismatches;
+            }
+            const float nl = gp::length(sim_a.normals[i]);
+            if (!std::isfinite(sim_a.pos[i].x) || !std::isfinite(sim_a.pos[i].y) || !std::isfinite(sim_a.pos[i].z) ||
+                !std::isfinite(nl) || nl < 0.92f || nl > 1.08f)
+            {
+                ++bad_verts;
+            }
+        }
+        CHECK(det_mismatches == 0u);
+        CHECK(bad_verts == 0u);
+    }
+
+    // 3. Independent collar semi-axis responsiveness (Rx widens horizontally; Ry deepens front scoop)
+    {
+        auto solve_collar = [&](float rx, float ry) {
+            sin_sloth::SlothCustomParams cp{};
+            cp.collar_ellipse_rx = rx;
+            cp.collar_ellipse_ry = ry;
+            cloth_drape::ClothMeshSim sim{};
+            sin_sloth::detail::PulloverTopology topo{};
+            cloth_drape::CharacterClothCollider col{};
+            (void)sin_sloth::detail::solve_sloth_pullover_cloth(gp, arms, cp, sim, topo, col, false);
+            const float side_x = std::fabs(
+                sim.pos[topo.tvid(sin_sloth::detail::PulloverTopology::kRightU, 0)].x -
+                sim.pos[topo.tvid(sin_sloth::detail::PulloverTopology::kLeftU,  0)].x);
+            const float front_y = sim.pos[topo.tvid(sin_sloth::detail::PulloverTopology::kFrontU, 0)].y;
+            return std::pair<float, float>{side_x, front_y};
+        };
+        const auto [w_narrow, y_high] = solve_collar(0.060f, 0.035f);
+        const auto [w_wide,   y_mid]  = solve_collar(0.185f, 0.035f);
+        const auto [w_scoop,  y_deep] = solve_collar(0.120f, 0.170f);
+        (void)y_mid;
+        (void)w_scoop;
+        CHECK(w_wide > w_narrow + 0.12f);
+        CHECK(y_deep < y_high - 0.08f);
+    }
+
+    // 4. Extreme slider combinations: zero body-SDF penetration & zero NaNs/degenerate normals!
+    struct ExtremeCase {
+        float rx, ry, asym, loose, len, grav;
+    };
+    constexpr std::array<ExtremeCase, 6> kCases = {{
+        {0.055f, 0.030f,  0.000f, 0.60f, 0.42f, 0.00f}, // Tight high crew, weightless float
+        {0.195f, 0.180f,  0.000f, 1.80f, 1.15f, 1.50f}, // Ultra-wide deep off-shoulder, max baggy, heavy gravity
+        {0.165f, 0.090f,  0.060f, 1.50f, 0.95f, 1.25f}, // Strong right off-shoulder slip
+        {0.165f, 0.090f, -0.060f, 1.50f, 0.95f, 1.25f}, // Strong left off-shoulder slip
+        {0.055f, 0.180f,  0.000f, 0.70f, 0.55f, 1.50f}, // Narrow width + deep scoop + heavy pull
+        {0.195f, 0.030f,  0.040f, 1.80f, 0.45f, 0.00f}, // Wide boat-neck + cropped + zero-G
+    }};
+
+    float worst_min_sdf = 1e6f;
+    std::size_t extreme_bad = 0u;
+    for (const auto& tc : kCases) {
+        sin_sloth::SlothCustomParams cp{};
+        cp.collar_ellipse_rx = tc.rx;
+        cp.collar_ellipse_ry = tc.ry;
+        cp.collar_asymmetry  = tc.asym;
+        cp.slouch_looseness  = tc.loose;
+        cp.sweater_length    = tc.len;
+        cp.gravity_drape     = tc.grav;
+
+        cloth_drape::ClothMeshSim sim{};
+        sin_sloth::detail::PulloverTopology topo{};
+        cloth_drape::CharacterClothCollider col{};
+        const auto stats = sin_sloth::detail::solve_sloth_pullover_cloth(gp, arms, cp, sim, topo, col, true);
+        worst_min_sdf = std::fmin(worst_min_sdf, stats.min_sdf_after_solve);
+
+        for (std::size_t i = 0; i < sim.pos.size(); ++i) {
+            const float nl = gp::length(sim.normals[i]);
+            if (!std::isfinite(sim.pos[i].x) || !std::isfinite(sim.pos[i].y) || !std::isfinite(sim.pos[i].z) ||
+                !std::isfinite(nl) || nl < 0.92f || nl > 1.08f)
+            {
+                ++extreme_bad;
+            }
+        }
+    }
+    CHECK(worst_min_sdf >= 0.0f);
+    CHECK(extreme_bad == 0u);
+
+    // 5. Full assembled Sloth mesh Studio JSON round-trip (reuses cached SDF base!)
+    {
+        auto& ctrl = shared_studio();
+        ctrl.select_character("sin_sloth_mian", nullptr);
+        ctrl.set_custom_params_json(
+            R"({"collar_ellipse_rx":0.165,"collar_ellipse_ry":0.125,"collar_asymmetry":0.035,"slouch_looseness":1.45,"sweater_length":0.92,"gravity_drape":1.20,"sleep_dress_alpha":0.0,"feather_density":1.5})",
+            nullptr);
+        const auto st = nlohmann::json::parse(ctrl.stats_json(), nullptr, false);
+        REQUIRE(!st.is_discarded());
+        CHECK(st["custom"]["collar_ellipse_rx"].get<float>() == doctest::Approx(0.165f));
+        CHECK(st["custom"]["collar_ellipse_ry"].get<float>() == doctest::Approx(0.125f));
+        CHECK(st["custom"]["collar_asymmetry"].get<float>() == doctest::Approx(0.035f));
+        CHECK(st["custom"]["slouch_looseness"].get<float>() == doctest::Approx(1.45f));
+        CHECK(st["custom"]["sweater_length"].get<float>() == doctest::Approx(0.92f));
+        CHECK(st["custom"]["gravity_drape"].get<float>() == doctest::Approx(1.20f));
+        const auto a = audit_mesh(ctrl.posed_mesh());
+        CHECK(a.bad_pos == 0u);
+        CHECK(a.bad_norm == 0u);
+        CHECK(a.bad_idx == 0u);
+        ctrl.reset_custom_params(nullptr);
+    }
+}

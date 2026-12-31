@@ -276,12 +276,17 @@ inline constexpr std::array<CharacterParamDef, 5> kWrathCustomParams = {{
     {"jacket_drape",      "Half-Off Biker Jacket", "Biker Gear",       0.00f, 1.50f, 0.05f, 1.00f, "x", CharacterParamKind::Float},
 }};
 
-inline constexpr std::array<CharacterParamDef, 5> kSlothCustomParams = {{
-    {"clock_halo_scale",  "04:44 Clock Halo",   "Ghostly VFX & Hover", 0.00f,  2.20f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
-    {"cardigan_length",   "Cardigan Coat Hem",  "Sleepwear Outfit",    0.60f,  1.80f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
-    {"sleep_dress_alpha", "Sleep-Dress Alpha",  "Sleepwear Outfit",    0.20f,  1.00f,  0.02f,  0.66f,  "",  CharacterParamKind::Float},
-    {"feather_density",   "Pillow Feathers",    "Ghostly VFX & Hover", 0.00f,  2.00f,  0.05f,  1.00f,  "x", CharacterParamKind::Float},
-    {"hover_height",      "Hover Elevation",    "Ghostly VFX & Hover", 0.000f, 0.140f, 0.005f, 0.055f, "m", CharacterParamKind::Float},
+inline constexpr std::array<CharacterParamDef, 10> kSlothCustomParams = {{
+    {"collar_ellipse_rx", "Collar Width (Rx)",   "Elliptical Neckline", 0.055f,  0.195f,  0.002f,  0.120f,  "m", CharacterParamKind::Float},
+    {"collar_ellipse_ry", "Collar Scoop (Ry)",   "Elliptical Neckline", 0.030f,  0.180f,  0.002f,  0.079f,  "m", CharacterParamKind::Float},
+    {"collar_asymmetry",  "Shoulder Slip Tilt",  "Elliptical Neckline",-0.060f,  0.060f,  0.002f,  0.000f,  "m", CharacterParamKind::Float},
+    {"slouch_looseness",  "Slouch Looseness",    "Oversized Pullover",  0.60f,   1.80f,   0.02f,   1.20f,   "x", CharacterParamKind::Float},
+    {"sweater_length",    "Sweater Length",      "Oversized Pullover",  0.42f,   1.15f,   0.01f,   0.78f,   "m", CharacterParamKind::Float},
+    {"gravity_drape",     "Gravity Drape",       "Oversized Pullover",  0.00f,   1.50f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
+    {"sleep_dress_alpha", "Lace Slip Hem Peek",  "Oversized Pullover",  0.00f,   1.00f,   0.02f,   0.66f,   "",  CharacterParamKind::Float},
+    {"clock_halo_scale",  "04:44 Clock Halo",    "Ghostly VFX & Hover", 0.00f,   2.20f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
+    {"feather_density",   "Pillow Feathers",     "Ghostly VFX & Hover", 0.00f,   2.00f,   0.05f,   1.00f,   "x", CharacterParamKind::Float},
+    {"hover_height",      "Hover Elevation",     "Ghostly VFX & Hover", 0.000f,  0.140f,  0.005f,  0.055f,  "m", CharacterParamKind::Float},
 }};
 
 inline constexpr std::array<CharacterParamDef, 5> kEnvyCustomParams = {{
@@ -919,7 +924,7 @@ inline constexpr std::array<CharacterSpec, 22> kCharacterRegistry = {{
         "Mian — Sloth (Slumber 04:44)",
         "UrbanAnomaly",
         "urban_circuit",
-        "Dead-End Escalator Ghost · Barefoot Hovering · Floor-Dragging Cardigan · 04:44 Halo & Feathers",
+        "Dead-End Escalator Ghost · Barefoot Hovering · XPBD-Draped Slouchy Pullover · 04:44 Halo & Feathers",
         CharacterMeshSource::Procedural,
         "",
         20,
